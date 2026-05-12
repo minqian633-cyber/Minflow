@@ -1,0 +1,427 @@
+import type {
+  WorkflowCanvasEdge,
+  WorkflowCanvasNode,
+  WorkflowArtifact,
+  WorkflowDocument,
+  WorkflowImageParams,
+  WorkflowNodeData,
+  WorkflowNodeInput,
+  WorkflowNodeKind,
+  WorkflowNodeOutput,
+  WorkflowNodeParams,
+  WorkflowNodeRunError,
+  WorkflowNodeRunHistoryEntry,
+  WorkflowNodeReference,
+  WorkflowTextParams,
+  WorkflowValidationIssue,
+} from "./workflow-types";
+
+export const WORKFLOW_STORAGE_KEY = "minflow.workflow.local.v1";
+const MAX_NODE_HISTORY = 20;
+
+export const defaultTextParams: WorkflowTextParams = {
+  prompt: "",
+  model: "全能语言模型G3",
+  mode: "script",
+  textBoxWidth: 620,
+  textBoxHeight: 300,
+};
+
+export const defaultImageParams: WorkflowImageParams = {
+  prompt: "",
+  model: "gpt-image-2",
+  sourceImageUrl: "",
+  sourceImageName: "",
+  sourceImageArtifactId: "",
+  sourceImageWidth: 0,
+  sourceImageHeight: 0,
+  aspectRatio: "16:9",
+  quality: "medium",
+  resolution: "1k",
+  cameraControl: false,
+  panorama: false,
+  multiplier: "1x",
+  price: "0.586",
+};
+
+function createNodeInputs(kind: WorkflowNodeKind, references: WorkflowNodeReference[]): WorkflowNodeInput[] {
+  return [
+    {
+      id: "upstream",
+      label: kind === "image" ? "参考素材" : "上游引用",
+      kind: "any",
+      multiple: true,
+      required: false,
+      sourceNodeIds: references.map((reference) => reference.sourceNodeId),
+    },
+  ];
+}
+
+function createNodeOutputs(kind: WorkflowNodeKind, artifacts: WorkflowArtifact[]): WorkflowNodeOutput[] {
+  const outputId = kind === "image" ? "image" : "text";
+  const outputKind = kind === "image" ? "image" : "text";
+
+  return [
+    {
+      id: outputId,
+      label: kind === "image" ? "图片结果" : "文本结果",
+      kind: outputKind,
+      artifactIds: artifacts.filter((artifact) => artifact.kind === outputKind).map((artifact) => artifact.id),
+    },
+  ];
+}
+
+function normalizeWorkflowArtifacts(value: unknown): WorkflowArtifact[] {
+  if (!Array.isArray(value)) return [];
+
+  return value.flatMap((artifact) => {
+    if (!artifact || typeof artifact !== "object") return [];
+
+    const candidate = artifact as Partial<WorkflowArtifact>;
+    if (typeof candidate.id !== "string" || typeof candidate.kind !== "string" || typeof candidate.label !== "string") return [];
+
+    return [
+      {
+        ...candidate,
+        id: candidate.id,
+        kind: candidate.kind,
+        label: candidate.label,
+        createdAt: typeof candidate.createdAt === "string" ? candidate.createdAt : new Date().toISOString(),
+      } as WorkflowArtifact,
+    ];
+  });
+}
+
+function normalizeRunHistory(value: unknown): WorkflowNodeRunHistoryEntry[] {
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .flatMap((entry) => {
+      if (!entry || typeof entry !== "object") return [];
+
+      const candidate = entry as Partial<WorkflowNodeRunHistoryEntry>;
+      if (typeof candidate.id !== "string" || typeof candidate.startedAt !== "string") return [];
+
+      return [
+        {
+          id: candidate.id,
+          status: candidate.status ?? "idle",
+          startedAt: candidate.startedAt,
+          completedAt: candidate.completedAt,
+          inputArtifactIds: Array.isArray(candidate.inputArtifactIds) ? candidate.inputArtifactIds.filter((id): id is string => typeof id === "string") : [],
+          outputArtifactIds: Array.isArray(candidate.outputArtifactIds) ? candidate.outputArtifactIds.filter((id): id is string => typeof id === "string") : [],
+          message: candidate.message,
+        },
+      ];
+    })
+    .slice(-MAX_NODE_HISTORY);
+}
+
+function normalizeRunError(value: unknown): WorkflowNodeRunError | undefined {
+  if (!value || typeof value !== "object") return undefined;
+
+  const candidate = value as Partial<WorkflowNodeRunError>;
+  if (typeof candidate.message !== "string") return undefined;
+
+  return {
+    message: candidate.message,
+    code: typeof candidate.code === "string" ? candidate.code : undefined,
+    at: typeof candidate.at === "string" ? candidate.at : new Date().toISOString(),
+  };
+}
+
+function createArtifactFromNode(node: WorkflowCanvasNode, params: WorkflowNodeParams): WorkflowArtifact | null {
+  const createdAt = new Date().toISOString();
+
+  if (node.data.kind === "image") {
+    const imageParams = params as WorkflowImageParams;
+    if (!imageParams.sourceImageUrl && !imageParams.sourceImageArtifactId) return null;
+
+    return {
+      id: imageParams.sourceImageArtifactId || `artifact-${node.id}-image-current`,
+      kind: "image",
+      label: imageParams.sourceImageName || node.data.title,
+      createdAt,
+      sourceNodeId: node.id,
+      sourceOutputId: "image",
+      url: imageParams.sourceImageUrl || undefined,
+      width: imageParams.sourceImageWidth || undefined,
+      height: imageParams.sourceImageHeight || undefined,
+      metadata: {
+        ...(imageParams.sourceImageArtifactId ? { storage: "indexeddb" } : {}),
+        ...(imageParams.sourceKind ? { sourceKind: imageParams.sourceKind } : {}),
+        ...(imageParams.sourceId ? { sourceId: imageParams.sourceId } : {}),
+        ...(imageParams.sourcePrompt ? { sourcePrompt: imageParams.sourcePrompt } : {}),
+        ...(imageParams.sourceModelName ? { sourceModelName: imageParams.sourceModelName } : {}),
+      },
+    };
+  }
+
+  const textParams = params as WorkflowTextParams;
+  const text = textParams.prompt.trim();
+  if (!text) return null;
+
+  return {
+    id: `artifact-${node.id}-text-current`,
+    kind: "text",
+    label: node.data.title,
+    createdAt,
+    sourceNodeId: node.id,
+    sourceOutputId: "text",
+    text,
+  };
+}
+
+function mergeCurrentArtifact(artifacts: WorkflowArtifact[], currentArtifact: WorkflowArtifact | null) {
+  if (!currentArtifact) return artifacts;
+
+  const existingArtifact = artifacts.find((artifact) => artifact.id === currentArtifact.id);
+  const nextArtifact = existingArtifact ? { ...currentArtifact, createdAt: existingArtifact.createdAt } : currentArtifact;
+
+  return [nextArtifact, ...artifacts.filter((artifact) => artifact.id !== currentArtifact.id)];
+}
+
+function createNodeData(input: {
+  kind: WorkflowNodeKind;
+  title: string;
+  eyebrow: string;
+  status?: WorkflowNodeData["status"];
+  params: WorkflowNodeParams;
+  references?: WorkflowNodeReference[];
+  suggestions: WorkflowNodeData["suggestions"];
+  artifacts?: WorkflowArtifact[];
+  history?: WorkflowNodeRunHistoryEntry[];
+  error?: WorkflowNodeRunError;
+}): WorkflowNodeData {
+  const references = input.references ?? [];
+  const artifacts = input.artifacts ?? [];
+
+  return {
+    kind: input.kind,
+    title: input.title,
+    eyebrow: input.eyebrow,
+    status: input.status ?? "idle",
+    params: input.params,
+    references,
+    suggestions: input.suggestions,
+    inputs: createNodeInputs(input.kind, references),
+    outputs: createNodeOutputs(input.kind, artifacts),
+    artifacts,
+    history: input.history ?? [],
+    error: input.error,
+  };
+}
+
+export function createWorkflowNode(kind: WorkflowNodeKind, position: { x: number; y: number }, index: number): WorkflowCanvasNode {
+  if (kind === "text") {
+    return {
+      id: `text-${Date.now()}-${index}`,
+      type: "workflowNode",
+      position,
+      data: createNodeData({
+        kind,
+        title: "Text",
+        eyebrow: "文本",
+        status: "idle",
+        params: { ...defaultTextParams },
+        suggestions: [
+          { icon: "pen", label: "自己编写内容" },
+          { icon: "video", label: "文字生视频" },
+          { icon: "prompt", label: "图片反推提示词" },
+        ],
+      }),
+    };
+  }
+
+  return {
+    id: `image-${Date.now()}-${index}`,
+    type: "workflowNode",
+    position,
+    data: createNodeData({
+      kind,
+      title: "Image",
+      eyebrow: "图片",
+      status: "idle",
+      params: { ...defaultImageParams },
+      suggestions: [
+        { icon: "image", label: "图生图" },
+        { icon: "film", label: "图生视频" },
+        { icon: "swap", label: "图片换背景" },
+        { icon: "film", label: "首帧图生视频" },
+      ],
+    }),
+  };
+}
+
+function normalizeNode(node: WorkflowCanvasNode): WorkflowCanvasNode {
+  const references = Array.isArray(node.data.references)
+    ? (node.data.references as WorkflowNodeReference[]).filter((reference) => reference && typeof reference.sourceNodeId === "string")
+    : [];
+  const history = normalizeRunHistory(node.data.history);
+  const error = normalizeRunError(node.data.error);
+
+  if (node.data.kind === "image") {
+    const params = {
+      ...defaultImageParams,
+      ...(node.data.params as Partial<WorkflowImageParams>),
+    } satisfies WorkflowImageParams;
+    const artifacts = mergeCurrentArtifact(normalizeWorkflowArtifacts(node.data.artifacts), createArtifactFromNode(node, params));
+
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        ...createNodeData({
+          kind: node.data.kind,
+          title: node.data.title,
+          eyebrow: node.data.eyebrow,
+          status: node.data.status,
+          params,
+          references,
+          suggestions: node.data.suggestions,
+          artifacts,
+          history,
+          error,
+        }),
+        references,
+      },
+    };
+  }
+
+  const params = {
+    ...defaultTextParams,
+    ...(node.data.params as Partial<WorkflowTextParams>),
+  } satisfies WorkflowNodeParams;
+  const artifacts = mergeCurrentArtifact(normalizeWorkflowArtifacts(node.data.artifacts), createArtifactFromNode(node, params));
+
+  return {
+    ...node,
+    data: {
+      ...node.data,
+      ...createNodeData({
+        kind: node.data.kind,
+        title: node.data.title,
+        eyebrow: node.data.eyebrow,
+        status: node.data.status,
+        params,
+        references,
+        suggestions: node.data.suggestions,
+        artifacts,
+        history,
+        error,
+      }),
+      references,
+    },
+  };
+}
+
+function isTransientWorkflowAssetUrl(url?: string | null) {
+  return Boolean(url?.startsWith("blob:") || url?.startsWith("data:"));
+}
+
+function sanitizeWorkflowReferenceForStorage(reference: WorkflowNodeReference): WorkflowNodeReference {
+  if (!reference.imageArtifactId || !isTransientWorkflowAssetUrl(reference.imageUrl)) return reference;
+
+  return {
+    ...reference,
+    imageUrl: undefined,
+  };
+}
+
+function sanitizeWorkflowArtifactForStorage(artifact: WorkflowArtifact): WorkflowArtifact {
+  const isIndexedDbBacked = artifact.metadata?.storage === "indexeddb";
+  if (!isIndexedDbBacked || !isTransientWorkflowAssetUrl(artifact.url)) return artifact;
+
+  return {
+    ...artifact,
+    url: undefined,
+  };
+}
+
+function sanitizeWorkflowNodeForStorage(node: WorkflowCanvasNode): WorkflowCanvasNode {
+  const references = (node.data.references ?? []).map(sanitizeWorkflowReferenceForStorage);
+  const artifacts = (node.data.artifacts ?? []).map(sanitizeWorkflowArtifactForStorage);
+  let params = node.data.params;
+
+  if (node.data.kind === "image") {
+    const imageParams = node.data.params as WorkflowImageParams;
+    if (imageParams.sourceImageArtifactId && isTransientWorkflowAssetUrl(imageParams.sourceImageUrl)) {
+      params = {
+        ...imageParams,
+        sourceImageUrl: "",
+      };
+    }
+  }
+
+  return {
+    ...node,
+    data: {
+      ...node.data,
+      params,
+      references,
+      artifacts,
+    },
+  };
+}
+
+export function buildWorkflowDocument(input: {
+  id: string;
+  name: string;
+  nodes: WorkflowCanvasNode[];
+  edges: WorkflowCanvasEdge[];
+  viewport: WorkflowDocument["viewport"];
+}): WorkflowDocument {
+  return {
+    version: 1,
+    id: input.id,
+    name: input.name,
+    nodes: input.nodes.map(sanitizeWorkflowNodeForStorage),
+    edges: input.edges,
+    viewport: input.viewport,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function normalizeWorkflowDocument(value: unknown): WorkflowDocument | null {
+  if (!value || typeof value !== "object") return null;
+
+  const candidate = value as Partial<WorkflowDocument>;
+  if (!Array.isArray(candidate.nodes) || !Array.isArray(candidate.edges)) return null;
+
+  return {
+    version: 1,
+    id: typeof candidate.id === "string" ? candidate.id : "local-workflow",
+    name: typeof candidate.name === "string" ? candidate.name : "Untitled",
+    updatedAt: typeof candidate.updatedAt === "string" ? candidate.updatedAt : new Date().toISOString(),
+    nodes: (candidate.nodes as WorkflowCanvasNode[]).map(normalizeNode),
+    edges: candidate.edges as WorkflowCanvasEdge[],
+    viewport: candidate.viewport ?? { x: 0, y: 0, zoom: 1 },
+  };
+}
+
+export function validateWorkflow(nodes: WorkflowCanvasNode[], edges: WorkflowCanvasEdge[]): WorkflowValidationIssue[] {
+  const issues: WorkflowValidationIssue[] = [];
+
+  if (nodes.length === 0) {
+    issues.push({ level: "error", message: "画布里还没有节点，请先添加 Text 或 Image 节点。" });
+    return issues;
+  }
+
+  for (const node of nodes) {
+    const hasImageReference = node.data.references?.some((reference) => reference.sourceNodeKind === "image") ?? false;
+
+    if (node.data.kind === "text" && !hasImageReference && !String(node.data.params.prompt ?? "").trim()) {
+      issues.push({ nodeId: node.id, level: "warning", message: "Text 节点还没有填写提示词。" });
+    }
+
+    if (node.data.kind === "image" && !String(node.data.params.prompt ?? "").trim()) {
+      issues.push({ nodeId: node.id, level: "warning", message: "Image 节点还没有填写生成描述。" });
+    }
+  }
+
+  if (nodes.length > 1 && edges.length === 0) {
+    issues.push({ level: "warning", message: "当前有多个节点但还没有连线，后续执行时可能无法形成完整工作流。" });
+  }
+
+  return issues;
+}

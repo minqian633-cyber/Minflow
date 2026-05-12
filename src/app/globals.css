@@ -1,0 +1,258 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-bg-primary: #F6F8FC;
+  --color-bg-surface: #FFFFFF;
+  --color-text-primary: #0F172A;
+  --color-text-secondary: #475569;
+  --color-primary: #0F6BFF;
+  --color-secondary: #7B61FF;
+  --color-accent: #FF9A3C;
+  --color-vibrant: #B8F20D;
+  --color-success: #18C08F;
+  --color-error: #F04452;
+  --color-border: #E5E7EB;
+  --color-border-focus: #0F6BFF;
+  --font-sans: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --shadow-card: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --shadow-hover: 0 12px 32px rgba(15, 23, 42, 0.12);
+}
+
+html {
+  height: 100%;
+  scroll-behavior: smooth;
+  background: var(--color-bg-primary);
+}
+
+#__next {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+html.dark {
+  background: #0F172A;
+}
+
+body {
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.dark body {
+  background: #0F172A;
+  color: #E2E8F0;
+}
+
+/* Gradient Text */
+.gradient-text {
+  background: linear-gradient(135deg, #0F6BFF, #7B61FF);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}
+
+.workflow-canvas .react-flow__edge.workflow-edge {
+  transition: opacity 160ms ease;
+}
+
+.workflow-canvas .react-flow__edge.workflow-edge .workflow-edge-base-path {
+  stroke-linecap: round;
+  transition:
+    stroke 160ms ease,
+    stroke-opacity 160ms ease,
+    stroke-width 160ms ease,
+    filter 160ms ease;
+}
+
+.workflow-canvas .react-flow__edge.workflow-edge:hover .workflow-edge-base-path {
+  stroke: #b9c4d3 !important;
+  stroke-opacity: 0.78 !important;
+}
+
+.workflow-canvas .react-flow__edge.workflow-edge-active .workflow-edge-base-path {
+  stroke: #dfe8f5 !important;
+  stroke-opacity: 0.95 !important;
+}
+
+.workflow-canvas .workflow-edge-flow-comet {
+  animation-duration: 2.65s;
+  animation-iteration-count: infinite;
+  animation-timing-function: linear;
+  stroke-linecap: round;
+  stroke-dasharray: 10 100;
+  will-change: stroke-dashoffset;
+}
+
+.workflow-canvas .workflow-edge-flow-glow {
+  filter:
+    blur(1.25px)
+    drop-shadow(0 0 5px rgba(70, 170, 255, 0.45))
+    drop-shadow(0 0 10px rgba(70, 170, 255, 0.22));
+  opacity: 0.42;
+  stroke: rgba(66, 169, 255, 0.58);
+  stroke-dasharray: 11 100;
+  stroke-width: 4.6;
+}
+
+.workflow-canvas .workflow-edge-flow-body {
+  filter:
+    blur(0.2px)
+    drop-shadow(0 0 4px rgba(65, 166, 255, 0.64));
+  opacity: 0.86;
+  stroke: #43aaff;
+  stroke-dasharray: 9 100;
+  stroke-width: 2.65;
+}
+
+.workflow-canvas .workflow-edge-flow-core {
+  filter:
+    blur(0.06px)
+    drop-shadow(0 0 2px rgba(232, 248, 255, 0.58));
+  opacity: 0.72;
+  stroke: rgba(239, 250, 255, 0.76);
+  stroke-dasharray: 3.6 100;
+  stroke-width: 0.9;
+}
+
+.workflow-canvas .workflow-edge-flow-segment-0 .workflow-edge-flow-glow {
+  animation-name: workflow-edge-flow-glow-0;
+}
+
+.workflow-canvas .workflow-edge-flow-segment-0 .workflow-edge-flow-body {
+  animation-name: workflow-edge-flow-body-0;
+}
+
+.workflow-canvas .workflow-edge-flow-segment-0 .workflow-edge-flow-core {
+  animation-name: workflow-edge-flow-core-0;
+}
+
+.workflow-canvas .workflow-edge-flow-segment-1 .workflow-edge-flow-glow {
+  animation-name: workflow-edge-flow-glow-1;
+}
+
+.workflow-canvas .workflow-edge-flow-segment-1 .workflow-edge-flow-body {
+  animation-name: workflow-edge-flow-body-1;
+}
+
+.workflow-canvas .workflow-edge-flow-segment-1 .workflow-edge-flow-core {
+  animation-name: workflow-edge-flow-core-1;
+}
+
+.workflow-canvas .workflow-edge-flow-segment-2 .workflow-edge-flow-glow {
+  animation-name: workflow-edge-flow-glow-2;
+}
+
+.workflow-canvas .workflow-edge-flow-segment-2 .workflow-edge-flow-body {
+  animation-name: workflow-edge-flow-body-2;
+}
+
+.workflow-canvas .workflow-edge-flow-segment-2 .workflow-edge-flow-core {
+  animation-name: workflow-edge-flow-core-2;
+}
+
+@keyframes workflow-edge-flow-glow-0 {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -100;
+  }
+}
+
+@keyframes workflow-edge-flow-body-0 {
+  0% {
+    stroke-dashoffset: -2;
+  }
+  100% {
+    stroke-dashoffset: -102;
+  }
+}
+
+@keyframes workflow-edge-flow-core-0 {
+  0% {
+    stroke-dashoffset: -4.9;
+  }
+  100% {
+    stroke-dashoffset: -104.9;
+  }
+}
+
+@keyframes workflow-edge-flow-glow-1 {
+  0% {
+    stroke-dashoffset: -33.333;
+  }
+  100% {
+    stroke-dashoffset: -133.333;
+  }
+}
+
+@keyframes workflow-edge-flow-body-1 {
+  0% {
+    stroke-dashoffset: -35.333;
+  }
+  100% {
+    stroke-dashoffset: -135.333;
+  }
+}
+
+@keyframes workflow-edge-flow-core-1 {
+  0% {
+    stroke-dashoffset: -38.233;
+  }
+  100% {
+    stroke-dashoffset: -138.233;
+  }
+}
+
+@keyframes workflow-edge-flow-glow-2 {
+  0% {
+    stroke-dashoffset: -66.666;
+  }
+  100% {
+    stroke-dashoffset: -166.666;
+  }
+}
+
+@keyframes workflow-edge-flow-body-2 {
+  0% {
+    stroke-dashoffset: -68.666;
+  }
+  100% {
+    stroke-dashoffset: -168.666;
+  }
+}
+
+@keyframes workflow-edge-flow-core-2 {
+  0% {
+    stroke-dashoffset: -71.566;
+  }
+  100% {
+    stroke-dashoffset: -171.566;
+  }
+}

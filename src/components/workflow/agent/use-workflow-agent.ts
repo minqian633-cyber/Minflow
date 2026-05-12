@@ -1,0 +1,2395 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Dispatch, SetStateAction } from "react";
+import type { Viewport } from "@xyflow/react";
+import { collectAgentCanvasContext } from "./collect-agent-canvas-context";
+import { applyAgentPatches } from "./apply-agent-patches";
+import {
+  analyzeWorkflowAgentCanvas,
+  type WorkflowAgentCanvasAnalysis,
+} from "@/lib/workflow-agent/agent-context-analyzer";
+import {
+  buildWorkflowExplanation,
+  formatWorkflowExplanation,
+  isWorkflowExplainRequest,
+} from "@/lib/workflow-agent/agent-workflow-explainer";
+import {
+  buildAgentRunFailureSummary,
+  calculateDurationMs,
+  collectAgentToolDisplayInfo,
+  formatAgentToolError,
+  formatAgentToolName,
+  formatToolCallDisplayName,
+  summarizeAgentToolStats,
+} from "@/lib/workflow-agent/agent-tool-display";
+import {
+  clearAgentRunHistory,
+  loadAgentRunHistory,
+  saveAgentRunHistory,
+} from "@/lib/workflow-agent/agent-run-history-storage";
+import {
+  DETAIL_PAGE_MAX_SCREEN_COUNT,
+  createUniversalDetailPageWorkflowTemplate,
+  UNIVERSAL_DETAIL_PAGE_SKILL_ID,
+} from "../workflow-detail-page-template";
+import { syncNodeReferencesWithEdges } from "../workflow-reference-sync";
+import type {
+  AgentMessage,
+  AgentMessageAttachment,
+  AgentPatch,
+  AgentRun,
+  AgentRunHistoryEntry,
+  AgentRunSnapshot,
+  AgentRunSnapshotStatus,
+  AgentRunStep,
+  AgentToolCall,
+  AgentToolExecutionResult,
+  WorkflowAgentPlan,
+  WorkflowAgentRunResponse,
+} from "./agent-types";
+import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
+
+const MAX_AGENT_RUN_HISTORY = 20;
+const MAX_AGENT_SNAPSHOT_HISTORY = 5;
+const LARGE_DATA_URL_THRESHOLD = 8_192;
+const UNIVERSAL_DETAIL_PAGE_DEFAULT_COUNT = 4;
+const UNIVERSAL_DETAIL_PAGE_MAX_COUNT = DETAIL_PAGE_MAX_SCREEN_COUNT;
+const UNIVERSAL_DETAIL_PAGE_DEFAULT_RATIO = "9:16";
+const UNIVERSAL_DETAIL_PAGE_DEFAULT_RESOLUTION: WorkflowImageParams["resolution"] = "1k";
+const UNIVERSAL_DETAIL_PAGE_RATIOS = ["9:16", "3:4", "2:3", "1:1", "16:9", "4:3", "3:2"];
+const UNIVERSAL_DETAIL_PAGE_RESOLUTIONS: WorkflowImageParams["resolution"][] = ["1k", "2k", "4k"];
+
+type UniversalDetailPageSessionStep =
+  | "selling_points_choice"
+  | "selling_points_input"
+  | "style_choice"
+  | "style_input"
+  | "ratio_choice"
+  | "count_choice"
+  | "resolution_choice"
+  | "final_confirm";
+
+type UniversalDetailPageSession = {
+  id: string;
+  step: UniversalDetailPageSessionStep;
+  imageReferences: AgentMessageAttachment[];
+  userBrief: string;
+  sellingPoints: string;
+  sellingPointsMode?: "user" | "auto";
+  designStyle: string;
+  designStyleMode?: "user" | "auto";
+  aspectRatio: string;
+  imageCount: number;
+  resolution: WorkflowImageParams["resolution"];
+};
+
+function resolveRunHistoryScopeKey(workflowName?: string) {
+  return workflowName?.trim() || "global";
+}
+
+type WorkflowAgentConfig = {
+  workflowName?: string;
+  nodes: WorkflowCanvasNode[];
+  edges: WorkflowCanvasEdge[];
+  selectedNodeIds: string[];
+  selectedEdgeIds: string[];
+  focusedNodeId: string | null;
+  viewport: Viewport;
+  setNodes: Dispatch<SetStateAction<WorkflowCanvasNode[]>>;
+  setEdges: Dispatch<SetStateAction<WorkflowCanvasEdge[]>>;
+  setSelectedNodeIds?: Dispatch<SetStateAction<string[]>>;
+  setSelectedEdgeIds?: Dispatch<SetStateAction<string[]>>;
+  setFocusedNodeId?: Dispatch<SetStateAction<string | null>>;
+  restoreViewport?: (viewport: Viewport) => Promise<unknown> | unknown;
+  runImageGeneration: (
+    node: WorkflowCanvasNode,
+    options?: { nodes?: WorkflowCanvasNode[] }
+  ) => Promise<AgentToolExecutionResult | void> | AgentToolExecutionResult | void;
+  runVisualReverse: (
+    node: WorkflowCanvasNode,
+    options?: { nodes?: WorkflowCanvasNode[]; edges?: WorkflowCanvasEdge[] }
+  ) => Promise<AgentToolExecutionResult | void> | AgentToolExecutionResult | void;
+  runLongImageStitch?: (
+    node: WorkflowCanvasNode,
+    options?: { nodes?: WorkflowCanvasNode[]; edges?: WorkflowCanvasEdge[] }
+  ) => Promise<AgentToolExecutionResult | void> | AgentToolExecutionResult | void;
+  addNotice: (message: string) => void;
+};
+
+export type WorkflowAgentController = {
+  messages: AgentMessage[];
+  runs: AgentRun[];
+  activeRun: AgentRun | null;
+  activeRunSnapshot: AgentRunSnapshot | null;
+  lastAgentRunSnapshot: AgentRunSnapshot | null;
+  agentRunHistory: AgentRunSnapshot[];
+  runHistoryEntries: AgentRunHistoryEntry[];
+  undoneRunIds: string[];
+  pendingPatches: AgentPatch[];
+  isSending: boolean;
+  error: string | null;
+  selectionSummary: string;
+  canvasAnalysis: WorkflowAgentCanvasAnalysis | null;
+  hasCanvasChangedSinceActiveRun: boolean;
+  activeSkillSession: AgentSkillSessionView | null;
+  chooseSkillSessionOption: (value: string) => Promise<void>;
+  sendMessage: (message: string, options?: { requestMessage?: string; attachments?: AgentMessageAttachment[] }) => Promise<void>;
+  retryRun: (runId: string) => Promise<void>;
+  clearRunHistory: () => void;
+  confirmPendingPatches: () => Promise<void>;
+  rejectPendingPatches: () => void;
+  undoLastRun: () => Promise<void>;
+  restoreRunBefore: (runId: string) => Promise<void>;
+  executeFrontendToolCalls: (
+    toolCalls: AgentToolCall[],
+    snapshot?: { nodes: WorkflowCanvasNode[]; edges: WorkflowCanvasEdge[] },
+    runId?: string
+  ) => Promise<void>;
+};
+
+type BeforeRunSnapshot = AgentRunSnapshot["before"];
+type CanvasSelectionState = {
+  selectedNodeIds?: string[];
+  selectedEdgeIds?: string[];
+  focusedNodeId?: string | null;
+};
+
+type AgentSkillSessionChoice = {
+  label: string;
+  value: string;
+};
+
+export type AgentSkillSessionView = {
+  id: string;
+  title: string;
+  prompt: string;
+  choices: AgentSkillSessionChoice[];
+};
+
+function createUserMessage(content: string, attachments?: AgentMessageAttachment[]): AgentMessage {
+  return {
+    id: `agent_user_${Date.now()}_${crypto.randomUUID()}`,
+    role: "user",
+    content,
+    createdAt: new Date().toISOString(),
+    ...(attachments && attachments.length > 0 ? { attachments } : {}),
+  };
+}
+
+function createAssistantMessage(content: string, runId?: string): AgentMessage {
+  return {
+    id: `agent_assistant_${Date.now()}_${crypto.randomUUID()}`,
+    role: "assistant",
+    content,
+    createdAt: new Date().toISOString(),
+    runId,
+  };
+}
+
+function createAssistantErrorMessage(content: string): AgentMessage {
+  return {
+    id: `agent_error_${Date.now()}_${crypto.randomUUID()}`,
+    role: "assistant",
+    content,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+function sanitizeAgentUiErrorMessage(value: unknown) {
+  const raw = value instanceof Error ? value.message : typeof value === "string" ? value : "Workflow agent request failed";
+  const redacted = raw
+    .replace(/data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=._:-]+/gi, "[data-url-redacted]")
+    .replace(/\b[A-Za-z0-9+/]{160,}={0,2}\b/g, "[base64-redacted]")
+    .replace(/(authorization|api[-_ ]?key|token)\s*[:=]\s*['"]?[^'"\s]+/gi, "$1=[redacted]")
+    .trim();
+  return redacted || "Workflow agent request failed";
+}
+
+function isUniversalDetailPageSkillAttachment(attachment: AgentMessageAttachment) {
+  return attachment.type === "skill" && attachment.id === UNIVERSAL_DETAIL_PAGE_SKILL_ID;
+}
+
+function isUniversalDetailPageSkillRequest(input: {
+  requestMessage: string;
+  attachments?: AgentMessageAttachment[];
+}) {
+  if (input.attachments?.some(isUniversalDetailPageSkillAttachment)) return true;
+  return input.requestMessage.replace(/\s+/g, "").includes("通用一键详情页");
+}
+
+function getImageAttachments(attachments?: AgentMessageAttachment[]) {
+  return (attachments ?? []).filter((attachment) => attachment.type === "image");
+}
+
+function clampUniversalDetailImageCount(value: unknown) {
+  const count = typeof value === "number" ? value : Number(String(value ?? "").replace(/[^\d]/g, ""));
+  if (!Number.isFinite(count)) return UNIVERSAL_DETAIL_PAGE_DEFAULT_COUNT;
+  return Math.min(Math.max(Math.floor(count), 1), UNIVERSAL_DETAIL_PAGE_MAX_COUNT);
+}
+
+function normalizeUniversalDetailResolution(value: string): WorkflowImageParams["resolution"] | null {
+  const normalized = value.trim().toLowerCase();
+  return UNIVERSAL_DETAIL_PAGE_RESOLUTIONS.includes(normalized as WorkflowImageParams["resolution"])
+    ? (normalized as WorkflowImageParams["resolution"])
+    : null;
+}
+
+function parseUniversalDetailRatio(value: string) {
+  const normalized = value.trim();
+  return UNIVERSAL_DETAIL_PAGE_RATIOS.includes(normalized) ? normalized : "";
+}
+
+function createUniversalDetailSessionView(session: UniversalDetailPageSession | null): AgentSkillSessionView | null {
+  if (!session) return null;
+
+  switch (session.step) {
+    case "selling_points_choice":
+      return {
+        id: session.id,
+        title: "通用一键详情页",
+        prompt: "商品卖点是否已经有明确内容？",
+        choices: [
+          { label: "有卖点", value: "有" },
+          { label: "无，自动提炼", value: "无" },
+        ],
+      };
+    case "style_choice":
+      return {
+        id: session.id,
+        title: "通用一键详情页",
+        prompt: "是否有设计风格要求？",
+        choices: [
+          { label: "有风格要求", value: "有" },
+          { label: "无，自动推荐", value: "无" },
+        ],
+      };
+    case "ratio_choice":
+      return {
+        id: session.id,
+        title: "通用一键详情页",
+        prompt: "选择详情页图片比例。",
+        choices: UNIVERSAL_DETAIL_PAGE_RATIOS.map((ratio) => ({ label: ratio, value: ratio })),
+      };
+    case "count_choice":
+      return {
+        id: session.id,
+        title: "通用一键详情页",
+        prompt: "选择需要生成的详情页图片数量。",
+        choices: Array.from({ length: UNIVERSAL_DETAIL_PAGE_MAX_COUNT }, (_, index) => {
+          const count = index + 1;
+          return { label: `${count} 张`, value: String(count) };
+        }),
+      };
+    case "resolution_choice":
+      return {
+        id: session.id,
+        title: "通用一键详情页",
+        prompt: "选择图片分辨率。",
+        choices: UNIVERSAL_DETAIL_PAGE_RESOLUTIONS.map((resolution) => ({
+          label: resolution.toUpperCase(),
+          value: resolution,
+        })),
+      };
+    case "final_confirm":
+      return {
+        id: session.id,
+        title: "通用一键详情页",
+        prompt: "确认后会自动在画布生成节点并开始出图。",
+        choices: [
+          { label: "确认生成", value: "确认生成" },
+          { label: "取消", value: "取消" },
+        ],
+      };
+    default:
+      return null;
+  }
+}
+
+function formatUniversalDetailSummary(session: UniversalDetailPageSession) {
+  return [
+    "详情页生成需求确认",
+    "",
+    `引用图片数量：${session.imageReferences.length}`,
+    `商品卖点：${session.sellingPointsMode === "user" ? session.sellingPoints : "由内置一键详情提示词自动处理"}`,
+    `设计风格：${session.designStyleMode === "user" ? session.designStyle : "由内置一键详情提示词自动适配"}`,
+    `图片比例：${session.aspectRatio}`,
+    `图片数量：${session.imageCount} 张`,
+    `图片分辨率：${session.resolution.toUpperCase()}`,
+    "",
+    "确认后我会在画布中生成详情页工作流，并自动开始逐屏出图，最后拼接成长图。",
+  ].join("\n");
+}
+
+function updateGeneratedNodeSnapshot(
+  nodes: WorkflowCanvasNode[],
+  nodeId: string,
+  result: AgentToolExecutionResult | void
+) {
+  if (!result?.generatedImageUrl) return nodes;
+
+  return nodes.map((node) => {
+    if (node.id !== nodeId || node.data.kind !== "image") return node;
+    const params = node.data.params as WorkflowImageParams;
+
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        status: "success" as const,
+        params: {
+          ...params,
+          sourceImageUrl: result.generatedImageUrl,
+          sourceImageName: `${node.data.title} 结果`,
+          sourceImageArtifactId: result.artifactIds?.[0],
+        } satisfies WorkflowImageParams,
+      },
+    };
+  });
+}
+
+function parseResponse(payload: unknown): WorkflowAgentRunResponse {
+  if (!payload || typeof payload !== "object") {
+    throw new Error("Invalid workflow agent response");
+  }
+
+  const candidate = payload as Partial<WorkflowAgentRunResponse> & { error?: unknown };
+  if (typeof candidate.error === "string") {
+    throw new Error(candidate.error);
+  }
+  if (
+    !candidate.run ||
+    !candidate.assistantMessage ||
+    !candidate.plan ||
+    !Array.isArray(candidate.patches) ||
+    !Array.isArray(candidate.toolCalls)
+  ) {
+    throw new Error("Workflow agent response is missing required fields");
+  }
+
+  return candidate as WorkflowAgentRunResponse;
+}
+
+function getNodeTitle(nodes: WorkflowCanvasNode[], nodeId: string) {
+  const node = nodes.find((item) => item.id === nodeId);
+  if (!node) return undefined;
+  return node.data.title || (node.data.kind === "image" ? "Image 节点" : "Text 节点");
+}
+
+function upsertToolCallStep(
+  steps: AgentRunStep[],
+  toolCall: AgentToolCall,
+  status: AgentRunStep["status"],
+  options?: {
+    detail?: string;
+    error?: unknown;
+    startedAt?: string;
+    completedAt?: string;
+    availableNodes?: WorkflowCanvasNode[];
+  }
+) {
+  const stepId = `agent_tool_step_${toolCall.id}`;
+  const existingStep = steps.find((step) => step.id === stepId || step.stepId === stepId);
+  const formattedError = options?.error ? formatAgentToolError(options.error) : null;
+  const startedAt = options?.startedAt ?? existingStep?.startedAt;
+  const completedAt = options?.completedAt ?? (status === "completed" || status === "failed" || status === "skipped" ? new Date().toISOString() : undefined);
+  const targetNodeTitle = options?.availableNodes ? getNodeTitle(options.availableNodes, toolCall.arguments.nodeId) : existingStep?.targetNodeTitle;
+  const displayName = formatToolCallDisplayName(toolCall);
+  const targetDetail = targetNodeTitle ? `目标：${targetNodeTitle}` : `目标节点：${toolCall.arguments.nodeId}`;
+  const statusDetail =
+    options?.detail ??
+    (status === "pending"
+      ? "等待调用现有工作流能力。"
+      : status === "running"
+        ? `正在调用${displayName}。`
+        : status === "completed"
+          ? `${displayName}已完成。`
+          : formattedError
+            ? formattedError.message
+            : `${displayName}执行失败。`);
+  const nextStep: AgentRunStep = {
+    id: stepId,
+    stepId,
+    kind: "tool_call",
+    title: displayName,
+    detail: [targetDetail, statusDetail].filter(Boolean).join(" · "),
+    description: statusDetail,
+    status,
+    actionType: "tool_call",
+    startedAt,
+    completedAt,
+    durationMs: calculateDurationMs(startedAt, completedAt),
+    toolName: toolCall.name,
+    displayName,
+    targetNodeId: toolCall.arguments.nodeId,
+    targetNodeTitle,
+    error: formattedError?.message,
+    errorCode: formattedError?.code,
+    errorMessage: formattedError?.message,
+    retryable: formattedError?.retryable,
+    input: {
+      toolName: toolCall.name,
+      targetNodeId: toolCall.arguments.nodeId,
+    },
+    toolCalls: [toolCall],
+  };
+
+  const index = steps.findIndex((step) => step.id === stepId || step.stepId === stepId);
+  if (index === -1) {
+    return [...steps, nextStep];
+  }
+
+  return steps.map((step) => (step.id === stepId || step.stepId === stepId ? nextStep : step));
+}
+
+function getPatchTargetNodeId(patch: AgentPatch) {
+  if ("nodeId" in patch && typeof patch.nodeId === "string") return patch.nodeId;
+  if ("targetNodeId" in patch && typeof patch.targetNodeId === "string") return patch.targetNodeId;
+  return undefined;
+}
+
+function resolveStepDisplayFields(step: AgentRunStep, nodes: WorkflowCanvasNode[]) {
+  const primaryToolCall = step.toolCalls?.[0];
+  if (primaryToolCall) {
+    return {
+      toolName: primaryToolCall.name,
+      displayName: formatToolCallDisplayName(primaryToolCall),
+      targetNodeId: primaryToolCall.arguments.nodeId,
+      targetNodeTitle: getNodeTitle(nodes, primaryToolCall.arguments.nodeId),
+    };
+  }
+
+  const primaryPatch = step.patches?.[0];
+  if (primaryPatch) {
+    const targetNodeId = getPatchTargetNodeId(primaryPatch);
+    return {
+      toolName: primaryPatch.op,
+      displayName: formatAgentToolName(primaryPatch.op),
+      targetNodeId,
+      targetNodeTitle: targetNodeId ? getNodeTitle(nodes, targetNodeId) : undefined,
+    };
+  }
+
+  return {};
+}
+
+function collectImageArtifactIds(node: WorkflowCanvasNode) {
+  return (node.data.outputs ?? [])
+    .flatMap((output) => (output.kind === "image" ? output.artifactIds : []))
+    .filter((artifactId, index, list) => list.indexOf(artifactId) === index);
+}
+
+function deriveToolResult(toolCall: AgentToolCall, node: WorkflowCanvasNode | undefined): AgentToolExecutionResult {
+  if (!node) {
+    throw new Error(`找不到节点 ${toolCall.arguments.nodeId}`);
+  }
+
+  if (toolCall.name === "run_visual_reverse") {
+    if (node.data.kind !== "text") {
+      throw new Error("视觉反推的目标节点必须是 text 节点");
+    }
+
+    const prompt =
+      typeof node.data.params === "object" && node.data.params && "prompt" in node.data.params
+        ? String(node.data.params.prompt ?? "").trim()
+        : "";
+    if (!prompt) {
+      throw new Error("视觉反推没有写回可用的 prompt");
+    }
+
+    return {
+      nodeId: node.id,
+      status: "success",
+      prompt,
+      artifactIds: (node.data.outputs ?? []).flatMap((output) => output.artifactIds),
+    };
+  }
+
+  if (node.data.kind !== "image") {
+    throw new Error("图片生成的目标节点必须是 image 节点");
+  }
+
+  const artifactIds = collectImageArtifactIds(node);
+  const generatedImageUrl =
+    typeof node.data.params === "object" && node.data.params && "sourceImageUrl" in node.data.params
+      ? typeof node.data.params.sourceImageUrl === "string"
+        ? node.data.params.sourceImageUrl
+        : undefined
+      : undefined;
+
+  if (artifactIds.length === 0 && !generatedImageUrl) {
+    throw new Error("图片生成没有回写可用结果");
+  }
+
+  return {
+    nodeId: node.id,
+    status: "success",
+    artifactIds,
+    generatedImageUrl,
+    generatedCount: artifactIds.length || (generatedImageUrl ? 1 : 0),
+  };
+}
+
+function deepClone<T>(value: T): T {
+  if (typeof structuredClone === "function") {
+    return structuredClone(value);
+  }
+
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function sanitizeSnapshotValue(value: unknown): unknown {
+  if (typeof value === "string") {
+    if (value.startsWith("data:image/") && value.length > LARGE_DATA_URL_THRESHOLD) {
+      return "[snapshot-omitted-data-url]";
+    }
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeSnapshotValue(item));
+  }
+
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, sanitizeSnapshotValue(item)])
+    );
+  }
+
+  return value;
+}
+
+function cloneSnapshotNodes(nodes: WorkflowCanvasNode[]) {
+  return sanitizeSnapshotValue(deepClone(nodes)) as WorkflowCanvasNode[];
+}
+
+function cloneSnapshotEdges(edges: WorkflowCanvasEdge[]) {
+  return sanitizeSnapshotValue(deepClone(edges)) as WorkflowCanvasEdge[];
+}
+
+function cloneViewport(viewport: Viewport | undefined) {
+  if (!viewport) return undefined;
+  return {
+    x: viewport.x,
+    y: viewport.y,
+    zoom: viewport.zoom,
+  } satisfies Viewport;
+}
+
+function syncSelectionState(
+  nodes: WorkflowCanvasNode[],
+  edges: WorkflowCanvasEdge[],
+  selection?: CanvasSelectionState
+) {
+  if (!selection) {
+    return { nodes, edges };
+  }
+
+  const selectedNodeIds = new Set(selection.selectedNodeIds ?? []);
+  const selectedEdgeIds = new Set(selection.selectedEdgeIds ?? []);
+
+  return {
+    nodes: nodes.map((node) => ({
+      ...node,
+      selected: selectedNodeIds.has(node.id),
+    })),
+    edges: edges.map((edge) => ({
+      ...edge,
+      selected: selectedEdgeIds.has(edge.id),
+    })),
+  };
+}
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(",")}]`;
+  }
+
+  const entries = Object.entries(value as Record<string, unknown>).sort(([left], [right]) => left.localeCompare(right));
+  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`).join(",")}}`;
+}
+
+function hashString(input: string) {
+  let hash = 5381;
+  for (let index = 0; index < input.length; index += 1) {
+    hash = (hash * 33) ^ input.charCodeAt(index);
+  }
+
+  return (hash >>> 0).toString(36);
+}
+
+function normalizeNodeForHash(node: WorkflowCanvasNode) {
+  return {
+    id: node.id,
+    type: node.type,
+    parentId: node.parentId ?? null,
+    position: {
+      x: node.position.x,
+      y: node.position.y,
+    },
+    width: node.width ?? null,
+    height: node.height ?? null,
+    hidden: Boolean(node.hidden),
+    zIndex: node.zIndex ?? null,
+    data: sanitizeSnapshotValue(node.data),
+  };
+}
+
+function normalizeEdgeForHash(edge: WorkflowCanvasEdge) {
+  return {
+    id: edge.id,
+    source: edge.source,
+    target: edge.target,
+    sourceHandle: edge.sourceHandle ?? null,
+    targetHandle: edge.targetHandle ?? null,
+    type: edge.type ?? null,
+    animated: Boolean(edge.animated),
+    hidden: Boolean(edge.hidden),
+    data: sanitizeSnapshotValue(edge.data ?? null),
+  };
+}
+
+function computeCanvasHash(nodes: WorkflowCanvasNode[], edges: WorkflowCanvasEdge[]) {
+  const serialized = stableStringify({
+    nodes: nodes.map((node) => normalizeNodeForHash(node)).sort((left, right) => left.id.localeCompare(right.id)),
+    edges: edges.map((edge) => normalizeEdgeForHash(edge)).sort((left, right) => left.id.localeCompare(right.id)),
+  });
+
+  return hashString(serialized);
+}
+
+function upsertRunSnapshot(history: AgentRunSnapshot[], snapshot: AgentRunSnapshot) {
+  return [snapshot, ...history.filter((item) => item.runId !== snapshot.runId)].slice(0, MAX_AGENT_SNAPSHOT_HISTORY);
+}
+
+function upsertRunHistoryEntry(history: AgentRunHistoryEntry[], entry: AgentRunHistoryEntry) {
+  return [entry, ...history.filter((item) => item.runId !== entry.runId)].slice(0, MAX_AGENT_RUN_HISTORY);
+}
+
+function collectPatchNodeCounts(patches: AgentPatch[]) {
+  const createdNodeIds = new Set<string>();
+  const updatedNodeIds = new Set<string>();
+
+  for (const patch of patches) {
+    if (patch.op === "create_node") {
+      createdNodeIds.add(patch.nodeId);
+      continue;
+    }
+
+    if (
+      patch.op === "update_node_data" ||
+      patch.op === "move_node" ||
+      patch.op === "add_node_reference" ||
+      patch.op === "set_node_status"
+    ) {
+      updatedNodeIds.add(patch.nodeId);
+    }
+  }
+
+  for (const createdNodeId of createdNodeIds) {
+    updatedNodeIds.delete(createdNodeId);
+  }
+
+  return {
+    createdNodeCount: createdNodeIds.size,
+    updatedNodeCount: updatedNodeIds.size,
+  };
+}
+
+function collectStepToolCallCount(run: AgentRun) {
+  return run.steps.reduce((count, step) => count + (step.toolCalls?.length ?? 0), 0);
+}
+
+function collectFailedToolCalls(run: AgentRun): AgentRunHistoryEntry["failedToolCalls"] {
+  return run.steps
+    .filter((step) => step.status === "failed")
+    .flatMap((step) =>
+      (step.toolCalls ?? []).map((toolCall) => ({
+        id: toolCall.id,
+        name: toolCall.name,
+        displayName: step.displayName ?? formatToolCallDisplayName(toolCall),
+        nodeId: toolCall.arguments.nodeId,
+        nodeTitle: step.targetNodeTitle,
+        errorCode: step.errorCode,
+        errorMessage: step.errorMessage ?? step.error,
+        retryable: step.retryable,
+      }))
+    );
+}
+
+function collectFailedStepIds(run: AgentRun) {
+  return run.steps.filter((step) => step.status === "failed").map((step) => step.stepId || step.id);
+}
+
+function collectFailureMessages(run: AgentRun) {
+  return run.steps
+    .filter((step) => step.status === "failed")
+    .map((step) => step.errorMessage?.trim() || step.error?.trim() || step.detail?.trim() || step.title.trim())
+    .filter(Boolean);
+}
+
+function collectRelatedNodeIds(run: AgentRun, snapshot?: AgentRunSnapshot) {
+  if (!snapshot) return [];
+
+  const beforeNodeIds = new Set(snapshot.before.nodes.map((node) => node.id));
+  const relatedNodeIds = new Set<string>();
+
+  const addIfExisting = (value: unknown) => {
+    if (typeof value === "string" && beforeNodeIds.has(value)) {
+      relatedNodeIds.add(value);
+    }
+  };
+
+  const readNodeIdsFromObject = (value: unknown) => {
+    if (!value || typeof value !== "object") return;
+
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (key.endsWith("NodeId")) {
+        addIfExisting(item);
+        continue;
+      }
+
+      if (key.endsWith("NodeIds") && Array.isArray(item)) {
+        item.forEach(addIfExisting);
+      }
+    }
+  };
+
+  for (const toolCall of snapshot.toolCalls) {
+    addIfExisting(toolCall.arguments.nodeId);
+  }
+
+  for (const patch of snapshot.patches) {
+    switch (patch.op) {
+      case "update_node_data":
+      case "move_node":
+      case "set_node_status":
+        addIfExisting(patch.nodeId);
+        break;
+      case "create_edge":
+        addIfExisting(patch.sourceNodeId);
+        addIfExisting(patch.targetNodeId);
+        break;
+      case "add_node_reference":
+        addIfExisting(patch.nodeId);
+        addIfExisting(patch.sourceNodeId);
+        break;
+      default:
+        break;
+    }
+  }
+
+  for (const step of run.steps) {
+    readNodeIdsFromObject(step.input);
+  }
+
+  return Array.from(relatedNodeIds);
+}
+
+function resolveRetryMetadata(
+  run: AgentRun,
+  snapshot?: AgentRunSnapshot
+): Pick<
+  AgentRunHistoryEntry,
+  "failedStepIds" | "failedToolCalls" | "failedReasonSummary" | "retryable" | "retryPrompt" | "retryHint" | "relatedNodeIds"
+> {
+  const failedStepIds = collectFailedStepIds(run);
+  const failedToolCalls = collectFailedToolCalls(run);
+  const failureMessages = collectFailureMessages(run);
+  const failedReasonSummary = failureMessages[0] ?? (run.status === "failed" ? run.summary : undefined);
+  const combinedFailureText = [run.summary, ...failureMessages].filter(Boolean).join(" ").toLowerCase();
+  const relatedNodeIds = collectRelatedNodeIds(run, snapshot);
+  const retryPrompt = `重试：${run.userMessage}`;
+
+  const nonRetryableMatchers = [
+    "需要先选择",
+    "缺少可操作节点",
+    "没有可用图片",
+    "image 节点没有",
+    "必须是",
+    "schema",
+    "unknown action",
+    "destructive",
+    "已取消",
+    "取消",
+    "拒绝执行",
+    "安全回退",
+    "找不到节点",
+    "原始节点已经不存在",
+  ];
+  const retryableMatchers = [
+    "timed out",
+    "timeout",
+    "network",
+    "fetch",
+    "socket",
+    "econn",
+    "upstream",
+    "上游",
+    "temporary",
+    "tool call failed",
+    "工具执行失败",
+    "没有返回可用结果",
+    "request failed",
+  ];
+
+  const isFailureStatus =
+    run.status === "failed" ||
+    run.status === "partially_failed" ||
+    snapshot?.status === "failed" ||
+    snapshot?.status === "partially_failed";
+  const rejectedByPlanner =
+    run.planSource === "fallback" ||
+    run.intent === "reject_request" ||
+    run.intent === "destructive_request";
+  const hasNonRetryableSignal = nonRetryableMatchers.some((matcher) => combinedFailureText.includes(matcher));
+  const hasRetryableSignal = retryableMatchers.some((matcher) => combinedFailureText.includes(matcher));
+  const hasRetryableToolFailure = failedToolCalls.some((toolCall) => toolCall.retryable !== false);
+
+  if (!isFailureStatus || failedStepIds.length === 0) {
+    return {
+      failedStepIds,
+      failedToolCalls,
+      failedReasonSummary,
+      retryable: false,
+      retryHint: "这次执行没有失败步骤，不需要重试。",
+      relatedNodeIds,
+    };
+  }
+
+  if (rejectedByPlanner || hasNonRetryableSignal) {
+    return {
+      failedStepIds,
+      failedToolCalls,
+      failedReasonSummary,
+      retryable: false,
+      retryPrompt,
+      retryHint: "这次失败更像是输入条件或安全校验问题，先修正选区、节点类型或请求内容后再试。",
+      relatedNodeIds,
+    };
+  }
+
+  if (hasRetryableSignal || hasRetryableToolFailure) {
+    return {
+      failedStepIds,
+      failedToolCalls,
+      failedReasonSummary,
+      retryable: true,
+      retryPrompt,
+      retryHint: "会基于当前画布上下文重新发起这次任务，并创建一条新的执行记录。",
+      relatedNodeIds,
+    };
+  }
+
+  return {
+    failedStepIds,
+    failedToolCalls,
+    failedReasonSummary,
+    retryable: false,
+    retryPrompt,
+    retryHint: "这次失败原因不适合直接重试，建议先检查当前节点、选区或请求内容。",
+    relatedNodeIds,
+  };
+}
+
+function resolveRunHistoryStatus(run: AgentRun, snapshot?: AgentRunSnapshot): AgentRunHistoryEntry["status"] {
+  if (snapshot?.status) {
+    return snapshot.status;
+  }
+
+  return run.status;
+}
+
+function createRunHistoryEntry(run: AgentRun, snapshot?: AgentRunSnapshot): AgentRunHistoryEntry {
+  const stepCount = run.steps.length;
+  const completedStepCount = run.steps.filter((step) => step.status === "completed").length;
+  const failedStepCount = run.steps.filter((step) => step.status === "failed").length;
+  const patchCounts = collectPatchNodeCounts(snapshot?.patches ?? []);
+  const status = resolveRunHistoryStatus(run, snapshot);
+  const isUndone = status === "undone";
+  const retryMetadata = resolveRetryMetadata(run, snapshot);
+  const toolSummaries = collectAgentToolDisplayInfo(run.steps);
+  const toolStats = summarizeAgentToolStats(toolSummaries);
+  const canUndo =
+    Boolean(snapshot?.before) &&
+    !isUndone &&
+    status !== "queued" &&
+    status !== "running" &&
+    status !== "requires_confirmation";
+
+  return {
+    runId: run.id,
+    historyKind: "run",
+    createdAt: run.createdAt,
+    userMessage: run.userMessage,
+    originalUserMessage: run.userMessage,
+    status,
+    summary: run.summary ?? snapshot?.summary ?? run.previewSummary ?? run.userMessage,
+    stepCount,
+    completedStepCount,
+    failedStepCount,
+    createdNodeCount: patchCounts.createdNodeCount,
+    updatedNodeCount: patchCounts.updatedNodeCount,
+    toolCallCount: snapshot?.toolCalls.length ?? collectStepToolCallCount(run),
+    templateId: run.templateId,
+    templateName: run.templateName,
+    planSource: run.planSource,
+    canUndo,
+    isUndone,
+    failedStepIds: retryMetadata.failedStepIds,
+    failedToolCalls: retryMetadata.failedToolCalls,
+    failedReasonSummary: retryMetadata.failedReasonSummary,
+    retryable: retryMetadata.retryable,
+    retryPrompt: retryMetadata.retryPrompt,
+    retryHint: isUndone && retryMetadata.retryable
+      ? "这次失败 run 已经撤销。重新发起时会创建一条新的执行记录。"
+      : retryMetadata.retryHint,
+    relatedNodeIds: retryMetadata.relatedNodeIds,
+    toolSummaries,
+    toolStats,
+    steps: run.steps.map((step) => ({
+      id: step.id,
+      title: step.title,
+      status: step.status,
+      detail: step.detail,
+      error: step.error,
+      toolName: step.toolName,
+      displayName: step.displayName,
+      targetNodeId: step.targetNodeId,
+      targetNodeTitle: step.targetNodeTitle,
+      durationMs: step.durationMs,
+      errorCode: step.errorCode,
+      errorMessage: step.errorMessage,
+      retryable: step.retryable,
+    })),
+  };
+}
+
+export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentController {
+  const runHistoryScopeKey = useMemo(() => resolveRunHistoryScopeKey(config.workflowName), [config.workflowName]);
+  const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [runs, setRuns] = useState<AgentRun[]>([]);
+  const [activeRun, setActiveRun] = useState<AgentRun | null>(null);
+  const [pendingPatches, setPendingPatches] = useState<AgentPatch[]>([]);
+  const [pendingToolCalls, setPendingToolCalls] = useState<AgentToolCall[]>([]);
+  const [pendingRunId, setPendingRunId] = useState<string | null>(null);
+  const [agentRunHistory, setAgentRunHistory] = useState<AgentRunSnapshot[]>([]);
+  const [localRunHistoryEntries, setLocalRunHistoryEntries] = useState<AgentRunHistoryEntry[]>(() =>
+    loadAgentRunHistory(config.workflowName)
+  );
+  const [loadedRunHistoryScopeKey, setLoadedRunHistoryScopeKey] = useState(runHistoryScopeKey);
+  const [hiddenRunHistoryIds, setHiddenRunHistoryIds] = useState<string[]>([]);
+  const [undoneRunIds, setUndoneRunIds] = useState<string[]>([]);
+  const [isSending, setIsSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [universalDetailPageSession, setUniversalDetailPageSession] = useState<UniversalDetailPageSession | null>(null);
+  const latestNodesRef = useRef(config.nodes);
+  const latestEdgesRef = useRef(config.edges);
+  const runHistoryRef = useRef<AgentRunSnapshot[]>([]);
+  const undoneRunIdsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    latestNodesRef.current = config.nodes;
+  }, [config.nodes]);
+
+  useEffect(() => {
+    latestEdgesRef.current = config.edges;
+  }, [config.edges]);
+
+  useEffect(() => {
+    runHistoryRef.current = agentRunHistory;
+  }, [agentRunHistory]);
+
+  useEffect(() => {
+    if (loadedRunHistoryScopeKey === runHistoryScopeKey) return;
+
+    const timeoutId = window.setTimeout(() => {
+      setRuns([]);
+      setActiveRun(null);
+      setAgentRunHistory([]);
+      setLocalRunHistoryEntries(loadAgentRunHistory(config.workflowName));
+      setHiddenRunHistoryIds([]);
+      setUndoneRunIds([]);
+      setLoadedRunHistoryScopeKey(runHistoryScopeKey);
+    }, 0);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [config.workflowName, loadedRunHistoryScopeKey, runHistoryScopeKey]);
+
+  useEffect(() => {
+    undoneRunIdsRef.current = undoneRunIds;
+  }, [undoneRunIds]);
+
+  const viewportCenter = useMemo(
+    () => ({
+      x: config.viewport.x + 220,
+      y: config.viewport.y + 160,
+    }),
+    [config.viewport.x, config.viewport.y]
+  );
+
+  const selectionSummary = useMemo(() => {
+    const selectedNodes = config.nodes.filter((node) => config.selectedNodeIds.includes(node.id));
+    if (selectedNodes.length === 0 && config.selectedEdgeIds.length === 0) {
+      return "当前未选中节点或连线";
+    }
+
+    const nodeSummary = selectedNodes.map((node) => `${node.data.title}(${node.data.kind})`).join("、");
+    const edgeSummary = config.selectedEdgeIds.length > 0 ? `${config.selectedEdgeIds.length} 条连线` : "";
+    return [nodeSummary, edgeSummary].filter(Boolean).join("，");
+  }, [config.nodes, config.selectedEdgeIds, config.selectedNodeIds]);
+
+  const canvasAnalysis = useMemo(() => {
+    try {
+      return analyzeWorkflowAgentCanvas({
+        workflowName: config.workflowName,
+        nodes: config.nodes,
+        edges: config.edges,
+        selectedNodeIds: config.selectedNodeIds,
+        selectedEdgeIds: config.selectedEdgeIds,
+        focusedNodeId: config.focusedNodeId,
+      });
+    } catch {
+      return null;
+    }
+  }, [
+    config.edges,
+    config.focusedNodeId,
+    config.nodes,
+    config.selectedEdgeIds,
+    config.selectedNodeIds,
+    config.workflowName,
+  ]);
+
+  const runHistoryEntries = useMemo(() => {
+    if (loadedRunHistoryScopeKey !== runHistoryScopeKey) {
+      return loadAgentRunHistory(config.workflowName).slice(0, MAX_AGENT_RUN_HISTORY);
+    }
+
+    const snapshotsByRunId = new Map(agentRunHistory.map((snapshot) => [snapshot.runId, snapshot]));
+    const hiddenRunIds = new Set(hiddenRunHistoryIds);
+    const combined = [
+      ...runs.map((run) => createRunHistoryEntry(run, snapshotsByRunId.get(run.id))),
+      ...localRunHistoryEntries,
+    ].filter((entry) => !hiddenRunIds.has(entry.runId));
+
+    return combined
+      .sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime())
+      .slice(0, MAX_AGENT_RUN_HISTORY);
+  }, [
+    agentRunHistory,
+    config.workflowName,
+    hiddenRunHistoryIds,
+    loadedRunHistoryScopeKey,
+    localRunHistoryEntries,
+    runHistoryScopeKey,
+    runs,
+  ]);
+
+  const activeSkillSession = useMemo(
+    () => createUniversalDetailSessionView(universalDetailPageSession),
+    [universalDetailPageSession]
+  );
+
+  useEffect(() => {
+    if (loadedRunHistoryScopeKey !== runHistoryScopeKey) return;
+    saveAgentRunHistory(runHistoryEntries, config.workflowName);
+  }, [config.workflowName, loadedRunHistoryScopeKey, runHistoryEntries, runHistoryScopeKey]);
+
+  const updateRunState = useCallback((runId: string, updater: (run: AgentRun) => AgentRun) => {
+    setActiveRun((current) => (current?.id === runId ? updater(current) : current));
+    setRuns((current) => current.map((run) => (run.id === runId ? updater(run) : run)));
+  }, []);
+
+  const updateRunStep = useCallback(
+    (runId: string, stepId: string, updater: (step: AgentRunStep) => AgentRunStep) => {
+      updateRunState(runId, (run) => ({
+        ...run,
+        steps: run.steps.map((step) => (step.stepId === stepId || step.id === stepId ? updater(step) : step)),
+      }));
+    },
+    [updateRunState]
+  );
+
+  const updateRunSnapshot = useCallback((runId: string, updater: (snapshot: AgentRunSnapshot) => AgentRunSnapshot) => {
+    setAgentRunHistory((current) => {
+      const existing = current.find((snapshot) => snapshot.runId === runId);
+      if (!existing) return current;
+      return upsertRunSnapshot(
+        current.filter((snapshot) => snapshot.runId !== runId),
+        updater(existing)
+      );
+    });
+  }, []);
+
+  const captureBeforeRunSnapshot = useCallback((): BeforeRunSnapshot => {
+    return {
+      nodes: cloneSnapshotNodes(latestNodesRef.current),
+      edges: cloneSnapshotEdges(latestEdgesRef.current),
+      selectedNodeIds: [...config.selectedNodeIds],
+      selectedEdgeIds: [...config.selectedEdgeIds],
+      focusedNodeId: config.focusedNodeId,
+      viewport: cloneViewport(config.viewport),
+    };
+  }, [config.focusedNodeId, config.selectedEdgeIds, config.selectedNodeIds, config.viewport]);
+
+  const recordInitialRunSnapshot = useCallback(
+    (args: {
+      runId: string;
+      before: BeforeRunSnapshot;
+      patches: AgentPatch[];
+      toolCalls: AgentToolCall[];
+      summary?: string;
+      status: AgentRunSnapshotStatus;
+    }) => {
+      const beforeHash = computeCanvasHash(args.before.nodes, args.before.edges);
+      const snapshot: AgentRunSnapshot = {
+        runId: args.runId,
+        createdAt: new Date().toISOString(),
+        before: args.before,
+        after: {
+          nodes: cloneSnapshotNodes(args.before.nodes),
+          edges: cloneSnapshotEdges(args.before.edges),
+        },
+        beforeHash,
+        afterHash: beforeHash,
+        patches: args.patches,
+        toolCalls: args.toolCalls,
+        summary: args.summary,
+        status: args.status,
+      };
+
+      setAgentRunHistory((current) => upsertRunSnapshot(current, snapshot));
+    },
+    []
+  );
+
+  const finalizeRunSnapshot = useCallback(
+    (runId: string, args: { status: AgentRunSnapshotStatus; summary?: string }) => {
+      updateRunSnapshot(runId, (snapshot) => {
+        const afterNodes = cloneSnapshotNodes(latestNodesRef.current);
+        const afterEdges = cloneSnapshotEdges(latestEdgesRef.current);
+        const afterHash = computeCanvasHash(afterNodes, afterEdges);
+        const status =
+          args.status === "failed" && snapshot.beforeHash && snapshot.beforeHash !== afterHash
+            ? "partially_failed"
+            : args.status;
+
+        return {
+          ...snapshot,
+          after: {
+            nodes: afterNodes,
+            edges: afterEdges,
+          },
+          afterHash,
+          summary: args.summary ?? snapshot.summary,
+          status,
+        };
+      });
+      if (args.status === "failed") {
+        const currentHash = computeCanvasHash(latestNodesRef.current, latestEdgesRef.current);
+        const existingSnapshot = runHistoryRef.current.find((snapshot) => snapshot.runId === runId);
+        const nextStatus =
+          existingSnapshot?.beforeHash && existingSnapshot.beforeHash !== currentHash
+            ? "partially_failed"
+            : "failed";
+
+        updateRunState(runId, (run) => ({
+          ...run,
+          status: nextStatus,
+        }));
+      }
+    },
+    [updateRunSnapshot, updateRunState]
+  );
+
+  const commitCanvasState = useCallback(
+    async (
+      nodes: WorkflowCanvasNode[],
+      edges: WorkflowCanvasEdge[],
+      selection?: CanvasSelectionState,
+      viewport?: Viewport
+    ) => {
+      const synced = syncSelectionState(nodes, edges, selection);
+      latestNodesRef.current = synced.nodes;
+      latestEdgesRef.current = synced.edges;
+      config.setNodes(synced.nodes);
+      config.setEdges(synced.edges);
+      if (selection?.selectedNodeIds && config.setSelectedNodeIds) {
+        config.setSelectedNodeIds(selection.selectedNodeIds);
+      }
+      if (selection?.selectedEdgeIds && config.setSelectedEdgeIds) {
+        config.setSelectedEdgeIds(selection.selectedEdgeIds);
+      }
+      if (selection && "focusedNodeId" in selection && config.setFocusedNodeId) {
+        config.setFocusedNodeId(selection.focusedNodeId ?? null);
+      }
+      if (viewport && config.restoreViewport) {
+        await Promise.resolve(config.restoreViewport(viewport));
+      }
+    },
+    [config]
+  );
+
+  const executeSingleToolCall = useCallback(
+    async (
+      toolCall: AgentToolCall,
+      availableNodes = latestNodesRef.current,
+      availableEdges = latestEdgesRef.current
+    ): Promise<AgentToolExecutionResult> => {
+      const node = availableNodes.find((item) => item.id === toolCall.arguments.nodeId);
+      if (!node) {
+        throw new Error(`找不到节点 ${toolCall.arguments.nodeId}`);
+      }
+
+      const result =
+        toolCall.name === "run_image_generation"
+          ? await config.runImageGeneration(node, { nodes: availableNodes })
+          : await config.runVisualReverse(node, { nodes: availableNodes, edges: availableEdges });
+
+      if (result) {
+        return result;
+      }
+
+      const deadline = Date.now() + 5000;
+      let lastError: Error | null = null;
+
+      while (Date.now() < deadline) {
+        const resolvedNode = latestNodesRef.current.find((item) => item.id === toolCall.arguments.nodeId);
+        try {
+          return deriveToolResult(toolCall, resolvedNode);
+        } catch (deriveError) {
+          lastError = deriveError instanceof Error ? deriveError : new Error("工具调用没有返回可用结果");
+        }
+
+        await new Promise((resolve) => window.setTimeout(resolve, 120));
+      }
+
+      throw lastError ?? new Error("工具调用没有返回可用结果");
+    },
+    [config]
+  );
+
+  const runFrontendToolCalls = useCallback(
+    async (
+      toolCalls: AgentToolCall[],
+      snapshot?: { nodes: WorkflowCanvasNode[]; edges: WorkflowCanvasEdge[] },
+      runId?: string
+    ) => {
+      if (toolCalls.length === 0) {
+        return { hasFailure: false };
+      }
+
+      if (runId) {
+        updateRunState(runId, (run) => ({
+          ...run,
+          status: "running",
+          completedAt: undefined,
+          steps: toolCalls.reduce(
+            (steps, toolCall) =>
+              upsertToolCallStep(steps, toolCall, "pending", {
+                detail: "等待调用现有工作流能力。",
+                availableNodes: snapshot?.nodes ?? latestNodesRef.current,
+              }),
+            run.steps
+          ),
+        }));
+      }
+
+      let hasFailure = false;
+      const initialNodes = snapshot?.nodes ?? latestNodesRef.current;
+      const initialEdges = snapshot?.edges ?? latestEdgesRef.current;
+
+      for (const [index, toolCall] of toolCalls.entries()) {
+        const availableNodes = index === 0 ? initialNodes : latestNodesRef.current;
+        const availableEdges = index === 0 ? initialEdges : latestEdgesRef.current;
+        const startedAt = new Date().toISOString();
+
+        if (runId) {
+          updateRunState(runId, (run) => ({
+            ...run,
+            steps: upsertToolCallStep(run.steps, toolCall, "running", {
+              detail: `正在调用${formatToolCallDisplayName(toolCall)}。`,
+              startedAt,
+              availableNodes,
+            }),
+          }));
+        }
+
+        try {
+          const toolResult = await executeSingleToolCall(toolCall, availableNodes, availableEdges);
+          if (runId) {
+            const completedAt = new Date().toISOString();
+            updateRunState(runId, (run) => ({
+              ...run,
+              steps: upsertToolCallStep(
+                run.steps,
+                toolCall,
+                "completed",
+                {
+                  detail: toolResult.prompt ? "已写回 prompt 结果。" : "已将工具结果写回对应节点。",
+                  startedAt,
+                  completedAt,
+                  availableNodes: latestNodesRef.current,
+                }
+              ),
+            }));
+          }
+        } catch (toolError) {
+          const failedNode = latestNodesRef.current.find((item) => item.id === toolCall.arguments.nodeId);
+          const formattedError = formatAgentToolError(toolError, failedNode?.data.error);
+          const message = formattedError.message;
+          config.addNotice(`${formatToolCallDisplayName(toolCall)}失败：${message}`);
+          hasFailure = true;
+          if (runId) {
+            const completedAt = new Date().toISOString();
+            updateRunState(runId, (run) => ({
+              ...run,
+              status: "failed",
+              completedAt: new Date().toISOString(),
+              steps: upsertToolCallStep(run.steps, toolCall, "failed", {
+                detail: message,
+                error: formattedError,
+                startedAt,
+                completedAt,
+                availableNodes: latestNodesRef.current,
+              }),
+              summary: buildAgentRunFailureSummary({
+                ...run,
+                status: "failed",
+                steps: upsertToolCallStep(run.steps, toolCall, "failed", {
+                  detail: message,
+                  error: formattedError,
+                  startedAt,
+                  completedAt,
+                  availableNodes: latestNodesRef.current,
+                }),
+              }),
+            }));
+          }
+        }
+      }
+
+      if (!hasFailure && runId) {
+        updateRunState(runId, (run) => ({
+          ...run,
+          status: "completed",
+          completedAt: new Date().toISOString(),
+        }));
+      }
+
+      return { hasFailure };
+    },
+    [config, executeSingleToolCall, updateRunState]
+  );
+
+  const executeFrontendToolCalls = useCallback<
+    WorkflowAgentController["executeFrontendToolCalls"]
+  >(
+    async (toolCalls, snapshot, runId) => {
+      await runFrontendToolCalls(toolCalls, snapshot, runId);
+    },
+    [runFrontendToolCalls]
+  );
+
+  const generateUniversalDetailPageWorkflow = useCallback(
+    async (session: UniversalDetailPageSession) => {
+      const currentNodes = latestNodesRef.current;
+      const currentEdges = latestEdgesRef.current;
+      const referencedNodeIds = new Set(session.imageReferences.map((reference) => reference.id));
+      const productNodes = currentNodes.filter((node) => referencedNodeIds.has(node.id) && node.data.kind === "image");
+      const productImageReferences = session.imageReferences.map((reference) => ({
+        nodeId: productNodes.some((node) => node.id === reference.id) ? reference.id : undefined,
+        title: reference.label || "产品白底图",
+        imageUrl: reference.imageUrl,
+        imageName: reference.label,
+      }));
+      const anchorNode = productNodes[0] ?? null;
+      const basePosition = anchorNode
+        ? { x: anchorNode.position.x, y: anchorNode.position.y + 420 }
+        : viewportCenter;
+      const template = createUniversalDetailPageWorkflowTemplate({
+        basePosition,
+        existingNodeCount: currentNodes.length,
+        productNodes,
+        productImageReferences,
+        analysisSummary: "",
+        sellingPoints: session.sellingPoints,
+        designStyle: session.designStyle,
+        aspectRatio: session.aspectRatio,
+        resolution: session.resolution,
+        imageCount: session.imageCount,
+      });
+      const createdNodeIdSet = new Set(template.createdNodeIds);
+      const mergedEdges = [
+        ...currentEdges.map((edge) => ({ ...edge, selected: false })),
+        ...template.edges,
+      ];
+      let workingNodes: WorkflowCanvasNode[] = syncNodeReferencesWithEdges(
+        [
+          ...currentNodes.map((node) => ({ ...node, selected: false })),
+          ...template.nodes.map((node) => ({ ...node, selected: true })),
+        ],
+        mergedEdges
+      ).map((node) => ({ ...node, selected: createdNodeIdSet.has(node.id) }));
+      const workingEdges: WorkflowCanvasEdge[] = mergedEdges;
+
+      await commitCanvasState(workingNodes, workingEdges, {
+        selectedNodeIds: template.createdNodeIds,
+        selectedEdgeIds: [],
+        focusedNodeId: template.screenImageNodeIds[0] ?? template.stitchNodeId,
+      });
+
+      config.addNotice("已创建通用一键详情页工作流，开始自动生成。");
+      let successCount = 0;
+      let failedCount = 0;
+
+      for (const screenImageNodeId of template.screenImageNodeIds) {
+        const screenNode = workingNodes.find((node) => node.id === screenImageNodeId);
+        if (!screenNode) continue;
+
+        try {
+          const result = await config.runImageGeneration(screenNode, { nodes: workingNodes });
+          workingNodes = updateGeneratedNodeSnapshot(workingNodes, screenImageNodeId, result);
+          latestNodesRef.current = workingNodes;
+          successCount += result?.generatedImageUrl ? 1 : 0;
+        } catch {
+          failedCount += 1;
+        }
+      }
+
+      if (successCount > 0 && config.runLongImageStitch) {
+        const stitchNode = workingNodes.find((node) => node.id === template.stitchNodeId);
+        if (stitchNode) {
+          try {
+            const stitchResult = await config.runLongImageStitch(stitchNode, {
+              nodes: workingNodes,
+              edges: workingEdges,
+            });
+            workingNodes = updateGeneratedNodeSnapshot(workingNodes, stitchNode.id, stitchResult);
+            latestNodesRef.current = workingNodes;
+          } catch {
+            failedCount += 1;
+          }
+        }
+      }
+
+      return {
+        createdNodeCount: template.createdNodeIds.length,
+        successCount,
+        failedCount,
+      };
+    },
+    [commitCanvasState, config, viewportCenter]
+  );
+
+  const startUniversalDetailPageSession = useCallback(
+    async (input: {
+      nextConversation: AgentMessage[];
+      requestMessage: string;
+      attachments?: AgentMessageAttachment[];
+    }) => {
+      const imageReferences = getImageAttachments(input.attachments);
+      if (imageReferences.length === 0) {
+        setMessages([
+          ...input.nextConversation,
+          createAssistantMessage(
+            "要做「通用一键详情页」，请先在画布里单击产品白底图，让它出现在 Agent 输入框的图片引用里，然后再发送这个 Skill。"
+          ),
+        ]);
+        return;
+      }
+
+      const userBrief = input.requestMessage
+        .replace(/通用一键详情页/g, "")
+        .replace(/用户补充：/g, "")
+        .trim();
+      const session: UniversalDetailPageSession = {
+        id: `detail_skill_${Date.now()}_${crypto.randomUUID()}`,
+        step: "selling_points_choice",
+        imageReferences,
+        userBrief,
+        sellingPoints: "",
+        designStyle: "",
+        aspectRatio: UNIVERSAL_DETAIL_PAGE_DEFAULT_RATIO,
+        imageCount: UNIVERSAL_DETAIL_PAGE_DEFAULT_COUNT,
+        resolution: UNIVERSAL_DETAIL_PAGE_DEFAULT_RESOLUTION,
+      };
+
+      setUniversalDetailPageSession(session);
+      setMessages([
+        ...input.nextConversation,
+        createAssistantMessage("已收到引用图片。商品卖点是否已经有明确内容？"),
+      ]);
+    },
+    []
+  );
+
+  const processUniversalDetailPageSessionMessage = useCallback(
+    async (input: {
+      nextConversation: AgentMessage[];
+      requestMessage: string;
+    }) => {
+      const session = universalDetailPageSession;
+      if (!session) return false;
+
+      const value = input.requestMessage.trim();
+      if (!value) {
+        setMessages([...input.nextConversation, createAssistantMessage("请先输入或选择一个选项。")]);
+        return true;
+      }
+
+      if (value === "取消") {
+        setUniversalDetailPageSession(null);
+        setMessages([...input.nextConversation, createAssistantMessage("已取消通用一键详情页流程。")]);
+        return true;
+      }
+
+      let nextSession: UniversalDetailPageSession = session;
+      let assistantContent = "";
+
+      switch (session.step) {
+        case "selling_points_choice": {
+          if (value.includes("有")) {
+            nextSession = { ...session, step: "selling_points_input", sellingPointsMode: "user" };
+            assistantContent = "请直接输入商品卖点，可以是短句或分行内容。";
+          } else {
+            nextSession = {
+              ...session,
+              step: "style_choice",
+              sellingPointsMode: "auto",
+              sellingPoints: "",
+            };
+            assistantContent = "好，这一步会交给内置一键详情提示词自动处理。\n\n是否有设计风格要求？";
+          }
+          break;
+        }
+        case "selling_points_input": {
+          nextSession = {
+            ...session,
+            step: "style_choice",
+            sellingPointsMode: "user",
+            sellingPoints: value,
+          };
+          assistantContent = "已记录商品卖点。\n\n是否有设计风格要求？";
+          break;
+        }
+        case "style_choice": {
+          if (value.includes("有")) {
+            nextSession = { ...session, step: "style_input", designStyleMode: "user" };
+            assistantContent = "请直接输入设计风格要求。";
+          } else {
+            nextSession = {
+              ...session,
+              step: "ratio_choice",
+              designStyleMode: "auto",
+              designStyle: "",
+            };
+            assistantContent = `好，这一步会交给内置一键详情提示词自动适配。\n\n请选择图片比例，默认是 ${UNIVERSAL_DETAIL_PAGE_DEFAULT_RATIO}。`;
+          }
+          break;
+        }
+        case "style_input": {
+          nextSession = {
+            ...session,
+            step: "ratio_choice",
+            designStyleMode: "user",
+            designStyle: value,
+          };
+          assistantContent = `已记录设计风格。\n\n请选择图片比例，默认是 ${UNIVERSAL_DETAIL_PAGE_DEFAULT_RATIO}。`;
+          break;
+        }
+        case "ratio_choice": {
+          const ratio = parseUniversalDetailRatio(value) || UNIVERSAL_DETAIL_PAGE_DEFAULT_RATIO;
+          nextSession = { ...session, step: "count_choice", aspectRatio: ratio };
+          assistantContent = `已选择比例：${ratio}。\n\n请选择生成图片数量，默认 ${UNIVERSAL_DETAIL_PAGE_DEFAULT_COUNT} 张，最多 ${UNIVERSAL_DETAIL_PAGE_MAX_COUNT} 张。`;
+          break;
+        }
+        case "count_choice": {
+          const count = clampUniversalDetailImageCount(value);
+          nextSession = { ...session, step: "resolution_choice", imageCount: count };
+          assistantContent = `已选择数量：${count} 张。\n\n请选择图片分辨率。`;
+          break;
+        }
+        case "resolution_choice": {
+          const resolution = normalizeUniversalDetailResolution(value) ?? UNIVERSAL_DETAIL_PAGE_DEFAULT_RESOLUTION;
+          nextSession = { ...session, step: "final_confirm", resolution };
+          assistantContent = formatUniversalDetailSummary(nextSession);
+          break;
+        }
+        case "final_confirm": {
+          if (!value.includes("确认")) {
+            setMessages([...input.nextConversation, createAssistantMessage("如果需要继续生成，请点击或输入「确认生成」。")]);
+            return true;
+          }
+
+          setUniversalDetailPageSession(null);
+          setMessages([...input.nextConversation, createAssistantMessage("已确认。我现在会在画布中创建通用一键详情页工作流，并自动开始生成。")]);
+          const result = await generateUniversalDetailPageWorkflow(session);
+          setMessages((current) => [
+            ...current,
+            createAssistantMessage(
+              [
+                "通用一键详情页已执行完成。",
+                `已创建节点：${result.createdNodeCount} 个。`,
+                `成功出图：${result.successCount} 张。`,
+                result.failedCount > 0 ? `失败或跳过：${result.failedCount} 个节点，请查看画布中红色错误节点。` : "长图拼接已尝试执行完成。",
+              ].join("\n")
+            ),
+          ]);
+          return true;
+        }
+        default:
+          return true;
+      }
+
+      setUniversalDetailPageSession(nextSession);
+      setMessages([...input.nextConversation, createAssistantMessage(assistantContent)]);
+      return true;
+    },
+    [generateUniversalDetailPageWorkflow, universalDetailPageSession]
+  );
+
+  const applyPatchesToCanvas = useCallback(
+    async (patches: AgentPatch[], toolCalls: AgentToolCall[], runId?: string) => {
+      if (runId) {
+        updateRunState(runId, (run) => ({
+          ...run,
+          status: run.status === "requires_confirmation" ? "running" : "running",
+          completedAt: undefined,
+        }));
+      }
+
+      if (patches.length === 0 && toolCalls.length === 0) {
+        if (runId) {
+          updateRunState(runId, (run) => ({
+            ...run,
+            status: "completed",
+            completedAt: new Date().toISOString(),
+          }));
+          finalizeRunSnapshot(runId, { status: "completed" });
+        }
+        return;
+      }
+
+      if (patches.length === 0) {
+        const toolOutcome = await runFrontendToolCalls(toolCalls, undefined, runId);
+        if (runId) {
+          finalizeRunSnapshot(runId, { status: toolOutcome.hasFailure ? "failed" : "completed" });
+        }
+        return;
+      }
+
+      const snapshot = {
+        nodes: latestNodesRef.current,
+        edges: latestEdgesRef.current,
+      };
+
+      try {
+        const result = applyAgentPatches({
+          nodes: latestNodesRef.current,
+          edges: latestEdgesRef.current,
+          patches,
+          viewportCenter,
+        });
+
+        await commitCanvasState(result.nodes, result.edges, {
+          selectedNodeIds: result.selectedNodeIds.length > 0 ? result.selectedNodeIds : [],
+          selectedEdgeIds: [],
+          focusedNodeId: result.focusedNodeId,
+        });
+        result.notices.forEach(config.addNotice);
+        const toolOutcome = await runFrontendToolCalls(toolCalls, { nodes: result.nodes, edges: result.edges }, runId);
+
+        if (runId) {
+          if (toolCalls.length === 0) {
+            updateRunState(runId, (run) => ({
+              ...run,
+              status: "completed",
+              completedAt: new Date().toISOString(),
+            }));
+          }
+          finalizeRunSnapshot(runId, { status: toolOutcome.hasFailure ? "failed" : "completed" });
+        }
+      } catch (applyError) {
+        await commitCanvasState(snapshot.nodes, snapshot.edges);
+        const message = applyError instanceof Error ? applyError.message : "Agent patch apply failed";
+        setError(message);
+        config.addNotice(`Agent 修改已回滚：${message}`);
+        if (runId) {
+          updateRunState(runId, (run) => ({
+            ...run,
+            status: "failed",
+            completedAt: new Date().toISOString(),
+          }));
+          finalizeRunSnapshot(runId, { status: "failed" });
+        }
+        throw applyError;
+      }
+    },
+    [commitCanvasState, config, finalizeRunSnapshot, runFrontendToolCalls, updateRunState, viewportCenter]
+  );
+
+  const executeSequentialPlan = useCallback(
+    async (plan: WorkflowAgentPlan, runId: string) => {
+      const executionSteps = plan.executionSteps ?? [];
+      if (executionSteps.length === 0) {
+        finalizeRunSnapshot(runId, { status: "completed" });
+        return;
+      }
+
+      const stepStatuses = new Map<string, AgentRunStep["status"]>();
+      updateRunState(runId, (run) => ({
+        ...run,
+        status: "running",
+        completedAt: undefined,
+      }));
+
+      for (const step of executionSteps) {
+        const blockedBy = (step.dependsOn ?? []).find((dependencyId) => {
+          const dependencyStatus = stepStatuses.get(dependencyId);
+          return dependencyStatus === "failed" || dependencyStatus === "skipped";
+        });
+
+        if (blockedBy) {
+          const skippedMessage = `因前置步骤「${blockedBy}」失败，已跳过这个步骤。`;
+          const displayFields = resolveStepDisplayFields(step, latestNodesRef.current);
+          updateRunStep(runId, step.stepId, (currentStep) => ({
+            ...currentStep,
+            status: "skipped",
+            completedAt: new Date().toISOString(),
+            error: skippedMessage,
+            detail: skippedMessage,
+            errorMessage: skippedMessage,
+            retryable: false,
+            ...displayFields,
+          }));
+          stepStatuses.set(step.stepId, "skipped");
+          continue;
+        }
+
+        const startedAt = new Date().toISOString();
+        const displayFields = resolveStepDisplayFields(step, latestNodesRef.current);
+        updateRunStep(runId, step.stepId, (currentStep) => ({
+          ...currentStep,
+          status: "running",
+          startedAt,
+          completedAt: undefined,
+          error: undefined,
+          errorCode: undefined,
+          errorMessage: undefined,
+          retryable: undefined,
+          ...displayFields,
+        }));
+
+        try {
+          const output: Record<string, unknown> = {};
+
+          if (step.patches?.length) {
+            const result = applyAgentPatches({
+              nodes: latestNodesRef.current,
+              edges: latestEdgesRef.current,
+              patches: step.patches,
+              viewportCenter,
+            });
+            await commitCanvasState(result.nodes, result.edges, {
+              selectedNodeIds: result.selectedNodeIds.length > 0 ? result.selectedNodeIds : [],
+              selectedEdgeIds: [],
+              focusedNodeId: result.focusedNodeId,
+            });
+            result.notices.forEach(config.addNotice);
+            const createdNodeIds = step.patches
+              .filter((patch): patch is Extract<AgentPatch, { op: "create_node" }> => patch.op === "create_node")
+              .map((patch) => patch.nodeId);
+            if (createdNodeIds.length > 0) {
+              output.createdNodeIds = createdNodeIds;
+            }
+          }
+
+          if (step.toolCalls?.length) {
+            const toolResults: AgentToolExecutionResult[] = [];
+            for (const toolCall of step.toolCalls) {
+              toolResults.push(await executeSingleToolCall(toolCall, latestNodesRef.current, latestEdgesRef.current));
+            }
+            if (toolResults.length === 1) {
+              Object.assign(output, toolResults[0]);
+            } else if (toolResults.length > 1) {
+              output.toolResults = toolResults;
+            }
+          }
+
+          const completedAt = new Date().toISOString();
+          updateRunStep(runId, step.stepId, (currentStep) => ({
+            ...currentStep,
+            status: "completed",
+            completedAt,
+            durationMs: calculateDurationMs(currentStep.startedAt ?? startedAt, completedAt),
+            output,
+          }));
+          stepStatuses.set(step.stepId, "completed");
+        } catch (stepError) {
+          const primaryToolCall = step.toolCalls?.[0];
+          const failedNode = primaryToolCall
+            ? latestNodesRef.current.find((item) => item.id === primaryToolCall.arguments.nodeId)
+            : undefined;
+          const formattedError = formatAgentToolError(stepError, failedNode?.data.error);
+          const message = formattedError.message;
+          setError(message);
+          config.addNotice(`${displayFields.displayName ?? step.title}失败：${message}`);
+          const completedAt = new Date().toISOString();
+          updateRunStep(runId, step.stepId, (currentStep) => ({
+            ...currentStep,
+            status: "failed",
+            completedAt,
+            durationMs: calculateDurationMs(currentStep.startedAt ?? startedAt, completedAt),
+            error: message,
+            errorCode: formattedError.code,
+            errorMessage: formattedError.message,
+            retryable: formattedError.retryable,
+          }));
+          stepStatuses.set(step.stepId, "failed");
+        }
+      }
+
+      const hasFailure = Array.from(stepStatuses.values()).some((status) => status === "failed");
+      updateRunState(runId, (run) => ({
+        ...run,
+        status: hasFailure ? "failed" : "completed",
+        completedAt: new Date().toISOString(),
+        summary: hasFailure ? buildAgentRunFailureSummary(run) : run.summary,
+      }));
+      finalizeRunSnapshot(runId, { status: hasFailure ? "failed" : "completed" });
+    },
+    [commitCanvasState, config, executeSingleToolCall, finalizeRunSnapshot, updateRunState, updateRunStep, viewportCenter]
+  );
+
+  const hasCanvasChangedSinceRun = useCallback((runId: string) => {
+    const snapshot = runHistoryRef.current.find((item) => item.runId === runId);
+    if (!snapshot || snapshot.status === "undone" || !snapshot.afterHash) {
+      return false;
+    }
+
+    const currentHash = computeCanvasHash(latestNodesRef.current, latestEdgesRef.current);
+    return currentHash !== snapshot.afterHash;
+  }, []);
+
+  const restoreRunBefore = useCallback(
+    async (runId: string) => {
+      const snapshot = runHistoryRef.current.find((item) => item.runId === runId);
+      if (!snapshot) {
+        const message = "找不到可用于恢复的 Agent run snapshot。";
+        setError(message);
+        config.addNotice(message);
+        return;
+      }
+
+      if (undoneRunIdsRef.current.includes(runId) || snapshot.status === "undone") {
+        config.addNotice("这个 Agent run 已经撤销过了。");
+        setMessages((current) => [
+          ...current,
+          createAssistantMessage("这次 Agent run 已经撤销过了，不会重复应用撤销。", runId),
+        ]);
+        return;
+      }
+
+      if (!snapshot.before) {
+        const message = "这个 Agent run 没有可恢复的执行前快照。";
+        setError(message);
+        config.addNotice(message);
+        return;
+      }
+
+      if (hasCanvasChangedSinceRun(runId)) {
+        const confirmed = window.confirm("检测到 Agent 执行后画布又发生了变化，撤销可能覆盖这些改动，是否继续？");
+        if (!confirmed) {
+          config.addNotice("已取消撤销操作。");
+          return;
+        }
+      }
+
+      try {
+        await commitCanvasState(
+          cloneSnapshotNodes(snapshot.before.nodes),
+          cloneSnapshotEdges(snapshot.before.edges),
+          {
+            selectedNodeIds: [...snapshot.before.selectedNodeIds],
+            selectedEdgeIds: [...snapshot.before.selectedEdgeIds],
+            focusedNodeId: snapshot.before.focusedNodeId,
+          },
+          snapshot.before.viewport
+        );
+
+        setUndoneRunIds((current) => (current.includes(runId) ? current : [...current, runId].slice(-MAX_AGENT_RUN_HISTORY)));
+        updateRunSnapshot(runId, (currentSnapshot) => ({
+          ...currentSnapshot,
+          status: "undone",
+        }));
+        updateRunState(runId, (run) => ({
+          ...run,
+          status: "undone",
+          completedAt: run.completedAt ?? new Date().toISOString(),
+          summary: run.summary ? `${run.summary} 已撤销本次 Agent 操作。` : "已撤销本次 Agent 操作。",
+        }));
+        setMessages((current) => [
+          ...current,
+          createAssistantMessage("已撤销本次 Agent 操作，画布已恢复到执行前状态。", runId),
+        ]);
+        config.addNotice("已恢复到本次 Agent run 执行前的画布状态。");
+      } catch (restoreError) {
+        const message = restoreError instanceof Error ? restoreError.message : "撤销 Agent run 失败";
+        setError(message);
+        config.addNotice(message);
+      }
+    },
+    [commitCanvasState, config, hasCanvasChangedSinceRun, updateRunSnapshot, updateRunState]
+  );
+
+  const undoLastRun = useCallback(async () => {
+    const latestSnapshot = runHistoryRef.current[0];
+    if (!latestSnapshot) {
+      const message = "当前没有可撤销的 Agent run。";
+      setError(message);
+      config.addNotice(message);
+      return;
+    }
+
+    await restoreRunBefore(latestSnapshot.runId);
+  }, [config, restoreRunBefore]);
+
+  const submitAgentMessage = useCallback(
+    async (args: {
+      displayMessage: string;
+      requestMessage?: string;
+      selectionOverride?: CanvasSelectionState;
+      attachments?: AgentMessageAttachment[];
+    }) => {
+      const displayMessage = args.displayMessage.trim();
+      const requestMessage = (args.requestMessage ?? args.displayMessage).trim();
+      if (!displayMessage || !requestMessage || isSending) return;
+      const selectedNodeIdsForRun = args.selectionOverride?.selectedNodeIds ?? config.selectedNodeIds;
+      const selectedEdgeIdsForRun = args.selectionOverride?.selectedEdgeIds ?? config.selectedEdgeIds;
+      const focusedNodeIdForRun =
+        args.selectionOverride && "focusedNodeId" in args.selectionOverride
+          ? args.selectionOverride.focusedNodeId ?? null
+          : config.focusedNodeId;
+
+      setIsSending(true);
+      setError(null);
+      const userMessage = createUserMessage(displayMessage, args.attachments);
+      const nextConversation = [...messages, userMessage];
+      const conversationForRequest = nextConversation.map((message) => ({
+        id: message.id,
+        role: message.role,
+        content: message.content,
+        createdAt: message.createdAt,
+        ...(message.runId ? { runId: message.runId } : {}),
+      }));
+
+      if (universalDetailPageSession) {
+        setMessages(nextConversation);
+        try {
+          await processUniversalDetailPageSessionMessage({
+            nextConversation,
+            requestMessage,
+          });
+        } catch (skillError) {
+          const messageText = sanitizeAgentUiErrorMessage(skillError);
+          setError(messageText);
+          setMessages((current) => [...current, createAssistantErrorMessage(`通用一键详情页流程出错：${messageText}`)]);
+        } finally {
+          setIsSending(false);
+        }
+        return;
+      }
+
+      if (isUniversalDetailPageSkillRequest({ requestMessage, attachments: args.attachments })) {
+        setMessages(nextConversation);
+        try {
+          await startUniversalDetailPageSession({
+            nextConversation,
+            requestMessage,
+            attachments: args.attachments,
+          });
+        } catch (skillError) {
+          const messageText = sanitizeAgentUiErrorMessage(skillError);
+          setError(messageText);
+          setMessages((current) => [...current, createAssistantErrorMessage(`通用一键详情页启动失败：${messageText}`)]);
+        } finally {
+          setIsSending(false);
+        }
+        return;
+      }
+
+      if (isWorkflowExplainRequest(requestMessage)) {
+        try {
+          const explanation = buildWorkflowExplanation({
+            workflowName: config.workflowName,
+            nodes: config.nodes,
+            edges: config.edges,
+            selectedNodeIds: selectedNodeIdsForRun,
+            selectedEdgeIds: selectedEdgeIdsForRun,
+            focusedNodeId: focusedNodeIdForRun,
+            analysis: canvasAnalysis,
+          });
+          setLocalRunHistoryEntries((current) =>
+            upsertRunHistoryEntry(current, {
+              runId: `agent_explain_${Date.now()}_${crypto.randomUUID()}`,
+              historyKind: "explain",
+              createdAt: new Date().toISOString(),
+              userMessage: displayMessage,
+              originalUserMessage: requestMessage,
+              status: "completed",
+              summary: explanation.summary || "解释当前工作流",
+              stepCount: 0,
+              completedStepCount: 0,
+              failedStepCount: 0,
+              createdNodeCount: 0,
+              updatedNodeCount: 0,
+              toolCallCount: 0,
+              canUndo: false,
+              isUndone: false,
+              failedStepIds: [],
+              failedToolCalls: [],
+              retryable: false,
+              toolSummaries: [],
+              toolStats: [],
+              steps: [],
+            })
+          );
+          setMessages([...nextConversation, createAssistantMessage(formatWorkflowExplanation(explanation))]);
+        } catch {
+          setLocalRunHistoryEntries((current) =>
+            upsertRunHistoryEntry(current, {
+              runId: `agent_explain_${Date.now()}_${crypto.randomUUID()}`,
+              historyKind: "explain",
+              createdAt: new Date().toISOString(),
+              userMessage: displayMessage,
+              originalUserMessage: requestMessage,
+              status: "failed",
+              summary: "解释当前工作流失败",
+              stepCount: 0,
+              completedStepCount: 0,
+              failedStepCount: 1,
+              createdNodeCount: 0,
+              updatedNodeCount: 0,
+              toolCallCount: 0,
+              canUndo: false,
+              isUndone: false,
+              failedStepIds: [],
+              failedToolCalls: [],
+              failedReasonSummary: "暂时无法分析当前画布。",
+              retryable: false,
+              retryHint: "解释当前工作流使用本地分析，不提供直接重试。",
+              toolSummaries: [],
+              toolStats: [],
+              steps: [],
+            })
+          );
+          setMessages([
+            ...nextConversation,
+            createAssistantErrorMessage("暂时无法分析当前画布。请稍后再试，或先检查节点数据是否完整。"),
+          ]);
+        } finally {
+          setIsSending(false);
+        }
+        return;
+      }
+
+      setMessages(nextConversation);
+
+      let beforeSnapshot: BeforeRunSnapshot | null = null;
+      try {
+        beforeSnapshot = captureBeforeRunSnapshot();
+      } catch (snapshotError) {
+        const snapshotMessage =
+          snapshotError instanceof Error ? snapshotError.message : "Unable to create undo snapshot for this Agent run.";
+        config.addNotice(`无法为这次 Agent run 创建撤销快照：${snapshotMessage}`);
+      }
+
+      try {
+        const canvasContext = collectAgentCanvasContext({
+          nodes: config.nodes,
+          edges: config.edges,
+          selectedNodeIds: selectedNodeIdsForRun,
+          selectedEdgeIds: selectedEdgeIdsForRun,
+          focusedNodeId: focusedNodeIdForRun,
+          viewport: config.viewport,
+        });
+
+        const response = await fetch("/api/workflow-agent/run", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            message: requestMessage,
+            canvasContext,
+            conversation: conversationForRequest,
+            options: {},
+          }),
+        });
+
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          const messageText =
+            payload && typeof payload === "object" && typeof (payload as { error?: unknown }).error === "string"
+              ? sanitizeAgentUiErrorMessage((payload as { error: string }).error)
+              : "Workflow agent request failed";
+          throw new Error(messageText);
+        }
+
+        const parsed = parseResponse(payload);
+        setRuns((current) => [...current, parsed.run]);
+        setActiveRun(parsed.run);
+        setMessages((current) => [...current, parsed.assistantMessage]);
+
+        if (beforeSnapshot) {
+          try {
+            const initialStatus: AgentRunSnapshotStatus = parsed.requiresConfirmation
+              ? "requires_confirmation"
+              : parsed.plan.executionSteps?.length || parsed.patches.length > 0 || parsed.toolCalls.length > 0
+                ? "running"
+                : parsed.run.status;
+
+            recordInitialRunSnapshot({
+              runId: parsed.run.id,
+              before: beforeSnapshot,
+              patches: parsed.patches,
+              toolCalls: parsed.toolCalls,
+              summary: parsed.run.summary ?? parsed.plan.summary,
+              status: initialStatus,
+            });
+          } catch (snapshotError) {
+            const snapshotMessage =
+              snapshotError instanceof Error ? snapshotError.message : "Unable to save undo snapshot for this Agent run.";
+            config.addNotice(`这次 Agent run 无法保存撤销快照：${snapshotMessage}`);
+          }
+        }
+
+        if ((parsed.plan.executionSteps?.length ?? 0) > 0) {
+          setPendingPatches([]);
+          setPendingToolCalls([]);
+          setPendingRunId(null);
+          await executeSequentialPlan(parsed.plan, parsed.run.id);
+        } else if (parsed.requiresConfirmation && parsed.patches.length > 0) {
+          setPendingPatches(parsed.patches);
+          setPendingToolCalls(parsed.toolCalls);
+          setPendingRunId(parsed.run.id);
+          config.addNotice("Agent 生成了待确认的修改。");
+        } else {
+          setPendingPatches([]);
+          setPendingToolCalls([]);
+          setPendingRunId(null);
+          await applyPatchesToCanvas(parsed.patches, parsed.toolCalls, parsed.run.id);
+        }
+      } catch (nextError) {
+        const messageText = sanitizeAgentUiErrorMessage(nextError);
+        setError(messageText);
+        setMessages((current) => [...current, createAssistantErrorMessage(`出错了：${messageText}`)]);
+      } finally {
+        setIsSending(false);
+      }
+    },
+    [
+      applyPatchesToCanvas,
+      canvasAnalysis,
+      captureBeforeRunSnapshot,
+      config,
+      executeSequentialPlan,
+      isSending,
+      messages,
+      processUniversalDetailPageSessionMessage,
+      recordInitialRunSnapshot,
+      startUniversalDetailPageSession,
+      universalDetailPageSession,
+    ]
+  );
+
+  const sendMessage = useCallback(
+    async (message: string, options?: { requestMessage?: string; attachments?: AgentMessageAttachment[] }) => {
+      await submitAgentMessage({
+        displayMessage: message,
+        requestMessage: options?.requestMessage ?? message,
+        attachments: options?.attachments,
+      });
+    },
+    [submitAgentMessage]
+  );
+
+  const chooseSkillSessionOption = useCallback(
+    async (value: string) => {
+      await sendMessage(value, { requestMessage: value });
+    },
+    [sendMessage]
+  );
+
+  const retryRun = useCallback(
+    async (runId: string) => {
+      const entry = runHistoryEntries.find((item) => item.runId === runId);
+      if (!entry || entry.historyKind !== "run") {
+        const message = "找不到可重试的 Agent run 记录。";
+        setError(message);
+        config.addNotice(message);
+        return;
+      }
+
+      if (!entry.retryable) {
+        const message = entry.retryHint || "这次失败不适合直接重试，请先修正输入或当前画布上下文。";
+        config.addNotice(message);
+        setMessages((current) => [...current, createAssistantMessage(message, runId)]);
+        return;
+      }
+
+      if (entry.relatedNodeIds?.length) {
+        const currentNodeIds = new Set(latestNodesRef.current.map((node) => node.id));
+        const missingNodeIds = entry.relatedNodeIds.filter((nodeId) => !currentNodeIds.has(nodeId));
+        if (missingNodeIds.length > 0) {
+          const message = "无法重试，因为原始节点已经不存在。请重新选择节点后再试。";
+          setError(message);
+          config.addNotice(message);
+          setMessages((current) => [...current, createAssistantMessage(message, runId)]);
+          return;
+        }
+      }
+
+      let selectionOverride: CanvasSelectionState | undefined;
+      if (entry.relatedNodeIds?.length) {
+        const currentNodes = latestNodesRef.current;
+        const retryNodeId =
+          entry.relatedNodeIds.find((nodeId) => currentNodes.find((node) => node.id === nodeId)?.data.kind === "image") ??
+          entry.relatedNodeIds.find((nodeId) => currentNodes.some((node) => node.id === nodeId));
+
+        if (retryNodeId) {
+          selectionOverride = {
+            selectedNodeIds: [retryNodeId],
+            selectedEdgeIds: [],
+            focusedNodeId: retryNodeId,
+          };
+          config.setSelectedNodeIds?.([retryNodeId]);
+          config.setSelectedEdgeIds?.([]);
+          config.setFocusedNodeId?.(retryNodeId);
+        }
+      }
+
+      if (!selectionOverride && entry.templateId === "image_variant_exploration_flow") {
+        const currentNodes = latestNodesRef.current;
+        const fallbackImageNode = currentNodes.find((node) => node.data.kind === "image");
+        if (fallbackImageNode) {
+          selectionOverride = {
+            selectedNodeIds: [fallbackImageNode.id],
+            selectedEdgeIds: [],
+            focusedNodeId: fallbackImageNode.id,
+          };
+          config.setSelectedNodeIds?.([fallbackImageNode.id]);
+          config.setSelectedEdgeIds?.([]);
+          config.setFocusedNodeId?.(fallbackImageNode.id);
+        }
+      }
+
+      const displayMessage = entry.isUndone
+        ? `重新发起：${entry.originalUserMessage}`
+        : entry.retryPrompt || `重试：${entry.originalUserMessage}`;
+      await submitAgentMessage({
+        displayMessage,
+        requestMessage: entry.originalUserMessage,
+        selectionOverride,
+      });
+    },
+    [config, runHistoryEntries, submitAgentMessage]
+  );
+
+  const clearRunHistory = useCallback(() => {
+    setHiddenRunHistoryIds(runHistoryEntries.map((entry) => entry.runId));
+    setLocalRunHistoryEntries([]);
+    clearAgentRunHistory(config.workflowName);
+    config.addNotice("已清空最近执行记录。");
+  }, [config, runHistoryEntries]);
+
+  const confirmPendingPatches = useCallback(async () => {
+    if (pendingPatches.length === 0) return;
+
+    const patches = [...pendingPatches];
+    const toolCalls = [...pendingToolCalls];
+    const runId = pendingRunId;
+    setPendingPatches([]);
+    setPendingToolCalls([]);
+    setPendingRunId(null);
+
+    try {
+      await applyPatchesToCanvas(patches, toolCalls, runId ?? undefined);
+    } catch (nextError) {
+      const messageText = nextError instanceof Error ? nextError.message : "Agent patch apply failed";
+      setMessages((current) => [
+        ...current,
+        createAssistantErrorMessage(`确认应用失败，已回滚改动：${messageText}`),
+      ]);
+    }
+  }, [applyPatchesToCanvas, pendingPatches, pendingRunId, pendingToolCalls]);
+
+  const rejectPendingPatches = useCallback(() => {
+    if (pendingPatches.length === 0) return;
+
+    setPendingPatches([]);
+    setPendingToolCalls([]);
+    setPendingRunId(null);
+    config.addNotice("已取消待确认的 Agent 画布修改。");
+    setMessages((current) => [
+      ...current,
+      createAssistantMessage("已取消这次 Agent run 的待确认画布修改。", pendingRunId ?? undefined),
+    ]);
+    if (pendingRunId) {
+      updateRunState(pendingRunId, (run) => ({
+        ...run,
+        status: "failed",
+        completedAt: new Date().toISOString(),
+        summary: run.summary ?? "已取消这次 Agent run 的待确认画布修改。",
+      }));
+      finalizeRunSnapshot(pendingRunId, { status: "failed" });
+    }
+  }, [config, finalizeRunSnapshot, pendingPatches.length, pendingRunId, updateRunState]);
+
+  const lastAgentRunSnapshot = agentRunHistory[0] ?? null;
+  const activeRunSnapshot = useMemo(() => {
+    if (!activeRun) return lastAgentRunSnapshot;
+    return agentRunHistory.find((snapshot) => snapshot.runId === activeRun.id) ?? null;
+  }, [activeRun, agentRunHistory, lastAgentRunSnapshot]);
+
+  const hasCanvasChangedSinceActiveRun = useMemo(() => {
+    if (!activeRunSnapshot || activeRunSnapshot.status === "undone" || !activeRunSnapshot.afterHash) {
+      return false;
+    }
+
+    return computeCanvasHash(config.nodes, config.edges) !== activeRunSnapshot.afterHash;
+  }, [activeRunSnapshot, config.edges, config.nodes]);
+
+  return {
+    messages,
+    runs,
+    activeRun,
+    activeRunSnapshot,
+    lastAgentRunSnapshot,
+    agentRunHistory,
+    runHistoryEntries,
+    undoneRunIds,
+    pendingPatches,
+    isSending,
+    error,
+    selectionSummary,
+    canvasAnalysis,
+    hasCanvasChangedSinceActiveRun,
+    activeSkillSession,
+    chooseSkillSessionOption,
+    sendMessage,
+    retryRun,
+    clearRunHistory,
+    confirmPendingPatches,
+    rejectPendingPatches,
+    undoLastRun,
+    restoreRunBefore,
+    executeFrontendToolCalls,
+  };
+}

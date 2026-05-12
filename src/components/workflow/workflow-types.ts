@@ -1,0 +1,142 @@
+import type { Edge, Node, Viewport } from "@xyflow/react";
+
+export type WorkflowNodeKind = "text" | "image";
+export type WorkflowRunStatus = "idle" | "ready" | "warning" | "running" | "success" | "error" | "cancelled";
+export type WorkflowArtifactKind = "text" | "image" | "video" | "asset" | "json";
+export type WorkflowNodePortKind = WorkflowArtifactKind | "any";
+
+export type WorkflowSuggestion = {
+  label: string;
+  icon: "pen" | "video" | "prompt" | "image" | "film" | "swap";
+};
+
+export type WorkflowNodeReference = {
+  id: string;
+  sourceNodeId: string;
+  sourceNodeKind: WorkflowNodeKind;
+  title: string;
+  label: string;
+  imageUrl?: string;
+  imageName?: string;
+  imageArtifactId?: string;
+  createdAt: string;
+};
+
+export type WorkflowNodeInput = {
+  id: string;
+  label: string;
+  kind: WorkflowNodePortKind;
+  multiple: boolean;
+  required: boolean;
+  sourceNodeIds: string[];
+};
+
+export type WorkflowNodeOutput = {
+  id: string;
+  label: string;
+  kind: WorkflowNodePortKind;
+  artifactIds: string[];
+};
+
+export type WorkflowArtifact = {
+  id: string;
+  kind: WorkflowArtifactKind;
+  label: string;
+  createdAt: string;
+  sourceNodeId?: string;
+  sourceOutputId?: string;
+  url?: string;
+  text?: string;
+  mimeType?: string;
+  width?: number;
+  height?: number;
+  metadata?: Record<string, unknown>;
+};
+
+export type WorkflowNodeRunError = {
+  message: string;
+  code?: string;
+  at: string;
+};
+
+export type WorkflowNodeRunHistoryEntry = {
+  id: string;
+  status: WorkflowRunStatus;
+  startedAt: string;
+  completedAt?: string;
+  inputArtifactIds: string[];
+  outputArtifactIds: string[];
+  message?: string;
+};
+
+export type WorkflowTextParams = {
+  prompt: string;
+  model: string;
+  mode: "script" | "video" | "reverse-prompt";
+  textBoxWidth?: number;
+  textBoxHeight?: number;
+};
+
+export type WorkflowImageParams = {
+  prompt: string;
+  model: string;
+  sourceKind?: "asset" | "history" | "upload" | "generated";
+  sourceId?: string;
+  sourceLabel?: string;
+  sourcePrompt?: string;
+  sourceModelName?: string;
+  sourceImageUrl?: string;
+  sourceImageName?: string;
+  sourceImageArtifactId?: string;
+  sourceImageWidth?: number;
+  sourceImageHeight?: number;
+  displayImageWidth?: number;
+  displayImageHeight?: number;
+  aspectRatio: string;
+  quality: "low" | "medium" | "high";
+  resolution: "1k" | "2k" | "4k";
+  cameraControl: boolean;
+  panorama: boolean;
+  multiplier: string;
+  price: string;
+};
+
+export type WorkflowNodeParams = WorkflowTextParams | WorkflowImageParams;
+
+export type WorkflowNodeData = Record<string, unknown> & {
+  kind: WorkflowNodeKind;
+  title: string;
+  eyebrow: string;
+  suggestions: WorkflowSuggestion[];
+  references: WorkflowNodeReference[];
+  inputs: WorkflowNodeInput[];
+  outputs: WorkflowNodeOutput[];
+  artifacts: WorkflowArtifact[];
+  error?: WorkflowNodeRunError;
+  history: WorkflowNodeRunHistoryEntry[];
+  params: WorkflowNodeParams;
+  status: WorkflowRunStatus;
+  runningStartedAt?: string;
+  canCancelGeneration?: boolean;
+};
+
+export type WorkflowCanvasNode = Node<WorkflowNodeData, "workflowNode">;
+export type WorkflowCanvasEdge = Edge;
+
+export type WorkflowModal = "assets" | "workflows" | "history" | "director" | "edit" | null;
+
+export type WorkflowDocument = {
+  version: 1;
+  id: string;
+  name: string;
+  updatedAt: string;
+  nodes: WorkflowCanvasNode[];
+  edges: WorkflowCanvasEdge[];
+  viewport: Viewport;
+};
+
+export type WorkflowValidationIssue = {
+  nodeId?: string;
+  level: "error" | "warning";
+  message: string;
+};

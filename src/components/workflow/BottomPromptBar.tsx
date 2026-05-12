@@ -1,0 +1,302 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { ArrowUp, Camera, ChevronDown, Eye, FileText, ImageIcon, Layers3, LoaderCircle, Maximize2, Plus, SlidersHorizontal, Sparkles } from "lucide-react";
+import { DETAIL_PAGE_STITCH_WORKFLOW_ROLE } from "./workflow-detail-page-template";
+import type { WorkflowCanvasNode, WorkflowImageParams, WorkflowNodeParams, WorkflowNodeReference, WorkflowTextParams } from "./workflow-types";
+
+type BottomPromptBarProps = {
+  selectedNode: WorkflowCanvasNode;
+  onUpdateParams: (params: Partial<WorkflowNodeParams>) => void;
+  onRunCheck: () => void;
+  onPickImage?: () => void;
+};
+
+const imageModels = ["gpt-image-2", "nano banana pro", "nano banana 2"];
+const textModels = ["全能语言模型G3", "Gemini 3.1 Pro", "品牌文案模型", "短视频脚本模型"];
+const aspectRatios = ["自适应", "1:1", "9:16", "16:9", "3:4", "4:3", "3:2", "2:3", "4:5", "5:4", "21:9"];
+const resolutions: WorkflowImageParams["resolution"][] = ["1k", "2k", "4k"];
+const qualityOptions: Array<{ value: WorkflowImageParams["quality"]; label: string }> = [
+  { value: "low", label: "低" },
+  { value: "medium", label: "中" },
+  { value: "high", label: "高" },
+];
+
+function getRatioIconClass(ratio: string) {
+  if (ratio === "自适应" || ratio === "1:1") return "h-3.5 w-3.5";
+  if (ratio === "9:16" || ratio === "3:4" || ratio === "2:3") return "h-4 w-2.5";
+  if (ratio === "16:9" || ratio === "4:3" || ratio === "3:2" || ratio === "21:9") return "h-2.5 w-4";
+  return "h-3 w-4";
+}
+
+function ReferenceChip({ reference }: { reference: WorkflowNodeReference }) {
+  return (
+    <div className="group/reference flex h-12 min-w-[54px] max-w-[180px] items-center gap-2 rounded-lg border border-white/10 bg-white/[0.06] px-2 text-xs text-zinc-300">
+      {reference.imageUrl ? (
+        <div
+          className="h-9 w-9 shrink-0 rounded-md bg-zinc-950 bg-cover bg-center"
+          style={{ backgroundImage: `url(${reference.imageUrl})` }}
+        />
+      ) : (
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-white/8 text-zinc-400">
+          {reference.sourceNodeKind === "image" ? <ImageIcon className="h-4 w-4" /> : <FileText className="h-4 w-4" />}
+        </div>
+      )}
+      <div className="min-w-0">
+        <div className="truncate font-medium text-zinc-100">{reference.label}</div>
+        <div className="truncate text-[11px] text-zinc-500">@{reference.title}</div>
+      </div>
+    </div>
+  );
+}
+
+export default function BottomPromptBar({ selectedNode, onUpdateParams, onRunCheck, onPickImage }: BottomPromptBarProps) {
+  const isImage = selectedNode.data.kind === "image";
+  const imageParams = selectedNode.data.params as WorkflowImageParams;
+  const textParams = selectedNode.data.params as WorkflowTextParams;
+  const references = selectedNode.data.references ?? [];
+  const isLongImageStitchNode = isImage && selectedNode.data.workflowRole === DETAIL_PAGE_STITCH_WORKFLOW_ROLE;
+  const hasImageReference = references.some((reference) => reference.sourceNodeKind === "image");
+  const settingsRef = useRef<HTMLDivElement | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const isRunning = selectedNode.data.status === "running";
+  const selectedImageModel = imageModels.includes(imageParams.model) ? imageParams.model : "gpt-image-2";
+  const qualityLabel = qualityOptions.find((option) => option.value === imageParams.quality)?.label ?? "中";
+  const textModeLabel = hasImageReference ? "视觉反推" : "文本输入";
+  const closeSettingsFromPanel = (target: EventTarget | null) => {
+    if (!settingsOpen || !(target instanceof Node)) return;
+    if (settingsRef.current?.contains(target)) return;
+    setSettingsOpen(false);
+  };
+  const updateImageSettings = (params: Partial<WorkflowImageParams>) => {
+    onUpdateParams(params);
+  };
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return;
+      if (settingsRef.current?.contains(event.target)) return;
+      setSettingsOpen(false);
+    };
+
+    document.addEventListener("pointerdown", closeOnOutsidePointer, true);
+    return () => document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+  }, [settingsOpen]);
+
+  if (isLongImageStitchNode) {
+    return (
+      <div className="pointer-events-auto w-full rounded-2xl border border-white/10 bg-[#202123]/96 text-zinc-200 shadow-[0_24px_80px_rgba(0,0,0,0.5)] backdrop-blur-xl">
+        <div className="min-h-[88px] px-3 py-3">
+          {references.length > 0 ? (
+            <div className="mb-2 flex items-center gap-2 overflow-x-auto pr-8">
+              {references.map((reference) => (
+                <ReferenceChip key={reference.id} reference={reference} />
+              ))}
+            </div>
+          ) : null}
+          <div className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+              <Layers3 className="h-4 w-4 text-[#52ffd5]" />
+              本地长图拼接
+            </div>
+            <p className="mt-1 text-sm leading-6 text-zinc-400">
+              把多个已出图的图片节点连到这里，运行后会按画布从上到下的顺序纵向拼成长图。
+            </p>
+          </div>
+        </div>
+
+        <div className="flex min-h-[46px] items-center gap-2 border-t border-white/8 px-3 py-1.5">
+          <div className="flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-white/8 px-2.5 py-1.5 text-[13px] font-semibold text-zinc-200">
+            <Layers3 className="h-3.5 w-3.5 text-[#52ffd5]" />
+            {references.length > 0 ? `已连接 ${references.length} 个上游图片节点` : "等待连接上游图片节点"}
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onRunCheck}
+              disabled={isRunning}
+              className={`flex h-9 w-9 items-center justify-center rounded-full border border-white/35 bg-white text-zinc-950 shadow-[0_8px_26px_rgba(255,255,255,0.16)] transition hover:scale-105 hover:bg-zinc-100 active:scale-95 disabled:cursor-wait ${
+                isRunning ? "bg-[#8bffdf] text-zinc-950 shadow-[0_0_24px_rgba(82,255,213,0.28)]" : ""
+              }`}
+              aria-label={isRunning ? "正在拼接" : "运行拼接"}
+            >
+              {isRunning ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="pointer-events-auto w-full rounded-2xl border border-white/10 bg-[#202123]/96 text-zinc-200 shadow-[0_24px_80px_rgba(0,0,0,0.5)] backdrop-blur-xl"
+      onPointerDownCapture={(event) => closeSettingsFromPanel(event.target)}
+    >
+      <div className="min-h-[88px] px-3 py-3">
+        {references.length > 0 ? (
+          <div className="mb-2 flex items-center gap-2 overflow-x-auto pr-8">
+            {references.map((reference) => (
+              <ReferenceChip key={reference.id} reference={reference} />
+            ))}
+          </div>
+        ) : null}
+        <div className="flex items-start gap-3">
+          {isImage ? (
+            <button
+              type="button"
+              onClick={onPickImage}
+              className="flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-white/10 text-[11px] text-zinc-500 transition hover:bg-white/6 hover:text-zinc-300"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span className="leading-4">{imageParams.sourceImageName ? "替换" : "添加"}</span>
+            </button>
+          ) : null}
+          <textarea
+            value={isImage ? imageParams.prompt : textParams.prompt}
+            onChange={(event) => onUpdateParams({ prompt: event.target.value })}
+            placeholder={
+              isImage
+                ? references.length > 0
+                  ? "描述你想要生成的画面内容，按 / 呼出指令，@ 可引用素材"
+                : "描述你想要生成的内容，使用 @ 可快速引用上传的文件，按 / 呼出指令"
+                : hasImageReference
+                  ? "输入你的需求（留空则自动生成提示词），例如：提取图片风格、生成绘画提示词..."
+                  : "输入文字内容或提示词..."
+            }
+            className="min-h-[48px] flex-1 resize-none rounded-xl border border-transparent bg-transparent px-1 py-1.5 text-[14px] leading-6 text-zinc-200 outline-none placeholder:text-zinc-500 focus:border-white/10 focus:bg-white/[0.03]"
+          />
+          {references.length > 0 ? (
+            <button type="button" className="rounded-md p-1.5 text-zinc-500 hover:bg-white/8 hover:text-zinc-200" title="展开引用素材">
+              <Maximize2 className="h-4 w-4" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="flex min-h-[46px] items-center gap-2 border-t border-white/8 px-3 py-1.5">
+        <label className="flex min-w-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-1.5 py-1.5 text-[13px] font-semibold hover:bg-white/7">
+          <Sparkles className="h-3.5 w-3.5" />
+          <select
+            value={isImage ? selectedImageModel : textParams.model}
+            onChange={(event) => onUpdateParams({ model: event.target.value })}
+            className="max-w-[188px] truncate bg-transparent outline-none"
+          >
+            {(isImage ? imageModels : textModels).map((model) => (
+              <option key={model} value={model} className="bg-[#202123] text-zinc-100">
+                {model}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
+        </label>
+
+        {isImage ? (
+          <>
+            <div ref={settingsRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setSettingsOpen((open) => !open)}
+                className="flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-white/8 px-2 py-1.5 text-[13px] outline-none hover:bg-white/12"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                {imageParams.aspectRatio} · {qualityLabel} · {imageParams.resolution.toUpperCase()}
+                <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
+              </button>
+              {settingsOpen ? (
+                <div className="absolute bottom-[calc(100%+10px)] left-0 z-40 w-[356px] rounded-2xl border border-white/10 bg-[#242424]/98 p-3 text-zinc-300 shadow-[0_24px_80px_rgba(0,0,0,0.5)] backdrop-blur-xl">
+                  <div className="mb-3 text-sm font-semibold text-zinc-400">分辨率</div>
+                  <div className="mb-4 grid grid-cols-3 gap-2">
+                    {resolutions.map((resolution) => (
+                      <button
+                        key={resolution}
+                        type="button"
+                        onClick={() => updateImageSettings({ resolution })}
+                        className={`rounded-lg border px-4 py-2 text-sm font-semibold ${
+                          imageParams.resolution === resolution ? "border-white/70 bg-white/12 text-white" : "border-white/10 bg-white/[0.03] text-zinc-500 hover:bg-white/8 hover:text-zinc-200"
+                        }`}
+                      >
+                        {resolution.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mb-3 text-sm font-semibold text-zinc-400">比例</div>
+                  <div className="grid grid-cols-5 gap-2">
+                    {aspectRatios.map((ratio) => (
+                      <button
+                        key={ratio}
+                        type="button"
+                        onClick={() => updateImageSettings({ aspectRatio: ratio })}
+                        className={`flex h-16 flex-col items-center justify-center gap-1 rounded-lg border text-xs ${
+                          imageParams.aspectRatio === ratio ? "border-white/70 bg-white/12 text-white" : "border-white/10 bg-white/[0.03] text-zinc-500 hover:bg-white/8 hover:text-zinc-200"
+                        }`}
+                      >
+                        <span className={`block rounded-[2px] border border-current ${getRatioIconClass(ratio)}`} />
+                        {ratio}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mb-3 mt-4 text-sm font-semibold text-zinc-400">图像质量</div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {qualityOptions.map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => updateImageSettings({ quality: option.value })}
+                        className={`rounded-lg border px-4 py-2 text-sm font-semibold ${
+                          imageParams.quality === option.value ? "border-white/70 bg-white/12 text-white" : "border-white/10 bg-white/[0.03] text-zinc-500 hover:bg-white/8 hover:text-zinc-200"
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={() => onUpdateParams({ cameraControl: !imageParams.cameraControl })}
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[13px] ${
+                imageParams.cameraControl ? "border-[#00d7aa]/50 bg-[#00d7aa]/16 text-[#52ffd5]" : "border-white/12 hover:bg-white/8"
+              }`}
+            >
+              <Camera className="h-3.5 w-3.5" />
+              摄影机控制
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateParams({ panorama: !imageParams.panorama })}
+              className={`whitespace-nowrap rounded-xl border px-2 py-1.5 text-[13px] ${
+                imageParams.panorama ? "border-[#00d7aa]/50 bg-[#00d7aa]/16 text-[#52ffd5]" : "border-white/12 hover:bg-white/8"
+              }`}
+            >
+              全景图
+            </button>
+          </>
+        ) : (
+          <div className="flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-white/8 px-2.5 py-1.5 text-[13px] font-semibold text-zinc-200">
+            {hasImageReference ? <Eye className="h-3.5 w-3.5 text-[#52ffd5]" /> : <FileText className="h-3.5 w-3.5 text-zinc-400" />}
+            {textModeLabel}
+          </div>
+        )}
+
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onRunCheck}
+            disabled={isRunning}
+            className={`flex h-9 w-9 items-center justify-center rounded-full border border-white/35 bg-white text-zinc-950 shadow-[0_8px_26px_rgba(255,255,255,0.16)] transition hover:scale-105 hover:bg-zinc-100 active:scale-95 disabled:cursor-wait ${
+              isRunning ? "bg-[#8bffdf] text-zinc-950 shadow-[0_0_24px_rgba(82,255,213,0.28)]" : ""
+            }`}
+            aria-label={isRunning ? "正在运行" : "运行"}
+          >
+            {isRunning ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

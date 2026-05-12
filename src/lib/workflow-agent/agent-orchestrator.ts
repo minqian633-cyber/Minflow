@@ -1,0 +1,1398 @@
+import { randomUUID } from "node:crypto";
+import { createAgentRunStep, parseWorkflowAgentPlan, summarizeWorkflowAgentSchemaError } from "./agent-schemas";
+import { planWorkflowAgentWithLlm } from "./agent-planner";
+import {
+  buildWorkflowAgentTemplatePlan,
+  getWorkflowAgentTemplate,
+  matchWorkflowAgentTemplate,
+} from "./agent-templates";
+import type {
+  AgentCanvasContext,
+  AgentCanvasNodeSummary,
+  AgentMessage,
+  AgentPatch,
+  AgentRun,
+  AgentRunStatus,
+  AgentRunStep,
+  AgentToolCall,
+  WorkflowAgentIntent,
+  WorkflowAgentPlan,
+  WorkflowAgentPlannerDraft,
+  WorkflowAgentRunRequest,
+  WorkflowAgentRunResponse,
+} from "./agent-types";
+
+type RunWorkflowAgentOrchestratorInput = Pick<
+  WorkflowAgentRunRequest,
+  "message" | "canvasContext" | "conversation" | "options"
+>;
+
+const TEMPLATE_PLAN_SOURCE = "template" as const;
+const LLM_PLAN_SOURCE = "llm" as const;
+const FALLBACK_PLAN_SOURCE = "fallback" as const;
+const DEV_LOG_ENABLED = process.env.NODE_ENV === "development";
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function createId(prefix: string) {
+  return `${prefix}_${Date.now()}_${randomUUID()}`;
+}
+
+function clampText(value: string, maxLength: number) {
+  if (value.length <= maxLength) return value;
+  return `${value.slice(0, Math.max(0, maxLength - 3)).trimEnd()}...`;
+}
+
+function normalizeMessage(message: string) {
+  return message.toLowerCase().replace(/\s+/g, "");
+}
+
+function logPlannerEvent(event: string, detail: Record<string, unknown>) {
+  if (!DEV_LOG_ENABLED) return;
+  console.info("[workflow-agent]", { event, ...detail });
+}
+
+function makePlanStep(
+  kind: WorkflowAgentPlan["steps"][number]["kind"],
+  title: string,
+  detail?: string,
+  status: WorkflowAgentPlan["steps"][number]["status"] = "completed"
+) {
+  return { kind, title, detail, status };
+}
+
+function makeExecutionStep(input: {
+  stepId: string;
+  kind: AgentRunStep["kind"];
+  title: string;
+  detail?: string;
+  status?: AgentRunStep["status"];
+  actionType?: AgentRunStep["actionType"];
+  dependsOn?: string[];
+  patches?: AgentPatch[];
+  toolCalls?: AgentToolCall[];
+  input?: Record<string, unknown>;
+}) {
+  return createAgentRunStep({
+    id: input.stepId,
+    stepId: input.stepId,
+    kind: input.kind,
+    title: input.title,
+    detail: input.detail,
+    description: input.detail,
+    status: input.status ?? "pending",
+    actionType: input.actionType,
+    dependsOn: input.dependsOn,
+    patches: input.patches,
+    toolCalls: input.toolCalls,
+    input: input.input,
+  });
+}
+
+function createRun(userMessage: string, plan: WorkflowAgentPlan): AgentRun {
+  const createdAt = nowIso();
+  const steps: AgentRunStep[] =
+    plan.executionSteps?.length
+      ? plan.executionSteps.map((step) =>
+          createAgentRunStep({
+            ...step,
+            stepId: step.stepId || step.id,
+            id: step.id || step.stepId,
+            description: step.description ?? step.detail,
+            status: step.status ?? "pending",
+          })
+        )
+      : plan.steps.map((step) =>
+          createAgentRunStep({
+            id: createId("agent_step"),
+            stepId: createId("agent_step_ref"),
+            kind: step.kind,
+            title: step.title,
+            detail: step.detail,
+            description: step.detail,
+            status: step.status ?? "completed",
+            actionType: step.kind === "patch" ? "patch" : step.kind === "tool_call" ? "tool_call" : "plan",
+          })
+        );
+
+  const hasRefusal = plan.actions.some((action) => action.type === "refuse");
+  let status: AgentRunStatus = plan.executionSteps?.length ? "queued" : "completed";
+  if (plan.requiresConfirmation) {
+    status = "requires_confirmation";
+  } else if (
+    hasRefusal ||
+    plan.intent === "reject_request" ||
+    plan.intent === "destructive_request" ||
+    plan.source === FALLBACK_PLAN_SOURCE
+  ) {
+    status = "failed";
+  }
+
+  return {
+    id: createId("agent_run"),
+    status,
+    userMessage,
+    createdAt,
+    completedAt: status === "completed" || status === "failed" ? createdAt : undefined,
+    steps,
+    intent: plan.intent,
+    summary: plan.summary,
+    planSource: plan.source,
+    templateId: plan.templateId,
+    templateName: plan.templateName,
+    templateParams: plan.templateParams,
+    recommendedNextActions: plan.recommendedNextActions,
+    previewSummary: plan.previewSummary,
+  };
+}
+
+function createAssistantMessage(runId: string, content: string): AgentMessage {
+  return {
+    id: createId("agent_msg"),
+    role: "assistant",
+    content,
+    createdAt: nowIso(),
+    runId,
+  };
+}
+
+function getNodeByPreference(
+  context: AgentCanvasContext,
+  predicate?: (node: AgentCanvasNodeSummary) => boolean
+) {
+  const preferredIds = [context.focusedNodeId, ...context.selectedNodeIds].filter(
+    (id): id is string => Boolean(id)
+  );
+  const preferredNodes = preferredIds
+    .map((id) => context.nodes.find((node) => node.id === id))
+    .filter((node): node is AgentCanvasNodeSummary => Boolean(node));
+
+  if (!predicate) return preferredNodes[0] ?? null;
+  return preferredNodes.find(predicate) ?? context.nodes.find(predicate) ?? null;
+}
+
+function buildNodePosition(
+  context: AgentCanvasContext,
+  fallbackOffsetX = 80,
+  fallbackOffsetY = 80,
+  anchorNodeId?: string
+) {
+  const anchorNode = anchorNodeId
+    ? context.nodes.find((node) => node.id === anchorNodeId) ?? null
+    : getNodeByPreference(context);
+  if (anchorNode) {
+    return {
+      x: anchorNode.position.x + fallbackOffsetX,
+      y: anchorNode.position.y + fallbackOffsetY,
+    };
+  }
+
+  return {
+    x: context.viewport.x + 120,
+    y: context.viewport.y + 120,
+  };
+}
+
+function improvePrompt(prompt: string, kind: AgentCanvasNodeSummary["kind"]) {
+  const base = prompt.trim();
+  if (!base) {
+    return kind === "image"
+      ? "高级科技感海报，主体明确，画面克制，光影干净，材质真实，构图完整，适合高质量视觉生成。"
+      : "请把这段内容改得更专业、更具体，也更适合后续视觉生成与执行。";
+  }
+
+  if (kind === "image") {
+    return `${base}\n\n补充要求：提升高级科技感、构图完整度、空间层次、材质真实感和海报完成度，避免普通模板感。`;
+  }
+
+  return `${base}\n\n补充要求：把语气调整得更适合生成高级科技感海报，表达更专业，画面指向更清晰，同时保留可执行性。`;
+}
+
+function explainWorkflow(context: AgentCanvasContext) {
+  const textNodes = context.nodes.filter((node) => node.kind === "text");
+  const imageNodes = context.nodes.filter((node) => node.kind === "image");
+  const selectedNodes = context.nodes.filter((node) => context.selectedNodeIds.includes(node.id));
+  const runningNodes = context.nodes.filter((node) => node.status === "running");
+  const erroredNodes = context.nodes.filter((node) => node.status === "error");
+  const referencedNodes = context.nodes.filter((node) => node.referenceCount > 0);
+
+  const selectedSummary =
+    selectedNodes.length > 0
+      ? `当前选中：${selectedNodes.map((node) => `${node.title}(${node.kind})`).join("、")}`
+      : "当前没有选中节点。";
+
+  return [
+    `当前画布共有 ${context.nodes.length} 个节点、${context.edges.length} 条连线。`,
+    `其中 text 节点 ${textNodes.length} 个，image 节点 ${imageNodes.length} 个。`,
+    selectedSummary,
+    referencedNodes.length > 0 ? `有 ${referencedNodes.length} 个节点带 reference，说明它们会读取上游内容。` : "当前还没有 reference 关系。",
+    runningNodes.length > 0 ? `正在运行的节点：${runningNodes.map((node) => node.title).join("、")}` : "",
+    erroredNodes.length > 0 ? `需要关注的错误节点：${erroredNodes.map((node) => node.title).join("、")}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function buildResponse(message: string, plan: WorkflowAgentPlan): WorkflowAgentRunResponse {
+  const validatedPlan = parseWorkflowAgentPlan(plan);
+  logPlannerEvent("plan_ready", {
+    planSource: validatedPlan.source,
+    intent: validatedPlan.intent,
+    actionCount: validatedPlan.actions.length,
+    patchCount: validatedPlan.patches.length,
+    toolCallCount: validatedPlan.toolCalls.length,
+    executionStepCount: validatedPlan.executionSteps?.length ?? 0,
+    requiresConfirmation: validatedPlan.requiresConfirmation,
+  });
+
+  const run = createRun(message, validatedPlan);
+  const baseAssistantText =
+    validatedPlan.actions.find((action) => action.type === "refuse")?.message ??
+    (validatedPlan.requiresConfirmation ? validatedPlan.previewSummary ?? validatedPlan.summary : validatedPlan.summary);
+  const assistantText = validatedPlan.recommendedNextActions?.length
+    ? `${baseAssistantText}\n\n接下来你可以：\n${validatedPlan.recommendedNextActions.map((item) => `- ${item}`).join("\n")}`
+    : baseAssistantText;
+  const assistantMessage = createAssistantMessage(run.id, assistantText);
+
+  return {
+    run,
+    assistantMessage,
+    plan: validatedPlan,
+    patches: validatedPlan.patches,
+    toolCalls: validatedPlan.toolCalls,
+    requiresConfirmation: validatedPlan.requiresConfirmation,
+  };
+}
+
+function buildFallbackPlan(summary: string, detail: string): WorkflowAgentPlan {
+  const safeSummary = clampText(summary, 400);
+  const safeDetail = clampText(detail, 220);
+  return {
+    source: FALLBACK_PLAN_SOURCE,
+    intent: "reject_request",
+    summary: safeSummary,
+    steps: [
+      makePlanStep("analysis", "读取请求", safeSummary),
+      makePlanStep("error", "拒绝执行", safeDetail, "failed"),
+    ],
+    actions: [{ type: "refuse", message: safeDetail }],
+    patches: [],
+    toolCalls: [],
+    requiresConfirmation: false,
+  };
+}
+
+function buildMissingSelectionPlan(detail: string): WorkflowAgentPlan {
+  return {
+    source: TEMPLATE_PLAN_SOURCE,
+    intent: "reject_request",
+    summary: detail,
+    steps: [
+      makePlanStep("analysis", "读取当前选区", "检查 focusedNodeId 和 selectedNodeIds。"),
+      makePlanStep("error", "缺少可操作节点", detail, "failed"),
+    ],
+    actions: [{ type: "refuse", message: detail }],
+    patches: [],
+    toolCalls: [],
+    requiresConfirmation: false,
+  };
+}
+
+function buildHeroFlowPlan(context: AgentCanvasContext): WorkflowAgentPlan {
+  const basePosition = buildNodePosition(context, 0, 0);
+  const positioningNodeId = createId("agent_text");
+  const copyNodeId = createId("agent_text");
+  const visualPromptNodeId = createId("agent_text");
+  const heroImageNodeId = createId("agent_image");
+  const variantImageNodeId = createId("agent_image");
+
+  return {
+    source: TEMPLATE_PLAN_SOURCE,
+    intent: "build_hero_flow",
+    summary:
+      "已基于当前工作流画布体系搭好个人网站 Hero 创作流程：定位分析、文案候选、视觉 Prompt、主视觉和变体。",
+    steps: [
+      makePlanStep("analysis", "识别需求", "把请求理解为工作流节点链，而不是网站 Section 编辑。"),
+      makePlanStep("planning", "规划 Hero 创作流程", "创建 3 个 text 节点和 2 个 image 节点，并建立从左到右的创作链路。"),
+      makePlanStep("patch", "生成画布补丁", "创建节点、连线和 references，让后续图片节点可以读取上游内容。"),
+    ],
+    actions: [],
+    patches: [
+      {
+        op: "create_node",
+        nodeId: positioningNodeId,
+        nodeKind: "text",
+        position: { x: basePosition.x, y: basePosition.y },
+        node: {
+          title: "个人定位分析",
+          eyebrow: "文本",
+          prompt: "分析个人网站 Hero 的定位：目标受众、个人标签、可信背书、核心能力，以及第一屏要留下的印象。",
+          mode: "script",
+          status: "ready",
+        },
+      },
+      {
+        op: "create_node",
+        nodeId: copyNodeId,
+        nodeKind: "text",
+        position: { x: basePosition.x + 360, y: basePosition.y },
+        node: {
+          title: "Hero 文案候选",
+          eyebrow: "文本",
+          prompt: "基于个人定位，生成 5 组 Hero 标题、副标题和 CTA，语气专业、克制、有产品感。",
+          mode: "script",
+          status: "ready",
+        },
+      },
+      {
+        op: "create_node",
+        nodeId: visualPromptNodeId,
+        nodeKind: "text",
+        position: { x: basePosition.x + 720, y: basePosition.y },
+        node: {
+          title: "Hero 视觉 Prompt",
+          eyebrow: "文本",
+          prompt: "把 Hero 定位和文案转成主视觉生成提示词，强调现代、克制、可信、产品化、适合个人品牌首页。",
+          mode: "script",
+          status: "ready",
+        },
+      },
+      {
+        op: "create_node",
+        nodeId: heroImageNodeId,
+        nodeKind: "image",
+        position: { x: basePosition.x + 1080, y: basePosition.y - 80 },
+        node: {
+          title: "Hero 主视觉",
+          eyebrow: "图片",
+          prompt: "生成个人网站 Hero 主视觉：现代产品感、克制高级、留白清晰，适合放置标题文案。",
+          status: "ready",
+        },
+      },
+      {
+        op: "create_node",
+        nodeId: variantImageNodeId,
+        nodeKind: "image",
+        position: { x: basePosition.x + 1080, y: basePosition.y + 180 },
+        node: {
+          title: "Hero 视觉变体",
+          eyebrow: "图片",
+          prompt: "基于 Hero 主视觉方向生成一个替代版本：保留个人品牌气质，但改变构图、色彩和空间层次。",
+          status: "ready",
+        },
+      },
+      { op: "create_edge", sourceNodeId: positioningNodeId, targetNodeId: copyNodeId },
+      { op: "create_edge", sourceNodeId: copyNodeId, targetNodeId: visualPromptNodeId },
+      { op: "create_edge", sourceNodeId: visualPromptNodeId, targetNodeId: heroImageNodeId },
+      { op: "create_edge", sourceNodeId: visualPromptNodeId, targetNodeId: variantImageNodeId },
+      { op: "add_node_reference", nodeId: copyNodeId, sourceNodeId: positioningNodeId },
+      { op: "add_node_reference", nodeId: visualPromptNodeId, sourceNodeId: positioningNodeId },
+      { op: "add_node_reference", nodeId: visualPromptNodeId, sourceNodeId: copyNodeId },
+      { op: "add_node_reference", nodeId: heroImageNodeId, sourceNodeId: visualPromptNodeId },
+      { op: "add_node_reference", nodeId: variantImageNodeId, sourceNodeId: visualPromptNodeId },
+      { op: "show_notice", message: "已搭建个人网站 Hero 创作流程节点链。" },
+    ],
+    toolCalls: [],
+    requiresConfirmation: false,
+  };
+}
+
+function buildExplainWorkflowPlan(context: AgentCanvasContext): WorkflowAgentPlan {
+  return {
+    source: TEMPLATE_PLAN_SOURCE,
+    intent: "explain_workflow",
+    summary: explainWorkflow(context),
+    steps: [
+      makePlanStep("analysis", "读取画布上下文", "统计节点、连线、选区、状态和 reference 关系。"),
+      makePlanStep("message", "生成说明", "用工作流节点视角解释当前画布。"),
+    ],
+    actions: [],
+    patches: [],
+    toolCalls: [],
+    requiresConfirmation: false,
+  };
+}
+
+function buildCreateImageFromTextPlan(
+  context: AgentCanvasContext,
+  textNode: AgentCanvasNodeSummary
+): WorkflowAgentPlan {
+  const imageNodeId = createId("agent_image");
+
+  return {
+    source: TEMPLATE_PLAN_SOURCE,
+    intent: "create_image_node",
+    summary: "已基于当前选中文本创建图片节点，并补上 text -> image 连线与 reference。",
+    steps: [
+      makePlanStep("analysis", "识别选中文本", `当前使用文本节点：${textNode.title}`),
+      makePlanStep("planning", "规划图片节点", "创建 image 节点，并把文本节点作为上游输入。"),
+      makePlanStep("patch", "生成画布补丁", "创建图片节点、连线和 reference。"),
+    ],
+    actions: [],
+    patches: [
+      {
+        op: "create_node",
+        nodeId: imageNodeId,
+        nodeKind: "image",
+        position: buildNodePosition(context, 360, 20, textNode.id),
+        node: {
+          title: "图片生成",
+          eyebrow: "图片",
+          prompt: textNode.prompt || "根据左侧文案生成画面",
+          status: "ready",
+        },
+      },
+      { op: "create_edge", sourceNodeId: textNode.id, targetNodeId: imageNodeId },
+      { op: "add_node_reference", nodeId: imageNodeId, sourceNodeId: textNode.id },
+      { op: "show_notice", message: "已根据当前文案创建图片节点，并自动补上连线和 reference。" },
+    ],
+    toolCalls: [],
+    requiresConfirmation: false,
+  };
+}
+
+function isDevPatchThenRunImageGenerationRequest(message: string) {
+  if (!DEV_LOG_ENABLED) return false;
+  return normalizeMessage(message) === normalizeMessage("开发测试：patch 后立即运行图片生成");
+}
+
+function buildDevPatchThenRunImageGenerationPlan(
+  context: AgentCanvasContext,
+  productImageNode: AgentCanvasNodeSummary | null
+): WorkflowAgentPlan {
+  const textNodeId = createId("agent_text");
+  const imageNodeId = createId("agent_image");
+  const textPrompt = "生成一张高级科技感产品广告图，保留参考产品主体。";
+  const productImageAvailable = Boolean(
+    productImageNode?.kind === "image" && productImageNode.imageSummary?.hasUsableImage
+  );
+  const textNodePosition = buildNodePosition(context, 240, productImageAvailable ? 40 : 0, productImageNode?.id);
+  const imageNodePosition = {
+    x: textNodePosition.x + 360,
+    y: textNodePosition.y + 20,
+  };
+
+  const createPatches: AgentPatch[] = [
+    {
+      op: "create_node",
+      nodeId: textNodeId,
+      nodeKind: "text",
+      position: textNodePosition,
+      node: {
+        title: "开发测试 Prompt",
+        eyebrow: "文本",
+        prompt: textPrompt,
+        mode: "script",
+        status: "ready",
+      },
+    },
+    {
+      op: "create_node",
+      nodeId: imageNodeId,
+      nodeKind: "image",
+      position: imageNodePosition,
+      node: {
+        title: "开发测试图片生成",
+        eyebrow: "图片",
+        prompt: "",
+        mode: "generate",
+        status: "ready",
+      },
+    },
+    { op: "create_edge", sourceNodeId: textNodeId, targetNodeId: imageNodeId },
+    { op: "add_node_reference", nodeId: imageNodeId, sourceNodeId: textNodeId },
+  ];
+
+  if (productImageAvailable && productImageNode) {
+    createPatches.push(
+      { op: "create_edge", sourceNodeId: productImageNode.id, targetNodeId: textNodeId },
+      { op: "add_node_reference", nodeId: textNodeId, sourceNodeId: productImageNode.id }
+    );
+  }
+
+  createPatches.push({
+    op: "show_notice",
+    message: productImageAvailable
+      ? "开发测试：已创建 text -> image 链路，并把选中的产品图接入 text reference，接下来会立即运行图片生成。"
+      : "开发测试：已创建 text -> image 链路，接下来会立即运行图片生成。",
+  });
+
+  return {
+    source: TEMPLATE_PLAN_SOURCE,
+    intent: "run_image_generation",
+    summary: productImageAvailable
+      ? "开发测试：在同一个 Agent run 中创建 text / image 节点、补齐产品图间接 reference，并立即执行图片生成。"
+      : "开发测试：在同一个 Agent run 中创建 text / image 节点和 text reference，并立即执行图片生成。",
+    steps: [
+      makePlanStep("analysis", "识别开发测试请求", "用于验证 patch 后立刻执行 run_image_generation 时是否使用最新 nodes。"),
+      makePlanStep("patch", "创建测试节点与 reference", "创建 text / image 节点，并在同一个 run 内补齐引用关系。"),
+      makePlanStep("tool_call", "立即运行图片生成", "验证 run_image_generation 会优先使用 options.nodes，而不是旧的 React state。"),
+    ],
+    actions: [],
+    patches: [],
+    toolCalls: [],
+    executionSteps: [
+      makeExecutionStep({
+        stepId: "dev_create_patch_then_run_nodes",
+        kind: "patch",
+        title: "创建开发测试节点",
+        detail: productImageAvailable
+          ? "创建 text / image 节点，并把当前选中的产品图通过 text 节点间接接入目标 image 节点。"
+          : "创建 text / image 节点，并建立 text -> image reference。",
+        actionType: "patch",
+        patches: createPatches,
+        input: {
+          textNodeId,
+          imageNodeId,
+          productImageNodeId: productImageAvailable ? productImageNode?.id : undefined,
+        },
+      }),
+      makeExecutionStep({
+        stepId: "dev_run_image_generation_immediately",
+        kind: "tool_call",
+        title: "立即运行图片生成",
+        detail: "在同一个 Agent run 中验证 run_image_generation 使用 patch 后最新 nodes。",
+        actionType: "tool_call",
+        dependsOn: ["dev_create_patch_then_run_nodes"],
+        toolCalls: [
+          {
+            id: createId("agent_tool"),
+            name: "run_image_generation",
+            arguments: { nodeId: imageNodeId },
+          },
+        ],
+        input: {
+          targetNodeId: imageNodeId,
+          textNodeId,
+          productImageNodeId: productImageAvailable ? productImageNode?.id : undefined,
+        },
+      }),
+    ],
+    requiresConfirmation: false,
+  };
+}
+
+function buildVisualReversePlan(
+  context: AgentCanvasContext,
+  imageNode: AgentCanvasNodeSummary
+): WorkflowAgentPlan {
+  const textNodeId = createId("agent_text");
+
+  return {
+    source: TEMPLATE_PLAN_SOURCE,
+    intent: "run_visual_reverse",
+    summary: "会先创建一个引用当前图片的反推提示词节点，再调用现有视觉反推能力把结果写回文本节点。",
+    steps: [
+      makePlanStep("analysis", "识别图片节点", `当前使用图片节点：${imageNode.title}`),
+      makePlanStep("planning", "规划视觉反推", "创建 text 节点，并把 image 节点作为 reference。"),
+      makePlanStep("tool_call", "安排视觉反推", "应用补丁后触发现有视觉反推能力。"),
+    ],
+    actions: [],
+    patches: [
+      {
+        op: "create_node",
+        nodeId: textNodeId,
+        nodeKind: "text",
+        position: buildNodePosition(context, 360, -20, imageNode.id),
+        node: {
+          title: "视觉反推 Prompt",
+          eyebrow: "文本",
+          prompt: "",
+          mode: "reverse-prompt",
+          status: "ready",
+        },
+      },
+      { op: "create_edge", sourceNodeId: imageNode.id, targetNodeId: textNodeId },
+      { op: "add_node_reference", nodeId: textNodeId, sourceNodeId: imageNode.id },
+      { op: "show_notice", message: "已创建视觉反推文本节点，准备执行反推。" },
+    ],
+    toolCalls: [
+      {
+        id: createId("agent_tool"),
+        name: "run_visual_reverse",
+        arguments: { nodeId: textNodeId },
+      },
+    ],
+    requiresConfirmation: false,
+  };
+}
+
+function buildReversePromptThenGenerateVariantsPlan(
+  context: AgentCanvasContext,
+  imageNode: AgentCanvasNodeSummary
+): WorkflowAgentPlan {
+  const reverseTextNodeId = createId("agent_text");
+  const variantNodeIds = [1, 2, 3].map(() => createId("agent_image"));
+
+  const reversePromptPatches: AgentPatch[] = [
+    {
+      op: "create_node",
+      nodeId: reverseTextNodeId,
+      nodeKind: "text",
+      position: buildNodePosition(context, 360, -20, imageNode.id),
+      node: {
+        title: "反推提示词",
+        eyebrow: "文本",
+        prompt: "请基于引用图片反推出适合后续生成的详细提示词。",
+        mode: "reverse-prompt",
+        status: "ready",
+      },
+    },
+    { op: "create_edge", sourceNodeId: imageNode.id, targetNodeId: reverseTextNodeId },
+    { op: "add_node_reference", nodeId: reverseTextNodeId, sourceNodeId: imageNode.id },
+    { op: "show_notice", message: "已创建反推提示词节点，准备执行视觉反推。" },
+  ];
+
+  const variantPatches: AgentPatch[] = variantNodeIds.flatMap((variantNodeId, index) => {
+    const position = buildNodePosition(context, 720, index * 220 - 120, reverseTextNodeId);
+    return [
+      {
+        op: "create_node" as const,
+        nodeId: variantNodeId,
+        nodeKind: "image" as const,
+        position,
+        node: {
+          title: `图片变体 ${index + 1}`,
+          eyebrow: "图片",
+          prompt: `基于引用内容生成图片变体 ${index + 1}，保持主体一致，同时调整构图、光线或氛围。`,
+          status: "idle",
+        },
+      },
+      { op: "create_edge" as const, sourceNodeId: reverseTextNodeId, targetNodeId: variantNodeId },
+      { op: "create_edge" as const, sourceNodeId: imageNode.id, targetNodeId: variantNodeId },
+      { op: "add_node_reference" as const, nodeId: variantNodeId, sourceNodeId: reverseTextNodeId },
+      { op: "add_node_reference" as const, nodeId: variantNodeId, sourceNodeId: imageNode.id },
+    ];
+  });
+
+  return {
+    source: TEMPLATE_PLAN_SOURCE,
+    intent: "reverse_prompt_then_generate_variants",
+    summary: "会先基于当前选中的图片反推出提示词，再创建 3 个图片变体节点，并按顺序触发图片生成。",
+    steps: [
+      makePlanStep("analysis", "识别当前图片", `当前使用图片节点：${imageNode.title}`),
+      makePlanStep("planning", "规划多步执行", "先反推提示词，再创建 3 个图片变体并依次运行。"),
+      makePlanStep("tool_call", "串联现有能力", "整个过程仍然只会使用现有 patch 与 toolCall 白名单能力。"),
+    ],
+    actions: [],
+    patches: [],
+    toolCalls: [],
+    executionSteps: [
+      makeExecutionStep({
+        stepId: "create_reverse_prompt_node",
+        kind: "patch",
+        title: "创建反推提示词节点",
+        detail: "创建一个 text 节点来承接视觉反推结果，并引用当前图片节点。",
+        actionType: "patch",
+        patches: reversePromptPatches,
+        input: {
+          sourceImageNodeId: imageNode.id,
+          reverseTextNodeId,
+        },
+      }),
+      makeExecutionStep({
+        stepId: "run_visual_reverse",
+        kind: "tool_call",
+        title: "执行视觉反推",
+        detail: "调用现有视觉反推能力，把结果写回新建的 text 节点 prompt。",
+        actionType: "tool_call",
+        dependsOn: ["create_reverse_prompt_node"],
+        toolCalls: [
+          {
+            id: createId("agent_tool"),
+            name: "run_visual_reverse",
+            arguments: { nodeId: reverseTextNodeId },
+          },
+        ],
+        input: {
+          targetNodeId: reverseTextNodeId,
+        },
+      }),
+      makeExecutionStep({
+        stepId: "create_variant_nodes",
+        kind: "patch",
+        title: "创建 3 个图片变体节点",
+        detail: "每个图片变体节点都会引用反推提示词节点和原始图片节点。",
+        actionType: "patch",
+        dependsOn: ["run_visual_reverse"],
+        patches: [
+          ...variantPatches,
+          { op: "show_notice", message: "已创建 3 个图片变体节点，准备依次生成图片。" },
+        ],
+        input: {
+          sourceImageNodeId: imageNode.id,
+          reverseTextNodeId,
+          variantNodeIds,
+        },
+      }),
+      ...variantNodeIds.map((variantNodeId, index) =>
+        makeExecutionStep({
+          stepId: `run_variant_generation_${index + 1}`,
+          kind: "tool_call",
+          title: `生成图片变体 ${index + 1}`,
+          detail: "调用现有图片生成能力，把结果写回对应 image 节点。",
+          actionType: "tool_call",
+          dependsOn: ["create_variant_nodes"],
+          toolCalls: [
+            {
+              id: createId("agent_tool"),
+              name: "run_image_generation",
+              arguments: { nodeId: variantNodeId },
+            },
+          ],
+          input: {
+            targetNodeId: variantNodeId,
+            variantIndex: index + 1,
+          },
+        })
+      ),
+    ],
+    requiresConfirmation: false,
+  };
+}
+
+function buildRunImagePlan(imageNode: AgentCanvasNodeSummary): WorkflowAgentPlan {
+  return {
+    source: TEMPLATE_PLAN_SOURCE,
+    intent: "run_image_generation",
+    summary: `准备运行图片节点：${imageNode.title}`,
+    steps: [
+      makePlanStep("analysis", "识别图片节点", `当前使用图片节点：${imageNode.title}`),
+      makePlanStep("tool_call", "安排图片生成", "触发现有图片生成流程，不重写 /api/ai/image。"),
+    ],
+    actions: [],
+    patches: [{ op: "show_notice", message: `准备运行图片节点：${imageNode.title}` }],
+    toolCalls: [
+      {
+        id: createId("agent_tool"),
+        name: "run_image_generation",
+        arguments: { nodeId: imageNode.id },
+      },
+    ],
+    requiresConfirmation: false,
+  };
+}
+
+function buildImprovePromptPlan(node: AgentCanvasNodeSummary): WorkflowAgentPlan {
+  return {
+    source: TEMPLATE_PLAN_SOURCE,
+    intent: "update_prompt",
+    summary: `已优化 ${node.title} 的 prompt，使其更适合后续生成。`,
+    steps: [
+      makePlanStep("analysis", "读取当前节点", `当前节点：${node.title}`),
+      makePlanStep("planning", "优化 prompt", "保留原意，同时增强专业度、层次和画面要求。"),
+      makePlanStep("patch", "生成画布补丁", "更新节点 params.prompt。"),
+    ],
+    actions: [],
+    patches: [
+      {
+        op: "update_node_data",
+        nodeId: node.id,
+        dataPatch: {
+          prompt: improvePrompt(node.prompt, node.kind),
+          status: "ready",
+        },
+      },
+      { op: "show_notice", message: `已优化 ${node.title} 的 prompt。` },
+    ],
+    toolCalls: [],
+    requiresConfirmation: false,
+  };
+}
+
+function buildCreateTextNodePlan(context: AgentCanvasContext): WorkflowAgentPlan {
+  return {
+    source: TEMPLATE_PLAN_SOURCE,
+    intent: "create_text_node",
+    summary: "已在画布上创建一个文本节点。",
+    steps: [
+      makePlanStep("analysis", "识别需求", "用户要新建一个文本节点。"),
+      makePlanStep("patch", "生成画布补丁", "创建 text 节点。"),
+    ],
+    actions: [],
+    patches: [
+      {
+        op: "create_node",
+        nodeId: createId("agent_text"),
+        nodeKind: "text",
+        position: buildNodePosition(context, 80, 80),
+        node: {
+          title: "文本节点",
+          eyebrow: "文本",
+          prompt: "",
+          mode: "script",
+          status: "idle",
+        },
+      },
+      { op: "show_notice", message: "已创建一个文本节点。" },
+    ],
+    toolCalls: [],
+    requiresConfirmation: false,
+  };
+}
+
+function buildCreateImageNodePlan(context: AgentCanvasContext): WorkflowAgentPlan {
+  return {
+    source: TEMPLATE_PLAN_SOURCE,
+    intent: "create_image_node",
+    summary: "已在画布上创建一个图片节点。",
+    steps: [
+      makePlanStep("analysis", "识别需求", "用户要新建一个图片节点。"),
+      makePlanStep("patch", "生成画布补丁", "创建 image 节点。"),
+    ],
+    actions: [],
+    patches: [
+      {
+        op: "create_node",
+        nodeId: createId("agent_image"),
+        nodeKind: "image",
+        position: buildNodePosition(context, 80, 80),
+        node: {
+          title: "图片节点",
+          eyebrow: "图片",
+          prompt: "",
+          status: "idle",
+        },
+      },
+      { op: "show_notice", message: "已创建一个图片节点。" },
+    ],
+    toolCalls: [],
+    requiresConfirmation: false,
+  };
+}
+
+function tryBuildTemplatePlan(message: string, context: AgentCanvasContext): WorkflowAgentPlan | null {
+  const normalized = normalizeMessage(message);
+  const focusedNode = getNodeByPreference(context);
+  const focusedTextNode = getNodeByPreference(context, (node) => node.kind === "text");
+  const focusedImageNode = getNodeByPreference(context, (node) => node.kind === "image");
+  const matchedTemplate = matchWorkflowAgentTemplate(message);
+
+  if (isDevPatchThenRunImageGenerationRequest(message)) {
+    return buildDevPatchThenRunImageGenerationPlan(context, focusedImageNode);
+  }
+
+  if (matchedTemplate) {
+    if (matchedTemplate.requiredSelection === "image_node" && !focusedImageNode) {
+      return buildMissingSelectionPlan(`要使用“${matchedTemplate.name}”，需要先选中一个图片节点。`);
+    }
+
+    const templatePlan = buildWorkflowAgentTemplatePlan(matchedTemplate.templateId, context, {
+      rawMessage: message,
+    });
+    if (!templatePlan) {
+      return buildFallbackPlan("模板暂时不可执行。", `模板 ${matchedTemplate.templateId} 当前无法安全生成可执行计划。`);
+    }
+
+    return templatePlan;
+  }
+
+  if (
+    normalized.includes("解释当前工作流") ||
+    normalized.includes("分析当前工作流") ||
+    normalized.includes("讲一下当前工作流")
+  ) {
+    return buildExplainWorkflowPlan(context);
+  }
+
+  if (
+    normalized.includes("根据这个文案创建图片节点") ||
+    normalized.includes("根据文案创建图片节点") ||
+    normalized.includes("根据选中节点创建图片节点")
+  ) {
+    if (!focusedTextNode) {
+      return buildMissingSelectionPlan("要根据文案创建图片节点，需要先选中一个文本节点。");
+    }
+    return buildCreateImageFromTextPlan(context, focusedTextNode);
+  }
+
+  if (
+    (normalized.includes("先反推出提示词") || normalized.includes("先反推")) &&
+    (normalized.includes("再生成3个图片变体") || normalized.includes("生成3个图片变体"))
+  ) {
+    if (!focusedImageNode) {
+      return buildMissingSelectionPlan("要先选中一个图片节点，我才能先反推出提示词，再继续生成 3 个图片变体。");
+    }
+    return buildReversePromptThenGenerateVariantsPlan(context, focusedImageNode);
+  }
+
+  if (
+    normalized.includes("反推这张图的prompt") ||
+    normalized.includes("反推这张图的提示词") ||
+    normalized.includes("反推图片prompt") ||
+    normalized.includes("当前图片生成一个反推提示词节点") ||
+    normalized.includes("当前图片生成反推提示词节点") ||
+    normalized.includes("选中的图片生成一个反推提示词节点") ||
+    normalized === "反推"
+  ) {
+    if (!focusedImageNode) {
+      return buildMissingSelectionPlan("要反推图片 prompt，需要先选中一个图片节点。");
+    }
+    return buildVisualReversePlan(context, focusedImageNode);
+  }
+
+  if (normalized.includes("运行这个图片节点") || normalized.includes("运行图片节点")) {
+    if (!focusedImageNode) {
+      return buildMissingSelectionPlan("要运行图片节点，需要先选中一个图片节点。");
+    }
+    return buildRunImagePlan(focusedImageNode);
+  }
+
+  if (
+    normalized.includes("个人网站hero创作流程") ||
+    normalized.includes("hero创作流程") ||
+    normalized.includes("搭一个个人网站hero")
+  ) {
+    return buildHeroFlowPlan(context);
+  }
+
+  if (
+    normalized.includes("把这个prompt改高级一点") ||
+    normalized.includes("改高级一点") ||
+    normalized.includes("优化这个prompt") ||
+    (normalized.includes("选中文本节点") && normalized.includes("prompt"))
+  ) {
+    if (!focusedNode) {
+      return buildMissingSelectionPlan("要优化 prompt，需要先选中一个文本节点或图片节点。");
+    }
+    return buildImprovePromptPlan(focusedNode);
+  }
+
+  if (normalized.includes("创建一个文本节点") || normalized.includes("新建文本节点")) {
+    return buildCreateTextNodePlan(context);
+  }
+
+  if (normalized.includes("创建一个图片节点") || normalized.includes("新建图片节点")) {
+    return buildCreateImageNodePlan(context);
+  }
+
+  return null;
+}
+
+function normalizePlannerIntent(
+  intent: WorkflowAgentPlannerDraft["intent"],
+  actions: WorkflowAgentPlannerDraft["actions"]
+): WorkflowAgentIntent {
+  if (actions.some((action) => action.type === "refuse")) {
+    return intent === "destructive_request" ? "destructive_request" : "reject_request";
+  }
+  return intent;
+}
+
+function normalizePlannerToolName(
+  toolName: string | undefined,
+  intentHint?: WorkflowAgentIntent
+): AgentToolCall["name"] | null {
+  if (!toolName) {
+    if (intentHint === "run_visual_reverse") return "run_visual_reverse";
+    if (intentHint === "run_image_generation") return "run_image_generation";
+    return null;
+  }
+
+  const normalized = toolName.trim().toLowerCase();
+  if (
+    normalized === "run_visual_reverse" ||
+    normalized === "visual_reverse" ||
+    normalized === "reverse_prompt" ||
+    normalized === "run_reverse_prompt" ||
+    normalized.includes("reverse") ||
+    normalized.includes("reason") ||
+    normalized.includes("prompt") ||
+    toolName.includes("反推")
+  ) {
+    return "run_visual_reverse";
+  }
+
+  if (
+    normalized === "run_image_generation" ||
+    normalized === "image_generation" ||
+    normalized === "generate_image" ||
+    normalized.includes("image") ||
+    normalized.includes("generate") ||
+    toolName.includes("图片") ||
+    toolName.includes("生成")
+  ) {
+    return "run_image_generation";
+  }
+
+  return null;
+}
+
+function normalizePlannerTarget(target: string | undefined): "focused_or_selected" | "node" {
+  if (!target) return "focused_or_selected";
+  const normalized = target.trim().toLowerCase();
+  if (
+    normalized === "focused_or_selected" ||
+    normalized === "focused" ||
+    normalized === "selected" ||
+    normalized === "current" ||
+    normalized.includes("focus") ||
+    normalized.includes("select") ||
+    target.includes("当前") ||
+    target.includes("选中")
+  ) {
+    return "focused_or_selected";
+  }
+
+  return "node";
+}
+
+function resolvePlannerReference(
+  value: string | undefined,
+  context: AgentCanvasContext,
+  aliasMap: Map<string, string>,
+  positionMap: Map<string, { x: number; y: number }>
+) {
+  if (!value) return null;
+  if (value === "focused") {
+    return context.focusedNodeId ?? context.selectedNodeIds[0] ?? null;
+  }
+  if (value === "selected") {
+    return context.selectedNodeIds[0] ?? null;
+  }
+  if (aliasMap.has(value)) {
+    return aliasMap.get(value) ?? null;
+  }
+  if (positionMap.has(value)) {
+    return value;
+  }
+  return null;
+}
+
+function resolvePlannerPosition(
+  context: AgentCanvasContext,
+  referenceId: string | undefined,
+  offsetX: number,
+  offsetY: number,
+  positionMap: Map<string, { x: number; y: number }>
+) {
+  const anchorId = referenceId && positionMap.has(referenceId) ? referenceId : undefined;
+  if (anchorId) {
+    const position = positionMap.get(anchorId);
+    if (position) {
+      return {
+        x: position.x + offsetX,
+        y: position.y + offsetY,
+      };
+    }
+  }
+
+  return buildNodePosition(context, offsetX, offsetY, anchorId);
+}
+
+function compilePlannerDraft(
+  userMessage: string,
+  context: AgentCanvasContext,
+  draft: WorkflowAgentPlannerDraft
+): WorkflowAgentPlan {
+  const normalizedUserMessage = normalizeMessage(userMessage);
+  const aliasMap = new Map<string, string>();
+  const positionMap = new Map<string, { x: number; y: number }>();
+  let lastCreatedNodeId: string | null = null;
+  context.nodes.forEach((node) => {
+    positionMap.set(node.id, node.position);
+  });
+
+  const patches: AgentPatch[] = [];
+  const toolCalls: AgentToolCall[] = [];
+
+  for (const action of draft.actions) {
+    switch (action.type) {
+      case "create_node": {
+        const actualNodeId = createId(action.nodeKind === "image" ? "agent_image" : "agent_text");
+        aliasMap.set(action.nodeId, actualNodeId);
+        lastCreatedNodeId = actualNodeId;
+        const sourceNodeId =
+          resolvePlannerReference(action.sourceNodeId, context, aliasMap, positionMap) ?? undefined;
+        const position = resolvePlannerPosition(
+          context,
+          sourceNodeId,
+          action.offsetX ?? 360,
+          action.offsetY ?? (action.nodeKind === "image" ? 20 : 0),
+          positionMap
+        );
+        positionMap.set(actualNodeId, position);
+        positionMap.set(action.nodeId, position);
+
+        patches.push({
+          op: "create_node",
+          nodeId: actualNodeId,
+          nodeKind: action.nodeKind,
+          position,
+          node: {
+            title: action.title ?? (action.nodeKind === "image" ? "图片节点" : "文本节点"),
+            eyebrow: action.eyebrow ?? (action.nodeKind === "image" ? "图片" : "文本"),
+            prompt: action.prompt ?? "",
+            model: action.model,
+            mode: action.mode,
+            status: action.status ?? "ready",
+          },
+        });
+
+        if (sourceNodeId && action.connectFromSource) {
+          patches.push({
+            op: "create_edge",
+            sourceNodeId,
+            targetNodeId: actualNodeId,
+          });
+        }
+
+        if (sourceNodeId && action.addReferenceFromSource) {
+          patches.push({
+            op: "add_node_reference",
+            nodeId: actualNodeId,
+            sourceNodeId,
+          });
+        }
+        break;
+      }
+      case "update_node_prompt": {
+        const target = normalizePlannerTarget(action.target);
+        const targetNodeId =
+          target === "focused_or_selected"
+            ? context.focusedNodeId ?? context.selectedNodeIds[0] ?? null
+            : resolvePlannerReference(action.nodeId, context, aliasMap, positionMap);
+        if (!targetNodeId) {
+          throw new Error("Planner requested a prompt update, but no valid target node was found.");
+        }
+        patches.push({
+          op: "update_node_data",
+          nodeId: targetNodeId,
+          dataPatch: {
+            prompt: action.prompt,
+            status: action.status ?? "ready",
+          },
+        });
+        break;
+      }
+      case "create_edge": {
+        const sourceNodeId =
+          resolvePlannerReference(action.sourceNodeId, context, aliasMap, positionMap) ??
+          context.focusedNodeId ??
+          context.selectedNodeIds[0] ??
+          null;
+        const targetNodeId =
+          resolvePlannerReference(action.targetNodeId, context, aliasMap, positionMap) ??
+          lastCreatedNodeId;
+        if (!sourceNodeId || !targetNodeId) {
+          throw new Error("Planner requested an edge, but the source or target node could not be resolved.");
+        }
+        patches.push({
+          op: "create_edge",
+          sourceNodeId,
+          targetNodeId,
+        });
+        break;
+      }
+      case "add_node_reference": {
+        const nodeId =
+          resolvePlannerReference(action.nodeId, context, aliasMap, positionMap) ?? lastCreatedNodeId;
+        const sourceNodeId =
+          resolvePlannerReference(action.sourceNodeId, context, aliasMap, positionMap) ??
+          context.focusedNodeId ??
+          context.selectedNodeIds[0] ??
+          null;
+        if (!nodeId || !sourceNodeId) {
+          throw new Error("Planner requested a reference, but the node ids could not be resolved.");
+        }
+        patches.push({
+          op: "add_node_reference",
+          nodeId,
+          sourceNodeId,
+        });
+        break;
+      }
+      case "run_tool": {
+        const nodeId =
+          resolvePlannerReference(action.nodeId, context, aliasMap, positionMap) ?? lastCreatedNodeId;
+        if (!nodeId) {
+          throw new Error("Planner requested a tool call, but the target node could not be resolved.");
+        }
+        const toolName = normalizePlannerToolName(action.toolName, draft.intent);
+        if (!toolName) {
+          throw new Error(`Planner requested an unsupported tool call: ${action.toolName ?? "unknown"}`);
+        }
+        if (
+          draft.intent === "create_image_variants" &&
+          toolName === "run_image_generation" &&
+          !normalizedUserMessage.includes("运行") &&
+          !normalizedUserMessage.includes("立即生成") &&
+          !normalizedUserMessage.includes("现在生成")
+        ) {
+          break;
+        }
+        toolCalls.push({
+          id: createId("agent_tool"),
+          name: toolName,
+          arguments: { nodeId },
+        });
+        break;
+      }
+      case "show_notice": {
+        patches.push({
+          op: "show_notice",
+          message: action.message,
+        });
+        break;
+      }
+      case "refuse":
+        break;
+      default: {
+        const unknownAction: never = action;
+        throw new Error(
+          `Unsupported planner action: ${(unknownAction as { type?: string }).type ?? "unknown"}`
+        );
+      }
+    }
+  }
+
+  const normalizedIntent = normalizePlannerIntent(draft.intent, draft.actions);
+  const hasExecutableAction = draft.actions.some(
+    (action) => action.type !== "show_notice" && action.type !== "refuse"
+  );
+  const safePatches =
+    !hasExecutableAction &&
+    (normalizedIntent === "reject_request" ||
+      normalizedIntent === "destructive_request" ||
+      normalizedIntent === "unknown")
+      ? patches.filter((patch) => patch.op !== "show_notice")
+      : patches;
+
+  return {
+    source: LLM_PLAN_SOURCE,
+    intent: normalizedIntent,
+    summary: draft.summary,
+    steps: draft.steps,
+    actions: draft.actions,
+    patches: safePatches,
+    toolCalls,
+    requiresConfirmation:
+      safePatches.length > 0 &&
+      (draft.requiresConfirmation || safePatches.some((patch) => patch.op === "delete_edge")),
+  };
+}
+
+function isDestructiveRequest(message: string) {
+  const normalized = normalizeMessage(message);
+  return (
+    normalized.includes("删除所有节点") ||
+    normalized.includes("删掉所有节点") ||
+    normalized.includes("清空画布")
+  );
+}
+
+function buildPlannerSelectionGuardPlan(message: string, context: AgentCanvasContext) {
+  const normalized = normalizeMessage(message);
+  const selectedImageNode = getNodeByPreference(context, (node) => node.kind === "image");
+  const selectedTextNode = getNodeByPreference(context, (node) => node.kind === "text");
+
+  const needsImageSelection =
+    (normalized.includes("当前图片") ||
+      normalized.includes("选中图片") ||
+      normalized.includes("这个图片") ||
+      normalized.includes("变体") ||
+      normalized.includes("反推")) &&
+    (normalized.includes("图片") || normalized.includes("节点"));
+  if (needsImageSelection && !selectedImageNode) {
+    return buildMissingSelectionPlan("要基于当前图片执行这个请求，需要先选择一个图片节点。");
+  }
+
+  const needsTextSelection =
+    (normalized.includes("选中文本节点") || normalized.includes("这个文本节点")) &&
+    (normalized.includes("prompt") || normalized.includes("提示词") || normalized.includes("文案"));
+  if (needsTextSelection && !selectedTextNode) {
+    return buildMissingSelectionPlan("要修改选中文本节点的 prompt，需要先选择一个文本节点。");
+  }
+
+  return null;
+}
+
+function resolveTemplatePlanFromPlannerDraft(
+  context: AgentCanvasContext,
+  draft: WorkflowAgentPlannerDraft
+): WorkflowAgentPlan | null {
+  if (!draft.templateId) return null;
+
+  const template = getWorkflowAgentTemplate(draft.templateId);
+  if (!template) {
+    throw new Error(`Planner requested an unknown template: ${draft.templateId}`);
+  }
+
+  if (template.requiredSelection === "image_node" && !getNodeByPreference(context, (node) => node.kind === "image")) {
+    return buildMissingSelectionPlan(`要使用“${template.name}”，需要先选中一个图片节点。`);
+  }
+
+  const plan = buildWorkflowAgentTemplatePlan(template.templateId, context, {
+    params: draft.templateParams,
+  });
+  if (!plan) {
+    throw new Error(`Template ${template.templateId} could not be compiled into a safe plan.`);
+  }
+
+  return plan;
+}
+
+export async function runWorkflowAgentOrchestrator(
+  input: RunWorkflowAgentOrchestratorInput
+): Promise<WorkflowAgentRunResponse> {
+  const templatePlan = tryBuildTemplatePlan(input.message, input.canvasContext);
+  if (templatePlan) {
+    return buildResponse(input.message, templatePlan);
+  }
+
+  if (isDestructiveRequest(input.message)) {
+    logPlannerEvent("plan_rejected", {
+      planSource: FALLBACK_PLAN_SOURCE,
+      intent: "destructive_request",
+      actionCount: 0,
+      rejectedReason: "destructive_request",
+    });
+    return buildResponse(
+      input.message,
+      buildFallbackPlan("这是一个破坏性请求。", "当前 Planner 不会直接删除所有节点。请改成更精确、可确认的小范围操作。")
+    );
+  }
+
+  const selectionGuardPlan = buildPlannerSelectionGuardPlan(input.message, input.canvasContext);
+  if (selectionGuardPlan) {
+    logPlannerEvent("plan_rejected", {
+      planSource: selectionGuardPlan.source,
+      intent: selectionGuardPlan.intent,
+      actionCount: selectionGuardPlan.actions.length,
+      rejectedReason: "missing_selection",
+    });
+    return buildResponse(input.message, selectionGuardPlan);
+  }
+
+  try {
+    const draft = await planWorkflowAgentWithLlm({
+      message: input.message,
+      canvasContext: input.canvasContext,
+      conversation: input.conversation,
+      plannerModel: input.options?.plannerModel,
+    });
+
+    const plannerTemplatePlan = resolveTemplatePlanFromPlannerDraft(input.canvasContext, draft);
+    if (plannerTemplatePlan) {
+      return buildResponse(input.message, plannerTemplatePlan);
+    }
+
+    const plan = compilePlannerDraft(input.message, input.canvasContext, draft);
+    return buildResponse(input.message, plan);
+  } catch (error) {
+    const rejectedReason = summarizeWorkflowAgentSchemaError(error);
+    logPlannerEvent("plan_rejected", {
+      planSource: FALLBACK_PLAN_SOURCE,
+      intent: "reject_request",
+      actionCount: 0,
+      rejectedReason,
+    });
+    const detail =
+      error instanceof Error
+        ? `这次没有修改画布，因为 Planner 返回的结构不合法或无法安全执行：${rejectedReason || error.message}`
+        : "这次没有修改画布，因为 Planner 返回的结构不合法或无法安全执行。";
+    return buildResponse(input.message, buildFallbackPlan("Planner 未生成可执行计划。", detail));
+  }
+}
