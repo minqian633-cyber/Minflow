@@ -308,7 +308,7 @@ function ConfirmDeleteDialog({
 }) {
   return (
     <div className="absolute inset-0 z-[90] flex items-center justify-center bg-black/58 backdrop-blur-[1px]">
-      <div className="w-[344px] rounded-xl border border-white/12 bg-[#2a2a2b] p-5 text-zinc-100 shadow-[0_22px_80px_rgba(0,0,0,0.6)]">
+      <div className="mf-modal-panel w-[344px] rounded-xl border border-white/12 bg-[#2a2a2b] p-5 text-zinc-100 shadow-[0_22px_80px_rgba(0,0,0,0.6)]">
         <h3 className="text-sm font-semibold text-white">{title}</h3>
         <p className="mt-4 text-sm leading-6 text-zinc-400">{description}</p>
         <div className="mt-5 flex justify-end gap-3">
@@ -342,7 +342,7 @@ function AssetPreview({
 
   return (
     <div data-testid="workflow-asset-preview" className="absolute inset-0 z-[70] flex items-center justify-center bg-black/62 px-8 backdrop-blur-sm">
-      <div className="grid max-h-[86vh] w-[880px] max-w-full grid-cols-[minmax(0,1fr)_260px] overflow-hidden rounded-2xl border border-white/12 bg-[#202123] text-zinc-100 shadow-[0_32px_110px_rgba(0,0,0,0.62)]">
+      <div className="mf-modal-panel grid max-h-[86vh] w-[880px] max-w-full grid-cols-[minmax(0,1fr)_260px] overflow-hidden rounded-2xl border border-white/12 bg-[#202123] text-zinc-100 shadow-[0_32px_110px_rgba(0,0,0,0.62)]">
         <div className="flex min-h-[520px] items-center justify-center bg-[#111214] p-8">
           <MediaPreview mediaType={asset.mediaType} url={asset.url} thumbnailUrl={asset.thumbnailUrl} title={asset.name} className={asset.mediaType === "image" ? "bg-white" : ""} />
         </div>
@@ -440,7 +440,7 @@ function HistoryPreview({
 
   return (
     <div data-testid="workflow-history-preview" className="absolute inset-0 z-[70] flex items-center justify-center bg-black/62 px-8 backdrop-blur-sm">
-      <div className="grid max-h-[86vh] w-[920px] max-w-full grid-cols-[minmax(0,1fr)_300px] overflow-hidden rounded-2xl border border-white/12 bg-[#202123] text-zinc-100 shadow-[0_32px_110px_rgba(0,0,0,0.62)]">
+      <div className="mf-modal-panel grid max-h-[86vh] w-[920px] max-w-full grid-cols-[minmax(0,1fr)_300px] overflow-hidden rounded-2xl border border-white/12 bg-[#202123] text-zinc-100 shadow-[0_32px_110px_rgba(0,0,0,0.62)]">
         <div className="flex min-h-[520px] items-center justify-center bg-[#111214] p-8">
           <MediaPreview mediaType={item.mediaType} url={item.url} thumbnailUrl={item.thumbnailUrl} title={item.title} />
         </div>
@@ -548,7 +548,7 @@ function AssetLibraryDialog({
   return (
     <div
       data-testid="workflow-assets-modal"
-      className="absolute left-1/2 top-1/2 z-40 h-[72vh] max-h-[760px] w-[72vw] max-w-[1120px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-white/10 bg-[#191a1c]/97 text-zinc-200 shadow-[0_34px_110px_rgba(0,0,0,0.62)] backdrop-blur-xl"
+      className="mf-modal-panel absolute left-1/2 top-1/2 z-40 h-[72vh] max-h-[760px] w-[72vw] max-w-[1120px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-white/10 bg-[#191a1c]/97 text-zinc-200 shadow-[0_34px_110px_rgba(0,0,0,0.62)] backdrop-blur-xl"
     >
       <input
         ref={uploadInputRef}
@@ -752,7 +752,7 @@ function HistoryPanel({
   return (
     <div
       data-testid="workflow-history-modal"
-      className="absolute left-1/2 top-1/2 z-40 flex h-[72vh] max-h-[760px] w-[72vw] max-w-[1120px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#262626] text-zinc-200 shadow-[0_34px_110px_rgba(0,0,0,0.62)] backdrop-blur-xl"
+      className="mf-modal-panel absolute left-1/2 top-1/2 z-40 flex h-[72vh] max-h-[760px] w-[72vw] max-w-[1120px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#262626] text-zinc-200 shadow-[0_34px_110px_rgba(0,0,0,0.62)] backdrop-blur-xl"
     >
       <header className="flex items-center justify-between px-5 py-4">
         <div className="flex items-center gap-5">
@@ -949,7 +949,7 @@ function HistoryPanel({
 
 function PlaceholderModal({ title, onClose }: { title: string; onClose: () => void }) {
   return (
-    <div className="absolute left-[116px] top-[22%] z-40 w-[520px] rounded-2xl border border-white/10 bg-[#1f2022]/96 p-8 text-zinc-200 shadow-[0_30px_90px_rgba(0,0,0,0.55)] backdrop-blur-xl">
+    <div className="mf-modal-panel absolute left-[116px] top-[22%] z-40 w-[520px] rounded-2xl border border-white/10 bg-[#1f2022]/96 p-8 text-zinc-200 shadow-[0_30px_90px_rgba(0,0,0,0.55)] backdrop-blur-xl">
       <div className="flex items-center justify-between">
         <h2 className="text-xl font-bold text-white">{title}</h2>
         <button type="button" onClick={onClose} className="rounded-lg p-2 text-zinc-500 hover:bg-white/8 hover:text-white">
@@ -971,7 +971,7 @@ function WorkflowsPanel({
   onInsertOneClickDetailPage: () => void;
 }) {
   return (
-    <div className="absolute left-[116px] top-[14%] z-40 flex max-h-[76vh] w-[640px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#1f2022]/96 text-zinc-200 shadow-[0_30px_90px_rgba(0,0,0,0.55)] backdrop-blur-xl">
+    <div className="mf-modal-panel absolute left-[116px] top-[14%] z-40 flex max-h-[76vh] w-[640px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#1f2022]/96 text-zinc-200 shadow-[0_30px_90px_rgba(0,0,0,0.55)] backdrop-blur-xl">
       <header className="flex items-center justify-between border-b border-white/10 px-5 py-4">
         <div>
           <h2 className="text-xl font-bold text-white">我的工作流</h2>

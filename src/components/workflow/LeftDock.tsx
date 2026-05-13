@@ -23,7 +23,7 @@ const dockItems: Array<{
 
 export default function LeftDock({ activeModal, onAddClick, onOpenModal }: LeftDockProps) {
   return (
-    <div className="absolute left-5 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-2 rounded-full border border-white/10 bg-[#1d1d20]/88 px-2 py-3 shadow-[0_18px_50px_rgba(0,0,0,0.42)] backdrop-blur">
+    <div className="mf-panel absolute left-5 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-2 rounded-full border border-white/10 bg-[#1d1d20]/88 px-2 py-3 shadow-[0_18px_50px_rgba(0,0,0,0.42)] backdrop-blur">
       <button
         type="button"
         onClick={onAddClick}

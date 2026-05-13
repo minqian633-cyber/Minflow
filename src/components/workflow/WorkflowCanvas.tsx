@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import {
   addEdge,
   applyEdgeChanges,
@@ -11,6 +11,7 @@ import {
   MiniMap,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   useEdgesState,
   useNodesState,
   useReactFlow,
@@ -29,15 +30,17 @@ import {
 import {
   Bell,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   Grid3X3,
-  HelpCircle,
   Map,
+  Moon,
   Play,
   Scan,
   Save,
   Share2,
-  SquarePen,
+  Sun,
   Type,
   Upload,
   UserCircle,
@@ -130,6 +133,7 @@ function WorkflowConnectionEdge({
     curvature: 0.34,
   });
   const isActive = selected || Boolean((data as { active?: boolean } | undefined)?.active);
+  const flowEnabled = Boolean((data as { flowEnabled?: boolean } | undefined)?.flowEnabled);
 
   return (
     <>
@@ -146,7 +150,7 @@ function WorkflowConnectionEdge({
           filter: isActive ? "drop-shadow(0 0 3px rgba(120, 188, 255, 0.22))" : "none",
         }}
       />
-      {isActive ? (
+      {isActive && flowEnabled ? (
         <g className="workflow-edge-flow" pointerEvents="none">
           {[0, 1, 2].map((segmentIndex) => (
             <g key={segmentIndex} className={`workflow-edge-flow-segment workflow-edge-flow-segment-${segmentIndex}`}>
@@ -172,6 +176,7 @@ const DEFAULT_CANVAS_ID = "canvas_001";
 const ASSET_HISTORY_LIST_CACHE_TTL_MS = 45_000;
 const ASSET_HISTORY_PAGE_LIMIT = 30;
 const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
+type WorkflowTheme = "dark" | "light";
 const DEFAULT_VISUAL_REVERSE_PROMPT =
   "请基于引用图片反推出适合后续生成图片的详细中文提示词。请描述主体、材质、颜色、构图、光影、背景、风格和关键细节。";
 
@@ -729,7 +734,7 @@ type TopBarProps = {
 
 function TopBar({ workflowName, lastSavedAt, onNameChange, onSave, onImport, onExport, onRunCheck, onToggleAssistant }: TopBarProps) {
   return (
-    <header className="absolute left-0 right-0 top-0 z-30 flex h-16 items-center justify-between px-7 text-zinc-200">
+    <header className="mf-topbar absolute left-0 right-0 top-0 z-30 flex h-16 items-center justify-between px-7 text-zinc-200">
       <div className="flex items-center gap-3">
         <span className="relative flex h-6 w-6 items-center justify-center rounded bg-[#8bff91] text-zinc-950">
           <span className="h-3 w-3 rounded-sm bg-zinc-950" />
@@ -789,13 +794,29 @@ function TopBar({ workflowName, lastSavedAt, onNameChange, onSave, onImport, onE
   );
 }
 
-function CanvasControls() {
+type CanvasControlsProps = {
+  edgeFlowEnabled: boolean;
+  minimapVisible: boolean;
+  theme: WorkflowTheme;
+  onToggleEdgeFlow: () => void;
+  onToggleMinimap: () => void;
+  onToggleTheme: () => void;
+};
+
+function CanvasControls({
+  edgeFlowEnabled,
+  minimapVisible,
+  theme,
+  onToggleEdgeFlow,
+  onToggleMinimap,
+  onToggleTheme,
+}: CanvasControlsProps) {
   const reactFlow = useReactFlow();
   const [zoom, setZoom] = useState(58);
 
   return (
     <div className="absolute bottom-5 left-5 z-30 flex items-center gap-3">
-      <div className="flex h-10 items-center gap-3 rounded-full border border-white/10 bg-[#1d1d20]/90 px-3 text-zinc-400 shadow-lg backdrop-blur">
+      <div className="mf-toolbar flex h-10 items-center gap-3 rounded-full border border-white/10 bg-[#1d1d20]/90 px-3 text-zinc-400 shadow-lg backdrop-blur">
         <button type="button" onClick={() => reactFlow.fitView({ padding: 0.24 })} className="rounded-full p-1 hover:bg-white/10 hover:text-white" title="适配视图">
           <Map className="h-4 w-4" />
         </button>
@@ -819,11 +840,34 @@ function CanvasControls() {
           className="h-1 w-20 accent-[#1effc9]"
         />
       </div>
-      <button type="button" className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white" title="帮助">
-        <HelpCircle className="h-4 w-4" />
+      <button
+        type="button"
+        onClick={onToggleEdgeFlow}
+        className="mf-button flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white"
+        data-active={edgeFlowEnabled}
+        title={edgeFlowEnabled ? "关闭连线流光" : "开启连线流光"}
+        aria-pressed={edgeFlowEnabled}
+      >
+        <WandSparkles className="h-4 w-4" />
       </button>
-      <button type="button" className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white" title="记录">
-        <SquarePen className="h-4 w-4" />
+      <button
+        type="button"
+        onClick={onToggleMinimap}
+        className="mf-button flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white"
+        data-active={minimapVisible}
+        title={minimapVisible ? "隐藏缩略图" : "显示缩略图"}
+        aria-pressed={minimapVisible}
+      >
+        {minimapVisible ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+      </button>
+      <button
+        type="button"
+        onClick={onToggleTheme}
+        className="mf-button flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white"
+        title={theme === "dark" ? "切换亮色主题" : "切换暗色主题"}
+        aria-label={theme === "dark" ? "切换亮色主题" : "切换暗色主题"}
+      >
+        {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
       </button>
     </div>
   );
@@ -1052,6 +1096,11 @@ function WorkflowCanvasInner() {
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<string[]>([]);
   const [activeModal, setActiveModal] = useState<WorkflowModal>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [edgeFlowEnabled, setEdgeFlowEnabled] = useState(false);
+  const [minimapVisible, setMinimapVisible] = useState(true);
+  const [canvasSettingsRestored, setCanvasSettingsRestored] = useState(false);
+  const [theme, setTheme] = useState<WorkflowTheme>("dark");
+  const [themeRestored, setThemeRestored] = useState(false);
   const [agentImageReferenceNodeIds, setAgentImageReferenceNodeIds] = useState<string[]>([]);
   const [agentImageReferencesPinned, setAgentImageReferencesPinned] = useState(false);
   const [assetItems, setAssetItems] = useState<Asset[]>([]);
@@ -1099,6 +1148,41 @@ function WorkflowCanvasInner() {
   const historyListCacheRef = useRef<globalThis.Map<string, HistoryListCacheEntry>>(new globalThis.Map());
   const activeAssetListKeyRef = useRef("");
   const activeHistoryListKeyRef = useRef("");
+
+  useEffect(() => {
+    const restoreTimer = window.setTimeout(() => {
+      setEdgeFlowEnabled(localStorage.getItem("minflow.workflow.edgeFlowEnabled") === "true");
+      setMinimapVisible(localStorage.getItem("minflow.workflow.minimapVisible") !== "false");
+      setCanvasSettingsRestored(true);
+    }, 0);
+
+    return () => window.clearTimeout(restoreTimer);
+  }, []);
+
+  useEffect(() => {
+    const restoreTimer = window.setTimeout(() => {
+      const storedTheme = localStorage.getItem("minflow.theme");
+      setTheme(storedTheme === "light" ? "light" : "dark");
+      setThemeRestored(true);
+    }, 0);
+
+    return () => window.clearTimeout(restoreTimer);
+  }, []);
+
+  useEffect(() => {
+    if (!canvasSettingsRestored) return;
+    localStorage.setItem("minflow.workflow.edgeFlowEnabled", String(edgeFlowEnabled));
+  }, [canvasSettingsRestored, edgeFlowEnabled]);
+
+  useEffect(() => {
+    if (!canvasSettingsRestored) return;
+    localStorage.setItem("minflow.workflow.minimapVisible", String(minimapVisible));
+  }, [canvasSettingsRestored, minimapVisible]);
+
+  useEffect(() => {
+    if (!themeRestored) return;
+    localStorage.setItem("minflow.theme", theme);
+  }, [theme, themeRestored]);
 
   const selectedNode = useMemo(
     () => nodes.find((node) => node.id === selectedNodeId) ?? null,
@@ -2018,6 +2102,31 @@ function WorkflowCanvasInner() {
       });
     },
     [setEdges, setNodes]
+  );
+
+  const deleteEdgeById = useCallback(
+    (edgeId: string) => {
+      setEdges((currentEdges) => {
+        const edgeToDelete = currentEdges.find((edge) => edge.id === edgeId);
+        if (!edgeToDelete) return currentEdges;
+
+        const nextEdges = currentEdges.filter((edge) => edge.id !== edgeId);
+        setNodes((currentNodes) => removeReferenceForEdge(currentNodes, edgeToDelete, nextEdges));
+        return nextEdges;
+      });
+      setSelectedEdgeIds((current) => current.filter((id) => id !== edgeId));
+    },
+    [setEdges, setNodes]
+  );
+
+  const onEdgeDoubleClick = useCallback(
+    (event: ReactMouseEvent, edge: WorkflowCanvasEdge) => {
+      event.preventDefault();
+      event.stopPropagation();
+      deleteEdgeById(edge.id);
+      showNotice("已断开连线。");
+    },
+    [deleteEdgeById, showNotice]
   );
 
   const onConnect = useCallback(
@@ -3617,7 +3726,18 @@ function WorkflowCanvasInner() {
     [reactFlow, setEdges, setNodes, setSelectedEdgeIds, setSelectedNodeId, setSelectedNodeIds, setWorkflowName, showNotice, trackAssetObjectUrl]
   );
 
-  const minimapNodeColor = useCallback((node: WorkflowCanvasNode) => (node.data.kind === "image" ? "#45464d" : "#34353b"), []);
+  const minimapNodeColor = useCallback(
+    (node: WorkflowCanvasNode) =>
+      theme === "light"
+        ? node.data.kind === "image"
+          ? "#cbd5e1"
+          : "#e2e8f0"
+        : node.data.kind === "image"
+          ? "#45464d"
+          : "#34353b",
+    [theme]
+  );
+  const gridDotColor = theme === "light" ? "rgba(71, 85, 105, 0.24)" : "rgba(148, 163, 184, 0.28)";
   const defaultViewport = useMemo(() => ({ x: 0, y: 0, zoom: 1 }), []);
   const styledEdges = useMemo(() => {
     const activeNodeIds = new Set(selectedNodeIds);
@@ -3634,16 +3754,18 @@ function WorkflowCanvasInner() {
         data: {
           ...(edge.data ?? {}),
           active: isActive,
+          flowEnabled: edgeFlowEnabled,
         },
         zIndex: isActive ? 12 : 1,
       };
     });
-  }, [edges, selectedEdgeIds, selectedNodeIds]);
+  }, [edgeFlowEnabled, edges, selectedEdgeIds, selectedNodeIds]);
 
   return (
     <div
       data-testid="workflow-canvas-root"
-      className="fixed inset-0 z-[100] overflow-hidden bg-black text-white"
+      data-theme={theme}
+      className="mf-theme-root mf-workflow-canvas fixed inset-0 z-[100] overflow-hidden bg-black text-white"
       onDragOver={onCanvasDragOver}
       onDrop={onCanvasDrop}
     >
@@ -3659,6 +3781,7 @@ function WorkflowCanvasInner() {
         onConnectEnd={onConnectEnd}
         onSelectionChange={onSelectionChange}
         onNodeClick={onNodeClick}
+        onEdgeDoubleClick={onEdgeDoubleClick}
         onNodeDragStart={onNodeDragStart}
         onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
@@ -3687,21 +3810,24 @@ function WorkflowCanvasInner() {
         maxZoom={1.8}
         zoomOnDoubleClick={false}
         panOnScroll
-        selectionOnDrag
+        selectionKeyCode="Control"
+        selectionMode={SelectionMode.Partial}
         proOptions={{ hideAttribution: true }}
         className="workflow-canvas"
       >
-        <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="#162224" />
-        <MiniMap
-          pannable
-          zoomable
-          nodeColor={minimapNodeColor}
-          maskColor="rgba(0,0,0,0.35)"
-          className="!bottom-[64px] !left-8 !h-[126px] !w-[224px] !rounded-md !border !border-white/15 !bg-[#17181b]/88"
-        />
+        <Background variant={BackgroundVariant.Dots} gap={24} size={1.35} color={gridDotColor} />
+        {minimapVisible ? (
+          <MiniMap
+            pannable
+            zoomable
+            nodeColor={minimapNodeColor}
+            maskColor={theme === "light" ? "rgba(248,250,252,0.5)" : "rgba(0,0,0,0.35)"}
+            className="mf-panel !bottom-[64px] !left-8 !h-[126px] !w-[224px] !rounded-md !border !border-white/15 !bg-[#17181b]/88"
+          />
+        ) : null}
       </ReactFlow>
 
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_97%_93%,rgba(42,255,190,0.16),transparent_9%),radial-gradient(circle_at_44%_66%,rgba(34,211,180,0.06),transparent_18%)]" />
+      <div className="mf-canvas-glow pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_97%_93%,rgba(42,255,190,0.16),transparent_9%),radial-gradient(circle_at_44%_66%,rgba(34,211,180,0.06),transparent_18%)]" />
 
       <input
         ref={fileInputRef}
@@ -3736,7 +3862,14 @@ function WorkflowCanvasInner() {
           setActiveModal((current) => (current === modal ? null : modal));
         }}
       />
-      <CanvasControls />
+      <CanvasControls
+        edgeFlowEnabled={edgeFlowEnabled}
+        minimapVisible={minimapVisible}
+        theme={theme}
+        onToggleEdgeFlow={() => setEdgeFlowEnabled((enabled) => !enabled)}
+        onToggleMinimap={() => setMinimapVisible((visible) => !visible)}
+        onToggleTheme={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
+      />
       {nodes.length === 0 ? <EmptyState onAddNode={(kind) => addNodeAtScreenPoint(kind)} /> : null}
       {addMenuPosition ? (
         <AddNodeMenu position={addMenuPosition} onAddNode={(kind) => addNodeAtScreenPoint(kind, addMenuPosition)} />

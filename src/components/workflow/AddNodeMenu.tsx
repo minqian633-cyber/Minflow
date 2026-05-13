@@ -41,7 +41,7 @@ export default function AddNodeMenu({ position, onAddNode, variant = "add" }: Ad
 
   return (
     <div
-      className="absolute z-40 w-[300px] rounded-2xl border border-white/10 bg-[#202123]/96 p-3 text-zinc-200 shadow-[0_24px_80px_rgba(0,0,0,0.55)] backdrop-blur-xl"
+      className="mf-panel absolute z-40 w-[300px] rounded-2xl border border-white/10 bg-[#202123]/96 p-3 text-zinc-200 shadow-[0_24px_80px_rgba(0,0,0,0.55)] backdrop-blur-xl"
       style={{
         left: `min(max(${position.x}px, 16px), calc(100vw - 330px))`,
         top: `min(max(${position.y}px, 80px), calc(100vh - ${isReference ? 280 : 610}px))`,

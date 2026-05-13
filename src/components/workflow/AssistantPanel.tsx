@@ -103,7 +103,7 @@ export default function AssistantPanel({
   }
 
   return (
-    <aside className="absolute bottom-0 right-0 top-0 z-[35] flex w-[400px] max-w-[calc(100vw-16px)] flex-col overflow-hidden border-l border-white/10 bg-[#1d1d20]/97 text-zinc-200 shadow-[-24px_0_80px_rgba(0,0,0,0.45)] backdrop-blur-xl 2xl:w-[420px]">
+    <aside className="mf-agent-panel absolute bottom-0 right-0 top-0 z-[35] flex w-[400px] max-w-[calc(100vw-16px)] flex-col overflow-hidden border-l border-white/10 bg-[#1d1d20]/97 text-zinc-200 shadow-[-24px_0_80px_rgba(0,0,0,0.45)] backdrop-blur-xl 2xl:w-[420px]">
       <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/8 px-5">
         <div className="flex items-center gap-3">
           <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#8dff9b] text-zinc-950 shadow-[0_0_22px_rgba(82,255,192,0.8)]">
@@ -129,13 +129,15 @@ export default function AssistantPanel({
       </div>
 
       <div className="shrink-0 border-b border-white/8 px-5 py-3 text-xs text-zinc-500">
-        <div className="flex items-center gap-2">
-          <Sparkles className="h-3.5 w-3.5 text-[#72ff8b]" />
-          <span>当前阶段是工作流节点 Agent，不是网站 Section 编辑器。</span>
-        </div>
-        <div className="mt-2 flex items-center gap-2 text-zinc-400">
-          <MousePointer2 className="h-3.5 w-3.5" />
-          <span>{agent.selectionSummary}</span>
+        <div className="mf-callout rounded-xl px-3 py-2">
+          <div className="mf-callout-title flex items-center gap-2">
+            <Sparkles className="h-3.5 w-3.5 text-[#72ff8b]" />
+            <span>当前阶段是工作流节点 Agent，不是网站 Section 编辑器。</span>
+          </div>
+          <div className="mf-callout-body mt-2 flex items-center gap-2 text-zinc-400">
+            <MousePointer2 className="h-3.5 w-3.5" />
+            <span>{agent.selectionSummary}</span>
+          </div>
         </div>
       </div>
 

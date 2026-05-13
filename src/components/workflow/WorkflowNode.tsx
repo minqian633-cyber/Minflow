@@ -3,21 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NodeProps } from "@xyflow/react";
 import { Handle, Position, useReactFlow } from "@xyflow/react";
-import { Brush, Download, Eye, FileText, Film, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, PenLine, Plus, Replace, Scissors, Sparkles, Video, WandSparkles } from "lucide-react";
+import { Brush, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, Plus, Scissors, Sparkles } from "lucide-react";
 import { DETAIL_PAGE_STITCH_WORKFLOW_ROLE } from "./workflow-detail-page-template";
-import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams, WorkflowSuggestion, WorkflowTextParams } from "./workflow-types";
-
-const suggestionIcons: Record<WorkflowSuggestion["icon"], React.ComponentType<{ className?: string }>> = {
-  pen: PenLine,
-  video: Video,
-  prompt: WandSparkles,
-  image: ImageIcon,
-  film: Film,
-  swap: Replace,
-};
+import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams, WorkflowTextParams } from "./workflow-types";
 
 const handleClassName =
-  "!z-[12] !flex !h-6 !w-6 !items-center !justify-center !rounded-full !border !border-white/40 !bg-[#111214]/95 !text-zinc-200 !transition hover:!border-[#52ffd5] hover:!text-[#52ffd5] shadow-[0_0_0_1px_rgba(255,255,255,0.05)]";
+  "mf-node-handle !z-[12] !flex !h-6 !w-6 !items-center !justify-center !rounded-full !border !border-[var(--mf-node-handle-border)] !bg-[var(--mf-node-handle-bg)] !text-[var(--mf-node-handle-text)] !transition hover:!border-[#52ffd5] hover:!text-[#52ffd5] shadow-[0_0_0_1px_rgba(255,255,255,0.05)]";
 const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
 
 const imageToolbarActions: Array<{
@@ -90,7 +81,7 @@ function constrainImageFrameWidth(width: number, ratio: number) {
 
 function ImageToolbar() {
   return (
-    <div className="nodrag nopan relative left-1/2 mb-3 flex w-max max-w-[760px] -translate-x-1/2 items-center gap-1 rounded-xl border border-white/12 bg-[#202123]/96 px-3 py-2 text-[13px] font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl">
+    <div className="mf-node-toolbar nodrag nopan relative left-1/2 mb-3 flex w-max max-w-[760px] -translate-x-1/2 items-center gap-1 rounded-xl border border-white/12 bg-[#202123]/96 px-3 py-2 text-[13px] font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl">
       {imageToolbarActions.map((action) => {
         const Icon = action.icon;
 
@@ -373,7 +364,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
       <div
         className={[
           "relative shadow-[0_20px_60px_rgba(0,0,0,0.34)]",
-          data.kind === "text" ? "" : "rounded-[18px] border bg-[#1f1f21]",
+          data.kind === "text" ? "" : "mf-workflow-node-frame rounded-[18px] border bg-[#1f1f21]",
           data.kind !== "text" && !sourceImageUrl
             ? isCompactImagePlaceholder
               ? "px-4 py-5"
@@ -394,7 +385,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
             onChange={(event) => updateTextPrompt(event.target.value)}
             placeholder={hasImageReference ? "输入你的需求（留空则自动生成提示词）..." : "输入文字内容..."}
             className={[
-              "nodrag nowheel block min-h-[220px] min-w-[420px] rounded-[16px] border bg-[#1a1b1e] px-8 py-7 text-[24px] leading-8 text-zinc-100 outline-none placeholder:text-zinc-600",
+              "mf-workflow-node-textarea nodrag nowheel block min-h-[220px] min-w-[420px] rounded-[16px] border bg-[#1a1b1e] px-8 py-7 text-[24px] leading-8 text-zinc-100 outline-none placeholder:text-zinc-600",
               isNodeRunning ? "resize-none cursor-wait" : "resize",
               "max-h-[620px] max-w-[920px] shadow-[0_16px_50px_rgba(0,0,0,0.28)]",
               selected ? "border-[#9b9da7] shadow-[0_0_0_2px_rgba(180,182,194,0.28),0_16px_50px_rgba(0,0,0,0.28)]" : "border-white/18 hover:border-white/32",
@@ -472,27 +463,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
               上游图片节点数量：{data.references?.filter((reference) => reference.sourceNodeKind === "image").length ?? 0}
             </div>
           </div>
-        ) : (
-          <>
-            <p className="mb-5 text-sm text-zinc-500">尝试：</p>
-            <div className={isCompactImagePlaceholder ? "space-y-3" : "space-y-4"}>
-              {data.suggestions.map((item) => {
-                const Icon = suggestionIcons[item.icon];
-                return (
-                  <div
-                    key={item.label}
-                    className={`flex items-center leading-none text-zinc-300 ${
-                      isCompactImagePlaceholder ? "gap-2.5 text-[13px]" : "gap-4 text-[15px]"
-                    }`}
-                  >
-                    <Icon className={`${isCompactImagePlaceholder ? "h-3.5 w-3.5" : "h-4 w-4"} shrink-0 text-zinc-400`} />
-                    <span className="min-w-0 break-words leading-5">{item.label}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
+        ) : null}
 
         {isNodeRunning ? (
           <div className="nodrag nowheel pointer-events-auto absolute inset-0 z-10 flex items-center justify-center rounded-[inherit] bg-black/50 backdrop-blur-[1.5px]">

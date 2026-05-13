@@ -146,7 +146,7 @@ export default function AgentComposer({
   };
 
   return (
-    <div className="relative shrink-0 border-t border-white/8 bg-[#1d1d20]/98 p-3 shadow-[0_-18px_40px_rgba(0,0,0,0.24)]">
+    <div className="mf-panel relative shrink-0 border-t border-white/8 bg-[#1d1d20]/98 p-3 shadow-[0_-18px_40px_rgba(0,0,0,0.24)]">
       {skillsOpen ? (
         <div className="absolute bottom-[104px] left-3 right-3 z-20 overflow-hidden rounded-2xl border border-white/12 bg-[#242528]/98 text-zinc-100 shadow-[0_18px_70px_rgba(0,0,0,0.48)] backdrop-blur-xl">
           <div className="px-4 pt-4">
@@ -191,7 +191,7 @@ export default function AgentComposer({
         </div>
       ) : null}
 
-      <div className="rounded-[22px] border border-white/10 bg-[#242528] p-3">
+      <div className="mf-input rounded-[22px] border border-white/10 bg-[#242528] p-3">
         {selectedSkill ? (
           <div className="mb-2 flex">
             <span className="inline-flex max-w-full items-center gap-2 rounded-xl border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-xs text-zinc-200">

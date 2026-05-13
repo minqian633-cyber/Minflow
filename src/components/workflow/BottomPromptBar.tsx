@@ -87,7 +87,7 @@ export default function BottomPromptBar({ selectedNode, onUpdateParams, onRunChe
 
   if (isLongImageStitchNode) {
     return (
-      <div className="pointer-events-auto w-full rounded-2xl border border-white/10 bg-[#202123]/96 text-zinc-200 shadow-[0_24px_80px_rgba(0,0,0,0.5)] backdrop-blur-xl">
+      <div className="mf-prompt-bar pointer-events-auto w-full rounded-2xl border border-white/10 bg-[#202123]/96 text-zinc-200 shadow-[0_24px_80px_rgba(0,0,0,0.5)] backdrop-blur-xl">
         <div className="min-h-[88px] px-3 py-3">
           {references.length > 0 ? (
             <div className="mb-2 flex items-center gap-2 overflow-x-auto pr-8">
@@ -132,7 +132,7 @@ export default function BottomPromptBar({ selectedNode, onUpdateParams, onRunChe
 
   return (
     <div
-      className="pointer-events-auto w-full rounded-2xl border border-white/10 bg-[#202123]/96 text-zinc-200 shadow-[0_24px_80px_rgba(0,0,0,0.5)] backdrop-blur-xl"
+      className="mf-prompt-bar pointer-events-auto w-full rounded-2xl border border-white/10 bg-[#202123]/96 text-zinc-200 shadow-[0_24px_80px_rgba(0,0,0,0.5)] backdrop-blur-xl"
       onPointerDownCapture={(event) => closeSettingsFromPanel(event.target)}
     >
       <div className="min-h-[88px] px-3 py-3">

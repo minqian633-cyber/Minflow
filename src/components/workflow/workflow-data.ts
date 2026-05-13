@@ -35,7 +35,7 @@ export const defaultImageParams: WorkflowImageParams = {
   sourceImageArtifactId: "",
   sourceImageWidth: 0,
   sourceImageHeight: 0,
-  aspectRatio: "16:9",
+  aspectRatio: "1:1",
   quality: "medium",
   resolution: "1k",
   cameraControl: false,
