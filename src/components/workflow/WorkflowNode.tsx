@@ -466,15 +466,15 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
         ) : null}
 
         {isNodeRunning ? (
-          <div className="nodrag nowheel pointer-events-auto absolute inset-0 z-10 flex items-center justify-center rounded-[inherit] bg-black/50 backdrop-blur-[1.5px]">
-            <div className="flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/18 bg-[#141518]/92 px-2.5 py-1.5 text-[13px] font-semibold text-zinc-100 shadow-[0_16px_40px_rgba(0,0,0,0.38)]">
+          <div className="mf-node-running-overlay nodrag nowheel pointer-events-auto absolute inset-0 z-10 flex items-center justify-center rounded-[inherit] bg-black/50 backdrop-blur-[1.5px]">
+            <div className="mf-node-running-status flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/18 bg-[#141518]/92 px-2.5 py-1.5 text-[13px] font-semibold text-zinc-100 shadow-[0_16px_40px_rgba(0,0,0,0.38)]">
               <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[#52ffd5]" />
               <span className="whitespace-nowrap">{isLongImageStitchNode ? `拼接中 ${displayProgress}%...` : isVisualReverseRunning ? `反推中 ${displayProgress}%...` : `生成中 ${displayProgress}%...`}</span>
               {isImageGenerating && data.canCancelGeneration ? (
                 <button
                   type="button"
                   onClick={cancelImageGeneration}
-                  className="whitespace-nowrap rounded-md border border-white/12 px-1.5 py-0.5 text-[12px] text-zinc-300 transition hover:border-white/24 hover:bg-white/8 hover:text-white"
+                  className="mf-node-running-cancel whitespace-nowrap rounded-md border border-white/12 px-1.5 py-0.5 text-[12px] text-zinc-300 transition hover:border-white/24 hover:bg-white/8 hover:text-white"
                 >
                   取消
                 </button>

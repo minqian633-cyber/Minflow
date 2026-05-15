@@ -176,6 +176,9 @@ const DEFAULT_CANVAS_ID = "canvas_001";
 const ASSET_HISTORY_LIST_CACHE_TTL_MS = 45_000;
 const ASSET_HISTORY_PAGE_LIMIT = 30;
 const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
+const MODEL_REFERENCE_IMAGE_MAX_DIMENSION = 2048;
+const MODEL_REFERENCE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const MODEL_REFERENCE_DATA_URL_MAX_CHARS = 7 * 1024 * 1024;
 type WorkflowTheme = "dark" | "light";
 const DEFAULT_VISUAL_REVERSE_PROMPT =
   "请基于引用图片反推出适合后续生成图片的详细中文提示词。请描述主体、材质、颜色、构图、光影、背景、风格和关键细节。";
@@ -303,18 +306,64 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-function shouldInlineImageUrlForModel(url: string) {
-  if (url.startsWith("blob:") || url.startsWith("data:")) return true;
+function canvasToDataUrl(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          reject(new Error("image-compress-failed"));
+          return;
+        }
+        void blobToDataUrl(blob).then(resolve, reject);
+      },
+      type,
+      quality
+    );
+  });
+}
+
+async function blobToModelReferenceDataUrl(blob: Blob) {
+  if (!blob.type.startsWith("image/") || blob.type === "image/gif") {
+    return blobToDataUrl(blob);
+  }
+
+  let bitmap: ImageBitmap | null = null;
+  try {
+    bitmap = await createImageBitmap(blob);
+  } catch {
+    return blobToDataUrl(blob);
+  }
 
   try {
-    return new URL(url, window.location.origin).origin === window.location.origin;
-  } catch {
-    return false;
+    const maxDimension = Math.max(bitmap.width, bitmap.height);
+    const shouldCompress = maxDimension > MODEL_REFERENCE_IMAGE_MAX_DIMENSION || blob.size > MODEL_REFERENCE_IMAGE_MAX_BYTES;
+    if (!shouldCompress) return blobToDataUrl(blob);
+
+    const scale = Math.min(1, MODEL_REFERENCE_IMAGE_MAX_DIMENSION / maxDimension);
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+
+    const context = canvas.getContext("2d");
+    if (!context) return blobToDataUrl(blob);
+
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, width, height);
+    context.drawImage(bitmap, 0, 0, width, height);
+    return canvasToDataUrl(canvas, "image/jpeg", 0.9);
+  } finally {
+    bitmap.close();
   }
 }
 
+function shouldInlineImageUrlForModel(url: string) {
+  return url.startsWith("blob:") || url.startsWith("data:");
+}
+
 async function resolveModelImageUrl(url: string) {
-  if (url.startsWith("data:")) return url;
+  if (url.startsWith("data:") && url.length <= MODEL_REFERENCE_DATA_URL_MAX_CHARS) return url;
   if (!shouldInlineImageUrlForModel(url)) return url;
 
   const response = await fetch(url);
@@ -322,7 +371,7 @@ async function resolveModelImageUrl(url: string) {
     throw new Error("无法读取参考图片内容。");
   }
 
-  return blobToDataUrl(await response.blob());
+  return blobToModelReferenceDataUrl(await response.blob());
 }
 
 function getImageInputKindForDiagnostics(url: string) {

@@ -296,6 +296,45 @@ body {
   color: #00a884 !important;
 }
 
+.mf-node-running-overlay {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.mf-node-running-status {
+  background: rgba(20, 21, 24, 0.92) !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  color: #f8fafc !important;
+}
+
+.mf-node-running-cancel {
+  color: #e2e8f0 !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-node-running-overlay {
+  background: rgba(15, 23, 42, 0.26) !important;
+  backdrop-filter: blur(1.5px);
+}
+
+.mf-theme-root[data-theme="light"] .mf-node-running-status {
+  background: rgba(255, 255, 255, 0.94) !important;
+  border-color: rgba(15, 23, 42, 0.18) !important;
+  color: #0f172a !important;
+  box-shadow:
+    0 16px 40px rgba(15, 23, 42, 0.16),
+    0 0 0 1px rgba(255, 255, 255, 0.7) inset !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-node-running-cancel {
+  border-color: rgba(15, 23, 42, 0.18) !important;
+  color: #334155 !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-node-running-cancel:hover {
+  background: rgba(15, 23, 42, 0.06) !important;
+  border-color: rgba(15, 23, 42, 0.26) !important;
+  color: #0f172a !important;
+}
+
 .workflow-canvas .react-flow__edge.workflow-edge {
   transition: opacity 160ms ease;
 }
