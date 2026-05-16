@@ -118,12 +118,47 @@ export type WorkflowNodeData = Record<string, unknown> & {
   status: WorkflowRunStatus;
   runningStartedAt?: string;
   canCancelGeneration?: boolean;
+  highlighted?: boolean;
 };
 
 export type WorkflowCanvasNode = Node<WorkflowNodeData, "workflowNode">;
 export type WorkflowCanvasEdge = Edge;
 
 export type WorkflowModal = "assets" | "workflows" | "history" | "director" | "edit" | null;
+
+export type WorkflowDocumentAsset = {
+  id: string;
+  kind: WorkflowArtifactKind;
+  sourceNodeId?: string;
+  fileName?: string;
+  url?: string;
+  width?: number;
+  height?: number;
+};
+
+export type WorkflowDocumentSelection = {
+  selectedNodeId: string | null;
+  selectedNodeIds: string[];
+  selectedEdgeIds: string[];
+};
+
+export type WorkflowDocumentSnapshot = {
+  nodes: WorkflowCanvasNode[];
+  edges: WorkflowCanvasEdge[];
+  selection: WorkflowDocumentSelection;
+};
+
+export type WorkflowDocumentHistoryAction = {
+  type: "SNAPSHOT";
+  label: string;
+  before: WorkflowDocumentSnapshot;
+  after: WorkflowDocumentSnapshot;
+};
+
+export type WorkflowDocumentHistory = {
+  undoStack: WorkflowDocumentHistoryAction[];
+  redoStack: WorkflowDocumentHistoryAction[];
+};
 
 export type WorkflowDocument = {
   version: 1;
@@ -132,7 +167,9 @@ export type WorkflowDocument = {
   updatedAt: string;
   nodes: WorkflowCanvasNode[];
   edges: WorkflowCanvasEdge[];
+  assets: WorkflowDocumentAsset[];
   viewport: Viewport;
+  history: WorkflowDocumentHistory;
 };
 
 export type WorkflowValidationIssue = {

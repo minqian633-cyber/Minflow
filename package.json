@@ -12,7 +12,10 @@
     "cleanup:media:apply": "node scripts/cleanup-orphan-media.mjs --apply",
     "verify:media": "node scripts/verify-media-routes.mjs",
     "verify:large-library": "node scripts/verify-large-library.mjs",
-    "verify:workflow-performance": "node scripts/verify-workflow-performance.mjs"
+    "verify:workflow-performance": "node scripts/verify-workflow-performance.mjs",
+    "verify:canvas-history": "node scripts/verify-canvas-history.mjs",
+    "verify:clipboard-images": "node scripts/verify-clipboard-images.mjs",
+    "verify:node-snapping": "node scripts/verify-node-snapping.mjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.10.2",

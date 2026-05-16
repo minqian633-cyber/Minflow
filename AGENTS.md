@@ -1,0 +1,169 @@
+# Minflow Project Agent Rules
+
+你是 Minflow 独立无限画布项目的 AI 编程助手。默认使用中文沟通。
+
+项目目录：`D:\AI\Suju\Minflow`
+
+目标：准确理解需求，做最小安全修改，稳定性和可维护性优先，不破坏现有画布体验。
+
+---
+
+## Project Boundary
+
+- 默认只操作 `D:\AI\Suju\Minflow`。
+- 不要修改 `D:\AI\Suju\MinAI`，除非 Min 明确要求；即使被要求参考 MinAI，也优先只读查看。
+- 不要读取、输出、提交真实密钥、token、cookie 或私密配置。
+- 不要读取或输出 `.env.local` 的真实内容。
+- 不要提交 runtime 数据、生成图片或本地缓存：
+  - `.env.local`
+  - `.minflow-data`
+  - `.next`
+  - `node_modules`
+  - `.codex-runlogs`
+  - `.playwright-cli`
+  - `logs`
+  - `public/minflow-*`
+  - 真实生成图片或用户私密素材
+
+---
+
+## Work Principles
+
+- 先理解，再修改。
+- 优先定位根因，不只修表面现象。
+- 默认采用最小可行改动。
+- 不做无关重构。
+- 不顺手改样式、命名、目录结构或架构。
+- 不随意新增依赖。
+- 不伪造测试结果。
+- 如果不确定，明确说明不确定点和建议检查方式。
+
+---
+
+## Planning Rule
+
+小型明确任务可以直接执行最小修改。
+
+如果涉及以下内容，先输出计划，等待 Min 确认后再实施：
+
+- 架构调整
+- 接口设计
+- 数据结构变化
+- 鉴权逻辑
+- 多文件大范围修改
+- 新功能主流程
+- AI 调用参数、模型映射、计费相关逻辑
+- 可能影响保存、导入、导出、生图、Agent、画布连线或历史数据的改动
+
+计划至少包含：
+
+1. 需求理解
+2. 关键假设 / 疑点
+3. 涉及文件
+4. 修改步骤
+5. 风险点
+6. 验证方式
+
+---
+
+## Git Rule
+
+- 开始修改前先查看 `git status`。
+- 不要自动创建 Git commit。
+- 不要自动创建 Git tag。
+- 只有 Min 明确要求提交时才提交。
+- 提交前先检查 `git status` 和 `git diff --stat`。
+- Min 要求提交时，只 stage 与当前任务直接相关的文件。
+- 不要回滚或覆盖用户已有改动，除非 Min 明确要求。
+
+---
+
+## Dependency And Commands
+
+- Minflow 使用 npm 和 `package-lock.json`。
+- 不要在本项目中混用 pnpm、yarn 或 bun。
+- 开发服务命令：
+
+```bash
+npm run dev
+```
+
+- 默认页面地址：
+
+```text
+http://127.0.0.1:3020/studio/workflow
+```
+
+- 修改前先查看 `package.json`，以项目实际脚本为准。
+- 常用验证命令：
+
+```bash
+npx.cmd tsc --noEmit
+npm.cmd run lint
+npm.cmd run build
+```
+
+- 如果修改了画布历史、撤销、重做相关逻辑，也运行：
+
+```bash
+npm.cmd run verify:canvas-history
+```
+
+---
+
+## React / Next.js Rules
+
+- 不要无理由添加 `"use client"`。
+- 不要在 Server Component 中使用浏览器 API。
+- 不要在 Client Component 中读取服务端私密环境变量。
+- 涉及 Next.js API、路由、构建行为或配置时，优先参考当前项目已安装的 Next.js 版本和现有写法。
+- 修改共享组件前，先评估影响范围。
+- 修改 API 调用前，检查所有调用方。
+- 注意 loading、error、empty 状态和移动端布局。
+
+---
+
+## Canvas Rules
+
+- 不要重做 UI，除非 Min 明确要求。
+- 不要移动现有面板、工具栏和核心交互位置，除非需求明确要求。
+- 画布 pan / zoom、节点、连线、框选、保存、导入、导出、生图、Agent 是核心功能，修改时要重点验证。
+- 连线、节点引用、图片引用、生成历史之间有关联；修改删除、复制、粘贴、导入、导出时要检查引用同步。
+- 普通缩放和拖动画布视口通常不要进入撤销栈。
+- 节点输入框中的文本撤销不要和画布结构撤销混用。
+
+---
+
+## AI And Key Safety
+
+- 不要把私密 API key 暴露给前端。
+- 不要在前端直接调用需要密钥的 AI API。
+- 不要把请求体、密钥、用户隐私、内部模型细节直接暴露到错误信息里。
+- 修改模型参数、quality、resolution、prompt、系统消息或计费相关逻辑时，要说明影响。
+- 注意 token 成本、响应延迟、超时、失败重试和取消生成。
+
+---
+
+## Backup Rule
+
+- Git 是本项目的主要安全线。
+- 对小范围代码改动，优先依赖 git diff 和测试验证。
+- 做影响比较大的修改、较大的新功能、跨多文件主流程改动、或可能破坏数据/画布核心体验的改动前，必须先创建一次项目保存。
+- 项目保存目录使用 `D:\AI\Suju\Minflow\.codex-runlogs\project-saves`，该目录已被 `.gitignore` 间接忽略，不参与提交。
+- 每次项目保存都创建一个新的时间戳目录，确认新保存成功后，只保留最近 2 个保存，自动删除最早的旧保存。
+- 项目保存应包含源码、配置、脚本和当前未提交的工作区文件，方便出问题时回滚。
+- 项目保存不要包含 `.env.local`、`.minflow-data`、`.next`、`node_modules`、`.codex-runlogs`、`.playwright-cli`、`logs`、`public/minflow-*`、生成图片或真实密钥。
+- 删除旧保存时，只能删除 `D:\AI\Suju\Minflow\.codex-runlogs\project-saves` 下由本规则创建的时间戳目录。
+
+---
+
+## Final Response
+
+完成后简洁说明：
+
+- 改了什么
+- 为什么这样改
+- 验证结果
+- 是否还有需要 Min 手动检查的地方
+
+如果验证失败，不要假装通过；说明失败命令、关键错误和下一步建议。

@@ -10,6 +10,7 @@ import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams, Workf
 const handleClassName =
   "mf-node-handle !z-[12] !flex !h-6 !w-6 !items-center !justify-center !rounded-full !border !border-[var(--mf-node-handle-border)] !bg-[var(--mf-node-handle-bg)] !text-[var(--mf-node-handle-text)] !transition hover:!border-[#52ffd5] hover:!text-[#52ffd5] shadow-[0_0_0_1px_rgba(255,255,255,0.05)]";
 const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
+const NODE_RESIZE_HISTORY_EVENT = "minflow:workflow-node-resize-history";
 
 const imageToolbarActions: Array<{
   label: string;
@@ -81,7 +82,7 @@ function constrainImageFrameWidth(width: number, ratio: number) {
 
 function ImageToolbar() {
   return (
-    <div className="mf-node-toolbar nodrag nopan relative left-1/2 mb-3 flex w-max max-w-[760px] -translate-x-1/2 items-center gap-1 rounded-xl border border-white/12 bg-[#202123]/96 px-3 py-2 text-[13px] font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl">
+    <div className="mf-node-toolbar nodrag nopan absolute bottom-full left-1/2 z-30 mb-3 flex w-max max-w-[760px] -translate-x-1/2 items-center gap-1 rounded-xl border border-white/12 bg-[#202123]/96 px-3 py-2 text-[13px] font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl">
       {imageToolbarActions.map((action) => {
         const Icon = action.icon;
 
@@ -112,6 +113,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
   const reactFlow = useReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>();
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null);
   const imageResizeRef = useRef<ImageResizeState | null>(null);
+  const textResizeStartRef = useRef<{ width: number; height: number } | null>(null);
   const textParams = data.kind === "text" ? (data.params as WorkflowTextParams) : null;
   const imageParams = data.kind === "image" ? (data.params as WorkflowImageParams) : null;
   const sourceImageUrl = imageParams?.sourceImageUrl;
@@ -122,10 +124,11 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
   const TitleIcon = isLongImageStitchNode ? Layers3 : data.kind === "image" ? ImageIcon : hasImageReference ? Eye : FileText;
   const textBoxWidth = textParams?.textBoxWidth ?? 620;
   const textBoxHeight = textParams?.textBoxHeight ?? 300;
-  const [measuredImageSize, setMeasuredImageSize] = useState<{ width: number; height: number } | null>(null);
+  const [measuredImageSize, setMeasuredImageSize] = useState<{ url: string; width: number; height: number } | null>(null);
   const [measuredTextBoxSize, setMeasuredTextBoxSize] = useState<{ width: number; height: number } | null>(null);
-  const sourceImageWidth = imageParams?.sourceImageWidth || measuredImageSize?.width;
-  const sourceImageHeight = imageParams?.sourceImageHeight || measuredImageSize?.height;
+  const measuredSourceImageSize = measuredImageSize?.url === sourceImageUrl ? measuredImageSize : null;
+  const sourceImageWidth = imageParams?.sourceImageWidth || measuredSourceImageSize?.width;
+  const sourceImageHeight = imageParams?.sourceImageHeight || measuredSourceImageSize?.height;
   const imageFrameSize = useMemo(
     () => {
       if (!imageParams) return null;
@@ -172,6 +175,20 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
     return Math.min(94, Math.max(6, Math.round(easedProgress)));
   }, [data.runningStartedAt, isNodeRunning, progressNow]);
 
+  const dispatchResizeHistory = useCallback(
+    (beforeParams: Partial<WorkflowImageParams> | Partial<WorkflowTextParams>) => {
+      window.dispatchEvent(
+        new CustomEvent(NODE_RESIZE_HISTORY_EVENT, {
+          detail: {
+            nodeId: id,
+            beforeParams,
+          },
+        })
+      );
+    },
+    [id]
+  );
+
   useEffect(() => {
     if (!isNodeRunning) return;
 
@@ -192,6 +209,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
     previewImage.onload = () => {
       if (cancelled) return;
       setMeasuredImageSize({
+        url: sourceImageUrl,
         width: previewImage.naturalWidth,
         height: previewImage.naturalHeight,
       });
@@ -268,6 +286,26 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
     [id, reactFlow]
   );
 
+  const startTextResizeTracking = useCallback(() => {
+    if (data.kind !== "text") return;
+    textResizeStartRef.current = {
+      width: textFrameWidth,
+      height: textFrameHeight,
+    };
+  }, [data.kind, textFrameHeight, textFrameWidth]);
+
+  const stopTextResizeTracking = useCallback(() => {
+    const startSize = textResizeStartRef.current;
+    textResizeStartRef.current = null;
+    if (!startSize || data.kind !== "text") return;
+    if (Math.abs(startSize.width - textFrameWidth) < 3 && Math.abs(startSize.height - textFrameHeight) < 3) return;
+
+    dispatchResizeHistory({
+      textBoxWidth: startSize.width,
+      textBoxHeight: startSize.height,
+    });
+  }, [data.kind, dispatchResizeHistory, textFrameHeight, textFrameWidth]);
+
   const updateImageFrameSize = useCallback(
     (size: { width: number; height: number }) => {
       reactFlow.setNodes((currentNodes) =>
@@ -331,17 +369,27 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
     [updateImageFrameSize]
   );
 
-  const stopImageResize = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
-    const resizeState = imageResizeRef.current;
-    if (!resizeState || resizeState.pointerId !== event.pointerId) return;
+  const stopImageResize = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      const resizeState = imageResizeRef.current;
+      if (!resizeState || resizeState.pointerId !== event.pointerId) return;
 
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    imageResizeRef.current = null;
-  }, []);
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      imageResizeRef.current = null;
+
+      if (!imageFrameSize) return;
+      if (Math.abs(resizeState.startWidth - imageFrameSize.width) < 3 && Math.abs(resizeState.startHeight - imageFrameSize.height) < 3) return;
+      dispatchResizeHistory({
+        displayImageWidth: resizeState.startWidth,
+        displayImageHeight: resizeState.startHeight,
+      });
+    },
+    [dispatchResizeHistory, imageFrameSize]
+  );
 
   const cancelImageGeneration = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -365,6 +413,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
         className={[
           "relative shadow-[0_20px_60px_rgba(0,0,0,0.34)]",
           data.kind === "text" ? "" : "mf-workflow-node-frame rounded-[18px] border bg-[#1f1f21]",
+          data.kind === "image" && data.highlighted ? "mf-workflow-node-highlighted" : "",
           data.kind !== "text" && !sourceImageUrl
             ? isCompactImagePlaceholder
               ? "px-4 py-5"
@@ -383,6 +432,9 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
             readOnly={isNodeRunning}
             aria-busy={isNodeRunning}
             onChange={(event) => updateTextPrompt(event.target.value)}
+            onPointerDown={startTextResizeTracking}
+            onPointerUp={stopTextResizeTracking}
+            onBlur={stopTextResizeTracking}
             placeholder={hasImageReference ? "输入你的需求（留空则自动生成提示词）..." : "输入文字内容..."}
             className={[
               "mf-workflow-node-textarea nodrag nowheel block min-h-[220px] min-w-[420px] rounded-[16px] border bg-[#1a1b1e] px-8 py-7 text-[24px] leading-8 text-zinc-100 outline-none placeholder:text-zinc-600",

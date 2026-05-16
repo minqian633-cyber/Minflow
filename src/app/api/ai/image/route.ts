@@ -80,7 +80,7 @@ function clampCount(value: unknown) {
   const count = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(count)) return 1;
 
-  return Math.min(Math.max(Math.floor(count), 1), 4);
+  return Math.min(Math.max(Math.floor(count), 1), 8);
 }
 
 function getRequestOrigin(request: NextRequest) {

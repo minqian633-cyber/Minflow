@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Camera, ChevronDown, Eye, FileText, ImageIcon, Layers3, LoaderCircle, Maximize2, Plus, SlidersHorizontal, Sparkles } from "lucide-react";
+import { ArrowUp, Camera, ChevronDown, Eye, FileText, ImageIcon, Layers3, LoaderCircle, Maximize2, Plus, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { DETAIL_PAGE_STITCH_WORKFLOW_ROLE } from "./workflow-detail-page-template";
 import type { WorkflowCanvasNode, WorkflowImageParams, WorkflowNodeParams, WorkflowNodeReference, WorkflowTextParams } from "./workflow-types";
 
@@ -10,6 +10,7 @@ type BottomPromptBarProps = {
   onUpdateParams: (params: Partial<WorkflowNodeParams>) => void;
   onRunCheck: () => void;
   onPickImage?: () => void;
+  onRemoveReference?: (sourceNodeId: string) => void;
 };
 
 const imageModels = ["gpt-image-2", "nano banana pro", "nano banana 2"];
@@ -21,6 +22,12 @@ const qualityOptions: Array<{ value: WorkflowImageParams["quality"]; label: stri
   { value: "medium", label: "中" },
   { value: "high", label: "高" },
 ];
+const imageCountOptions = [
+  { value: "1x", label: "1张" },
+  { value: "2x", label: "2张" },
+  { value: "4x", label: "4张" },
+  { value: "8x", label: "8张" },
+] as const;
 
 function getRatioIconClass(ratio: string) {
   if (ratio === "自适应" || ratio === "1:1") return "h-3.5 w-3.5";
@@ -29,9 +36,15 @@ function getRatioIconClass(ratio: string) {
   return "h-3 w-4";
 }
 
-function ReferenceChip({ reference }: { reference: WorkflowNodeReference }) {
+function ReferenceChip({
+  reference,
+  onRemove,
+}: {
+  reference: WorkflowNodeReference;
+  onRemove?: (sourceNodeId: string) => void;
+}) {
   return (
-    <div className="group/reference flex h-12 min-w-[54px] max-w-[180px] items-center gap-2 rounded-lg border border-white/10 bg-white/[0.06] px-2 text-xs text-zinc-300">
+    <div className="group/reference relative flex h-12 min-w-[54px] max-w-[180px] items-center gap-2 rounded-lg border border-white/10 bg-white/[0.06] px-2 text-xs text-zinc-300">
       {reference.imageUrl ? (
         <div
           className="h-9 w-9 shrink-0 rounded-md bg-zinc-950 bg-cover bg-center"
@@ -46,11 +59,30 @@ function ReferenceChip({ reference }: { reference: WorkflowNodeReference }) {
         <div className="truncate font-medium text-zinc-100">{reference.label}</div>
         <div className="truncate text-[11px] text-zinc-500">@{reference.title}</div>
       </div>
+      {onRemove ? (
+        <button
+          type="button"
+          aria-label="移除上游节点"
+          title="移除上游节点"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onRemove(reference.sourceNodeId);
+          }}
+          className="absolute right-1 top-1 flex h-[18px] w-[18px] items-center justify-center rounded-full border border-white/20 bg-[#202123]/95 text-zinc-300 opacity-0 shadow-[0_6px_14px_rgba(0,0,0,0.32)] transition hover:border-[#52ffd5]/70 hover:text-[#52ffd5] focus-visible:opacity-100 group-hover/reference:opacity-100"
+        >
+          <X className="h-2.5 w-2.5" />
+        </button>
+      ) : null}
     </div>
   );
 }
 
-export default function BottomPromptBar({ selectedNode, onUpdateParams, onRunCheck, onPickImage }: BottomPromptBarProps) {
+export default function BottomPromptBar({ selectedNode, onUpdateParams, onRunCheck, onPickImage, onRemoveReference }: BottomPromptBarProps) {
   const isImage = selectedNode.data.kind === "image";
   const imageParams = selectedNode.data.params as WorkflowImageParams;
   const textParams = selectedNode.data.params as WorkflowTextParams;
@@ -58,15 +90,23 @@ export default function BottomPromptBar({ selectedNode, onUpdateParams, onRunChe
   const isLongImageStitchNode = isImage && selectedNode.data.workflowRole === DETAIL_PAGE_STITCH_WORKFLOW_ROLE;
   const hasImageReference = references.some((reference) => reference.sourceNodeKind === "image");
   const settingsRef = useRef<HTMLDivElement | null>(null);
+  const countRef = useRef<HTMLDivElement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [countOpen, setCountOpen] = useState(false);
   const isRunning = selectedNode.data.status === "running";
   const selectedImageModel = imageModels.includes(imageParams.model) ? imageParams.model : "gpt-image-2";
   const qualityLabel = qualityOptions.find((option) => option.value === imageParams.quality)?.label ?? "中";
+  const imageCountLabel = imageCountOptions.find((option) => option.value === imageParams.multiplier)?.label ?? "1张";
   const textModeLabel = hasImageReference ? "视觉反推" : "文本输入";
   const closeSettingsFromPanel = (target: EventTarget | null) => {
     if (!settingsOpen || !(target instanceof Node)) return;
     if (settingsRef.current?.contains(target)) return;
     setSettingsOpen(false);
+  };
+  const closeCountFromPanel = (target: EventTarget | null) => {
+    if (!countOpen || !(target instanceof Node)) return;
+    if (countRef.current?.contains(target)) return;
+    setCountOpen(false);
   };
   const updateImageSettings = (params: Partial<WorkflowImageParams>) => {
     onUpdateParams(params);
@@ -85,6 +125,19 @@ export default function BottomPromptBar({ selectedNode, onUpdateParams, onRunChe
     return () => document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
   }, [settingsOpen]);
 
+  useEffect(() => {
+    if (!countOpen) return;
+
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return;
+      if (countRef.current?.contains(event.target)) return;
+      setCountOpen(false);
+    };
+
+    document.addEventListener("pointerdown", closeOnOutsidePointer, true);
+    return () => document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+  }, [countOpen]);
+
   if (isLongImageStitchNode) {
     return (
       <div className="mf-prompt-bar pointer-events-auto w-full rounded-2xl border border-white/10 bg-[#202123]/96 text-zinc-200 shadow-[0_24px_80px_rgba(0,0,0,0.5)] backdrop-blur-xl">
@@ -92,7 +145,7 @@ export default function BottomPromptBar({ selectedNode, onUpdateParams, onRunChe
           {references.length > 0 ? (
             <div className="mb-2 flex items-center gap-2 overflow-x-auto pr-8">
               {references.map((reference) => (
-                <ReferenceChip key={reference.id} reference={reference} />
+                <ReferenceChip key={reference.id} reference={reference} onRemove={onRemoveReference} />
               ))}
             </div>
           ) : null}
@@ -133,13 +186,16 @@ export default function BottomPromptBar({ selectedNode, onUpdateParams, onRunChe
   return (
     <div
       className="mf-prompt-bar pointer-events-auto w-full rounded-2xl border border-white/10 bg-[#202123]/96 text-zinc-200 shadow-[0_24px_80px_rgba(0,0,0,0.5)] backdrop-blur-xl"
-      onPointerDownCapture={(event) => closeSettingsFromPanel(event.target)}
+      onPointerDownCapture={(event) => {
+        closeSettingsFromPanel(event.target);
+        closeCountFromPanel(event.target);
+      }}
     >
       <div className="min-h-[88px] px-3 py-3">
         {references.length > 0 ? (
           <div className="mb-2 flex items-center gap-2 overflow-x-auto pr-8">
             {references.map((reference) => (
-              <ReferenceChip key={reference.id} reference={reference} />
+              <ReferenceChip key={reference.id} reference={reference} onRemove={onRemoveReference} />
             ))}
           </div>
         ) : null}
@@ -275,6 +331,40 @@ export default function BottomPromptBar({ selectedNode, onUpdateParams, onRunChe
             >
               全景图
             </button>
+            <div ref={countRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setCountOpen((open) => !open);
+                  setSettingsOpen(false);
+                }}
+                disabled={isRunning}
+                className="flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-white/8 px-2 py-1.5 text-[13px] font-semibold outline-none transition hover:bg-white/12 disabled:cursor-wait disabled:opacity-70"
+                title="选择本次生成张数"
+              >
+                {imageCountLabel}
+                <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
+              </button>
+              {countOpen ? (
+                <div className="absolute bottom-[calc(100%+8px)] right-0 z-40 w-20 overflow-hidden rounded-xl border border-white/10 bg-[#242424]/98 py-1 text-center text-sm font-semibold text-zinc-300 shadow-[0_20px_60px_rgba(0,0,0,0.45)] backdrop-blur-xl">
+                  {imageCountOptions.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => {
+                        updateImageSettings({ multiplier: option.value });
+                        setCountOpen(false);
+                      }}
+                      className={`block w-full px-3 py-2 transition ${
+                        imageParams.multiplier === option.value ? "bg-white/12 text-white" : "hover:bg-white/8 hover:text-white"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
           </>
         ) : (
           <div className="flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-white/8 px-2.5 py-1.5 text-[13px] font-semibold text-zinc-200">

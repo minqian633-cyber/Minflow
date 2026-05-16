@@ -2,6 +2,11 @@ import type {
   WorkflowCanvasEdge,
   WorkflowCanvasNode,
   WorkflowArtifact,
+  WorkflowDocumentAsset,
+  WorkflowDocumentHistory,
+  WorkflowDocumentHistoryAction,
+  WorkflowDocumentSelection,
+  WorkflowDocumentSnapshot,
   WorkflowDocument,
   WorkflowImageParams,
   WorkflowNodeData,
@@ -42,6 +47,11 @@ export const defaultImageParams: WorkflowImageParams = {
   panorama: false,
   multiplier: "1x",
   price: "0.586",
+};
+
+const emptyWorkflowDocumentHistory: WorkflowDocumentHistory = {
+  undoStack: [],
+  redoStack: [],
 };
 
 function createNodeInputs(kind: WorkflowNodeKind, references: WorkflowNodeReference[]): WorkflowNodeInput[] {
@@ -364,20 +374,199 @@ function sanitizeWorkflowNodeForStorage(node: WorkflowCanvasNode): WorkflowCanva
   };
 }
 
+function addWorkflowDocumentAsset(
+  assets: globalThis.Map<string, WorkflowDocumentAsset>,
+  asset: WorkflowDocumentAsset
+) {
+  if (!asset.id) return;
+  const current = assets.get(asset.id);
+  assets.set(asset.id, {
+    ...current,
+    ...asset,
+    url: asset.url && !isTransientWorkflowAssetUrl(asset.url) ? asset.url : current?.url,
+  });
+}
+
+export function collectWorkflowDocumentAssets(nodes: WorkflowCanvasNode[]): WorkflowDocumentAsset[] {
+  const assets = new globalThis.Map<string, WorkflowDocumentAsset>();
+
+  for (const node of nodes) {
+    if (node.data.kind === "image") {
+      const params = node.data.params as WorkflowImageParams;
+      if (params.sourceImageArtifactId) {
+        addWorkflowDocumentAsset(assets, {
+          id: params.sourceImageArtifactId,
+          kind: "image",
+          sourceNodeId: node.id,
+          fileName: params.sourceImageName,
+          url: params.sourceImageUrl,
+          width: params.sourceImageWidth,
+          height: params.sourceImageHeight,
+        });
+      }
+    }
+
+    for (const reference of node.data.references ?? []) {
+      if (!reference.imageArtifactId) continue;
+      addWorkflowDocumentAsset(assets, {
+        id: reference.imageArtifactId,
+        kind: "image",
+        sourceNodeId: reference.sourceNodeId,
+        fileName: reference.imageName,
+        url: reference.imageUrl,
+      });
+    }
+
+    for (const artifact of node.data.artifacts ?? []) {
+      if (!artifact.id) continue;
+      addWorkflowDocumentAsset(assets, {
+        id: artifact.id,
+        kind: artifact.kind,
+        sourceNodeId: artifact.sourceNodeId ?? node.id,
+        fileName: artifact.label,
+        url: artifact.url,
+        width: artifact.width,
+        height: artifact.height,
+      });
+    }
+  }
+
+  return Array.from(assets.values());
+}
+
+function sanitizeWorkflowDocumentSnapshot(snapshot: WorkflowDocumentSnapshot): WorkflowDocumentSnapshot {
+  return {
+    nodes: snapshot.nodes.map(sanitizeWorkflowNodeForStorage),
+    edges: snapshot.edges,
+    selection: normalizeWorkflowDocumentSelection(snapshot.selection),
+  };
+}
+
+function sanitizeWorkflowDocumentHistory(history?: WorkflowDocumentHistory): WorkflowDocumentHistory {
+  if (!history) return emptyWorkflowDocumentHistory;
+
+  return {
+    undoStack: history.undoStack.map((action) => ({
+      ...action,
+      before: sanitizeWorkflowDocumentSnapshot(action.before),
+      after: sanitizeWorkflowDocumentSnapshot(action.after),
+    })),
+    redoStack: history.redoStack.map((action) => ({
+      ...action,
+      before: sanitizeWorkflowDocumentSnapshot(action.before),
+      after: sanitizeWorkflowDocumentSnapshot(action.after),
+    })),
+  };
+}
+
+function normalizeWorkflowDocumentSelection(value: unknown): WorkflowDocumentSelection {
+  const candidate = value && typeof value === "object" ? (value as Partial<WorkflowDocumentSelection>) : {};
+  const selectedNodeIds = Array.isArray(candidate.selectedNodeIds)
+    ? candidate.selectedNodeIds.filter((id): id is string => typeof id === "string")
+    : [];
+  const selectedEdgeIds = Array.isArray(candidate.selectedEdgeIds)
+    ? candidate.selectedEdgeIds.filter((id): id is string => typeof id === "string")
+    : [];
+  const selectedNodeId =
+    typeof candidate.selectedNodeId === "string" && selectedNodeIds.includes(candidate.selectedNodeId)
+      ? candidate.selectedNodeId
+      : (selectedNodeIds[0] ?? null);
+
+  return {
+    selectedNodeId,
+    selectedNodeIds: Array.from(new Set(selectedNodeIds)),
+    selectedEdgeIds: Array.from(new Set(selectedEdgeIds)),
+  };
+}
+
+function normalizeWorkflowDocumentSnapshot(value: unknown): WorkflowDocumentSnapshot | null {
+  if (!value || typeof value !== "object") return null;
+
+  const candidate = value as Partial<WorkflowDocumentSnapshot>;
+  if (!Array.isArray(candidate.nodes) || !Array.isArray(candidate.edges)) return null;
+
+  return {
+    nodes: (candidate.nodes as WorkflowCanvasNode[]).map(normalizeNode),
+    edges: candidate.edges as WorkflowCanvasEdge[],
+    selection: normalizeWorkflowDocumentSelection(candidate.selection),
+  };
+}
+
+function normalizeWorkflowDocumentHistoryAction(value: unknown): WorkflowDocumentHistoryAction | null {
+  if (!value || typeof value !== "object") return null;
+
+  const candidate = value as Partial<WorkflowDocumentHistoryAction>;
+  const before = normalizeWorkflowDocumentSnapshot(candidate.before);
+  const after = normalizeWorkflowDocumentSnapshot(candidate.after);
+  if (!before || !after) return null;
+
+  return {
+    type: "SNAPSHOT",
+    label: typeof candidate.label === "string" ? candidate.label : "Canvas action",
+    before,
+    after,
+  };
+}
+
+function normalizeWorkflowDocumentHistory(value: unknown): WorkflowDocumentHistory {
+  if (!value || typeof value !== "object") return emptyWorkflowDocumentHistory;
+
+  const candidate = value as Partial<WorkflowDocumentHistory>;
+  const undoStack = Array.isArray(candidate.undoStack)
+    ? candidate.undoStack.map(normalizeWorkflowDocumentHistoryAction).filter((action): action is WorkflowDocumentHistoryAction => Boolean(action))
+    : [];
+  const redoStack = Array.isArray(candidate.redoStack)
+    ? candidate.redoStack.map(normalizeWorkflowDocumentHistoryAction).filter((action): action is WorkflowDocumentHistoryAction => Boolean(action))
+    : [];
+
+  return {
+    undoStack,
+    redoStack,
+  };
+}
+
+function normalizeWorkflowDocumentAssets(value: unknown): WorkflowDocumentAsset[] {
+  if (!Array.isArray(value)) return [];
+
+  return value.flatMap((asset) => {
+    if (!asset || typeof asset !== "object") return [];
+    const candidate = asset as Partial<WorkflowDocumentAsset>;
+    if (typeof candidate.id !== "string") return [];
+
+    return [
+      {
+        id: candidate.id,
+        kind: candidate.kind ?? "asset",
+        sourceNodeId: typeof candidate.sourceNodeId === "string" ? candidate.sourceNodeId : undefined,
+        fileName: typeof candidate.fileName === "string" ? candidate.fileName : undefined,
+        url: typeof candidate.url === "string" && !isTransientWorkflowAssetUrl(candidate.url) ? candidate.url : undefined,
+        width: typeof candidate.width === "number" ? candidate.width : undefined,
+        height: typeof candidate.height === "number" ? candidate.height : undefined,
+      },
+    ];
+  });
+}
+
 export function buildWorkflowDocument(input: {
   id: string;
   name: string;
   nodes: WorkflowCanvasNode[];
   edges: WorkflowCanvasEdge[];
+  assets?: WorkflowDocumentAsset[];
   viewport: WorkflowDocument["viewport"];
+  history?: WorkflowDocumentHistory;
 }): WorkflowDocument {
+  const sanitizedNodes = input.nodes.map(sanitizeWorkflowNodeForStorage);
+
   return {
     version: 1,
     id: input.id,
     name: input.name,
-    nodes: input.nodes.map(sanitizeWorkflowNodeForStorage),
+    nodes: sanitizedNodes,
     edges: input.edges,
+    assets: input.assets ?? collectWorkflowDocumentAssets(sanitizedNodes),
     viewport: input.viewport,
+    history: sanitizeWorkflowDocumentHistory(input.history),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -395,7 +584,9 @@ export function normalizeWorkflowDocument(value: unknown): WorkflowDocument | nu
     updatedAt: typeof candidate.updatedAt === "string" ? candidate.updatedAt : new Date().toISOString(),
     nodes: (candidate.nodes as WorkflowCanvasNode[]).map(normalizeNode),
     edges: candidate.edges as WorkflowCanvasEdge[],
+    assets: normalizeWorkflowDocumentAssets(candidate.assets),
     viewport: candidate.viewport ?? { x: 0, y: 0, zoom: 1 },
+    history: normalizeWorkflowDocumentHistory(candidate.history),
   };
 }
 
