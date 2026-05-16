@@ -92,6 +92,7 @@ export type WorkflowImageParams = {
   sourceImageHeight?: number;
   displayImageWidth?: number;
   displayImageHeight?: number;
+  promptBoxHeight?: number;
   aspectRatio: string;
   quality: "low" | "medium" | "high";
   resolution: "1k" | "2k" | "4k";

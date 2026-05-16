@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ArrowUp, Camera, ChevronDown, Eye, FileText, ImageIcon, Layers3, LoaderCircle, Maximize2, Plus, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { DETAIL_PAGE_STITCH_WORKFLOW_ROLE } from "./workflow-detail-page-template";
 import type { WorkflowCanvasNode, WorkflowImageParams, WorkflowNodeParams, WorkflowNodeReference, WorkflowTextParams } from "./workflow-types";
@@ -11,8 +11,12 @@ type BottomPromptBarProps = {
   onRunCheck: () => void;
   onPickImage?: () => void;
   onRemoveReference?: (sourceNodeId: string) => void;
+  onUpdatePromptHeight?: (height: number) => void;
+  resizeScale?: number;
 };
 
+const IMAGE_PROMPT_MIN_HEIGHT = 48;
+const IMAGE_PROMPT_MAX_HEIGHT = 280;
 const imageModels = ["gpt-image-2", "nano banana pro", "nano banana 2"];
 const textModels = ["全能语言模型G3", "Gemini 3.1 Pro", "品牌文案模型", "短视频脚本模型"];
 const aspectRatios = ["自适应", "1:1", "9:16", "16:9", "3:4", "4:3", "3:2", "2:3", "4:5", "5:4", "21:9"];
@@ -28,6 +32,11 @@ const imageCountOptions = [
   { value: "4x", label: "4张" },
   { value: "8x", label: "8张" },
 ] as const;
+
+function clampImagePromptHeight(height?: number) {
+  if (!height || !Number.isFinite(height)) return IMAGE_PROMPT_MIN_HEIGHT;
+  return Math.min(IMAGE_PROMPT_MAX_HEIGHT, Math.max(IMAGE_PROMPT_MIN_HEIGHT, Math.round(height)));
+}
 
 function getRatioIconClass(ratio: string) {
   if (ratio === "自适应" || ratio === "1:1") return "h-3.5 w-3.5";
@@ -82,7 +91,15 @@ function ReferenceChip({
   );
 }
 
-export default function BottomPromptBar({ selectedNode, onUpdateParams, onRunCheck, onPickImage, onRemoveReference }: BottomPromptBarProps) {
+export default function BottomPromptBar({
+  selectedNode,
+  onUpdateParams,
+  onRunCheck,
+  onPickImage,
+  onRemoveReference,
+  onUpdatePromptHeight,
+  resizeScale = 1,
+}: BottomPromptBarProps) {
   const isImage = selectedNode.data.kind === "image";
   const imageParams = selectedNode.data.params as WorkflowImageParams;
   const textParams = selectedNode.data.params as WorkflowTextParams;
@@ -91,12 +108,14 @@ export default function BottomPromptBar({ selectedNode, onUpdateParams, onRunChe
   const hasImageReference = references.some((reference) => reference.sourceNodeKind === "image");
   const settingsRef = useRef<HTMLDivElement | null>(null);
   const countRef = useRef<HTMLDivElement | null>(null);
+  const imagePromptResizeRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
   const isRunning = selectedNode.data.status === "running";
   const selectedImageModel = imageModels.includes(imageParams.model) ? imageParams.model : "gpt-image-2";
   const qualityLabel = qualityOptions.find((option) => option.value === imageParams.quality)?.label ?? "中";
   const imageCountLabel = imageCountOptions.find((option) => option.value === imageParams.multiplier)?.label ?? "1张";
+  const imagePromptHeight = clampImagePromptHeight(imageParams.promptBoxHeight);
   const textModeLabel = hasImageReference ? "视觉反推" : "文本输入";
   const closeSettingsFromPanel = (target: EventTarget | null) => {
     if (!settingsOpen || !(target instanceof Node)) return;
@@ -110,6 +129,41 @@ export default function BottomPromptBar({ selectedNode, onUpdateParams, onRunChe
   };
   const updateImageSettings = (params: Partial<WorkflowImageParams>) => {
     onUpdateParams(params);
+  };
+  const startImagePromptResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!isImage) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    imagePromptResizeRef.current = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      startHeight: imagePromptHeight,
+    };
+  };
+  const moveImagePromptResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const resizeState = imagePromptResizeRef.current;
+    if (!resizeState || resizeState.pointerId !== event.pointerId) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    const scale = resizeScale > 0 ? resizeScale : 1;
+    onUpdatePromptHeight?.(clampImagePromptHeight(resizeState.startHeight + (event.clientY - resizeState.startY) / scale));
+  };
+  const stopImagePromptResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const resizeState = imagePromptResizeRef.current;
+    if (!resizeState || resizeState.pointerId !== event.pointerId) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    const scale = resizeScale > 0 ? resizeScale : 1;
+    const nextHeight = clampImagePromptHeight(resizeState.startHeight + (event.clientY - resizeState.startY) / scale);
+    imagePromptResizeRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    onUpdatePromptHeight?.(nextHeight);
   };
 
   useEffect(() => {
@@ -210,20 +264,42 @@ export default function BottomPromptBar({ selectedNode, onUpdateParams, onRunChe
               <span className="leading-4">{imageParams.sourceImageName ? "替换" : "添加"}</span>
             </button>
           ) : null}
-          <textarea
-            value={isImage ? imageParams.prompt : textParams.prompt}
-            onChange={(event) => onUpdateParams({ prompt: event.target.value })}
-            placeholder={
-              isImage
-                ? references.length > 0
-                  ? "描述你想要生成的画面内容，按 / 呼出指令，@ 可引用素材"
-                : "描述你想要生成的内容，使用 @ 可快速引用上传的文件，按 / 呼出指令"
-                : hasImageReference
-                  ? "输入你的需求（留空则自动生成提示词），例如：提取图片风格、生成绘画提示词..."
-                  : "输入文字内容或提示词..."
-            }
-            className="min-h-[48px] flex-1 resize-none rounded-xl border border-transparent bg-transparent px-1 py-1.5 text-[14px] leading-6 text-zinc-200 outline-none placeholder:text-zinc-500 focus:border-white/10 focus:bg-white/[0.03]"
-          />
+          <div className="relative flex-1" style={isImage ? { height: imagePromptHeight } : undefined}>
+            <textarea
+              value={isImage ? imageParams.prompt : textParams.prompt}
+              onChange={(event) => onUpdateParams({ prompt: event.target.value })}
+              placeholder={
+                isImage
+                  ? references.length > 0
+                    ? "描述你想要生成的画面内容，按 / 呼出指令，@ 可引用素材"
+                  : "描述你想要生成的内容，使用 @ 可快速引用上传的文件，按 / 呼出指令"
+                  : hasImageReference
+                    ? "输入你的需求（留空则自动生成提示词），例如：提取图片风格、生成绘画提示词..."
+                    : "输入文字内容或提示词..."
+              }
+              className={[
+                "block min-h-[48px] w-full resize-none rounded-xl border border-transparent bg-transparent px-1 py-1.5 text-[14px] leading-6 text-zinc-200 outline-none placeholder:text-zinc-500 focus:border-white/10 focus:bg-white/[0.03]",
+                isImage ? "h-full overflow-auto pr-8" : "",
+              ].join(" ")}
+            />
+            {isImage ? (
+              <button
+                type="button"
+                aria-label="上下拉伸提示词输入框"
+                title="上下拉伸提示词输入框"
+                onPointerDown={startImagePromptResize}
+                onPointerMove={moveImagePromptResize}
+                onPointerUp={stopImagePromptResize}
+                onPointerCancel={stopImagePromptResize}
+                className="mf-prompt-resize-grip nodrag nopan absolute bottom-1.5 right-1.5 flex h-7 w-7 cursor-ns-resize items-center justify-center rounded-lg border transition hover:border-[#52ffd5]/60 hover:text-[#52ffd5]"
+              >
+                <span className="flex flex-col gap-0.5">
+                  <span className="h-0.5 w-3 rounded-full bg-current" />
+                  <span className="h-0.5 w-3 rounded-full bg-current" />
+                </span>
+              </button>
+            ) : null}
+          </div>
           {references.length > 0 ? (
             <button type="button" className="rounded-md p-1.5 text-zinc-500 hover:bg-white/8 hover:text-zinc-200" title="展开引用素材">
               <Maximize2 className="h-4 w-4" />

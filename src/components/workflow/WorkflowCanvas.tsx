@@ -31,22 +31,18 @@ import {
 } from "@xyflow/react";
 import {
   Bell,
-  Download,
   Eye,
   EyeOff,
   FileText,
   Grid3X3,
   Map,
   Moon,
-  Play,
   Redo2,
   Scan,
-  Save,
   Share2,
   Sun,
   Type,
   Undo2,
-  Upload,
   UserCircle,
   Video,
   WandSparkles,
@@ -216,6 +212,8 @@ const MODEL_REFERENCE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const MODEL_REFERENCE_DATA_URL_MAX_CHARS = 7 * 1024 * 1024;
 const CANVAS_MIN_ZOOM = 0.25;
 const CANVAS_MAX_ZOOM = 1.8;
+const IMAGE_PROMPT_BOX_MIN_HEIGHT = 48;
+const IMAGE_PROMPT_BOX_MAX_HEIGHT = 280;
 type WorkflowTheme = "dark" | "light";
 type ImageContextMenuState = {
   nodeId: string;
@@ -288,11 +286,16 @@ function isImageFile(file: File): boolean {
 }
 
 function shouldTrackNodeParamsHistory(params: Partial<WorkflowNodeParams>): boolean {
-  return Object.keys(params).some((key) => key !== "prompt");
+  return Object.keys(params).some((key) => key !== "prompt" && key !== "promptBoxHeight");
 }
 
 function clampCanvasZoom(zoom: number) {
   return Math.min(CANVAS_MAX_ZOOM, Math.max(CANVAS_MIN_ZOOM, zoom));
+}
+
+function clampImagePromptBoxHeight(height: number) {
+  if (!Number.isFinite(height)) return IMAGE_PROMPT_BOX_MIN_HEIGHT;
+  return Math.min(IMAGE_PROMPT_BOX_MAX_HEIGHT, Math.max(IMAGE_PROMPT_BOX_MIN_HEIGHT, Math.round(height)));
 }
 
 function getFloatingMenuPosition(point: { x: number; y: number }, size: { width: number; height: number }) {
@@ -942,10 +945,6 @@ type TopBarProps = {
   workflowName: string;
   lastSavedAt: string | null;
   onNameChange: (name: string) => void;
-  onSave: () => void;
-  onImport: () => void;
-  onExport: () => void;
-  onRunCheck: () => void;
   onToggleAssistant: () => void;
   onOpenProjects: () => void;
   onCreateProject: () => void;
@@ -957,10 +956,6 @@ function TopBar({
   workflowName,
   lastSavedAt,
   onNameChange,
-  onSave,
-  onImport,
-  onExport,
-  onRunCheck,
   onToggleAssistant,
   onOpenProjects,
   onCreateProject,
@@ -1048,22 +1043,6 @@ function TopBar({
       </div>
 
       <div className="flex items-center gap-3">
-        <button type="button" onClick={onSave} className="flex items-center gap-2 rounded-lg bg-[#202126] px-3 py-2 text-sm text-zinc-200 hover:bg-white/10">
-          <Save className="h-4 w-4" />
-          保存
-        </button>
-        <button type="button" onClick={onImport} className="flex items-center gap-2 rounded-lg bg-[#202126] px-3 py-2 text-sm text-zinc-200 hover:bg-white/10">
-          <Upload className="h-4 w-4" />
-          导入
-        </button>
-        <button type="button" onClick={onExport} className="flex items-center gap-2 rounded-lg bg-[#202126] px-3 py-2 text-sm text-zinc-200 hover:bg-white/10">
-          <Download className="h-4 w-4" />
-          导出
-        </button>
-        <button type="button" onClick={onRunCheck} className="flex items-center gap-2 rounded-lg bg-[#72ff8b] px-3 py-2 text-sm font-semibold text-zinc-950 hover:bg-[#95ffa8]">
-          <Play className="h-4 w-4" />
-          检查
-        </button>
         <button type="button" className="relative rounded-lg bg-[#202126] p-2 text-zinc-300 hover:bg-white/10" title="通知">
           <Bell className="h-4 w-4" />
           <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-red-500" />
@@ -1072,12 +1051,6 @@ function TopBar({
           <Share2 className="h-4 w-4" />
           分享
         </button>
-        <div className="flex overflow-hidden rounded-lg bg-[#202126] text-sm font-semibold">
-          <span className="px-4 py-2 text-emerald-300">¥ 4.56</span>
-          <button type="button" className="border-l border-white/8 px-4 py-2 text-[#39f2bb] hover:bg-white/8">
-            充值
-          </button>
-        </div>
         <button
           type="button"
           onClick={onToggleAssistant}
@@ -1279,6 +1252,7 @@ type PromptPanelAnchorProps = {
   onRunCheck: () => void;
   onPickImage: () => void;
   onRemoveReference: (sourceNodeId: string) => void;
+  onUpdatePromptHeight: (height: number) => void;
 };
 
 function getPromptPanelScale(zoom: number) {
@@ -1393,7 +1367,7 @@ function getNodeVisualRect(nodeElement: HTMLElement, selectedNode: WorkflowCanva
   };
 }
 
-function PromptPanelAnchor({ selectedNode, onUpdateParams, onRunCheck, onPickImage, onRemoveReference }: PromptPanelAnchorProps) {
+function PromptPanelAnchor({ selectedNode, onUpdateParams, onRunCheck, onPickImage, onRemoveReference, onUpdatePromptHeight }: PromptPanelAnchorProps) {
   const viewport = useViewport();
   const [anchor, setAnchor] = useState<{ left: number; top: number; width: number; scale: number } | null>(null);
 
@@ -1411,7 +1385,12 @@ function PromptPanelAnchor({ selectedNode, onUpdateParams, onRunCheck, onPickIma
     const centeredLeft = rect.left + rect.width / 2;
     const left = Math.min(Math.max(centeredLeft - visualWidth / 2, 16), Math.max(16, window.innerWidth - visualWidth - 16));
     const referenceCount = selectedNode.data.references?.length ?? 0;
-    const estimatedHeight = selectedNode.data.kind === "image" ? (referenceCount > 0 ? 190 : 138) : referenceCount > 0 ? 170 : 126;
+    const imagePromptBoxExtraHeight =
+      selectedNode.data.kind === "image"
+        ? Math.max(0, (((selectedNode.data.params as WorkflowImageParams).promptBoxHeight ?? IMAGE_PROMPT_BOX_MIN_HEIGHT) - IMAGE_PROMPT_BOX_MIN_HEIGHT))
+        : 0;
+    const estimatedHeight =
+      (selectedNode.data.kind === "image" ? (referenceCount > 0 ? 190 : 138) : referenceCount > 0 ? 170 : 126) + imagePromptBoxExtraHeight;
     const visualHeight = estimatedHeight * scale;
     const gap = Math.max(8, 18 * scale);
     const belowTop = rect.bottom + gap;
@@ -1470,7 +1449,15 @@ function PromptPanelAnchor({ selectedNode, onUpdateParams, onRunCheck, onPickIma
         transformOrigin: "top left",
       }}
     >
-      <BottomPromptBar selectedNode={selectedNode} onUpdateParams={onUpdateParams} onRunCheck={onRunCheck} onPickImage={onPickImage} onRemoveReference={onRemoveReference} />
+      <BottomPromptBar
+        selectedNode={selectedNode}
+        onUpdateParams={onUpdateParams}
+        onRunCheck={onRunCheck}
+        onPickImage={onPickImage}
+        onRemoveReference={onRemoveReference}
+        onUpdatePromptHeight={onUpdatePromptHeight}
+        resizeScale={anchor.scale}
+      />
     </div>
   );
 }
@@ -3422,6 +3409,40 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [applyCanvasSnapshot, applyCanvasStateChange, getCurrentCanvasSnapshot, selectedNodeId]
   );
 
+  const updateSelectedImagePromptBoxHeight = useCallback(
+    (height: number) => {
+      if (!selectedNodeId) return;
+
+      const nextHeight = clampImagePromptBoxHeight(height);
+      const before = getCurrentCanvasSnapshot();
+      let changed = false;
+      const nextNodes = before.nodes.map((node): WorkflowCanvasNode => {
+        if (node.id !== selectedNodeId || node.data.kind !== "image") return node;
+
+        const imageParams = node.data.params as WorkflowImageParams;
+        if (Math.abs((imageParams.promptBoxHeight ?? IMAGE_PROMPT_BOX_MIN_HEIGHT) - nextHeight) < 1) {
+          return node;
+        }
+
+        changed = true;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            params: {
+              ...imageParams,
+              promptBoxHeight: nextHeight,
+            },
+          },
+        };
+      });
+
+      if (!changed) return;
+      applyCanvasSnapshot(createCanvasSnapshot(nextNodes, before.edges, before.selection));
+    },
+    [applyCanvasSnapshot, getCurrentCanvasSnapshot, selectedNodeId]
+  );
+
   const runVisualReverse = useCallback(
     async (node: WorkflowCanvasNode, options?: { nodes?: WorkflowCanvasNode[]; edges?: WorkflowCanvasEdge[] }) => {
       if (node.data.kind !== "text") return;
@@ -4842,18 +4863,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [applyCanvasStateChange, getCurrentCanvasSnapshot, redoCanvasAction, selectedEdgeIds.length, selectedNodeIds.length, showNotice, undoCanvasAction]);
 
-  const exportWorkflow = useCallback(() => {
-    const workflowDocument = saveWorkflow(false);
-    const blob = new Blob([JSON.stringify(workflowDocument, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${workflowDocument.name || "workflow"}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-    showNotice("工作流 JSON 已导出。");
-  }, [saveWorkflow, showNotice]);
-
   const openProjectHome = useCallback(() => {
     saveWorkflow(false);
     router.push("/canvas/projects");
@@ -5061,10 +5070,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         workflowName={workflowName}
         lastSavedAt={lastSavedAt}
         onNameChange={setWorkflowName}
-        onSave={() => saveWorkflow(true)}
-        onImport={() => fileInputRef.current?.click()}
-        onExport={exportWorkflow}
-        onRunCheck={runWorkflowCheck}
         onToggleAssistant={() => setAssistantOpen((open) => !open)}
         onOpenProjects={openProjectHome}
         onCreateProject={createNewProjectFromCanvas}
@@ -5115,6 +5120,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           onRunCheck={runWorkflowCheck}
           onPickImage={openSelectedImagePicker}
           onRemoveReference={removeSelectedNodeReference}
+          onUpdatePromptHeight={updateSelectedImagePromptBoxHeight}
         />
       ) : null}
       {notice ? (
