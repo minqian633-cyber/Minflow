@@ -1,4 +1,5 @@
 import type { Edge, Node, Viewport } from "@xyflow/react";
+import type { WorkflowVisualBriefMetadata } from "@/lib/workflow-agent/visual-brief-types";
 
 export type WorkflowNodeKind = "text" | "image";
 export type WorkflowRunStatus = "idle" | "ready" | "warning" | "running" | "success" | "error" | "cancelled";
@@ -120,6 +121,7 @@ export type WorkflowNodeData = Record<string, unknown> & {
   runningStartedAt?: string;
   canCancelGeneration?: boolean;
   highlighted?: boolean;
+  visualBrief?: WorkflowVisualBriefMetadata;
 };
 
 export type WorkflowCanvasNode = Node<WorkflowNodeData, "workflowNode">;

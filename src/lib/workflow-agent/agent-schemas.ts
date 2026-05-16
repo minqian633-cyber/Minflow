@@ -7,6 +7,11 @@ import type {
   WorkflowAgentRunRequest,
   WorkflowAgentRunResponse,
 } from "./agent-types";
+import {
+  parseVisualBriefReferenceImages,
+  visualBriefReferenceImageSchema,
+  workflowVisualBriefMetadataSchema,
+} from "./visual-brief-schemas";
 
 const workflowNodeKindSchema = z.enum(["text", "image"]);
 const workflowRunStatusSchema = z.enum(["idle", "ready", "warning", "running", "success", "error"]);
@@ -39,6 +44,7 @@ const workflowAgentIntentSchema = z.enum([
   "reverse_prompt_then_generate_variants",
   "build_hero_flow",
   "build_ecommerce_main_image_flow",
+  "visual_brief_generate",
   "explain_workflow",
   "destructive_request",
   "reject_request",
@@ -198,6 +204,7 @@ const agentPatchSchema = z.discriminatedUnion("op", [
       model: z.string().max(120).optional(),
       mode: z.string().max(120).optional(),
       status: workflowRunStatusSchema.optional(),
+      visualBrief: workflowVisualBriefMetadataSchema.optional(),
     }),
   }),
   z.object({
@@ -495,10 +502,15 @@ export function parseWorkflowAgentRunRequest(body: unknown): WorkflowAgentRunReq
       conversation: z.array(agentMessageSchema).optional(),
       options: z
         .object({
-          dryRun: z.boolean().optional(),
-          plannerModel: z.string().trim().min(1).max(120).optional(),
-        })
-        .optional(),
+            dryRun: z.boolean().optional(),
+            plannerModel: z.string().trim().min(1).max(120).optional(),
+            visualBriefReferenceImages: z
+              .array(visualBriefReferenceImageSchema)
+              .max(8)
+              .optional()
+              .transform((value) => (value ? parseVisualBriefReferenceImages(value) : undefined)),
+          })
+          .optional(),
     })
     .parse({
       message: raw.message,

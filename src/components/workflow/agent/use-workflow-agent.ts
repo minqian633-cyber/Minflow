@@ -9,6 +9,7 @@ import {
   analyzeWorkflowAgentCanvas,
   type WorkflowAgentCanvasAnalysis,
 } from "@/lib/workflow-agent/agent-context-analyzer";
+import { resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapters";
 import {
   buildWorkflowExplanation,
   formatWorkflowExplanation,
@@ -48,6 +49,7 @@ import type {
   WorkflowAgentPlan,
   WorkflowAgentRunResponse,
 } from "./agent-types";
+import type { VisualBriefReferenceImage } from "@/lib/workflow-agent/visual-brief-types";
 import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 
 const MAX_AGENT_RUN_HISTORY = 20;
@@ -114,6 +116,7 @@ type WorkflowAgentConfig = {
     node: WorkflowCanvasNode,
     options?: { nodes?: WorkflowCanvasNode[]; edges?: WorkflowCanvasEdge[] }
   ) => Promise<AgentToolExecutionResult | void> | AgentToolExecutionResult | void;
+  resolveModelImageUrl?: (url: string) => Promise<string> | string;
   addNotice: (message: string) => void;
 };
 
@@ -220,6 +223,51 @@ function isUniversalDetailPageSkillRequest(input: {
 
 function getImageAttachments(attachments?: AgentMessageAttachment[]) {
   return (attachments ?? []).filter((attachment) => attachment.type === "image");
+}
+
+function isBlobImageUrl(value: unknown) {
+  return typeof value === "string" && value.trim().toLowerCase().startsWith("blob:");
+}
+
+async function buildVisualBriefReferenceImages(input: {
+  attachments?: AgentMessageAttachment[];
+  nodes: WorkflowCanvasNode[];
+  resolveModelImageUrl?: (url: string) => Promise<string> | string;
+}): Promise<VisualBriefReferenceImage[]> {
+  const imageAttachments = getImageAttachments(input.attachments);
+  if (imageAttachments.length === 0) return [];
+
+  const nodesById = new Map(input.nodes.map((node) => [node.id, node]));
+  const referenceImages: VisualBriefReferenceImage[] = [];
+
+  for (const [index, attachment] of imageAttachments.entries()) {
+    const node = nodesById.get(attachment.id);
+    if (!node || node.data.kind !== "image") {
+      throw new Error(`找不到可用于 Visual Brief 的参考图节点：${attachment.label || attachment.id}`);
+    }
+
+    const usableImage = resolveAgentUsableImage(node);
+    const rawImageUrl = usableImage?.imageUrl || attachment.imageUrl;
+    if (!rawImageUrl) {
+      throw new Error(`参考图 ${index + 1} 没有可读取的图片结果。`);
+    }
+
+    const imageUrl = input.resolveModelImageUrl
+      ? await Promise.resolve(input.resolveModelImageUrl(rawImageUrl))
+      : rawImageUrl;
+    if (isBlobImageUrl(imageUrl)) {
+      throw new Error(`参考图 ${index + 1} 仍是 blob: URL，无法交给服务端 Planner 读取。`);
+    }
+
+    referenceImages.push({
+      nodeId: node.id,
+      order: index + 1,
+      label: `图${index + 1}`,
+      imageUrl,
+    });
+  }
+
+  return referenceImages;
 }
 
 function clampUniversalDetailImageCount(value: unknown) {
@@ -2119,6 +2167,11 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           focusedNodeId: focusedNodeIdForRun,
           viewport: config.viewport,
         });
+        const visualBriefReferenceImages = await buildVisualBriefReferenceImages({
+          attachments: args.attachments,
+          nodes: config.nodes,
+          resolveModelImageUrl: config.resolveModelImageUrl,
+        });
 
         const response = await fetch("/api/workflow-agent/run", {
           method: "POST",
@@ -2129,7 +2182,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
             message: requestMessage,
             canvasContext,
             conversation: conversationForRequest,
-            options: {},
+            options: visualBriefReferenceImages.length > 0 ? { visualBriefReferenceImages } : {},
           }),
         });
 

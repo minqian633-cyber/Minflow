@@ -86,7 +86,16 @@ export function applyAgentPatches(input: ApplyAgentPatchesInput): ApplyAgentPatc
             status: patch.node.status,
           }
         );
-        nodes = [...nodes.map((node) => ({ ...node, selected: false })), nextNode];
+        const nodeWithVisualBrief = patch.node.visualBrief
+          ? {
+              ...nextNode,
+              data: {
+                ...nextNode.data,
+                visualBrief: patch.node.visualBrief,
+              },
+            }
+          : nextNode;
+        nodes = [...nodes.map((node) => ({ ...node, selected: false })), nodeWithVisualBrief];
         selectedNodeIds = [nextNode.id];
         focusedNodeId = nextNode.id;
         break;

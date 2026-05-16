@@ -27,6 +27,7 @@ const PLANNER_SYSTEM_PROMPT = [
     "reverse_prompt_then_generate_variants",
     "build_hero_flow",
     "build_ecommerce_main_image_flow",
+    "visual_brief_generate",
     "explain_workflow",
     "destructive_request",
     "reject_request",

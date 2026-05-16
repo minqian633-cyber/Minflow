@@ -4807,6 +4807,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     runImageGeneration,
     runVisualReverse,
     runLongImageStitch,
+    resolveModelImageUrl,
     addNotice: showNotice,
   });
 

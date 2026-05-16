@@ -6,6 +6,8 @@ import {
   getWorkflowAgentTemplate,
   matchWorkflowAgentTemplate,
 } from "./agent-templates";
+import { planVisualBrief } from "./visual-brief-planner";
+import { isBlobVisualBriefImageUrl } from "./visual-brief-schemas";
 import type {
   AgentCanvasContext,
   AgentCanvasNodeSummary,
@@ -21,6 +23,7 @@ import type {
   WorkflowAgentRunRequest,
   WorkflowAgentRunResponse,
 } from "./agent-types";
+import type { VisualBriefPlan, VisualBriefReferenceImage } from "./visual-brief-types";
 
 type RunWorkflowAgentOrchestratorInput = Pick<
   WorkflowAgentRunRequest,
@@ -863,6 +866,132 @@ function buildCreateImageNodePlan(context: AgentCanvasContext): WorkflowAgentPla
   };
 }
 
+function isVisualBriefGenerationRequest(message: string, referenceImages: VisualBriefReferenceImage[]) {
+  if (referenceImages.length === 0) return false;
+  const normalized = normalizeMessage(message);
+  if (!normalized) return false;
+
+  const generationKeywords = [
+    "生成",
+    "出图",
+    "做一张",
+    "做一个",
+    "参考",
+    "类似",
+    "效果",
+    "风格",
+    "构图",
+    "摆放",
+    "场景",
+    "背景",
+    "白底",
+    "海报",
+    "留白",
+    "产品",
+    "商品",
+    "添加",
+    "加",
+    "去掉",
+    "移除",
+    "放入",
+    "放到",
+    "改",
+    "修改",
+    "generate",
+    "create",
+    "reference",
+    "style",
+    "layout",
+    "background",
+    "product",
+  ];
+
+  return generationKeywords.some((keyword) => normalized.includes(keyword.toLowerCase()));
+}
+
+function buildVisualBriefSummary(brief: VisualBriefPlan) {
+  const roleSummary = brief.referenceRoles
+    .map((role) => `${role.imageId}:${role.role.replace("_reference", "")}`)
+    .join("，");
+  return roleSummary
+    ? `已根据参考图角色生成并开始出图：${roleSummary}。`
+    : "已根据你的参考图需求生成并开始出图。";
+}
+
+function buildVisualBriefGeneratePlan(input: {
+  message: string;
+  context: AgentCanvasContext;
+  brief: VisualBriefPlan;
+  referenceImages: VisualBriefReferenceImage[];
+}): WorkflowAgentPlan {
+  const imageNodeId = createId("agent_image");
+  const sourceReferenceNodeIds = input.referenceImages.map((image) => image.nodeId);
+  const anchorNodeId = sourceReferenceNodeIds[0];
+  const nodePosition = buildNodePosition(input.context, 420, 40, anchorNodeId);
+  const metadataCreatedAt = nowIso();
+  const createNodePatch: AgentPatch = {
+    op: "create_node",
+    nodeId: imageNodeId,
+    nodeKind: "image",
+    position: nodePosition,
+    node: {
+      title: "Visual Brief 出图",
+      eyebrow: "图片",
+      prompt: input.brief.finalImagePrompt,
+      model: "gpt-image-2",
+      mode: "generate",
+      status: "ready",
+      visualBrief: {
+        originalUserMessage: input.message,
+        finalImagePrompt: input.brief.finalImagePrompt,
+        referenceRoles: input.brief.referenceRoles,
+        mustPreserve: input.brief.mustPreserve,
+        mustChange: input.brief.mustChange,
+        negativeConstraints: input.brief.negativeConstraints,
+        sourceReferenceNodeIds,
+        createdAt: metadataCreatedAt,
+      },
+    },
+  };
+  const referencePatches: AgentPatch[] = input.referenceImages.flatMap((image) => [
+    {
+      op: "create_edge" as const,
+      sourceNodeId: image.nodeId,
+      targetNodeId: imageNodeId,
+    },
+    {
+      op: "add_node_reference" as const,
+      nodeId: imageNodeId,
+      sourceNodeId: image.nodeId,
+    },
+  ]);
+
+  return {
+    source: LLM_PLAN_SOURCE,
+    intent: "visual_brief_generate",
+    summary: buildVisualBriefSummary(input.brief),
+    steps: [
+      makePlanStep("analysis", "理解参考图需求", "识别参考图角色、产品保护规则和出图约束。"),
+      makePlanStep("patch", "创建 Visual Brief 图片节点", "写入编译后的 finalImagePrompt，并按图1/图2/图3顺序绑定 reference。"),
+      makePlanStep("tool_call", "执行图片生成", "调用现有 run_image_generation，把结果回写到新 image 节点。"),
+    ],
+    actions: [],
+    patches: [
+      createNodePatch,
+      ...referencePatches,
+      { op: "show_notice", message: "已根据参考图 brief 创建出图节点，开始生成图片。" },
+    ],
+    toolCalls: [
+      {
+        id: createId("agent_tool"),
+        name: "run_image_generation",
+        arguments: { nodeId: imageNodeId },
+      },
+    ],
+    requiresConfirmation: false,
+  };
+}
+
 function tryBuildTemplatePlan(message: string, context: AgentCanvasContext): WorkflowAgentPlan | null {
   const normalized = normalizeMessage(message);
   const focusedNode = getNodeByPreference(context);
@@ -1353,6 +1482,38 @@ export async function runWorkflowAgentOrchestrator(
       input.message,
       buildFallbackPlan("这是一个破坏性请求。", "当前 Planner 不会直接删除所有节点。请改成更精确、可确认的小范围操作。")
     );
+  }
+
+  const visualBriefReferenceImages = input.options?.visualBriefReferenceImages ?? [];
+  if (isVisualBriefGenerationRequest(input.message, visualBriefReferenceImages)) {
+    if (visualBriefReferenceImages.some((image) => isBlobVisualBriefImageUrl(image.imageUrl))) {
+      return buildResponse(
+        input.message,
+        buildFallbackPlan("参考图暂时不可读取。", "Visual Brief Planner 不能读取 blob: 图片，请先让前端把参考图转换为模型可读图片。")
+      );
+    }
+
+    try {
+      const brief = await planVisualBrief({
+        userMessage: input.message,
+        referenceImages: visualBriefReferenceImages,
+      });
+      return buildResponse(
+        input.message,
+        buildVisualBriefGeneratePlan({
+          message: input.message,
+          context: input.canvasContext,
+          brief,
+          referenceImages: visualBriefReferenceImages,
+        })
+      );
+    } catch (error) {
+      const detail =
+        error instanceof Error
+          ? `Visual Brief Planner 暂时无法生成可执行 brief：${clampText(error.message, 180)}`
+          : "Visual Brief Planner 暂时无法生成可执行 brief。";
+      return buildResponse(input.message, buildFallbackPlan("这次没有修改画布。", detail));
+    }
   }
 
   const selectionGuardPlan = buildPlannerSelectionGuardPlan(input.message, input.canvasContext);

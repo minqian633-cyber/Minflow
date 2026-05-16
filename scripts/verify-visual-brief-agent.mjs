@@ -1,0 +1,71 @@
+import { readFileSync, existsSync } from "node:fs";
+import path from "node:path";
+
+const repoRoot = process.cwd();
+
+function read(relativePath) {
+  const filePath = path.join(repoRoot, relativePath);
+  if (!existsSync(filePath)) {
+    throw new Error(`Missing required file: ${relativePath}`);
+  }
+  return readFileSync(filePath, "utf8");
+}
+
+function assertIncludes(source, needle, label) {
+  if (!source.includes(needle)) {
+    throw new Error(`${label} is missing: ${needle}`);
+  }
+}
+
+const types = read("src/lib/workflow-agent/visual-brief-types.ts");
+const schemas = read("src/lib/workflow-agent/visual-brief-schemas.ts");
+const planner = read("src/lib/workflow-agent/visual-brief-planner.ts");
+const agentTypes = read("src/lib/workflow-agent/agent-types.ts");
+const agentSchemas = read("src/lib/workflow-agent/agent-schemas.ts");
+const orchestrator = read("src/lib/workflow-agent/agent-orchestrator.ts");
+const patches = read("src/components/workflow/agent/apply-agent-patches.ts");
+const hook = read("src/components/workflow/agent/use-workflow-agent.ts");
+const canvas = read("src/components/workflow/WorkflowCanvas.tsx");
+const workflowTypes = read("src/components/workflow/workflow-types.ts");
+
+[
+  "product_reference",
+  "layout_reference",
+  "scene_reference",
+  "style_reference",
+  "position_marker_reference",
+  "edit_target",
+].forEach((role) => assertIncludes(types, role, "visual brief role type"));
+
+assertIncludes(schemas, "finalImagePrompt", "visual brief schema");
+assertIncludes(schemas, "must not be a blob", "blob URL guard");
+assertIncludes(schemas, "clampVisualBriefPrompt", "prompt truncation helper");
+
+assertIncludes(planner, "唯一产品外观参考", "product protection prompt");
+assertIncludes(planner, "不要重新设计产品", "product protection prompt");
+assertIncludes(planner, "默认只禁止额外文案", "no-extra-text branding preservation rule");
+assertIncludes(planner, "产品本身的 logo、品牌名、包装文字和原有图案", "brand text preservation rule");
+assertIncludes(planner, "position_marker_reference", "marker role prompt");
+assertIncludes(planner, "runReasoning", "vision planner");
+
+assertIncludes(agentTypes, "visual_brief_generate", "agent intent");
+assertIncludes(agentTypes, "visualBriefReferenceImages", "agent request options");
+assertIncludes(agentTypes, "visualBrief?: WorkflowVisualBriefMetadata", "create_node patch metadata");
+
+assertIncludes(agentSchemas, "visualBriefReferenceImageSchema", "request schema");
+assertIncludes(agentSchemas, "workflowVisualBriefMetadataSchema", "patch metadata schema");
+
+assertIncludes(orchestrator, "planVisualBrief", "orchestrator planner branch");
+assertIncludes(orchestrator, "run_image_generation", "existing image tool call");
+assertIncludes(orchestrator, "Visual Brief 出图", "new node title");
+
+assertIncludes(patches, "visualBrief: patch.node.visualBrief", "metadata write");
+
+assertIncludes(hook, "resolveModelImageUrl", "frontend model-readable image resolver");
+assertIncludes(hook, "label: `图${index + 1}`", "stable reference labels");
+assertIncludes(hook, "order: index + 1", "stable reference order");
+
+assertIncludes(canvas, "resolveModelImageUrl,", "canvas passes resolver to agent");
+assertIncludes(workflowTypes, "visualBrief?: WorkflowVisualBriefMetadata", "workflow node metadata type");
+
+console.log("Visual Brief Agent verification passed.");

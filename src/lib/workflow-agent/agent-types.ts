@@ -5,6 +5,7 @@ import type {
   WorkflowNodeKind,
   WorkflowRunStatus,
 } from "@/components/workflow/workflow-types";
+import type { VisualBriefReferenceImage, WorkflowVisualBriefMetadata } from "./visual-brief-types";
 
 export type AgentMessageRole = "user" | "assistant" | "system";
 export type AgentMessageAttachment = {
@@ -59,6 +60,7 @@ export type WorkflowAgentIntent =
   | "reverse_prompt_then_generate_variants"
   | "build_hero_flow"
   | "build_ecommerce_main_image_flow"
+  | "visual_brief_generate"
   | "explain_workflow"
   | "destructive_request"
   | "reject_request"
@@ -196,6 +198,7 @@ export type AgentPatchCreateNode = {
     model?: string;
     mode?: string;
     status?: WorkflowRunStatus;
+    visualBrief?: WorkflowVisualBriefMetadata;
   };
 };
 
@@ -527,6 +530,7 @@ export type WorkflowAgentRunRequest = {
   options?: {
     dryRun?: boolean;
     plannerModel?: string;
+    visualBriefReferenceImages?: VisualBriefReferenceImage[];
   };
 };
 
