@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { AlertCircle, Bot, Clock3, History, MousePointer2, Sparkles, Undo2, X } from "lucide-react";
+import { AlertCircle, Bot, Clock3, History, Sparkles, Undo2, X } from "lucide-react";
 import AgentComposer, { type AgentComposerImageReference } from "./agent/agent-composer";
 import AgentErrorBoundary from "./agent/agent-error-boundary";
 import AgentMessageList from "./agent/agent-message-list";
@@ -94,137 +94,116 @@ export default function AssistantPanel({
       <button
         type="button"
         onClick={onToggle}
-        className="absolute bottom-10 right-9 z-30 flex h-20 w-20 items-center justify-center rounded-full bg-[#9aff75] text-zinc-950 shadow-[0_0_34px_rgba(55,255,200,0.85)]"
+        className="absolute bottom-6 right-6 z-30 flex h-11 w-11 items-center justify-center rounded-full bg-[#9aff75] text-zinc-950 shadow-[0_0_18px_rgba(55,255,200,0.68)]"
         aria-label="打开 Workflow Agent"
       >
-        <Bot className="h-9 w-9" />
+        <Bot className="h-5 w-5" />
       </button>
     );
   }
 
   return (
-    <aside className="mf-agent-panel absolute bottom-0 right-0 top-0 z-[35] flex w-[400px] max-w-[calc(100vw-16px)] flex-col overflow-hidden border-l border-white/10 bg-[#1d1d20]/97 text-zinc-200 shadow-[-24px_0_80px_rgba(0,0,0,0.45)] backdrop-blur-xl 2xl:w-[420px]">
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/8 px-5">
-        <div className="flex items-center gap-3">
-          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#8dff9b] text-zinc-950 shadow-[0_0_22px_rgba(82,255,192,0.8)]">
-            <Bot className="h-5 w-5" />
+    <aside className="mf-agent-panel absolute bottom-0 right-0 top-0 z-[35] flex w-[340px] max-w-[calc(100vw-16px)] flex-col overflow-hidden border-l border-white/10 bg-[#1d1d20]/98 text-zinc-200 shadow-[-24px_0_80px_rgba(0,0,0,0.45)] backdrop-blur-xl">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/8 bg-[#1d1d20]/98 px-4">
+        <div className="flex items-center gap-2">
+          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#9aff75] text-zinc-950 shadow-[0_0_16px_rgba(154,255,117,0.68)]">
+            <Bot className="h-4 w-4" />
           </span>
           <div>
             <p className="text-sm font-semibold text-white">Workflow Agent</p>
-            <p className="text-xs text-zinc-500">读取节点、连线、选区和引用关系</p>
+            <p className="mt-0.5 max-w-[220px] truncate text-[10px] text-zinc-500">读取节点、连线、选区和引用关系</p>
           </div>
         </div>
-        <div className="flex items-center gap-2 text-zinc-500">
-          <Clock3 className="h-4 w-4" />
-          <Sparkles className="h-4 w-4" />
+        <div className="flex items-center gap-2.5 text-zinc-500">
+          <Clock3 className="h-3.5 w-3.5" />
+          <Sparkles className="h-3.5 w-3.5" />
           <button
             type="button"
             onClick={onToggle}
-            className="rounded-lg p-1 hover:bg-white/8 hover:text-white"
+            className="rounded-md p-1 text-zinc-400 hover:bg-white/8 hover:text-white"
             aria-label="关闭 Workflow Agent"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
       </div>
 
-      <div className="shrink-0 border-b border-white/8 px-5 py-3 text-xs text-zinc-500">
-        <div className="mf-callout rounded-xl px-3 py-2">
-          <div className="mf-callout-title flex items-center gap-2">
-            <Sparkles className="h-3.5 w-3.5 text-[#72ff8b]" />
-            <span>当前阶段是工作流节点 Agent，不是网站 Section 编辑器。</span>
-          </div>
-          <div className="mf-callout-body mt-2 flex items-center gap-2 text-zinc-400">
-            <MousePointer2 className="h-3.5 w-3.5" />
-            <span>{agent.selectionSummary}</span>
-          </div>
-        </div>
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden px-4 py-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-4">
         {agent.error ? (
-          <div className="flex shrink-0 items-start gap-2 rounded-xl border border-red-400/20 bg-red-500/10 px-3 py-2 text-sm text-red-100">
+          <div className="mb-3 flex shrink-0 items-start gap-2 rounded-xl border border-red-400/20 bg-red-500/10 px-3 py-2 text-sm text-red-100">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{agent.error}</span>
           </div>
         ) : null}
 
         {pendingPatches.length > 0 ? (
-          <div className="shrink-0 rounded-2xl border border-amber-300/18 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
-            <div className="font-medium">Agent 生成了待确认修改</div>
-            <div className="mt-1 text-xs leading-5 text-amber-100/80">本次共有 {pendingPatches.length} 条补丁，确认后才会应用到画布。</div>
-            <div className="mt-3 flex gap-2">
+          <div className="mb-3 shrink-0 rounded-xl border border-amber-300/18 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-medium">Agent 生成了 {pendingPatches.length} 条待确认修改</span>
+              <div className="flex gap-1.5">
               <button
                 type="button"
                 onClick={() => void agent.confirmPendingPatches()}
-                className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-zinc-200"
+                className="rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200"
               >
                 确认应用
               </button>
               <button
                 type="button"
                 onClick={agent.rejectPendingPatches}
-                className="rounded-full border border-white/16 px-3 py-1.5 text-xs text-zinc-200 hover:bg-white/8"
+                className="rounded-full border border-white/16 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-white/8"
               >
                 放弃
               </button>
+              </div>
             </div>
           </div>
         ) : null}
 
         {showUndoActions ? (
-          <div className="shrink-0 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-            <div className="flex items-start gap-2 text-sm text-zinc-100">
-              <History className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
-              <div className="min-w-0 flex-1">
-                <div className="font-medium">本次 Agent run 支持撤销</div>
-                <div className="mt-1 text-xs leading-5 text-zinc-400">
+          <div className="mb-3 shrink-0 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2">
+            <div className="flex items-center gap-2 text-xs text-zinc-100">
+              <History className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" />
+              <div className="min-w-0 flex-1 text-[11px] leading-4">
+                <span className="font-medium text-zinc-100">本次 Agent run 支持撤销。</span>
+                <span className="ml-1 text-zinc-400">
                   {activeSnapshot?.status === "undone" ? "这次 Agent run 已经撤销过了。" : "会恢复到这次 Agent 执行前的画布状态。"}
-                </div>
+                </span>
                 {agent.hasCanvasChangedSinceActiveRun && activeSnapshot?.status !== "undone" ? (
-                  <div className="mt-2 rounded-xl border border-amber-300/18 bg-amber-500/10 px-3 py-2 text-[11px] leading-5 text-amber-100">
+                  <div className="mt-1 rounded-lg border border-amber-300/18 bg-amber-500/10 px-2 py-1 text-[11px] leading-4 text-amber-100">
                     检测到 Agent 执行后画布又发生了变化，撤销前会再次确认，避免覆盖你后续的改动。
                   </div>
                 ) : null}
-                <div className="mt-3 flex flex-wrap gap-2">
+              </div>
+                <div className="flex shrink-0 flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={() => void agent.undoLastRun()}
-                    className="inline-flex items-center gap-1 rounded-full border border-white/16 px-3 py-1.5 text-xs text-zinc-100 hover:bg-white/8"
+                    className="inline-flex items-center gap-1 rounded-full border border-white/16 px-2.5 py-1 text-[11px] text-zinc-100 hover:bg-white/8"
                   >
-                    <Undo2 className="h-3.5 w-3.5" />
+                    <Undo2 className="h-3 w-3" />
                     {activeSnapshot?.status === "undone" ? "已撤销" : "撤销本次 Agent 操作"}
                   </button>
                   {showFailedRestore && activeRun ? (
                     <button
                       type="button"
                       onClick={() => void agent.restoreRunBefore(activeRun.id)}
-                      className="rounded-full border border-red-300/20 bg-red-500/10 px-3 py-1.5 text-xs text-red-100 hover:bg-red-500/16"
+                      className="rounded-full border border-red-300/20 bg-red-500/10 px-2.5 py-1 text-[11px] text-red-100 hover:bg-red-500/16"
                     >
                       恢复到执行前
                     </button>
                   ) : null}
                 </div>
-              </div>
             </div>
           </div>
         ) : null}
 
-        <div className="flex min-h-0 flex-1 flex-col rounded-2xl border border-white/10 bg-white/[0.03]">
-          <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-3">
-            <div className="flex items-center gap-2 text-sm font-medium text-zinc-100">
-              <History className="h-4 w-4 text-zinc-300" />
-              <span>消息流</span>
-            </div>
-            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-400">
-              {messages.length} 条
-            </span>
-          </div>
-          <div className="min-h-0 flex-1 overflow-hidden">
+        <div className="min-h-0 flex-1 overflow-hidden">
             <AgentErrorBoundary label="消息流">
               <AgentMessageList messages={messages} isSending={agent.isSending} />
             </AgentErrorBoundary>
-          </div>
+        </div>
         </div>
       </div>
 

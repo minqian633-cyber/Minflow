@@ -82,7 +82,7 @@ function constrainImageFrameWidth(width: number, ratio: number) {
 
 function ImageToolbar() {
   return (
-    <div className="mf-node-toolbar nodrag nopan absolute bottom-full left-1/2 z-30 mb-3 flex w-max max-w-[760px] -translate-x-1/2 items-center gap-1 rounded-xl border border-white/12 bg-[#202123]/96 px-3 py-2 text-[13px] font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl">
+    <div className="mf-node-toolbar nodrag nopan absolute bottom-full left-1/2 z-30 mb-3 flex w-max max-w-[760px] origin-bottom -translate-x-1/2 scale-[1.1] items-center gap-1 rounded-xl border border-white/12 bg-[#202123]/96 px-3 py-2 text-[13px] font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl">
       {imageToolbarActions.map((action) => {
         const Icon = action.icon;
 

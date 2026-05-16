@@ -973,8 +973,8 @@ function TopBar({
   }, [logoMenuOpen]);
 
   return (
-    <header className="mf-topbar absolute left-0 right-0 top-0 z-30 flex h-16 items-center justify-between px-7 text-zinc-200">
-      <div className="flex items-center gap-3">
+    <header className="mf-topbar absolute left-0 right-0 top-0 z-30 flex h-10 items-center justify-between px-4 text-zinc-200">
+      <div className="flex items-center gap-2">
         <div className="relative">
           <button
             type="button"
@@ -982,19 +982,19 @@ function TopBar({
               event.stopPropagation();
               setLogoMenuOpen((open) => !open);
             }}
-            className="mf-canvas-logo-button flex h-10 items-center gap-2 whitespace-nowrap rounded-xl border border-white/8 bg-[#202126]/90 px-3.5 text-sm font-black text-white shadow-[0_12px_40px_rgba(0,0,0,0.28)] backdrop-blur transition hover:bg-white/10"
+            className="mf-canvas-logo-button flex h-[26px] items-center gap-1 whitespace-nowrap rounded-md border border-white/8 bg-[#202126]/90 px-2 text-[10px] font-black text-white shadow-[0_10px_32px_rgba(0,0,0,0.28)] backdrop-blur transition hover:bg-white/10"
             aria-label="打开我的画布菜单"
           >
-            <span className="relative flex h-5 w-6 items-center justify-center">
-              <span className="mf-canvas-logo-mark absolute h-3.5 w-5 -skew-x-12 rounded-sm border-2 border-white" />
-              <span className="absolute right-0 top-0 h-1.5 w-1.5 rounded-sm bg-[#52ffd5]" />
+            <span className="relative flex h-3.5 w-4 items-center justify-center">
+              <span className="mf-canvas-logo-mark absolute h-2.5 w-3.5 -skew-x-12 rounded-sm border-2 border-white" />
+              <span className="absolute right-0 top-0 h-1 w-1 rounded-sm bg-[#52ffd5]" />
             </span>
             <span>我的画布</span>
           </button>
 
           {logoMenuOpen ? (
             <div
-              className="absolute left-0 top-12 z-50 w-52 overflow-hidden rounded-2xl border border-white/10 bg-[#2f2f2f]/98 py-2 text-sm font-bold text-white shadow-[0_22px_80px_rgba(0,0,0,0.58)] backdrop-blur-xl"
+              className="absolute left-0 top-8 z-50 w-36 overflow-hidden rounded-lg border border-white/10 bg-[#2f2f2f]/98 py-1 text-[11px] font-bold text-white shadow-[0_18px_64px_rgba(0,0,0,0.58)] backdrop-blur-xl"
               onClick={(event) => event.stopPropagation()}
             >
               <button
@@ -1003,7 +1003,7 @@ function TopBar({
                   setLogoMenuOpen(false);
                   onOpenProjects();
                 }}
-                className="block w-full px-5 py-3 text-left hover:bg-white/8"
+                className="block w-full px-3 py-2 text-left hover:bg-white/8"
               >
                 全部项目
               </button>
@@ -1014,7 +1014,7 @@ function TopBar({
                   setLogoMenuOpen(false);
                   onCreateProject();
                 }}
-                className="block w-full px-5 py-3 text-left hover:bg-white/8"
+                className="block w-full px-3 py-2 text-left hover:bg-white/8"
               >
                 创建新项目
               </button>
@@ -1025,7 +1025,7 @@ function TopBar({
                   setLogoMenuOpen(false);
                   onDeleteProject();
                 }}
-                className="block w-full px-5 py-3 text-left hover:bg-white/8 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-transparent"
+                className="block w-full px-3 py-2 text-left hover:bg-white/8 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-transparent"
               >
                 删除项目
               </button>
@@ -1035,29 +1035,29 @@ function TopBar({
         <input
           value={workflowName}
           onChange={(event) => onNameChange(event.target.value)}
-          className="w-[220px] bg-transparent text-xl font-semibold tracking-normal text-white outline-none placeholder:text-zinc-600"
+          className="w-[144px] bg-transparent text-[15px] font-semibold tracking-normal text-white outline-none placeholder:text-zinc-600"
           placeholder="Untitled"
           aria-label="工作流名称"
         />
-        {lastSavedAt ? <span className="hidden text-xs text-zinc-500 md:inline">已自动保存 {lastSavedAt}</span> : null}
+        {lastSavedAt ? <span className="hidden text-[10px] text-zinc-500 md:inline">已自动保存 {lastSavedAt}</span> : null}
       </div>
 
-      <div className="flex items-center gap-3">
-        <button type="button" className="relative rounded-lg bg-[#202126] p-2 text-zinc-300 hover:bg-white/10" title="通知">
-          <Bell className="h-4 w-4" />
-          <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-red-500" />
+      <div className="flex items-center gap-1.5">
+        <button type="button" className="relative rounded-md bg-[#202126] p-1 text-zinc-300 hover:bg-white/10" title="通知">
+          <Bell className="h-3 w-3" />
+          <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-red-500" />
         </button>
-        <button type="button" className="flex items-center gap-2 rounded-lg bg-[#202126] px-4 py-2 text-sm text-zinc-200 hover:bg-white/10">
-          <Share2 className="h-4 w-4" />
+        <button type="button" className="flex items-center gap-1 rounded-md bg-[#202126] px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-white/10">
+          <Share2 className="h-3 w-3" />
           分享
         </button>
         <button
           type="button"
           onClick={onToggleAssistant}
-          className="flex h-9 w-9 items-center justify-center rounded-full border border-blue-500/70 bg-[#202126] text-blue-300 shadow-[0_0_18px_rgba(70,120,255,0.45)]"
+          className="flex h-[26px] w-[26px] items-center justify-center rounded-full border border-blue-500/70 bg-[#202126] text-blue-300 shadow-[0_0_14px_rgba(70,120,255,0.45)]"
           title="AI 助手"
         >
-          <UserCircle className="h-5 w-5" />
+          <UserCircle className="h-3.5 w-3.5" />
         </button>
       </div>
     </header>
@@ -1097,16 +1097,16 @@ function CanvasControls({
   const [zoom, setZoom] = useState(58);
 
   return (
-    <div className="absolute bottom-5 left-5 z-30 flex items-center gap-3">
-      <div className="mf-toolbar flex h-10 items-center gap-3 rounded-full border border-white/10 bg-[#1d1d20]/90 px-3 text-zinc-400 shadow-lg backdrop-blur">
-        <button type="button" onClick={() => reactFlow.fitView({ padding: 0.24 })} className="rounded-full p-1 hover:bg-white/10 hover:text-white" title="适配视图">
-          <Map className="h-4 w-4" />
+    <div className="absolute bottom-3 left-3 z-30 flex items-center gap-1.5">
+      <div className="mf-toolbar flex h-[26px] items-center gap-1.5 rounded-full border border-white/10 bg-[#1d1d20]/90 px-2 text-zinc-400 shadow-lg backdrop-blur">
+        <button type="button" onClick={() => reactFlow.fitView({ padding: 0.24 })} className="rounded-full p-0.5 hover:bg-white/10 hover:text-white" title="适配视图">
+          <Map className="h-3 w-3" />
         </button>
-        <button type="button" className="rounded-full p-1 hover:bg-white/10 hover:text-white" title="网格">
-          <Grid3X3 className="h-4 w-4" />
+        <button type="button" className="rounded-full p-0.5 hover:bg-white/10 hover:text-white" title="网格">
+          <Grid3X3 className="h-3 w-3" />
         </button>
-        <button type="button" onClick={() => reactFlow.zoomTo(1)} className="rounded-full p-1 hover:bg-white/10 hover:text-white" title="重置缩放">
-          <Scan className="h-4 w-4" />
+        <button type="button" onClick={() => reactFlow.zoomTo(1)} className="rounded-full p-0.5 hover:bg-white/10 hover:text-white" title="重置缩放">
+          <Scan className="h-3 w-3" />
         </button>
         <input
           aria-label="缩放"
@@ -1119,57 +1119,57 @@ function CanvasControls({
             setZoom(next);
             reactFlow.zoomTo(next / 58);
           }}
-          className="h-1 w-20 accent-[#1effc9]"
+          className="h-1 w-[52px] accent-[#1effc9]"
         />
       </div>
       <button
         type="button"
         onClick={onUndo}
         disabled={!canUndo}
-        className="mf-button flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        className="mf-button flex h-[26px] w-[26px] items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
         title={`撤销 (${undoShortcutLabel})`}
         aria-label="撤销"
       >
-        <Undo2 className="h-4 w-4" />
+        <Undo2 className="h-3 w-3" />
       </button>
       <button
         type="button"
         onClick={onRedo}
         disabled={!canRedo}
-        className="mf-button flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        className="mf-button flex h-[26px] w-[26px] items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
         title={`重做 (${redoShortcutLabel})`}
         aria-label="重做"
       >
-        <Redo2 className="h-4 w-4" />
+        <Redo2 className="h-3 w-3" />
       </button>
       <button
         type="button"
         onClick={onToggleEdgeFlow}
-        className="mf-button flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white"
+        className="mf-button flex h-[26px] w-[26px] items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white"
         data-active={edgeFlowEnabled}
         title={edgeFlowEnabled ? "关闭连线流光" : "开启连线流光"}
         aria-pressed={edgeFlowEnabled}
       >
-        <WandSparkles className="h-4 w-4" />
+        <WandSparkles className="h-3 w-3" />
       </button>
       <button
         type="button"
         onClick={onToggleMinimap}
-        className="mf-button flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white"
+        className="mf-button flex h-[26px] w-[26px] items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white"
         data-active={minimapVisible}
         title={minimapVisible ? "隐藏缩略图" : "显示缩略图"}
         aria-pressed={minimapVisible}
       >
-        {minimapVisible ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+        {minimapVisible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
       </button>
       <button
         type="button"
         onClick={onToggleTheme}
-        className="mf-button flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white"
+        className="mf-button flex h-[26px] w-[26px] items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white"
         title={theme === "dark" ? "切换亮色主题" : "切换暗色主题"}
         aria-label={theme === "dark" ? "切换亮色主题" : "切换暗色主题"}
       >
-        {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+        {theme === "dark" ? <Sun className="h-3 w-3" /> : <Moon className="h-3 w-3" />}
       </button>
     </div>
   );
@@ -1256,7 +1256,7 @@ type PromptPanelAnchorProps = {
 };
 
 function getPromptPanelScale(zoom: number) {
-  return Math.min(1.12, Math.max(0.42, zoom));
+  return Math.min(1.24, Math.max(0.46, zoom * 1.1));
 }
 
 function getReasoningModelId(model: string) {
@@ -5041,7 +5041,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             zoomable
             nodeColor={minimapNodeColor}
             maskColor={theme === "light" ? "rgba(248,250,252,0.5)" : "rgba(0,0,0,0.35)"}
-            className="mf-panel !bottom-[64px] !left-8 !h-[126px] !w-[224px] !rounded-md !border !border-white/15 !bg-[#17181b]/88"
+            className="mf-panel !bottom-[42px] !left-5 !h-[80px] !w-[142px] !rounded-md !border !border-white/15 !bg-[#17181b]/88"
           />
         ) : null}
       </ReactFlow>

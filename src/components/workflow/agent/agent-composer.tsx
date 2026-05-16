@@ -1,7 +1,7 @@
 "use client";
 
-import { ArrowUp, BookOpen, Box, ChevronDown, Image as ImageIcon, LoaderCircle, Plus, SmilePlus, Sparkles, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ArrowUp, BookOpen, Box, Image as ImageIcon, LoaderCircle, Plus, Sparkles, X } from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentMessageAttachment } from "./agent-types";
 
 type AgentComposerTemplateAction = {
@@ -46,6 +46,8 @@ type ComposerSkill = {
 };
 
 const skillCategories = ["Video", "Social Media", "E-Commerce", "Branding"] as const;
+const TEXTAREA_MIN_HEIGHT = 36;
+const TEXTAREA_MAX_HEIGHT = 120;
 
 function safeText(value: unknown, fallback: string) {
   return typeof value === "string" && value.trim() ? value : fallback;
@@ -72,6 +74,7 @@ export default function AgentComposer({
   const [draft, setDraft] = useState("");
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [selectedSkill, setSelectedSkill] = useState<ComposerSkill | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const safeQuickActions = useMemo(
     () => (Array.isArray(quickActions) ? quickActions.filter((action) => typeof action === "string" && action.trim()) : []),
@@ -112,6 +115,15 @@ export default function AgentComposer({
     return [...templateSkills, ...quickSkills];
   }, [safeQuickActions, safeTemplateActions]);
 
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    const nextHeight = Math.min(Math.max(textarea.scrollHeight, TEXTAREA_MIN_HEIGHT), TEXTAREA_MAX_HEIGHT);
+    textarea.style.height = `${nextHeight}px`;
+    textarea.style.overflowY = textarea.scrollHeight > TEXTAREA_MAX_HEIGHT ? "auto" : "hidden";
+  }, [draft, selectedSkill, imageReferences.length]);
+
   const submit = async (message: string) => {
     const trimmed = message.trim();
     const hasImageReferences = imageReferences.length > 0;
@@ -146,26 +158,26 @@ export default function AgentComposer({
   };
 
   return (
-    <div className="mf-panel relative shrink-0 border-t border-white/8 bg-[#1d1d20]/98 p-3 shadow-[0_-18px_40px_rgba(0,0,0,0.24)]">
+    <div className="mf-agent-composer relative shrink-0 bg-[#1d1d20] px-3 pb-3 pt-1.5">
       {skillsOpen ? (
-        <div className="absolute bottom-[104px] left-3 right-3 z-20 overflow-hidden rounded-2xl border border-white/12 bg-[#242528]/98 text-zinc-100 shadow-[0_18px_70px_rgba(0,0,0,0.48)] backdrop-blur-xl">
-          <div className="px-4 pt-4">
-            <div className="text-sm font-semibold text-white">Skills</div>
-            <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+        <div className="absolute bottom-[calc(100%+8px)] left-3 right-3 z-20 overflow-hidden rounded-xl border border-white/12 bg-[#202124]/98 text-zinc-100 shadow-[0_14px_56px_rgba(0,0,0,0.48)] backdrop-blur-xl">
+          <div className="px-3 pt-3">
+            <div className="text-xs font-semibold text-white">Skills</div>
+            <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
               {skillCategories.map((category) => (
                 <button
                   key={category}
                   type="button"
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs text-zinc-300 transition hover:border-white/18 hover:bg-white/[0.08] hover:text-white"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] text-zinc-300 transition hover:border-white/18 hover:bg-white/[0.08] hover:text-white"
                 >
-                  {category === "Video" ? <Box className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  {category === "Video" ? <Box className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
                   {category}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="mt-2 max-h-[270px] overflow-y-auto px-3 pb-3">
+          <div className="mt-2 max-h-[216px] overflow-y-auto px-2.5 pb-2.5">
             {skills.map((skill) => (
               <button
                 key={skill.id}
@@ -175,52 +187,52 @@ export default function AgentComposer({
                   setSelectedSkill(skill);
                   setSkillsOpen(false);
                 }}
-                className="grid w-full grid-cols-[40px_minmax(0,1fr)] gap-3 rounded-xl px-2 py-2.5 text-left transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-60"
+                className="grid w-full grid-cols-[32px_minmax(0,1fr)] gap-2 rounded-lg px-1.5 py-2 text-left transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.06] text-[#9bff8a]">
-                  {skill.icon === "template" ? <BookOpen className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.06] text-[#9bff8a]">
+                  {skill.icon === "template" ? <BookOpen className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
                 </span>
                 <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium text-zinc-100">{skill.title}</span>
-                  <span className="mt-0.5 line-clamp-2 text-xs leading-5 text-zinc-500">{skill.description}</span>
+                  <span className="block truncate text-xs font-medium text-zinc-100">{skill.title}</span>
+                  <span className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-zinc-500">{skill.description}</span>
                 </span>
               </button>
             ))}
-            {skills.length === 0 ? <div className="px-3 py-8 text-center text-sm text-zinc-500">暂无可用 Skills。</div> : null}
+            {skills.length === 0 ? <div className="px-3 py-6 text-center text-xs text-zinc-500">暂无可用 Skills。</div> : null}
           </div>
         </div>
       ) : null}
 
-      <div className="mf-input rounded-[22px] border border-white/10 bg-[#242528] p-3">
+      <div className="mf-agent-input rounded-xl border border-white/12 bg-[#1d1d20] p-2.5 shadow-[0_12px_30px_rgba(0,0,0,0.28)]">
         {selectedSkill ? (
-          <div className="mb-2 flex">
-            <span className="inline-flex max-w-full items-center gap-2 rounded-xl border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-xs text-zinc-200">
-              {selectedSkill.icon === "template" ? <BookOpen className="h-3.5 w-3.5 text-[#9bff8a]" /> : <Sparkles className="h-3.5 w-3.5 text-[#9bff8a]" />}
+          <div className="mb-1.5 flex">
+            <span className="inline-flex max-w-full items-center gap-1 rounded-md border border-white/10 bg-white/[0.06] px-1.5 py-1 text-[10px] text-zinc-200">
+              {selectedSkill.icon === "template" ? <BookOpen className="h-3 w-3 text-[#9bff8a]" /> : <Sparkles className="h-3 w-3 text-[#9bff8a]" />}
               <span className="min-w-0 truncate">{selectedSkill.title}</span>
               <button
                 type="button"
                 onClick={() => setSelectedSkill(null)}
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-zinc-500 hover:bg-white/10 hover:text-white"
+                className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-zinc-500 hover:bg-white/10 hover:text-white"
                 aria-label="移除 Skill"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-2.5 w-2.5" />
               </button>
             </span>
           </div>
         ) : null}
         {imageReferences.length > 0 ? (
-          <div className="mb-2 flex max-h-[92px] flex-wrap gap-2 overflow-y-auto pr-1">
+          <div className="mb-1.5 flex max-h-[58px] flex-wrap gap-1 overflow-y-auto pr-1">
             {imageReferences.map((reference) => (
               <span
                 key={reference.nodeId}
-                className="inline-flex max-w-full items-center gap-2 rounded-xl border border-white/10 bg-white/[0.05] px-2 py-1 text-xs text-zinc-300"
+                className="inline-flex max-w-full items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-1 text-[10px] text-zinc-300"
               >
-                <span className="h-7 w-7 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-black/20">
+                <span className="h-4 w-4 shrink-0 overflow-hidden rounded border border-white/10 bg-black/20">
                   {reference.imageUrl ? (
                     <span className="block h-full w-full bg-cover bg-center" style={{ backgroundImage: `url(${reference.imageUrl})` }} />
                   ) : (
                     <span className="flex h-full w-full items-center justify-center text-zinc-500">
-                      <ImageIcon className="h-3.5 w-3.5" />
+                      <ImageIcon className="h-2.5 w-2.5" />
                     </span>
                   )}
                 </span>
@@ -229,64 +241,56 @@ export default function AgentComposer({
                   <button
                     type="button"
                     onClick={() => onRemoveImageReference(reference.nodeId)}
-                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-zinc-500 hover:bg-white/10 hover:text-white"
+                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-zinc-500 hover:bg-white/10 hover:text-white"
                     aria-label="移除图片引用"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-2.5 w-2.5" />
                   </button>
                 ) : null}
               </span>
             ))}
           </div>
         ) : null}
-        <textarea
-          value={draft}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            if (imageReferences.length > 0) {
-              onEditWithImageReferences?.();
-            }
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              void submit(draft);
-            }
-          }}
-          rows={2}
-          placeholder="请输入你的设计需求"
-          className="min-h-[54px] w-full resize-none bg-transparent text-sm leading-6 text-zinc-200 outline-none placeholder:text-zinc-500"
-        />
+        <div className="grid grid-cols-[42px_minmax(0,1fr)] gap-2.5">
+          <button
+            type="button"
+            className="flex h-[51px] w-[38px] items-center justify-center rounded-md bg-white/[0.06] text-[#9aa0aa] transition hover:bg-white/[0.09] hover:text-zinc-100"
+            aria-label="添加参考图"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+          <textarea
+            ref={textareaRef}
+            value={draft}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              if (imageReferences.length > 0) {
+                onEditWithImageReferences?.();
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                void submit(draft);
+              }
+            }}
+            rows={1}
+            placeholder="先上传参考图，再用 @ 引用，输入你的想法。"
+            className="mt-0.5 w-full resize-none bg-transparent text-[12px] leading-5 text-zinc-100 outline-none placeholder:text-[#9aa0aa]"
+            style={{ height: TEXTAREA_MIN_HEIGHT }}
+          />
+        </div>
 
-        <div className="mt-2 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-300 transition hover:bg-white/8 hover:text-white"
-              aria-label="添加"
-            >
-              <Plus className="h-5 w-5" />
-            </button>
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 text-[10px] text-[#9aa0aa]">
             <button
               type="button"
               onClick={() => setSkillsOpen((current) => !current)}
-              className="group relative flex h-8 w-8 items-center justify-center rounded-full text-zinc-300 transition hover:bg-white/8 hover:text-white"
+              className="inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 text-zinc-200 transition hover:bg-white/[0.08] hover:text-white"
               aria-label="Skills"
             >
-              <BookOpen className="h-5 w-5" />
-              <span className="pointer-events-none absolute bottom-9 left-1/2 hidden -translate-x-1/2 rounded-md bg-black px-2 py-1 text-xs font-medium text-white group-hover:block">
-                Skills
-              </span>
-            </button>
-            <button
-              type="button"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-300 transition hover:bg-white/8 hover:text-white"
-              aria-label="表情"
-            >
-              <SmilePlus className="h-5 w-5" />
-            </button>
-            <button type="button" className="inline-flex h-8 items-center gap-1 rounded-full px-2 text-sm text-zinc-100 hover:bg-white/8">
-              Agent <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+              <Sparkles className="h-3 w-3 text-[#d8ff6b]" />
+              Agent
             </button>
           </div>
 
@@ -294,10 +298,10 @@ export default function AgentComposer({
             type="button"
             onClick={() => void submit(draft)}
             disabled={isSending || (!draft.trim() && !selectedSkill && imageReferences.length === 0)}
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:bg-white/20 disabled:text-zinc-500"
+            className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-white text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-zinc-600"
             aria-label="发送 Agent 指令"
           >
-            {isSending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+            {isSending ? <LoaderCircle className="h-3 w-3 animate-spin" /> : <ArrowUp className="h-3 w-3" />}
           </button>
         </div>
       </div>
