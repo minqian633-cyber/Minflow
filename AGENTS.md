@@ -68,6 +68,12 @@
 
 ## Git Rule
 
+- Codex Desktop commit UI workaround:
+  - When Min explicitly asks to commit confirmed changes, use normal terminal `git add` / `git commit` commands only.
+  - After a successful commit, report the commit hash and working tree status in plain text.
+  - Do not output Codex Desktop internal git UI directives in the final response. In particular, do not output directives whose names are `git-stage` or `git-commit`.
+  - This avoids a Codex Desktop frontend crash that can happen after a successful commit when the app tries to render the internal commit confirmation card.
+
 - 开始修改前先查看 `git status`。
 - 不要自动创建 Git commit。
 - 不要自动创建 Git tag。
