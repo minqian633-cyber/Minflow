@@ -11,6 +11,7 @@ import { isBlobVisualBriefImageUrl } from "./visual-brief-schemas";
 import type {
   AgentCanvasContext,
   AgentCanvasNodeSummary,
+  AgentImageGenerationSettings,
   AgentMessage,
   AgentPatch,
   AgentRun,
@@ -923,6 +924,7 @@ function buildVisualBriefGeneratePlan(input: {
   context: AgentCanvasContext;
   brief: VisualBriefPlan;
   referenceImages: VisualBriefReferenceImage[];
+  imageGenerationSettings?: AgentImageGenerationSettings;
 }): WorkflowAgentPlan {
   const imageNodeId = createId("agent_image");
   const sourceReferenceNodeIds = input.referenceImages.map((image) => image.nodeId);
@@ -938,9 +940,10 @@ function buildVisualBriefGeneratePlan(input: {
       title: "Visual Brief 出图",
       eyebrow: "图片",
       prompt: input.brief.finalImagePrompt,
-      model: "gpt-image-2",
+      model: input.imageGenerationSettings?.model ?? "gpt-image-2",
       mode: "generate",
       status: "ready",
+      imageGenerationSettings: input.imageGenerationSettings,
       visualBrief: {
         originalUserMessage: input.message,
         finalImagePrompt: input.brief.finalImagePrompt,
@@ -1214,7 +1217,8 @@ function resolvePlannerPosition(
 function compilePlannerDraft(
   userMessage: string,
   context: AgentCanvasContext,
-  draft: WorkflowAgentPlannerDraft
+  draft: WorkflowAgentPlannerDraft,
+  imageGenerationSettings?: AgentImageGenerationSettings
 ): WorkflowAgentPlan {
   const normalizedUserMessage = normalizeMessage(userMessage);
   const aliasMap = new Map<string, string>();
@@ -1254,9 +1258,10 @@ function compilePlannerDraft(
             title: action.title ?? (action.nodeKind === "image" ? "图片节点" : "文本节点"),
             eyebrow: action.eyebrow ?? (action.nodeKind === "image" ? "图片" : "文本"),
             prompt: action.prompt ?? "",
-            model: action.model,
+            model: action.nodeKind === "image" ? imageGenerationSettings?.model ?? action.model : action.model,
             mode: action.mode,
             status: action.status ?? "ready",
+            ...(action.nodeKind === "image" && imageGenerationSettings ? { imageGenerationSettings } : {}),
           },
         });
 
@@ -1505,6 +1510,7 @@ export async function runWorkflowAgentOrchestrator(
           context: input.canvasContext,
           brief,
           referenceImages: visualBriefReferenceImages,
+          imageGenerationSettings: input.options?.imageGenerationSettings,
         })
       );
     } catch (error) {
@@ -1540,7 +1546,12 @@ export async function runWorkflowAgentOrchestrator(
       return buildResponse(input.message, plannerTemplatePlan);
     }
 
-    const plan = compilePlannerDraft(input.message, input.canvasContext, draft);
+    const plan = compilePlannerDraft(
+      input.message,
+      input.canvasContext,
+      draft,
+      input.options?.imageGenerationSettings
+    );
     return buildResponse(input.message, plan);
   } catch (error) {
     const rejectedReason = summarizeWorkflowAgentSchemaError(error);

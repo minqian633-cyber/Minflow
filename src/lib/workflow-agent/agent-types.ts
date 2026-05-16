@@ -78,6 +78,14 @@ export type WorkflowAgentTemplateParams = {
   sellingPoints?: string;
 };
 
+export type AgentImageGenerationSettings = {
+  model?: string;
+  aspectRatio?: string;
+  quality?: "low" | "medium" | "high";
+  resolution?: "1k" | "2k" | "4k";
+  multiplier?: "1x" | "2x" | "4x" | "8x";
+};
+
 export type WorkflowAgentTemplateNodePlan = {
   kind: WorkflowNodeKind;
   title: string;
@@ -199,6 +207,7 @@ export type AgentPatchCreateNode = {
     mode?: string;
     status?: WorkflowRunStatus;
     visualBrief?: WorkflowVisualBriefMetadata;
+    imageGenerationSettings?: AgentImageGenerationSettings;
   };
 };
 
@@ -531,6 +540,7 @@ export type WorkflowAgentRunRequest = {
     dryRun?: boolean;
     plannerModel?: string;
     visualBriefReferenceImages?: VisualBriefReferenceImage[];
+    imageGenerationSettings?: AgentImageGenerationSettings;
   };
 };
 

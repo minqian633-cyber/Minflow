@@ -5,6 +5,7 @@ export type {
   AgentMessage,
   AgentMessageAttachment,
   AgentMessageRole,
+  AgentImageGenerationSettings,
   AgentNodeReferenceSummary,
   AgentPatch,
   AgentPatchAddNodeReference,

@@ -25,6 +25,8 @@ const agentSchemas = read("src/lib/workflow-agent/agent-schemas.ts");
 const orchestrator = read("src/lib/workflow-agent/agent-orchestrator.ts");
 const patches = read("src/components/workflow/agent/apply-agent-patches.ts");
 const hook = read("src/components/workflow/agent/use-workflow-agent.ts");
+const composer = read("src/components/workflow/agent/agent-composer.tsx");
+const settingsPopover = read("src/components/workflow/agent/agent-image-settings-popover.tsx");
 const canvas = read("src/components/workflow/WorkflowCanvas.tsx");
 const workflowTypes = read("src/components/workflow/workflow-types.ts");
 
@@ -51,17 +53,26 @@ assertIncludes(planner, "runReasoning", "vision planner");
 assertIncludes(agentTypes, "visual_brief_generate", "agent intent");
 assertIncludes(agentTypes, "visualBriefReferenceImages", "agent request options");
 assertIncludes(agentTypes, "visualBrief?: WorkflowVisualBriefMetadata", "create_node patch metadata");
+assertIncludes(agentTypes, "AgentImageGenerationSettings", "agent image settings type");
+assertIncludes(agentTypes, "imageGenerationSettings?: AgentImageGenerationSettings", "agent image settings option");
 
 assertIncludes(agentSchemas, "visualBriefReferenceImageSchema", "request schema");
 assertIncludes(agentSchemas, "workflowVisualBriefMetadataSchema", "patch metadata schema");
+assertIncludes(agentSchemas, "agentImageGenerationSettingsSchema", "agent image settings schema");
 
 assertIncludes(orchestrator, "planVisualBrief", "orchestrator planner branch");
 assertIncludes(orchestrator, "run_image_generation", "existing image tool call");
+assertIncludes(orchestrator, "imageGenerationSettings: input.options?.imageGenerationSettings", "visual brief image settings passthrough");
 assertIncludes(orchestrator, "Visual Brief 出图", "new node title");
 
 assertIncludes(patches, "visualBrief: patch.node.visualBrief", "metadata write");
+assertIncludes(patches, "applyImageGenerationSettings", "image settings write");
 
 assertIncludes(hook, "resolveModelImageUrl", "frontend model-readable image resolver");
+assertIncludes(hook, "imageGenerationSettings: args.imageGenerationSettings", "agent settings request payload");
+assertIncludes(composer, "AgentImageSettingsPopover", "agent settings UI");
+assertIncludes(settingsPopover, "DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS", "agent settings defaults");
+assertIncludes(settingsPopover, "gpt-image-2", "agent settings model option");
 assertIncludes(hook, "label: `图${index + 1}`", "stable reference labels");
 assertIncludes(hook, "order: index + 1", "stable reference order");
 

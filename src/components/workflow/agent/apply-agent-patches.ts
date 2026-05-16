@@ -1,4 +1,4 @@
-import type { AgentPatch } from "./agent-types";
+import type { AgentImageGenerationSettings, AgentPatch } from "./agent-types";
 import { createWorkflowNode } from "../workflow-data";
 import {
   ensureReferenceForEdge,
@@ -20,6 +20,10 @@ type ApplyAgentPatchesInput = {
   viewportCenter?: { x: number; y: number };
 };
 
+const supportedImageQualities: WorkflowImageParams["quality"][] = ["low", "medium", "high"];
+const supportedImageResolutions: WorkflowImageParams["resolution"][] = ["1k", "2k", "4k"];
+const supportedImageMultipliers = new Set(["1x", "2x", "4x", "8x"]);
+
 export type ApplyAgentPatchesResult = {
   nodes: WorkflowCanvasNode[];
   edges: WorkflowCanvasEdge[];
@@ -27,6 +31,22 @@ export type ApplyAgentPatchesResult = {
   selectedNodeIds: string[];
   focusedNodeId: string | null;
 };
+
+function applyImageGenerationSettings(
+  params: WorkflowImageParams,
+  settings?: AgentImageGenerationSettings
+): WorkflowImageParams {
+  if (!settings) return params;
+
+  return {
+    ...params,
+    ...(typeof settings.model === "string" && settings.model.trim() ? { model: settings.model.trim() } : {}),
+    ...(typeof settings.aspectRatio === "string" && settings.aspectRatio.includes(":") ? { aspectRatio: settings.aspectRatio } : {}),
+    ...(settings.quality && supportedImageQualities.includes(settings.quality) ? { quality: settings.quality } : {}),
+    ...(settings.resolution && supportedImageResolutions.includes(settings.resolution) ? { resolution: settings.resolution } : {}),
+    ...(settings.multiplier && supportedImageMultipliers.has(settings.multiplier) ? { multiplier: settings.multiplier } : {}),
+  } satisfies WorkflowImageParams;
+}
 
 function mergeNodePatch(node: WorkflowCanvasNode, dataPatch: { title?: string; eyebrow?: string; prompt?: string; model?: string; mode?: string; status?: WorkflowCanvasNode["data"]["status"] }) {
   const nextParams =
@@ -95,7 +115,20 @@ export function applyAgentPatches(input: ApplyAgentPatchesInput): ApplyAgentPatc
               },
             }
           : nextNode;
-        nodes = [...nodes.map((node) => ({ ...node, selected: false })), nodeWithVisualBrief];
+        const nodeWithImageGenerationSettings =
+          nodeWithVisualBrief.data.kind === "image" && patch.node.imageGenerationSettings
+            ? {
+                ...nodeWithVisualBrief,
+                data: {
+                  ...nodeWithVisualBrief.data,
+                  params: applyImageGenerationSettings(
+                    nodeWithVisualBrief.data.params as WorkflowImageParams,
+                    patch.node.imageGenerationSettings
+                  ),
+                },
+              }
+            : nodeWithVisualBrief;
+        nodes = [...nodes.map((node) => ({ ...node, selected: false })), nodeWithImageGenerationSettings];
         selectedNodeIds = [nextNode.id];
         focusedNodeId = nextNode.id;
         break;

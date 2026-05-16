@@ -19,6 +19,13 @@ const agentMessageRoleSchema = z.enum(["user", "assistant", "system"]);
 const agentRunStatusSchema = z.enum(["queued", "running", "completed", "failed", "partially_failed", "requires_confirmation", "undone"]);
 const agentRunStepStatusSchema = z.enum(["pending", "running", "completed", "failed", "skipped"]);
 const agentRunStepKindSchema = z.enum(["analysis", "planning", "patch", "tool_call", "message", "error"]);
+const agentImageGenerationSettingsSchema = z.object({
+  model: z.string().trim().min(1).max(120).optional(),
+  aspectRatio: z.enum(["1:1", "3:4", "4:3", "2:3", "3:2", "4:5", "5:4", "16:9", "9:16", "21:9", "9:21"]).optional(),
+  quality: z.enum(["low", "medium", "high"]).optional(),
+  resolution: z.enum(["1k", "2k", "4k"]).optional(),
+  multiplier: z.enum(["1x", "2x", "4x", "8x"]).optional(),
+});
 const agentRunStepToolNameSchema = z.enum([
   "run_image_generation",
   "run_visual_reverse",
@@ -205,6 +212,7 @@ const agentPatchSchema = z.discriminatedUnion("op", [
       mode: z.string().max(120).optional(),
       status: workflowRunStatusSchema.optional(),
       visualBrief: workflowVisualBriefMetadataSchema.optional(),
+      imageGenerationSettings: agentImageGenerationSettingsSchema.optional(),
     }),
   }),
   z.object({
@@ -509,6 +517,7 @@ export function parseWorkflowAgentRunRequest(body: unknown): WorkflowAgentRunReq
               .max(8)
               .optional()
               .transform((value) => (value ? parseVisualBriefReferenceImages(value) : undefined)),
+            imageGenerationSettings: agentImageGenerationSettingsSchema.optional(),
           })
           .optional(),
     })

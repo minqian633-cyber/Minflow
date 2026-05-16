@@ -38,6 +38,7 @@ import { syncNodeReferencesWithEdges } from "../workflow-reference-sync";
 import type {
   AgentMessage,
   AgentMessageAttachment,
+  AgentImageGenerationSettings,
   AgentPatch,
   AgentRun,
   AgentRunHistoryEntry,
@@ -137,7 +138,14 @@ export type WorkflowAgentController = {
   hasCanvasChangedSinceActiveRun: boolean;
   activeSkillSession: AgentSkillSessionView | null;
   chooseSkillSessionOption: (value: string) => Promise<void>;
-  sendMessage: (message: string, options?: { requestMessage?: string; attachments?: AgentMessageAttachment[] }) => Promise<void>;
+  sendMessage: (
+    message: string,
+    options?: {
+      requestMessage?: string;
+      attachments?: AgentMessageAttachment[];
+      imageGenerationSettings?: AgentImageGenerationSettings;
+    }
+  ) => Promise<void>;
   retryRun: (runId: string) => Promise<void>;
   clearRunHistory: () => void;
   confirmPendingPatches: () => Promise<void>;
@@ -2014,6 +2022,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       requestMessage?: string;
       selectionOverride?: CanvasSelectionState;
       attachments?: AgentMessageAttachment[];
+      imageGenerationSettings?: AgentImageGenerationSettings;
     }) => {
       const displayMessage = args.displayMessage.trim();
       const requestMessage = (args.requestMessage ?? args.displayMessage).trim();
@@ -2172,6 +2181,10 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           nodes: config.nodes,
           resolveModelImageUrl: config.resolveModelImageUrl,
         });
+        const requestOptions = {
+          ...(visualBriefReferenceImages.length > 0 ? { visualBriefReferenceImages } : {}),
+          ...(args.imageGenerationSettings ? { imageGenerationSettings: args.imageGenerationSettings } : {}),
+        };
 
         const response = await fetch("/api/workflow-agent/run", {
           method: "POST",
@@ -2182,7 +2195,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
             message: requestMessage,
             canvasContext,
             conversation: conversationForRequest,
-            options: visualBriefReferenceImages.length > 0 ? { visualBriefReferenceImages } : {},
+            options: requestOptions,
           }),
         });
 
@@ -2263,11 +2276,19 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
   );
 
   const sendMessage = useCallback(
-    async (message: string, options?: { requestMessage?: string; attachments?: AgentMessageAttachment[] }) => {
+    async (
+      message: string,
+      options?: {
+        requestMessage?: string;
+        attachments?: AgentMessageAttachment[];
+        imageGenerationSettings?: AgentImageGenerationSettings;
+      }
+    ) => {
       await submitAgentMessage({
         displayMessage: message,
         requestMessage: options?.requestMessage ?? message,
         attachments: options?.attachments,
+        imageGenerationSettings: options?.imageGenerationSettings,
       });
     },
     [submitAgentMessage]

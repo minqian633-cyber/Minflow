@@ -2,7 +2,8 @@
 
 import { ArrowUp, BookOpen, Box, Image as ImageIcon, LoaderCircle, Plus, Sparkles, X } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AgentMessageAttachment } from "./agent-types";
+import AgentImageSettingsPopover, { DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS } from "./agent-image-settings-popover";
+import type { AgentImageGenerationSettings, AgentMessageAttachment } from "./agent-types";
 
 type AgentComposerTemplateAction = {
   templateId: string;
@@ -27,7 +28,14 @@ type AgentComposerProps = {
   onEditWithImageReferences?: () => void;
   onClearImageReferences?: () => void;
   onRemoveImageReference?: (nodeId: string) => void;
-  onSubmit: (message: string, options?: { requestMessage?: string; attachments?: AgentMessageAttachment[] }) => Promise<void>;
+  onSubmit: (
+    message: string,
+    options?: {
+      requestMessage?: string;
+      attachments?: AgentMessageAttachment[];
+      imageGenerationSettings?: AgentImageGenerationSettings;
+    }
+  ) => Promise<void>;
 };
 
 export type AgentComposerImageReference = {
@@ -74,6 +82,9 @@ export default function AgentComposer({
   const [draft, setDraft] = useState("");
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [selectedSkill, setSelectedSkill] = useState<ComposerSkill | null>(null);
+  const [imageGenerationSettings, setImageGenerationSettings] = useState<AgentImageGenerationSettings>(
+    DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS
+  );
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const safeQuickActions = useMemo(
@@ -152,7 +163,11 @@ export default function AgentComposer({
     setDraft("");
     setSkillsOpen(false);
     setSelectedSkill(null);
-    const submitPromise = onSubmit(displayMessage, { requestMessage, attachments });
+    const submitPromise = onSubmit(displayMessage, {
+      requestMessage,
+      attachments,
+      imageGenerationSettings,
+    });
     onClearImageReferences?.();
     await submitPromise;
   };
@@ -292,6 +307,10 @@ export default function AgentComposer({
               <Sparkles className="h-3 w-3 text-[#d8ff6b]" />
               Agent
             </button>
+            <AgentImageSettingsPopover
+              value={imageGenerationSettings}
+              onChange={setImageGenerationSettings}
+            />
           </div>
 
           <button
