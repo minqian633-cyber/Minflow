@@ -165,11 +165,14 @@ assertIncludes(visualIntentTypes, "material_reference", "material reference targ
 assertIncludes(visualIntentSchemas, "visualIntentDecisionSchema", "visual intent decision schema");
 assertIncludes(visualIntentSchemas, "executionMode", "visual intent execution mode schema");
 assertIncludes(visualIntentSchemas, "normalizeVisualIntentDecisionInput", "visual intent raw decision normalization");
-assertIncludes(visualIntentSchemas, "DEFAULT_VISUAL_INTENT_CLARIFICATION_QUESTION", "visual intent default clarification question");
+assertIncludes(visualIntentSchemas, "NOOP_CLARIFICATION_QUESTIONS", "visual intent no-op clarification list");
 assertIncludes(visualIntentSchemas, "delete normalized.requiresClarification", "non-clarify empty requiresClarification is removed");
 assertIncludes(visualIntentSchemas, "intent === \"ask_clarify\" || executionMode === \"ask_clarify\"", "ask clarify fallback normalization");
 assertIncludes(visualIntentSchemas, "normalizeConfidence", "visual intent confidence fallback");
 assertIncludes(visualIntentSchemas, "normalizeStringArray", "visual intent instruction array cleanup");
+assertIncludes(visualIntentSchemas, "isNoopClarificationQuestion", "visual intent no-op clarification detection");
+assertIncludes(visualIntentSchemas, "noclarificationneeded", "visual intent English no-op clarification detection");
+assertIncludes(visualIntentSchemas, "meaningfulClarificationQuestion", "visual intent meaningful clarification guard");
 assertIncludes(visualIntentRouter, "GPT-5.5 Visual Intent Router", "visual intent router prompt");
 assertIncludes(visualIntentRouter, "你不是执行器，不是 Planner", "router cannot execute");
 assertIncludes(visualIntentRouter, "不能输出自由步骤，不能输出 patch，不能输出 tool call", "router output restrictions");
@@ -183,6 +186,9 @@ assertIncludes(orchestrator, "visual_intent_router_fallback_rejected", "router f
 assertIncludes(orchestrator, "我没能稳定识别这次图片修改需求", "router user-facing validation fallback");
 assertIncludes(orchestrator, "Safely treat this as visual_brief_controlled_regenerate", "router fallback enters controlled regenerate");
 assertIncludes(orchestrator, "fallbackReferenceImages.length > 0 && looksLikeVisualModificationRequest", "router fallback only with image context and visual intent");
+assertIncludes(orchestrator, "const clarificationQuestion = decision.requiresClarification?.question?.trim()", "dispatcher only reads meaningful clarification question");
+assertIncludes(orchestrator, "!clarificationQuestion && routedReferenceImages.length > 0 && looksLikeVisualModificationRequest", "ask clarify no-op can fall back to controlled regenerate");
+assertNotIncludes(orchestrator, "decision.executionMode === \"ask_clarify\" || decision.requiresClarification", "requiresClarification alone must not force ask clarify");
 assertNotIncludes(orchestrator, "Visual Intent Router 暂时无法稳定判断这个图片需求：${clampText(error.message", "router must not expose internal zod error");
 assertIncludes(composer, "AgentImageSettingsPopover", "agent settings UI");
 assertIncludes(settingsPopover, "DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS", "agent settings defaults");

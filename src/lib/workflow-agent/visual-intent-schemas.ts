@@ -2,11 +2,24 @@ import { z } from "zod";
 import type { VisualIntentDecision } from "./visual-intent-types";
 
 const MAX_VISUAL_INTENT_ARRAY_ITEMS = 12;
-const DEFAULT_VISUAL_INTENT_CLARIFICATION_QUESTION =
-  "我需要确认你要修改的目标图和参考图分别是哪一张。";
 const DEFAULT_VISUAL_INTENT_CLARIFICATION_REASON =
   "Visual Intent Router returned an incomplete clarification request.";
 const DEFAULT_VISUAL_INTENT_REASON = "Visual Intent Router returned an incomplete decision.";
+const NOOP_CLARIFICATION_QUESTIONS = new Set<string>([
+  "\u65e0\u9700\u6f84\u6e05",
+  "\u4e0d\u9700\u8981\u6f84\u6e05",
+  "\u65e0\u9700\u786e\u8ba4",
+  "\u4e0d\u9700\u8981\u786e\u8ba4",
+  "\u5df2\u6e05\u695a",
+  "\u5df2\u660e\u786e",
+  "none",
+  "na",
+  "notneeded",
+  "noclarificationneeded",
+  "noneedtoclarify",
+  "noneedtoclarification",
+  "notneedtoclarify",
+]);
 
 const VISUAL_INTENT_DOMAINS = ["visual", "canvas", "chat", "project", "ambiguous", "unsupported"] as const;
 const VISUAL_INTENT_KINDS = [
@@ -51,6 +64,19 @@ function nonEmptyString(value: unknown) {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function normalizeClarificationText(value: string) {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s"'`.,;:!?，。；：！？、（）()\[\]{}<>《》【】_\-\\/]+/g, "");
+}
+
+export function isNoopClarificationQuestion(question: string) {
+  const normalized = normalizeClarificationText(question);
+  if (!normalized) return false;
+  return NOOP_CLARIFICATION_QUESTIONS.has(normalized);
 }
 
 function normalizeStringArray(value: unknown) {
@@ -98,6 +124,10 @@ export function normalizeVisualIntentDecisionInput(value: unknown): unknown {
   const rawClarification = isRecord(value.requiresClarification) ? value.requiresClarification : undefined;
   const clarificationQuestion = nonEmptyString(rawClarification?.question);
   const clarificationReason = nonEmptyString(rawClarification?.reason);
+  const meaningfulClarificationQuestion =
+    clarificationQuestion && !isNoopClarificationQuestion(clarificationQuestion) ? clarificationQuestion : undefined;
+  const meaningfulClarificationReason =
+    clarificationReason && !isNoopClarificationQuestion(clarificationReason) ? clarificationReason : undefined;
   const normalized: Record<string, unknown> = {
     ...value,
     domain,
@@ -112,15 +142,17 @@ export function normalizeVisualIntentDecisionInput(value: unknown): unknown {
     reason: nonEmptyString(value.reason) ?? DEFAULT_VISUAL_INTENT_REASON,
   };
 
-  if (shouldClarify) {
+  if (shouldClarify && meaningfulClarificationQuestion) {
     normalized.requiresClarification = {
-      question: clarificationQuestion ?? DEFAULT_VISUAL_INTENT_CLARIFICATION_QUESTION,
-      reason: clarificationReason ?? DEFAULT_VISUAL_INTENT_CLARIFICATION_REASON,
+      question: meaningfulClarificationQuestion,
+      reason: meaningfulClarificationReason ?? DEFAULT_VISUAL_INTENT_CLARIFICATION_REASON,
     };
-  } else if (clarificationQuestion && clarificationReason) {
+  } else if (shouldClarify) {
+    delete normalized.requiresClarification;
+  } else if (meaningfulClarificationQuestion && meaningfulClarificationReason) {
     normalized.requiresClarification = {
-      question: clarificationQuestion,
-      reason: clarificationReason,
+      question: meaningfulClarificationQuestion,
+      reason: meaningfulClarificationReason,
     };
   } else {
     delete normalized.requiresClarification;

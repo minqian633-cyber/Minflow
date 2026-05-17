@@ -1154,10 +1154,26 @@ async function buildVisualIntentRoutedPlan(input: {
     return null;
   }
 
-  if (decision.executionMode === "ask_clarify" || decision.requiresClarification) {
+  const clarificationQuestion = decision.requiresClarification?.question?.trim();
+  if (decision.executionMode === "ask_clarify") {
+    if (!clarificationQuestion && routedReferenceImages.length > 0 && looksLikeVisualModificationRequest(input.message)) {
+      const brief = await planVisualBrief({
+        userMessage: buildVisualIntentRouterFallbackBriefMessage(input.message),
+        referenceImages: routedReferenceImages,
+      });
+      return buildVisualBriefGeneratePlan({
+        message: input.message,
+        context: input.context,
+        brief,
+        referenceImages: routedReferenceImages,
+        imageGenerationSettings: input.imageGenerationSettings,
+        visualBriefTask: input.visualBriefTask,
+      });
+    }
+
     return buildFallbackPlan(
       "需要确认图片修改目标。",
-      decision.requiresClarification?.question ?? "我需要确认你说的图1、图2或目标图片分别是哪张。"
+      clarificationQuestion ?? "我需要确认你说的图1、图2或目标图片分别是哪张。"
     );
   }
 
