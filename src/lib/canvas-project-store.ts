@@ -17,9 +17,35 @@ export type StoredCanvasProject = {
 };
 
 const SAFE_PROJECT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
+const FILE_REPLACE_RETRY_DELAYS_MS = [25, 75, 150, 300, 600];
+const projectWriteQueues = new Map<string, Promise<StoredCanvasProject>>();
 
 function getNowIso() {
   return new Date().toISOString();
+}
+
+function wait(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetriableFileReplaceError(error: unknown) {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "EPERM" || code === "EACCES" || code === "EBUSY";
+}
+
+async function renameProjectFileWithRetry(sourcePath: string, targetPath: string) {
+  for (let attempt = 0; attempt <= FILE_REPLACE_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      await rename(sourcePath, targetPath);
+      return;
+    } catch (error) {
+      if (!isRetriableFileReplaceError(error) || attempt === FILE_REPLACE_RETRY_DELAYS_MS.length) {
+        throw error;
+      }
+
+      await wait(FILE_REPLACE_RETRY_DELAYS_MS[attempt]);
+    }
+  }
 }
 
 export function assertSafeCanvasProjectId(projectId: string) {
@@ -135,7 +161,7 @@ export async function listCanvasProjectFiles(): Promise<CanvasProjectMeta[]> {
   return projects.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 
-export async function writeCanvasProjectFile(input: {
+async function writeCanvasProjectFileNow(input: {
   projectId: string;
   document: WorkflowDocument;
   meta?: Partial<CanvasProjectMeta>;
@@ -174,9 +200,36 @@ export async function writeCanvasProjectFile(input: {
   );
 
   await writeFile(tempFilePath, `${JSON.stringify(storedProject, null, 2)}\n`, "utf8");
-  await rename(tempFilePath, projectPath.filePath);
+  await renameProjectFileWithRetry(tempFilePath, projectPath.filePath);
 
   return storedProject;
+}
+
+export async function writeCanvasProjectFile(input: {
+  projectId: string;
+  document: WorkflowDocument;
+  meta?: Partial<CanvasProjectMeta>;
+}): Promise<StoredCanvasProject> {
+  const projectId = assertSafeCanvasProjectId(input.projectId);
+  const previousWrite = projectWriteQueues.get(projectId) ?? Promise.resolve(null);
+  const nextWrite = previousWrite
+    .catch(() => null)
+    .then(() =>
+      writeCanvasProjectFileNow({
+        ...input,
+        projectId,
+      })
+    );
+
+  projectWriteQueues.set(projectId, nextWrite);
+
+  try {
+    return await nextWrite;
+  } finally {
+    if (projectWriteQueues.get(projectId) === nextWrite) {
+      projectWriteQueues.delete(projectId);
+    }
+  }
 }
 
 export async function createCanvasProjectFile(name = "未命名项目"): Promise<StoredCanvasProject> {

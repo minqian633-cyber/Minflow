@@ -57,7 +57,7 @@ function notifyProjectSnapshotChanged() {
 export default function ProjectHome() {
   const router = useRouter();
   const coverInputRef = useRef<HTMLInputElement | null>(null);
-  const [projects, setProjects] = useState<CanvasProjectMeta[]>(() => readCanvasProjects());
+  const [projects, setProjects] = useState<CanvasProjectMeta[]>([]);
   const [projectStoreMessage, setProjectStoreMessage] = useState<string | null>(null);
   const [openMenuProjectId, setOpenMenuProjectId] = useState<string | null>(null);
   const [coverTargetProjectId, setCoverTargetProjectId] = useState<string | null>(null);

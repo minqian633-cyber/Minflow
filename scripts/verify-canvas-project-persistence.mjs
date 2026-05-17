@@ -85,7 +85,8 @@ const workflowCanvasSource = readSource("src/components/workflow/WorkflowCanvas.
 
 assertIncludes(storeSource, "assertSafeCanvasProjectId", "project id safety guard");
 assertIncludes(storeSource, "writeFile(tempFilePath", "atomic temp write");
-assertIncludes(storeSource, "rename(tempFilePath", "atomic rename");
+assertIncludes(storeSource, "renameProjectFileWithRetry", "atomic rename retry");
+assertIncludes(storeSource, "projectWriteQueues", "per-project write queue");
 assertIncludes(storeSource, ".minflow-data", "project storage directory");
 assertIncludes(listRouteSource, "listCanvasProjectFiles", "project list API");
 assertIncludes(itemRouteSource, "readCanvasProjectFile", "project detail API");
