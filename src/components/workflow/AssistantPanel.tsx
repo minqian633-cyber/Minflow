@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { AlertCircle, Bot, Clock3, History, Sparkles, Undo2, X } from "lucide-react";
+import { AlertCircle, Bot, Clock3, Sparkles, X } from "lucide-react";
 import AgentComposer, { type AgentComposerImageReference } from "./agent/agent-composer";
 import AgentErrorBoundary from "./agent/agent-error-boundary";
 import AgentMessageList from "./agent/agent-message-list";
@@ -82,12 +82,8 @@ export default function AssistantPanel({
     ],
     []
   );
-  const activeRun = agent.activeRun;
-  const activeSnapshot = agent.activeRunSnapshot;
   const messages = Array.isArray(agent.messages) ? agent.messages : [];
   const pendingPatches = Array.isArray(agent.pendingPatches) ? agent.pendingPatches : [];
-  const showUndoActions = Boolean(activeRun && activeSnapshot);
-  const showFailedRestore = activeRun?.status === "failed" && activeSnapshot?.status !== "undone";
 
   if (!open) {
     return (
@@ -156,44 +152,6 @@ export default function AssistantPanel({
                 放弃
               </button>
               </div>
-            </div>
-          </div>
-        ) : null}
-
-        {showUndoActions ? (
-          <div className="mb-3 shrink-0 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2">
-            <div className="flex items-center gap-2 text-xs text-zinc-100">
-              <History className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" />
-              <div className="min-w-0 flex-1 text-[11px] leading-4">
-                <span className="font-medium text-zinc-100">本次 Agent run 支持撤销。</span>
-                <span className="ml-1 text-zinc-400">
-                  {activeSnapshot?.status === "undone" ? "这次 Agent run 已经撤销过了。" : "会恢复到这次 Agent 执行前的画布状态。"}
-                </span>
-                {agent.hasCanvasChangedSinceActiveRun && activeSnapshot?.status !== "undone" ? (
-                  <div className="mt-1 rounded-lg border border-amber-300/18 bg-amber-500/10 px-2 py-1 text-[11px] leading-4 text-amber-100">
-                    检测到 Agent 执行后画布又发生了变化，撤销前会再次确认，避免覆盖你后续的改动。
-                  </div>
-                ) : null}
-              </div>
-                <div className="flex shrink-0 flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void agent.undoLastRun()}
-                    className="inline-flex items-center gap-1 rounded-full border border-white/16 px-2.5 py-1 text-[11px] text-zinc-100 hover:bg-white/8"
-                  >
-                    <Undo2 className="h-3 w-3" />
-                    {activeSnapshot?.status === "undone" ? "已撤销" : "撤销本次 Agent 操作"}
-                  </button>
-                  {showFailedRestore && activeRun ? (
-                    <button
-                      type="button"
-                      onClick={() => void agent.restoreRunBefore(activeRun.id)}
-                      className="rounded-full border border-red-300/20 bg-red-500/10 px-2.5 py-1 text-[11px] text-red-100 hover:bg-red-500/16"
-                    >
-                      恢复到执行前
-                    </button>
-                  ) : null}
-                </div>
             </div>
           </div>
         ) : null}

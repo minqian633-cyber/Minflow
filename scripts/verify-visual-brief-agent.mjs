@@ -74,8 +74,12 @@ assertIncludes(patches, "visualBrief: patch.node.visualBrief", "metadata write")
 assertIncludes(patches, "applyImageGenerationSettings", "image settings write");
 
 assertIncludes(hook, "resolveModelImageUrl", "frontend model-readable image resolver");
-assertIncludes(hook, "imageGenerationSettings: args.imageGenerationSettings", "agent settings request payload");
+assertIncludes(hook, "const imageGenerationSettings =", "agent settings request payload");
 assertIncludes(hook, "isVisualBriefCorrectionRequest", "visual brief correction detection");
+assertIncludes(hook, "isVisualBriefContinuationRequest", "visual brief continuation detection");
+assertIncludes(hook, "getRequestedVisualBriefMultiplier", "visual brief requested count parsing");
+assertIncludes(hook, "buildVisualBriefContinuationPlannerMessage", "visual brief continuation planner message");
+assertIncludes(hook, "...visualBriefInput.imageGenerationSettings", "visual brief requested count settings override");
 assertIncludes(hook, "sourceReferenceNodeIds", "visual brief correction original references");
 assertIncludes(hook, "不要把上一版失败成图当作 edit_target", "visual brief correction avoids editing failed result");
 assertIncludes(composer, "AgentImageSettingsPopover", "agent settings UI");

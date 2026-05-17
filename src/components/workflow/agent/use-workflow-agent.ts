@@ -265,9 +265,86 @@ function isVisualBriefCorrectionRequest(message: string) {
   ].some((keyword) => normalized.includes(keyword));
 }
 
+function getRequestedVisualBriefMultiplier(message: string): AgentImageGenerationSettings["multiplier"] | undefined {
+  const normalized = message.replace(/\s+/g, "").toLowerCase();
+  const digitMatch = normalized.match(/([1248])(?:张|張|个|個|版|幅|images?|imgs?)/);
+  const digitCount = digitMatch ? Number.parseInt(digitMatch[1], 10) : null;
+  const chineseCount = [
+    { value: 1, keywords: ["一张", "一張", "一个", "一個", "一版", "一幅"] },
+    { value: 2, keywords: ["两张", "兩張", "二张", "二張", "两个", "兩個", "二个", "二個", "两版", "兩版", "二版"] },
+    { value: 4, keywords: ["四张", "四張", "四个", "四個", "四版", "四幅"] },
+    { value: 8, keywords: ["八张", "八張", "八个", "八個", "八版", "八幅"] },
+  ].find((option) => option.keywords.some((keyword) => normalized.includes(keyword)))?.value;
+  const count = digitCount ?? chineseCount;
+
+  if (count === 1 || count === 2 || count === 4 || count === 8) {
+    return `${count}x`;
+  }
+
+  return undefined;
+}
+
+function isVisualBriefContinuationRequest(message: string) {
+  const normalized = message.replace(/\s+/g, "").toLowerCase();
+  if (!normalized) return false;
+
+  const mentionsPreviousBrief = [
+    "之前",
+    "前面",
+    "刚才",
+    "剛才",
+    "上次",
+    "上一轮",
+    "上一輪",
+    "上一版",
+    "原来的要求",
+    "原來的要求",
+    "之前的要求",
+    "前面的要求",
+    "刚才的要求",
+    "剛才的要求",
+    "previous",
+    "last",
+  ].some((keyword) => normalized.includes(keyword));
+  const asksForMoreImages = [
+    "再生成",
+    "再出",
+    "再来",
+    "再來",
+    "再做",
+    "继续生成",
+    "繼續生成",
+    "多生成",
+    "generateagain",
+    "regenerate",
+    "moreimages",
+  ].some((keyword) => normalized.includes(keyword));
+
+  return mentionsPreviousBrief && (asksForMoreImages || Boolean(getRequestedVisualBriefMultiplier(message)));
+}
+
 function getVisualBriefMetadata(node: WorkflowCanvasNode | undefined): WorkflowVisualBriefMetadata | null {
   if (!node || node.data.kind !== "image") return null;
   return node.data.visualBrief ?? null;
+}
+
+function findVisualBriefSourceNode(input: {
+  nodes: WorkflowCanvasNode[];
+  preferredNodeIds?: string[];
+}): WorkflowCanvasNode | undefined {
+  const nodesById = new Map(input.nodes.map((node) => [node.id, node]));
+  const preferredNode = (input.preferredNodeIds ?? [])
+    .map((nodeId) => nodesById.get(nodeId))
+    .find((node) => getVisualBriefMetadata(node)?.sourceReferenceNodeIds.length);
+  if (preferredNode) return preferredNode;
+
+  return input.nodes
+    .filter((node) => getVisualBriefMetadata(node)?.sourceReferenceNodeIds.length)
+    .sort((left, right) => {
+      const leftCreatedAt = getVisualBriefMetadata(left)?.createdAt ?? "";
+      const rightCreatedAt = getVisualBriefMetadata(right)?.createdAt ?? "";
+      return rightCreatedAt.localeCompare(leftCreatedAt);
+    })[0];
 }
 
 function buildVisualBriefCorrectionPlannerMessage(input: {
@@ -281,6 +358,20 @@ function buildVisualBriefCorrectionPlannerMessage(input: {
     `上一轮 finalImagePrompt：${input.metadata.finalImagePrompt}`,
     `本轮用户反馈：${input.userMessage}`,
     "本轮参考图顺序仍然使用上一轮原始参考图的顺序：图1、图2、图3依次对应 sourceReferenceNodeIds。请保持原有参考图角色分工，尤其要继续保护产品主体外观。",
+  ].join("\n\n");
+}
+
+function buildVisualBriefContinuationPlannerMessage(input: {
+  userMessage: string;
+  metadata: WorkflowVisualBriefMetadata;
+}) {
+  return [
+    "这是用户要求基于上一轮 VisualBrief 任务继续出图，不是修改上一版成图，也不是把上一版成图当作 edit_target。",
+    "请复用上一轮保存的原始参考图、参考图角色分工、产品保护约束和 finalImagePrompt，生成新的结果。",
+    `上一轮用户原始需求：${input.metadata.originalUserMessage}`,
+    `上一轮 finalImagePrompt：${input.metadata.finalImagePrompt}`,
+    `本轮用户要求：${input.userMessage}`,
+    "本轮参考图顺序仍然使用上一轮原始参考图的顺序：图1、图2、图3依次对应 sourceReferenceNodeIds。不要安排多次独立出图工具调用，图片数量由 imageGenerationSettings.multiplier 控制。",
   ].join("\n\n");
 }
 
@@ -328,16 +419,50 @@ async function buildVisualBriefReferenceImages(input: {
   selectedNodeIds?: string[];
   nodes: WorkflowCanvasNode[];
   resolveModelImageUrl?: (url: string) => Promise<string> | string;
-}): Promise<{ referenceImages: VisualBriefReferenceImage[]; plannerMessage?: string }> {
+}): Promise<{
+  referenceImages: VisualBriefReferenceImage[];
+  plannerMessage?: string;
+  imageGenerationSettings?: AgentImageGenerationSettings;
+}> {
   const imageAttachments = getImageAttachments(input.attachments);
-  const nodesById = new Map(input.nodes.map((node) => [node.id, node]));
+  const requestedMultiplier = getRequestedVisualBriefMultiplier(input.userMessage);
+  const preferredVisualBriefNodeIds =
+    imageAttachments.length > 0 ? imageAttachments.map((attachment) => attachment.id) : input.selectedNodeIds ?? [];
+
+  if (isVisualBriefContinuationRequest(input.userMessage)) {
+    const continuationSource = findVisualBriefSourceNode({
+      nodes: input.nodes,
+      preferredNodeIds: preferredVisualBriefNodeIds,
+    });
+    const metadata = getVisualBriefMetadata(continuationSource);
+
+    if (metadata?.sourceReferenceNodeIds.length) {
+      const sourceNodeIds = Array.from(new Set(metadata.sourceReferenceNodeIds));
+      const referenceImages = await resolveVisualBriefReferenceImages({
+        references: sourceNodeIds.map((nodeId, index) => ({
+          nodeId,
+          label: `图${index + 1}`,
+        })),
+        nodes: input.nodes,
+        resolveModelImageUrl: input.resolveModelImageUrl,
+      });
+
+      return {
+        referenceImages,
+        plannerMessage: buildVisualBriefContinuationPlannerMessage({
+          userMessage: input.userMessage,
+          metadata,
+        }),
+        ...(requestedMultiplier ? { imageGenerationSettings: { multiplier: requestedMultiplier } } : {}),
+      };
+    }
+  }
 
   if (isVisualBriefCorrectionRequest(input.userMessage)) {
-    const correctionSourceNodeIds =
-      imageAttachments.length > 0 ? imageAttachments.map((attachment) => attachment.id) : input.selectedNodeIds ?? [];
-    const correctionSource = correctionSourceNodeIds
-      .map((nodeId) => nodesById.get(nodeId))
-      .find((node) => getVisualBriefMetadata(node)?.sourceReferenceNodeIds.length);
+    const correctionSource = findVisualBriefSourceNode({
+      nodes: input.nodes,
+      preferredNodeIds: preferredVisualBriefNodeIds,
+    });
     const metadata = getVisualBriefMetadata(correctionSource);
 
     if (metadata?.sourceReferenceNodeIds.length) {
@@ -357,6 +482,7 @@ async function buildVisualBriefReferenceImages(input: {
           userMessage: input.userMessage,
           metadata,
         }),
+        ...(requestedMultiplier ? { imageGenerationSettings: { multiplier: requestedMultiplier } } : {}),
       };
     }
   }
@@ -2281,12 +2407,19 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           nodes: config.nodes,
           resolveModelImageUrl: config.resolveModelImageUrl,
         });
+        const imageGenerationSettings =
+          args.imageGenerationSettings || visualBriefInput.imageGenerationSettings
+            ? {
+                ...args.imageGenerationSettings,
+                ...visualBriefInput.imageGenerationSettings,
+              }
+            : undefined;
         const requestOptions = {
           ...(visualBriefInput.referenceImages.length > 0
             ? { visualBriefReferenceImages: visualBriefInput.referenceImages }
             : {}),
           ...(visualBriefInput.plannerMessage ? { visualBriefPlannerMessage: visualBriefInput.plannerMessage } : {}),
-          ...(args.imageGenerationSettings ? { imageGenerationSettings: args.imageGenerationSettings } : {}),
+          ...(imageGenerationSettings ? { imageGenerationSettings } : {}),
         };
 
         const response = await fetch("/api/workflow-agent/run", {
