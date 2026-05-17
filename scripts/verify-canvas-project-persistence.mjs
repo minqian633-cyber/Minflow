@@ -127,6 +127,14 @@ function stripVolatileHistoryForLocalStorageVerification(document) {
   };
 }
 
+function stripProjectCoverForLocalBackupVerification(meta) {
+  if (typeof meta.coverUrl !== "string" || !meta.coverUrl.startsWith("data:")) return meta;
+  return {
+    ...meta,
+    coverUrl: undefined,
+  };
+}
+
 async function writeProject(projectsDir, project) {
   const projectId = assertSafeProjectId(project.meta.id);
   await mkdir(projectsDir, { recursive: true });
@@ -175,6 +183,7 @@ assertIncludes(itemRouteSource, "deleteCanvasProjectFile", "project delete API")
 assertIncludes(projectStorageSource, "migrateLocalCanvasProjectsToServer", "localStorage migration helper");
 assertIncludes(projectStorageSource, "stripVolatileHistoryForLocalStorage", "localStorage lightweight backup helper");
 assertIncludes(projectStorageSource, "history: { undoStack: [], redoStack: [] }", "localStorage history stripping");
+assertIncludes(projectStorageSource, "stripProjectCoverForLocalBackup", "localStorage project cover stripping");
 assertIncludes(projectStorageSource, "updateProjectMetaOnServer", "metadata updates preserve server document");
 assertIncludes(workflowCanvasSource, "readProjectDocumentFromServer", "server project load");
 assertIncludes(workflowCanvasSource, "saveProjectDocumentToServer", "server project save");
@@ -255,6 +264,21 @@ try {
   assert.ok(
     localBackupBytes < fullDocumentBytes / 4,
     `Expected localStorage backup to be much smaller than full project (${localBackupBytes} vs ${fullDocumentBytes})`
+  );
+
+  const largeCoverMeta = {
+    id: projectId,
+    name: "Persistence Test Heavy",
+    createdAt,
+    updatedAt: heavyUpdatedAt,
+    coverUrl: `data:image/png;base64,${"a".repeat(1_500_000)}`,
+  };
+  const lightweightCoverMeta = stripProjectCoverForLocalBackupVerification(largeCoverMeta);
+  assert.equal(lightweightCoverMeta.coverUrl, undefined);
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(lightweightCoverMeta), "utf8") <
+      Buffer.byteLength(JSON.stringify(largeCoverMeta), "utf8") / 100,
+    "Expected localStorage project list backup to strip large cover data URLs"
   );
 
   await rm(path.join(projectsDir, `${projectId}.json`), { force: true });

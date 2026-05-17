@@ -33,6 +33,15 @@ function isLargeLocalWorkflowUrl(value: unknown) {
   return typeof value === "string" && (value.startsWith("data:") || value.startsWith("blob:"));
 }
 
+function stripProjectCoverForLocalBackup(meta: CanvasProjectMeta): CanvasProjectMeta {
+  if (!isLargeLocalWorkflowUrl(meta.coverUrl)) return meta;
+
+  return {
+    ...meta,
+    coverUrl: undefined,
+  };
+}
+
 function sanitizeArtifactsForLocalBackup(artifacts: WorkflowArtifact[]) {
   return artifacts.map((artifact) => ({
     ...artifact,
@@ -120,7 +129,14 @@ export function readCanvasProjects(): CanvasProjectMeta[] {
 }
 
 function writeCanvasProjects(projects: CanvasProjectMeta[]) {
-  localStorage.setItem(PROJECT_LIST_STORAGE_KEY, JSON.stringify(normalizeProjectMetas(projects)));
+  try {
+    localStorage.setItem(
+      PROJECT_LIST_STORAGE_KEY,
+      JSON.stringify(normalizeProjectMetas(projects).map(stripProjectCoverForLocalBackup))
+    );
+  } catch (error) {
+    console.warn("[canvas-projects] failed to save local project list backup", error);
+  }
 }
 
 export function readCanvasProjectMeta(projectId: string) {

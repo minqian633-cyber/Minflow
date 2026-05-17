@@ -168,18 +168,30 @@ export default function ProjectHome() {
   };
 
   const updateCoverFromFile = (file: File) => {
-    if (!coverTargetProjectId) return;
+    const targetProjectId = coverTargetProjectId;
+    if (!targetProjectId) return;
 
     const reader = new FileReader();
     reader.onload = () => {
       const result = typeof reader.result === "string" ? reader.result : "";
       if (result) {
-        updateCanvasProjectCover(coverTargetProjectId, result);
-        notifyProjectSnapshotChanged();
-        void updateCanvasProjectCoverOnServer(coverTargetProjectId, result).catch((error) => {
-          console.warn("[canvas-projects] failed to persist project cover", error);
-          setProjectStoreMessage("封面已保存在浏览器备份，但本地文件保存失败。");
-        });
+        updateCanvasProjectCover(targetProjectId, result);
+        setProjects((currentProjects) =>
+          currentProjects.map((project) =>
+            project.id === targetProjectId
+              ? { ...project, coverUrl: result, updatedAt: new Date().toISOString() }
+              : project
+          )
+        );
+        void updateCanvasProjectCoverOnServer(targetProjectId, result).then(
+          () => {
+            notifyProjectSnapshotChanged();
+          },
+          (error) => {
+            console.warn("[canvas-projects] failed to persist project cover", error);
+            setProjectStoreMessage("封面保存到本地项目文件失败，请稍后再试。");
+          }
+        );
       }
       setCoverTargetProjectId(null);
       if (coverInputRef.current) coverInputRef.current.value = "";
