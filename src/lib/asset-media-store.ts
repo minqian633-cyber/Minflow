@@ -1,8 +1,8 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { extname, join, resolve, sep } from "node:path";
+import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { basename, extname, join, resolve, sep } from "node:path";
 import sharp from "sharp";
 import type { Asset } from "@/components/workflow/asset-history-types";
 import { DEFAULT_MINFLOW_IMAGE_ROOT, resolveHistoryMediaPath } from "@/lib/history-media-store";
@@ -15,6 +15,7 @@ export const ASSET_MEDIA_ROOT = readRuntimeEnv("MINFLOW_IMAGE_ROOT") || readRunt
 
 const ASSET_ORIGINAL_DIR = join(ASSET_MEDIA_ROOT, "assets", "originals");
 const ASSET_THUMBNAIL_DIR = join(ASSET_MEDIA_ROOT, "assets", "thumbnails");
+const ASSET_DOWNLOAD_DIR = join(ASSET_MEDIA_ROOT, "downloads");
 const ASSET_MEDIA_URL_PREFIX = "/api/asset-media";
 const PUBLIC_ASSET_DIR = join(process.cwd(), "public", "minflow-assets");
 const PUBLIC_ASSET_URL_PREFIX = "/minflow-assets/";
@@ -124,6 +125,20 @@ function refToUrl(prefix: string, ref: string) {
 export function assetMediaRefToUrl(ref?: string | null) {
   if (!ref) return undefined;
   return refToUrl(ASSET_MEDIA_URL_PREFIX, ref);
+}
+
+export function assetMediaUrlToRef(url?: string | null) {
+  if (!url || !url.startsWith(`${ASSET_MEDIA_URL_PREFIX}/`)) return null;
+
+  try {
+    return url
+      .slice(ASSET_MEDIA_URL_PREFIX.length + 1)
+      .split("/")
+      .map((segment) => decodeURIComponent(segment))
+      .join("/");
+  } catch {
+    return null;
+  }
 }
 
 export function assetMediaContentType(ref: string) {
@@ -384,4 +399,52 @@ export async function readAssetMediaFile(ref: string) {
   if (!contentType) return null;
   const etag = createHash("sha1").update(`${info?.mtimeMs ?? 0}:${info?.size ?? bytes.length}`).digest("hex");
   return { bytes, mediaPath, contentType, mtime: info?.mtime, etag };
+}
+
+function formatDownloadTimestamp(date = new Date()) {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return [
+    date.getFullYear(),
+    pad(date.getMonth() + 1),
+    pad(date.getDate()),
+    "-",
+    pad(date.getHours()),
+    pad(date.getMinutes()),
+    pad(date.getSeconds()),
+  ].join("");
+}
+
+function sanitizeDownloadStem(value?: string | null) {
+  const stem = basename(value || "asset-image", extname(value || ""))
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[. ]+$/g, "")
+    .slice(0, 80);
+
+  return stem || "asset-image";
+}
+
+export async function copyAssetMediaToDownloads(ref: string, suggestedName?: string | null) {
+  const mediaPath = resolveAssetMediaPath(ref, { imageOnly: true });
+  if (!mediaPath) return null;
+
+  const info = await stat(mediaPath).catch(() => null);
+  if (!info?.isFile()) return null;
+
+  await mkdir(ASSET_DOWNLOAD_DIR, { recursive: true });
+
+  const extension = extname(mediaPath) || ".bin";
+  const fileName = `${formatDownloadTimestamp()}-${sanitizeDownloadStem(suggestedName)}${extension}`;
+  const downloadRoot = resolve(ASSET_DOWNLOAD_DIR);
+  const outputPath = resolve(downloadRoot, fileName);
+
+  if (outputPath !== downloadRoot && !outputPath.startsWith(downloadRoot + sep)) return null;
+
+  await copyFile(mediaPath, outputPath);
+  return {
+    fileName,
+    filePath: outputPath,
+    sizeBytes: info.size,
+  };
 }

@@ -292,6 +292,12 @@ export async function listAssets(params: AssetListParams = {}) {
   };
 }
 
+export async function getAssetItem(assetId: string) {
+  const database = await readAssetHistoryDatabase();
+  const asset = database.assets.find((item) => item.id === assetId && !item.isDeleted);
+  return asset ? protectAssetResponseItem(asset) : null;
+}
+
 export async function createAsset(input: Partial<Asset> & Pick<Asset, "name" | "mediaType" | "url">) {
   const database = await readAssetHistoryDatabase();
   const now = new Date().toISOString();
@@ -482,6 +488,12 @@ export async function listHistory(params: HistoryListParams) {
     hasMore: pageResult.hasMore,
     nextCursor: pageResult.nextCursor,
   };
+}
+
+export async function getHistoryItem(historyId: string) {
+  const database = await readAssetHistoryDatabase();
+  const item = database.history.find((historyItem) => historyItem.id === historyId && !historyItem.isDeleted);
+  return item ? protectHistoryResponseItem(item) : null;
 }
 
 export async function createHistoryItem(input: Partial<HistoryItem> & Pick<HistoryItem, "canvasId" | "mediaType" | "status" | "source" | "title">) {

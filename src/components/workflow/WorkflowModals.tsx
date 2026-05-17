@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type UIEvent } from "react";
+import { createPortal } from "react-dom";
 import type { Asset, AssetCategory, HistoryCounts, HistoryItem, HistoryMediaType } from "./asset-history-types";
 import type { WorkflowModal } from "./workflow-types";
 
@@ -269,11 +270,11 @@ function MediaPreview({
   className?: string;
 }) {
   if (mediaType === "image" && url) {
-    return <img src={url} alt={title} decoding="async" className={cx("max-h-[70vh] max-w-full rounded-xl object-contain", className)} />;
+    return <img src={url} alt={title} decoding="async" className={cx("max-h-full max-w-full rounded-xl object-contain", className)} />;
   }
 
   if (mediaType === "video" && url) {
-    return <video src={url} poster={thumbnailUrl} controls className={cx("max-h-[70vh] max-w-full rounded-xl bg-black", className)} />;
+    return <video src={url} poster={thumbnailUrl} controls className={cx("max-h-full max-w-full rounded-xl bg-black", className)} />;
   }
 
   if (mediaType === "audio" && url) {
@@ -335,16 +336,107 @@ function AssetPreview({
   onUse: (asset: Asset) => void;
   onDelete: (asset: Asset) => void;
 }) {
+  const [downloadState, setDownloadState] = useState<{
+    status: "idle" | "saving" | "saved" | "error";
+    message?: string;
+    filePath?: string;
+  }>({ status: "idle" });
+
   if (!asset) return null;
+
+  const downloadAssetImage = async () => {
+    if (downloadState.status === "saving") return;
+
+    setDownloadState({ status: "saving", message: "正在保存..." });
+
+    try {
+      const response = await fetch(`/api/assets/${encodeURIComponent(asset.id)}/download`, { method: "POST" });
+      const payload = (await response.json().catch(() => null)) as { error?: string; filePath?: string } | null;
+
+      if (!response.ok || !payload?.filePath) {
+        throw new Error(payload?.error || "保存失败");
+      }
+
+      setDownloadState({
+        status: "saved",
+        message: "已保存到",
+        filePath: payload.filePath,
+      });
+    } catch (error) {
+      setDownloadState({
+        status: "error",
+        message: error instanceof Error ? error.message : "保存失败",
+      });
+    }
+  };
+
+  if (asset.mediaType === "image") {
+    const lightbox = (
+      <div
+        data-testid="workflow-asset-preview"
+        className="fixed inset-0 z-[120] flex items-center justify-center bg-black/76 px-6 py-5 backdrop-blur-md"
+        onClick={onClose}
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute right-8 top-8 z-20 rounded-lg p-2 text-zinc-400 transition hover:bg-white/8 hover:text-white"
+          aria-label="关闭预览"
+        >
+          <X className="h-5 w-5" />
+        </button>
+
+        <div className="inline-flex max-h-full max-w-[92vw] flex-col items-center" onClick={(event) => event.stopPropagation()}>
+          <div className="mb-2 self-stretch text-left text-xs font-medium text-zinc-400">{formatDimensions(asset.width, asset.height)}</div>
+          {asset.url ? (
+            <img
+              src={asset.url}
+              alt={asset.name}
+              decoding="async"
+              className="block max-h-[calc(100dvh-158px)] max-w-[92vw] rounded-sm object-contain shadow-[0_22px_90px_rgba(0,0,0,0.55)]"
+            />
+          ) : (
+            <div className="flex h-[52vh] w-[52vw] items-center justify-center rounded-xl bg-white/6 text-sm text-zinc-500">暂无图片</div>
+          )}
+
+          <div className="mt-3 flex min-h-9 items-center justify-center gap-3">
+            <button
+              type="button"
+              disabled={downloadState.status === "saving"}
+              onClick={() => void downloadAssetImage()}
+              className="inline-flex h-8 items-center gap-2 rounded-lg bg-white/12 px-4 text-sm font-semibold text-zinc-100 transition hover:bg-white/18 disabled:cursor-not-allowed disabled:text-zinc-500"
+            >
+              <Download className="h-4 w-4" />
+              {downloadState.status === "saving" ? "保存中..." : "下载"}
+            </button>
+          </div>
+
+          {downloadState.message ? (
+            <div
+              className={cx(
+                "mt-2 max-w-[72vw] text-center text-xs",
+                downloadState.status === "error" ? "text-red-200" : downloadState.status === "saved" ? "text-zinc-400" : "text-zinc-500"
+              )}
+            >
+              {downloadState.filePath ? `${downloadState.message} ${downloadState.filePath}` : downloadState.message}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    );
+
+    return typeof document === "undefined" ? null : createPortal(lightbox, document.body);
+  }
+
   const prompt = safeMetadataText(asset.metadata?.prompt);
   const modelName = safeMetadataText(asset.metadata?.modelName);
-  const canUse = asset.mediaType === "image";
+  const canUse = false;
 
   return (
-    <div data-testid="workflow-asset-preview" className="absolute inset-0 z-[70] flex items-center justify-center bg-black/62 px-8 backdrop-blur-sm">
-      <div className="mf-modal-panel grid max-h-[86vh] w-[880px] max-w-full grid-cols-[minmax(0,1fr)_260px] overflow-hidden rounded-2xl border border-white/12 bg-[#202123] text-zinc-100 shadow-[0_32px_110px_rgba(0,0,0,0.62)]">
-        <div className="flex min-h-[520px] items-center justify-center bg-[#111214] p-8">
-          <MediaPreview mediaType={asset.mediaType} url={asset.url} thumbnailUrl={asset.thumbnailUrl} title={asset.name} className={asset.mediaType === "image" ? "bg-white" : ""} />
+    <div data-testid="workflow-asset-preview" className="absolute inset-0 z-[70] flex items-center justify-center bg-black/62 p-4 backdrop-blur-sm">
+      <div className="mf-modal-panel grid h-[calc(100dvh-32px)] max-h-[760px] w-[880px] max-w-full grid-cols-[minmax(0,1fr)_260px] overflow-hidden rounded-2xl border border-white/12 bg-[#202123] text-zinc-100 shadow-[0_32px_110px_rgba(0,0,0,0.62)]">
+        <div className="flex min-h-0 items-center justify-center bg-[#111214] p-8">
+          <MediaPreview mediaType={asset.mediaType} url={asset.url} thumbnailUrl={asset.thumbnailUrl} title={asset.name} />
         </div>
         <aside className="min-h-0 overflow-y-auto border-l border-white/10 p-5">
           <div className="flex items-start justify-between gap-4">
@@ -435,13 +527,106 @@ function HistoryPreview({
   onSaveToAsset: (item: HistoryItem) => Promise<void> | void;
 }) {
   const [saving, setSaving] = useState(false);
+  const [downloadState, setDownloadState] = useState<{
+    status: "idle" | "saving" | "saved" | "error";
+    message?: string;
+    filePath?: string;
+  }>({ status: "idle" });
+
   if (!item) return null;
-  const canUse = item.mediaType === "image" && item.status === "success" && Boolean(item.url);
+
+  const downloadHistoryImage = async () => {
+    if (downloadState.status === "saving") return;
+
+    setDownloadState({ status: "saving", message: "正在保存..." });
+
+    try {
+      const response = await fetch(`/api/history/${encodeURIComponent(item.id)}/download`, { method: "POST" });
+      const payload = (await response.json().catch(() => null)) as { error?: string; filePath?: string } | null;
+
+      if (!response.ok || !payload?.filePath) {
+        throw new Error(payload?.error || "保存失败");
+      }
+
+      setDownloadState({
+        status: "saved",
+        message: "已保存到",
+        filePath: payload.filePath,
+      });
+    } catch (error) {
+      setDownloadState({
+        status: "error",
+        message: error instanceof Error ? error.message : "保存失败",
+      });
+    }
+  };
+
+  if (item.mediaType === "image") {
+    const canDownload = item.status === "success" && Boolean(item.url);
+
+    const lightbox = (
+      <div
+        data-testid="workflow-history-preview"
+        className="fixed inset-0 z-[120] flex items-center justify-center bg-black/76 px-6 py-5 backdrop-blur-md"
+        onClick={onClose}
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute right-8 top-8 z-20 rounded-lg p-2 text-zinc-400 transition hover:bg-white/8 hover:text-white"
+          aria-label="关闭预览"
+        >
+          <X className="h-5 w-5" />
+        </button>
+
+        <div className="inline-flex max-h-full max-w-[92vw] flex-col items-center" onClick={(event) => event.stopPropagation()}>
+          <div className="mb-2 self-stretch text-left text-xs font-medium text-zinc-400">{formatDimensions(item.width, item.height)}</div>
+          {item.url ? (
+            <img
+              src={item.url}
+              alt={item.title}
+              decoding="async"
+              className="block max-h-[calc(100dvh-158px)] max-w-[92vw] rounded-sm object-contain shadow-[0_22px_90px_rgba(0,0,0,0.55)]"
+            />
+          ) : (
+            <div className="flex h-[52vh] w-[52vw] items-center justify-center rounded-xl bg-white/6 text-sm text-zinc-500">暂无图片</div>
+          )}
+
+          <div className="mt-3 flex min-h-9 items-center justify-center gap-3">
+            <button
+              type="button"
+              disabled={!canDownload || downloadState.status === "saving"}
+              onClick={() => void downloadHistoryImage()}
+              className="inline-flex h-8 items-center gap-2 rounded-lg bg-white/12 px-4 text-sm font-semibold text-zinc-100 transition hover:bg-white/18 disabled:cursor-not-allowed disabled:text-zinc-500"
+            >
+              <Download className="h-4 w-4" />
+              {downloadState.status === "saving" ? "保存中..." : "下载"}
+            </button>
+          </div>
+
+          {downloadState.message ? (
+            <div
+              className={cx(
+                "mt-2 max-w-[72vw] text-center text-xs",
+                downloadState.status === "error" ? "text-red-200" : downloadState.status === "saved" ? "text-zinc-400" : "text-zinc-500"
+              )}
+            >
+              {downloadState.filePath ? `${downloadState.message} ${downloadState.filePath}` : downloadState.message}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    );
+
+    return typeof document === "undefined" ? null : createPortal(lightbox, document.body);
+  }
+
+  const canUse = false;
 
   return (
-    <div data-testid="workflow-history-preview" className="absolute inset-0 z-[70] flex items-center justify-center bg-black/62 px-8 backdrop-blur-sm">
-      <div className="mf-modal-panel grid max-h-[86vh] w-[920px] max-w-full grid-cols-[minmax(0,1fr)_300px] overflow-hidden rounded-2xl border border-white/12 bg-[#202123] text-zinc-100 shadow-[0_32px_110px_rgba(0,0,0,0.62)]">
-        <div className="flex min-h-[520px] items-center justify-center bg-[#111214] p-8">
+    <div data-testid="workflow-history-preview" className="absolute inset-0 z-[70] flex items-center justify-center bg-black/62 p-4 backdrop-blur-sm">
+      <div className="mf-modal-panel grid h-[calc(100dvh-32px)] max-h-[760px] w-[920px] max-w-full grid-cols-[minmax(0,1fr)_300px] overflow-hidden rounded-2xl border border-white/12 bg-[#202123] text-zinc-100 shadow-[0_32px_110px_rgba(0,0,0,0.62)]">
+        <div className="flex min-h-0 items-center justify-center bg-[#111214] p-8">
           <MediaPreview mediaType={item.mediaType} url={item.url} thumbnailUrl={item.thumbnailUrl} title={item.title} />
         </div>
         <aside className="min-h-0 overflow-y-auto border-l border-white/10 p-5">
@@ -496,7 +681,7 @@ function HistoryPreview({
           </dl>
           <div className="mt-7 grid gap-2">
             <button type="button" disabled={!canUse} onClick={() => onUse(item)} className="rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-zinc-200 disabled:cursor-not-allowed disabled:bg-zinc-600 disabled:text-zinc-300">
-              {item.mediaType === "image" ? "使用" : "节点接入后可使用"}
+              节点接入后可使用
             </button>
             <button
               type="button"
@@ -703,6 +888,7 @@ function AssetLibraryDialog({
         </main>
       </div>
       <AssetPreview
+        key={previewAsset?.id ?? "empty-asset-preview"}
         asset={previewAsset}
         onClose={() => setPreviewAsset(null)}
         onUse={(asset) => {
@@ -747,6 +933,13 @@ function HistoryPanel({
   const canZoomIn = zoomIndex < zoomLevels.length - 1;
   const cardWidth = Math.round(150 * (state.zoom / 100));
   const cardHeight = Math.round(150 * (state.zoom / 100));
+  const cardActionScale = Math.max(0.72, state.zoom / 100);
+  const cardActionStyle = {
+    fontSize: `${14 * cardActionScale}px`,
+    padding: `${8 * cardActionScale}px ${16 * cardActionScale}px`,
+    lineHeight: `${20 * cardActionScale}px`,
+  };
+  const cardActionGap = `${12 * cardActionScale}px`;
   const selectedReadyCount = state.items.filter((item) => state.selectedIds.includes(item.id) && item.status === "success" && item.url).length;
 
   return (
@@ -875,12 +1068,13 @@ function HistoryPanel({
                               <Trash2 className="h-4 w-4" />
                             </button>
                             {item.isSavedToAsset ? <span className="absolute left-2 top-2 z-20 rounded bg-black/62 px-2 py-1 text-[11px] text-[#baff75]">已保存</span> : null}
-                            <div className="absolute inset-0 z-10 hidden items-center justify-center gap-3 bg-black/52 group-hover:flex">
+                            <div className="absolute inset-0 z-10 hidden items-center justify-center bg-black/52 group-hover:flex" style={{ gap: cardActionGap }}>
                               <button
                                 type="button"
                                 data-testid="workflow-history-preview-trigger"
                                 onClick={() => setPreviewItem(item)}
-                                className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-zinc-200"
+                                className="whitespace-nowrap rounded-full bg-white font-semibold text-zinc-950 hover:bg-zinc-200"
+                                style={cardActionStyle}
                               >
                                 查看
                               </button>
@@ -888,7 +1082,8 @@ function HistoryPanel({
                                 type="button"
                                 disabled={item.mediaType !== "image" || item.status !== "success" || !item.url}
                                 onClick={() => actions.onUse(item)}
-                                className="rounded-full bg-black/60 px-4 py-2 text-sm font-semibold text-white ring-1 ring-white/18 hover:bg-black/80 disabled:cursor-not-allowed disabled:text-zinc-500"
+                                className="whitespace-nowrap rounded-full bg-black/60 font-semibold text-white ring-1 ring-white/18 hover:bg-black/80 disabled:cursor-not-allowed disabled:text-zinc-500"
+                                style={cardActionStyle}
                               >
                                 使用
                               </button>
@@ -906,6 +1101,7 @@ function HistoryPanel({
         )}
       </main>
       <HistoryPreview
+        key={previewItem?.id ?? "empty-history-preview"}
         item={previewItem}
         onClose={() => setPreviewItem(null)}
         onUse={(item) => {

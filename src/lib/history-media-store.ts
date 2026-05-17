@@ -1,8 +1,8 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { extname, join, resolve, sep } from "node:path";
+import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { basename, extname, join, resolve, sep } from "node:path";
 import sharp from "sharp";
 
 export const DEFAULT_MINFLOW_IMAGE_ROOT = "D:\\AI\\Minflow-images";
@@ -15,6 +15,7 @@ export const HISTORY_MEDIA_ROOT = readRuntimeEnv("MINFLOW_IMAGE_ROOT") || readRu
 
 const HISTORY_ORIGINAL_DIR = join(HISTORY_MEDIA_ROOT, "history", "originals");
 const HISTORY_THUMBNAIL_DIR = join(HISTORY_MEDIA_ROOT, "history", "thumbnails");
+const HISTORY_DOWNLOAD_DIR = join(HISTORY_MEDIA_ROOT, "downloads");
 const HISTORY_MEDIA_URL_PREFIX = "/api/history-media";
 const ALLOWED_ROUTE_PREFIXES = ["history/originals/", "history/thumbnails/"];
 const SAFE_IMAGE_TYPES: Record<string, string> = {
@@ -109,6 +110,20 @@ export function historyMediaRefToUrl(ref?: string | null) {
     .split("/")
     .map((segment) => encodeURIComponent(segment))
     .join("/")}`;
+}
+
+export function historyMediaUrlToRef(url?: string | null) {
+  if (!url || !url.startsWith(`${HISTORY_MEDIA_URL_PREFIX}/`)) return null;
+
+  try {
+    return url
+      .slice(HISTORY_MEDIA_URL_PREFIX.length + 1)
+      .split("/")
+      .map((segment) => decodeURIComponent(segment))
+      .join("/");
+  } catch {
+    return null;
+  }
 }
 
 export function historyMediaContentType(ref: string) {
@@ -338,4 +353,52 @@ export async function readHistoryMediaFile(ref: string, options: { imageOnly?: b
   if (options.imageOnly && !contentType) return null;
   const etag = createHash("sha1").update(`${info?.mtimeMs ?? 0}:${info?.size ?? bytes.length}`).digest("hex");
   return { bytes, mediaPath, contentType: contentType ?? "application/octet-stream", mtime: info?.mtime, etag };
+}
+
+function formatDownloadTimestamp(date = new Date()) {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return [
+    date.getFullYear(),
+    pad(date.getMonth() + 1),
+    pad(date.getDate()),
+    "-",
+    pad(date.getHours()),
+    pad(date.getMinutes()),
+    pad(date.getSeconds()),
+  ].join("");
+}
+
+function sanitizeDownloadStem(value?: string | null) {
+  const stem = basename(value || "history-image", extname(value || ""))
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[. ]+$/g, "")
+    .slice(0, 80);
+
+  return stem || "history-image";
+}
+
+export async function copyHistoryMediaToDownloads(ref: string, suggestedName?: string | null) {
+  const mediaPath = resolveHistoryMediaPath(ref, { imageOnly: true });
+  if (!mediaPath) return null;
+
+  const info = await stat(mediaPath).catch(() => null);
+  if (!info?.isFile()) return null;
+
+  await mkdir(HISTORY_DOWNLOAD_DIR, { recursive: true });
+
+  const extension = extname(mediaPath) || ".bin";
+  const fileName = `${formatDownloadTimestamp()}-${sanitizeDownloadStem(suggestedName)}${extension}`;
+  const downloadRoot = resolve(HISTORY_DOWNLOAD_DIR);
+  const outputPath = resolve(downloadRoot, fileName);
+
+  if (outputPath !== downloadRoot && !outputPath.startsWith(downloadRoot + sep)) return null;
+
+  await copyFile(mediaPath, outputPath);
+  return {
+    fileName,
+    filePath: outputPath,
+    sizeBytes: info.size,
+  };
 }
