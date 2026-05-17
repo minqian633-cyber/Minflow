@@ -48,6 +48,85 @@ function createTestDocument(projectId, name, updatedAt) {
   };
 }
 
+function createHeavyHistoryDocument(projectId, name, updatedAt) {
+  const document = createTestDocument(projectId, name, updatedAt);
+  const node = {
+    id: "node-heavy-history",
+    type: "workflowNode",
+    position: { x: 24, y: 48 },
+    data: {
+      kind: "image",
+      title: "Heavy History Node",
+      eyebrow: "Image",
+      suggestions: [],
+      references: [],
+      inputs: [],
+      outputs: [],
+      artifacts: [],
+      history: [],
+      params: {
+        prompt: "Prompt",
+        model: "gpt-image-2",
+        aspectRatio: "1:1",
+        quality: "medium",
+        resolution: "1k",
+      },
+      status: "idle",
+    },
+  };
+  const heavyText = "x".repeat(120_000);
+
+  document.nodes = [node];
+  document.history = {
+    undoStack: Array.from({ length: 80 }, (_, index) => ({
+      type: "SNAPSHOT",
+      label: `Heavy history action ${index}`,
+      before: {
+        nodes: [
+          {
+            ...node,
+            data: {
+              ...node.data,
+              params: {
+                ...node.data.params,
+                prompt: `${heavyText}-before-${index}`,
+              },
+            },
+          },
+        ],
+        edges: [],
+        selection: { selectedNodeId: null, selectedNodeIds: [], selectedEdgeIds: [] },
+      },
+      after: {
+        nodes: [
+          {
+            ...node,
+            data: {
+              ...node.data,
+              params: {
+                ...node.data.params,
+                prompt: `${heavyText}-after-${index}`,
+              },
+            },
+          },
+        ],
+        edges: [],
+        selection: { selectedNodeId: null, selectedNodeIds: [], selectedEdgeIds: [] },
+      },
+    })),
+    redoStack: [],
+  };
+
+  return document;
+}
+
+function stripVolatileHistoryForLocalStorageVerification(document) {
+  return {
+    ...document,
+    history: { undoStack: [], redoStack: [] },
+  };
+}
+
 async function writeProject(projectsDir, project) {
   const projectId = assertSafeProjectId(project.meta.id);
   await mkdir(projectsDir, { recursive: true });
@@ -94,8 +173,12 @@ assertIncludes(itemRouteSource, "readCanvasProjectFile", "project detail API");
 assertIncludes(itemRouteSource, "writeCanvasProjectFile", "project save API");
 assertIncludes(itemRouteSource, "deleteCanvasProjectFile", "project delete API");
 assertIncludes(projectStorageSource, "migrateLocalCanvasProjectsToServer", "localStorage migration helper");
+assertIncludes(projectStorageSource, "stripVolatileHistoryForLocalStorage", "localStorage lightweight backup helper");
+assertIncludes(projectStorageSource, "history: { undoStack: [], redoStack: [] }", "localStorage history stripping");
+assertIncludes(projectStorageSource, "updateProjectMetaOnServer", "metadata updates preserve server document");
 assertIncludes(workflowCanvasSource, "readProjectDocumentFromServer", "server project load");
 assertIncludes(workflowCanvasSource, "saveProjectDocumentToServer", "server project save");
+assertIncludes(workflowCanvasSource, "浏览器兼容备份空间不足", "localStorage quota notice");
 
 const tempRoot = await mkdtemp(path.join(os.tmpdir(), "minflow-project-store-"));
 const projectsDir = path.join(tempRoot, "projects");
@@ -147,6 +230,32 @@ try {
   const rereadList = await listProjects(projectsDir);
   assert.equal(rereadList.length, 1);
   assert.equal(rereadList[0].name, "Persistence Test Updated");
+
+  const heavyUpdatedAt = "2026-01-01T00:00:03.000Z";
+  const heavyDocument = createHeavyHistoryDocument(projectId, "Persistence Test Heavy", heavyUpdatedAt);
+  await writeProject(projectsDir, {
+    meta: {
+      id: projectId,
+      name: "Persistence Test Heavy",
+      createdAt,
+      updatedAt: heavyUpdatedAt,
+    },
+    document: heavyDocument,
+  });
+
+  const heavyRead = await readProject(projectsDir, projectId);
+  assert.equal(heavyRead.document.history.undoStack.length, 80);
+
+  const fullDocumentBytes = Buffer.byteLength(JSON.stringify(heavyRead.document), "utf8");
+  const localBackupDocument = stripVolatileHistoryForLocalStorageVerification(heavyRead.document);
+  const localBackupBytes = Buffer.byteLength(JSON.stringify(localBackupDocument), "utf8");
+
+  assert.equal(localBackupDocument.history.undoStack.length, 0);
+  assert.equal(localBackupDocument.history.redoStack.length, 0);
+  assert.ok(
+    localBackupBytes < fullDocumentBytes / 4,
+    `Expected localStorage backup to be much smaller than full project (${localBackupBytes} vs ${fullDocumentBytes})`
+  );
 
   await rm(path.join(projectsDir, `${projectId}.json`), { force: true });
   const finalList = await listProjects(projectsDir);

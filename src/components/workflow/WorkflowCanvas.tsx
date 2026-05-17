@@ -76,6 +76,7 @@ import {
   readProjectDocument,
   saveProjectDocumentToServer,
   saveProjectDocument,
+  stripVolatileHistoryForLocalStorage,
 } from "./project-storage";
 import { createWorkflowAssetObjectUrl, loadWorkflowAssetObjectUrl, storeWorkflowImageFile, storeWorkflowImageUrl } from "./workflow-storage";
 import {
@@ -824,43 +825,6 @@ function isWorkflowStorageQuotaError(error: unknown) {
     error instanceof DOMException &&
     (error.name === "QuotaExceededError" || error.name === "NS_ERROR_DOM_QUOTA_REACHED")
   );
-}
-
-function isLargeLocalWorkflowUrl(value: unknown) {
-  return typeof value === "string" && (value.startsWith("data:") || value.startsWith("blob:"));
-}
-
-function compactWorkflowDocumentForLocalStorage(document: WorkflowDocument): WorkflowDocument {
-  return {
-    ...document,
-    nodes: document.nodes.map((node) => {
-      let params = node.data.params;
-
-      if (node.data.kind === "image") {
-        const imageParams = node.data.params as WorkflowImageParams;
-        params = {
-          ...imageParams,
-          sourceImageUrl: isLargeLocalWorkflowUrl(imageParams.sourceImageUrl) ? "" : imageParams.sourceImageUrl,
-        };
-      }
-
-      return {
-        ...node,
-        data: {
-          ...node.data,
-          params,
-          references: (node.data.references ?? []).map((reference) => ({
-            ...reference,
-            imageUrl: isLargeLocalWorkflowUrl(reference.imageUrl) ? undefined : reference.imageUrl,
-          })),
-          artifacts: (node.data.artifacts ?? []).map((artifact) => ({
-            ...artifact,
-            url: isLargeLocalWorkflowUrl(artifact.url) ? undefined : artifact.url,
-          })),
-        },
-      };
-    }),
-  };
 }
 
 type HydratedWorkflowAsset = {
@@ -2244,35 +2208,24 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         if (projectId) {
           saveProjectDocument(projectId, document);
         } else {
-          localStorage.setItem(WORKFLOW_STORAGE_KEY, JSON.stringify(document));
+          localStorage.setItem(WORKFLOW_STORAGE_KEY, JSON.stringify(stripVolatileHistoryForLocalStorage(document)));
         }
         workflowStorageQuotaNoticeShownRef.current = false;
       } catch (error) {
         if (!isWorkflowStorageQuotaError(error)) {
-          if (manual) showNotice("工作流保存失败，请稍后再试。");
+          if (manual) showNotice("工作流浏览器备份保存失败，请稍后再试。");
           return document;
         }
 
-        const compactDocument = compactWorkflowDocumentForLocalStorage(document);
-        try {
-          if (projectId) {
-            saveProjectDocument(projectId, compactDocument);
-          } else {
-            localStorage.setItem(WORKFLOW_STORAGE_KEY, JSON.stringify(compactDocument));
-          }
-          if (manual || !workflowStorageQuotaNoticeShownRef.current) {
-            showNotice("本地空间不足，已保存轻量版工作流；大图会从资产缓存恢复。");
-          }
-          workflowStorageQuotaNoticeShownRef.current = true;
-          setLastSavedAt(new Date(document.updatedAt).toLocaleTimeString("zh-CN", { hour12: false }));
-          return document;
-        } catch {
-          if (manual || !workflowStorageQuotaNoticeShownRef.current) {
-            showNotice("本地空间不足，工作流暂时无法自动保存。请导出 JSON 或清理浏览器存储。");
-          }
-          workflowStorageQuotaNoticeShownRef.current = true;
-          return document;
+        if (manual || !workflowStorageQuotaNoticeShownRef.current) {
+          showNotice(
+            projectId
+              ? "浏览器兼容备份空间不足，但本地项目文件仍会优先保存到 .minflow-data/projects。"
+              : "浏览器本地空间不足，旧版单画布暂时无法自动保存。请导出 JSON 备份。"
+          );
         }
+        workflowStorageQuotaNoticeShownRef.current = true;
+        return document;
       }
       setLastSavedAt(new Date(document.updatedAt).toLocaleTimeString("zh-CN", { hour12: false }));
       if (manual) showNotice("工作流已保存到本地浏览器。");
@@ -5062,7 +5015,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           persistProjectDocumentToServer(projectId, storedDocument, true);
           saveProjectDocument(projectId, storedDocument);
         } else {
-          localStorage.setItem(WORKFLOW_STORAGE_KEY, JSON.stringify(storedDocument));
+          localStorage.setItem(WORKFLOW_STORAGE_KEY, JSON.stringify(stripVolatileHistoryForLocalStorage(storedDocument)));
         }
         setLastSavedAt(new Date(storedDocument.updatedAt).toLocaleTimeString("zh-CN", { hour12: false }));
         showNotice("工作流 JSON 已导入。");

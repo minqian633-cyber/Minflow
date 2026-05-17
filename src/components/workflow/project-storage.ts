@@ -1,5 +1,5 @@
 import { buildWorkflowDocument, normalizeWorkflowDocument } from "./workflow-data";
-import type { WorkflowDocument } from "./workflow-types";
+import type { WorkflowArtifact, WorkflowCanvasNode, WorkflowDocument, WorkflowImageParams } from "./workflow-types";
 import type { AgentMessage } from "./agent/agent-types";
 
 export type CanvasProjectMeta = {
@@ -27,6 +27,57 @@ function createProjectId() {
 
 function getNowIso() {
   return new Date().toISOString();
+}
+
+function isLargeLocalWorkflowUrl(value: unknown) {
+  return typeof value === "string" && (value.startsWith("data:") || value.startsWith("blob:"));
+}
+
+function sanitizeArtifactsForLocalBackup(artifacts: WorkflowArtifact[]) {
+  return artifacts.map((artifact) => ({
+    ...artifact,
+    url: isLargeLocalWorkflowUrl(artifact.url) ? undefined : artifact.url,
+  }));
+}
+
+function sanitizeNodeForLocalBackup(node: WorkflowCanvasNode): WorkflowCanvasNode {
+  let params = node.data.params;
+
+  if (node.data.kind === "image") {
+    const imageParams = node.data.params as WorkflowImageParams;
+    params = {
+      ...imageParams,
+      sourceImageUrl: isLargeLocalWorkflowUrl(imageParams.sourceImageUrl) ? "" : imageParams.sourceImageUrl,
+    };
+  }
+
+  return {
+    ...node,
+    data: {
+      ...node.data,
+      params,
+      references: (node.data.references ?? []).map((reference) => ({
+        ...reference,
+        imageUrl: isLargeLocalWorkflowUrl(reference.imageUrl) ? undefined : reference.imageUrl,
+      })),
+      artifacts: sanitizeArtifactsForLocalBackup(node.data.artifacts ?? []),
+    },
+  };
+}
+
+export function stripVolatileHistoryForLocalStorage(document: WorkflowDocument): WorkflowDocument {
+  return {
+    ...document,
+    nodes: document.nodes.map(sanitizeNodeForLocalBackup),
+    history: { undoStack: [], redoStack: [] },
+  };
+}
+
+function writeProjectDocumentLocalBackup(projectId: string, document: WorkflowDocument) {
+  localStorage.setItem(
+    getProjectDocumentStorageKey(projectId),
+    JSON.stringify(stripVolatileHistoryForLocalStorage(document))
+  );
 }
 
 function normalizeProjectMeta(value: unknown): CanvasProjectMeta | null {
@@ -98,7 +149,7 @@ export function readProjectDocument(projectId: string): WorkflowDocument | null 
 }
 
 export function saveProjectDocument(projectId: string, document: WorkflowDocument) {
-  localStorage.setItem(getProjectDocumentStorageKey(projectId), JSON.stringify(document));
+  writeProjectDocumentLocalBackup(projectId, document);
   updateProjectMetaFromDocument(projectId, document);
 }
 
@@ -121,7 +172,7 @@ export function createCanvasProject(name = "未命名项目") {
     updatedAt: document.updatedAt,
   };
 
-  localStorage.setItem(getProjectDocumentStorageKey(id), JSON.stringify(document));
+  writeProjectDocumentLocalBackup(id, document);
   upsertCanvasProjectMeta(meta);
   return meta;
 }
@@ -153,7 +204,7 @@ export function renameCanvasProject(projectId: string, name: string) {
       name: trimmedName,
       updatedAt: now,
     };
-    localStorage.setItem(getProjectDocumentStorageKey(projectId), JSON.stringify(nextDocument));
+    writeProjectDocumentLocalBackup(projectId, nextDocument);
   }
 
   return upsertCanvasProjectMeta({
@@ -206,7 +257,7 @@ export function duplicateCanvasProject(projectId: string) {
     coverUrl: sourceMeta?.coverUrl,
   };
 
-  localStorage.setItem(getProjectDocumentStorageKey(id), JSON.stringify(document));
+  writeProjectDocumentLocalBackup(id, document);
   upsertCanvasProjectMeta(meta);
   return meta;
 }
@@ -279,7 +330,11 @@ export async function readProjectDocumentFromServer(projectId: string): Promise<
   const document = normalizeWorkflowDocument(payload.document);
   if (!document) return null;
 
-  saveProjectDocument(projectId, document);
+  try {
+    saveProjectDocument(projectId, document);
+  } catch (error) {
+    console.warn("[canvas-projects] failed to save local project backup", error);
+  }
   if (payload.project) upsertCanvasProjectMeta(payload.project);
   return document;
 }
@@ -303,6 +358,38 @@ export async function saveProjectDocumentToServer(
 
   if (!payload.project) {
     throw new Error("Canvas project save response is missing project metadata.");
+  }
+
+  upsertCanvasProjectMeta(payload.project);
+  return payload.project;
+}
+
+async function updateProjectMetaOnServer(
+  projectId: string,
+  project: Partial<CanvasProjectMeta>
+): Promise<CanvasProjectMeta> {
+  const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ project }),
+  });
+  const payload = await readProjectApiJson(response);
+
+  if (!payload.project) {
+    throw new Error("Canvas project save response is missing project metadata.");
+  }
+
+  if (payload.document) {
+    const document = normalizeWorkflowDocument(payload.document);
+    if (document) {
+      try {
+        saveProjectDocument(projectId, document);
+      } catch (error) {
+        console.warn("[canvas-projects] failed to save local project backup", error);
+      }
+    }
   }
 
   upsertCanvasProjectMeta(payload.project);
@@ -341,42 +428,14 @@ export async function createCanvasProjectWithServer(name = "未命名项目") {
 
 export async function renameCanvasProjectOnServer(projectId: string, name: string) {
   const meta = renameCanvasProject(projectId, name);
-  const document = readProjectDocument(projectId);
-  await saveProjectDocumentToServer(
-    projectId,
-    document ?? buildWorkflowDocument({
-      id: projectId,
-      name: meta.name,
-      nodes: [],
-      edges: [],
-      assets: [],
-      viewport: { x: 0, y: 0, zoom: 1 },
-      history: { undoStack: [], redoStack: [] },
-    }),
-    meta
-  );
-  return meta;
+  return updateProjectMetaOnServer(projectId, meta);
 }
 
 export async function updateCanvasProjectCoverOnServer(projectId: string, coverUrl: string) {
   const meta = updateCanvasProjectCover(projectId, coverUrl);
   if (!meta) return null;
 
-  const document = readProjectDocument(projectId);
-  await saveProjectDocumentToServer(
-    projectId,
-    document ?? buildWorkflowDocument({
-      id: projectId,
-      name: meta.name,
-      nodes: [],
-      edges: [],
-      assets: [],
-      viewport: { x: 0, y: 0, zoom: 1 },
-      history: { undoStack: [], redoStack: [] },
-    }),
-    meta
-  );
-  return meta;
+  return updateProjectMetaOnServer(projectId, meta);
 }
 
 export async function duplicateCanvasProjectWithServer(projectId: string) {
