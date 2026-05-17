@@ -167,6 +167,7 @@ async function listProjects(projectsDir) {
 const storeSource = readSource("src/lib/canvas-project-store.ts");
 const listRouteSource = readSource("src/app/api/canvas-projects/route.ts");
 const itemRouteSource = readSource("src/app/api/canvas-projects/[projectId]/route.ts");
+const dataRootSource = readSource("src/lib/minflow-data-root.ts");
 const projectStorageSource = readSource("src/components/workflow/project-storage.ts");
 const workflowCanvasSource = readSource("src/components/workflow/WorkflowCanvas.tsx");
 
@@ -175,7 +176,9 @@ assertIncludes(storeSource, "writeFile(tempFilePath", "atomic temp write");
 assertIncludes(storeSource, "renameProjectFileWithRetry", "atomic rename retry");
 assertIncludes(storeSource, "projectWriteQueues", "per-project write queue");
 assertIncludes(storeSource, ".agent-chat.json", "project list ignores agent chat files");
-assertIncludes(storeSource, ".minflow-data", "project storage directory");
+assertIncludes(storeSource, "getMinflowProjectStoreDir", "project storage directory helper");
+assertIncludes(dataRootSource, ".minflow-data", "development project storage directory");
+assertIncludes(dataRootSource, "MINFLOW_PROJECT_STORE_DIR", "project store dir env compatibility");
 assertIncludes(listRouteSource, "listCanvasProjectFiles", "project list API");
 assertIncludes(itemRouteSource, "readCanvasProjectFile", "project detail API");
 assertIncludes(itemRouteSource, "writeCanvasProjectFile", "project save API");

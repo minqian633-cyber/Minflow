@@ -2,10 +2,16 @@
   "name": "minflow",
   "version": "0.1.0",
   "private": true,
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "next dev --webpack -p 3020",
     "build": "next build --webpack",
     "start": "next start -p 3020",
+    "desktop:dev": "concurrently -k -n NEXT,ELECTRON -c cyan,magenta \"npm:dev\" \"wait-on http://127.0.0.1:3020/canvas/projects && cross-env MINFLOW_ELECTRON_DEV=1 MINFLOW_ELECTRON_DEV_SERVER_URL=http://127.0.0.1:3020/canvas/projects electron .\"",
+    "desktop:build": "npm run build",
+    "desktop:pack": "npm run desktop:build && electron-builder --dir",
+    "desktop:dist": "npm run desktop:build && electron-builder --win portable",
+    "portable:package": "node scripts/make-portable-package.mjs",
     "lint": "eslint",
     "check:media": "node scripts/check-media-integrity.mjs",
     "cleanup:media:dry": "node scripts/cleanup-orphan-media.mjs",
@@ -15,7 +21,8 @@
     "verify:workflow-performance": "node scripts/verify-workflow-performance.mjs",
     "verify:canvas-history": "node scripts/verify-canvas-history.mjs",
     "verify:clipboard-images": "node scripts/verify-clipboard-images.mjs",
-    "verify:node-snapping": "node scripts/verify-node-snapping.mjs"
+    "verify:node-snapping": "node scripts/verify-node-snapping.mjs",
+    "verify:desktop": "node scripts/verify-desktop-build.mjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.10.2",
@@ -34,9 +41,65 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "concurrently": "^9.2.1",
+    "cross-env": "^10.1.0",
+    "electron": "^42.1.0",
+    "electron-builder": "^26.8.1",
     "eslint": "^9",
     "eslint-config-next": "16.2.4",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wait-on": "^9.0.10"
+  },
+  "build": {
+    "appId": "com.minflow.desktop",
+    "productName": "Minflow",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": ".next/standalone",
+        "to": "standalone",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": ".next/static",
+        "to": "standalone/.next/static",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "public",
+        "to": "standalone/public",
+        "filter": [
+          "**/*",
+          "!minflow-assets/**",
+          "!minflow-detail-reference-slices/**",
+          "!minflow-detail-results/**",
+          "!minflow-detail-longpages/**",
+          "!minflow-jobs/**"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}-portable.${ext}"
+    }
   }
 }

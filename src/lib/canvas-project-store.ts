@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import { buildWorkflowDocument, normalizeWorkflowDocument } from "../components/workflow/workflow-data";
 import type { WorkflowDocument } from "../components/workflow/workflow-types";
+import { getMinflowProjectStoreDir } from "./minflow-data-root";
 
 export type CanvasProjectMeta = {
   id: string;
@@ -63,7 +64,7 @@ export function assertSafeCanvasProjectId(projectId: string) {
 }
 
 export function getCanvasProjectStoreDir() {
-  return process.env.MINFLOW_PROJECT_STORE_DIR || path.join(process.cwd(), ".minflow-data", "projects");
+  return getMinflowProjectStoreDir();
 }
 
 function normalizeProjectName(value: unknown) {
