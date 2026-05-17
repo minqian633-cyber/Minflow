@@ -1,5 +1,5 @@
-import WorkflowCanvas from "@/components/workflow/WorkflowCanvas";
+import { redirect } from "next/navigation";
 
 export default function WorkflowPage() {
-  return <WorkflowCanvas />;
+  redirect("/canvas/projects");
 }
