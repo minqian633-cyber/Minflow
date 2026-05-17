@@ -549,6 +549,7 @@ export async function generateImageWithChat(input: GenerateImageWithChatInput) {
         content,
       },
     ],
+    quality: input.quality || "high",
     n: input.count || 1,
   };
 

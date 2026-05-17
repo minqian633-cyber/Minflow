@@ -4543,6 +4543,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
               ...childNode.data,
               title: `${generationTargetNode.data.title} ${resultIndex + 1}`,
               status: "success",
+              references: currentTargetNode.data.references ?? childNode.data.references,
+              visualBrief: currentTargetNode.data.visualBrief,
               params: childParams,
               artifacts: [result.artifact],
               history: upsertNodeHistoryEntry(childNode.data.history ?? [], {

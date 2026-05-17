@@ -517,6 +517,7 @@ export function parseWorkflowAgentRunRequest(body: unknown): WorkflowAgentRunReq
               .max(8)
               .optional()
               .transform((value) => (value ? parseVisualBriefReferenceImages(value) : undefined)),
+            visualBriefPlannerMessage: z.string().trim().min(1).max(12000).optional(),
             imageGenerationSettings: agentImageGenerationSettingsSchema.optional(),
           })
           .optional(),

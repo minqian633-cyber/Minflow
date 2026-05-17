@@ -50,7 +50,10 @@ import type {
   WorkflowAgentPlan,
   WorkflowAgentRunResponse,
 } from "./agent-types";
-import type { VisualBriefReferenceImage } from "@/lib/workflow-agent/visual-brief-types";
+import type {
+  VisualBriefReferenceImage,
+  WorkflowVisualBriefMetadata,
+} from "@/lib/workflow-agent/visual-brief-types";
 import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 
 const MAX_AGENT_RUN_HISTORY = 20;
@@ -237,25 +240,66 @@ function isBlobImageUrl(value: unknown) {
   return typeof value === "string" && value.trim().toLowerCase().startsWith("blob:");
 }
 
-async function buildVisualBriefReferenceImages(input: {
-  attachments?: AgentMessageAttachment[];
+function isVisualBriefCorrectionRequest(message: string) {
+  const normalized = message.replace(/\s+/g, "").toLowerCase();
+  if (!normalized) return false;
+
+  return [
+    "不对",
+    "不行",
+    "错了",
+    "没按",
+    "没有按",
+    "不像",
+    "变了",
+    "偏了",
+    "重新",
+    "重做",
+    "再生成",
+    "再来",
+    "修正",
+    "wrong",
+    "regenerate",
+    "retry",
+    "again",
+  ].some((keyword) => normalized.includes(keyword));
+}
+
+function getVisualBriefMetadata(node: WorkflowCanvasNode | undefined): WorkflowVisualBriefMetadata | null {
+  if (!node || node.data.kind !== "image") return null;
+  return node.data.visualBrief ?? null;
+}
+
+function buildVisualBriefCorrectionPlannerMessage(input: {
+  userMessage: string;
+  metadata: WorkflowVisualBriefMetadata;
+}) {
+  return [
+    "这是用户对上一版 VisualBrief 生成结果的反馈，请不要把上一版失败成图当作 edit_target，也不要在失败成图上继续修改。",
+    "请基于上一轮保存的原始参考图重新生成一张新图，并根据用户反馈加强 finalImagePrompt 约束。",
+    `上一轮用户原始需求：${input.metadata.originalUserMessage}`,
+    `上一轮 finalImagePrompt：${input.metadata.finalImagePrompt}`,
+    `本轮用户反馈：${input.userMessage}`,
+    "本轮参考图顺序仍然使用上一轮原始参考图的顺序：图1、图2、图3依次对应 sourceReferenceNodeIds。请保持原有参考图角色分工，尤其要继续保护产品主体外观。",
+  ].join("\n\n");
+}
+
+async function resolveVisualBriefReferenceImages(input: {
+  references: Array<{ nodeId: string; label?: string; imageUrl?: string }>;
   nodes: WorkflowCanvasNode[];
   resolveModelImageUrl?: (url: string) => Promise<string> | string;
 }): Promise<VisualBriefReferenceImage[]> {
-  const imageAttachments = getImageAttachments(input.attachments);
-  if (imageAttachments.length === 0) return [];
-
   const nodesById = new Map(input.nodes.map((node) => [node.id, node]));
   const referenceImages: VisualBriefReferenceImage[] = [];
 
-  for (const [index, attachment] of imageAttachments.entries()) {
-    const node = nodesById.get(attachment.id);
+  for (const [index, reference] of input.references.entries()) {
+    const node = nodesById.get(reference.nodeId);
     if (!node || node.data.kind !== "image") {
-      throw new Error(`找不到可用于 Visual Brief 的参考图节点：${attachment.label || attachment.id}`);
+      throw new Error(`找不到可用于 Visual Brief 的参考图节点：${reference.label || reference.nodeId}`);
     }
 
     const usableImage = resolveAgentUsableImage(node);
-    const rawImageUrl = usableImage?.imageUrl || attachment.imageUrl;
+    const rawImageUrl = usableImage?.imageUrl || reference.imageUrl;
     if (!rawImageUrl) {
       throw new Error(`参考图 ${index + 1} 没有可读取的图片结果。`);
     }
@@ -270,12 +314,66 @@ async function buildVisualBriefReferenceImages(input: {
     referenceImages.push({
       nodeId: node.id,
       order: index + 1,
-      label: `图${index + 1}`,
+      label: reference.label || `图${index + 1}`,
       imageUrl,
     });
   }
 
   return referenceImages;
+}
+
+async function buildVisualBriefReferenceImages(input: {
+  userMessage: string;
+  attachments?: AgentMessageAttachment[];
+  selectedNodeIds?: string[];
+  nodes: WorkflowCanvasNode[];
+  resolveModelImageUrl?: (url: string) => Promise<string> | string;
+}): Promise<{ referenceImages: VisualBriefReferenceImage[]; plannerMessage?: string }> {
+  const imageAttachments = getImageAttachments(input.attachments);
+  const nodesById = new Map(input.nodes.map((node) => [node.id, node]));
+
+  if (isVisualBriefCorrectionRequest(input.userMessage)) {
+    const correctionSourceNodeIds =
+      imageAttachments.length > 0 ? imageAttachments.map((attachment) => attachment.id) : input.selectedNodeIds ?? [];
+    const correctionSource = correctionSourceNodeIds
+      .map((nodeId) => nodesById.get(nodeId))
+      .find((node) => getVisualBriefMetadata(node)?.sourceReferenceNodeIds.length);
+    const metadata = getVisualBriefMetadata(correctionSource);
+
+    if (metadata?.sourceReferenceNodeIds.length) {
+      const sourceNodeIds = Array.from(new Set(metadata.sourceReferenceNodeIds));
+      const referenceImages = await resolveVisualBriefReferenceImages({
+        references: sourceNodeIds.map((nodeId, index) => ({
+          nodeId,
+          label: `图${index + 1}`,
+        })),
+        nodes: input.nodes,
+        resolveModelImageUrl: input.resolveModelImageUrl,
+      });
+
+      return {
+        referenceImages,
+        plannerMessage: buildVisualBriefCorrectionPlannerMessage({
+          userMessage: input.userMessage,
+          metadata,
+        }),
+      };
+    }
+  }
+
+  if (imageAttachments.length === 0) return { referenceImages: [] };
+
+  return {
+    referenceImages: await resolveVisualBriefReferenceImages({
+      references: imageAttachments.map((attachment, index) => ({
+        nodeId: attachment.id,
+        label: `图${index + 1}`,
+        imageUrl: attachment.imageUrl,
+      })),
+      nodes: input.nodes,
+      resolveModelImageUrl: input.resolveModelImageUrl,
+    }),
+  };
 }
 
 function clampUniversalDetailImageCount(value: unknown) {
@@ -2176,13 +2274,18 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           focusedNodeId: focusedNodeIdForRun,
           viewport: config.viewport,
         });
-        const visualBriefReferenceImages = await buildVisualBriefReferenceImages({
+        const visualBriefInput = await buildVisualBriefReferenceImages({
+          userMessage: requestMessage,
           attachments: args.attachments,
+          selectedNodeIds: selectedNodeIdsForRun,
           nodes: config.nodes,
           resolveModelImageUrl: config.resolveModelImageUrl,
         });
         const requestOptions = {
-          ...(visualBriefReferenceImages.length > 0 ? { visualBriefReferenceImages } : {}),
+          ...(visualBriefInput.referenceImages.length > 0
+            ? { visualBriefReferenceImages: visualBriefInput.referenceImages }
+            : {}),
+          ...(visualBriefInput.plannerMessage ? { visualBriefPlannerMessage: visualBriefInput.plannerMessage } : {}),
           ...(args.imageGenerationSettings ? { imageGenerationSettings: args.imageGenerationSettings } : {}),
         };
 

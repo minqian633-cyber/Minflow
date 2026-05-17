@@ -540,6 +540,7 @@ export type WorkflowAgentRunRequest = {
     dryRun?: boolean;
     plannerModel?: string;
     visualBriefReferenceImages?: VisualBriefReferenceImage[];
+    visualBriefPlannerMessage?: string;
     imageGenerationSettings?: AgentImageGenerationSettings;
   };
 };

@@ -898,8 +898,22 @@ function isVisualBriefGenerationRequest(message: string, referenceImages: Visual
     "放到",
     "改",
     "修改",
+    "重新",
+    "重做",
+    "再生成",
+    "再来",
+    "不对",
+    "没按",
+    "没有按",
+    "不像",
+    "错了",
+    "变了",
+    "偏了",
     "generate",
     "create",
+    "regenerate",
+    "retry",
+    "again",
     "reference",
     "style",
     "layout",
@@ -1499,8 +1513,9 @@ export async function runWorkflowAgentOrchestrator(
     }
 
     try {
+      const plannerMessage = input.options?.visualBriefPlannerMessage ?? input.message;
       const brief = await planVisualBrief({
-        userMessage: input.message,
+        userMessage: plannerMessage,
         referenceImages: visualBriefReferenceImages,
       });
       return buildResponse(

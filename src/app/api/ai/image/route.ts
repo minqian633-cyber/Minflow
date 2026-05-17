@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateImage, generateImageWithChat, generateImageWithEdit, getComflyConfig, getDefaultComflyImageTimeoutMs } from "@/lib/comfly";
+import {
+  generateImage,
+  generateImageWithChat,
+  generateImageWithEdit,
+  getComflyConfig,
+  getDefaultComflyImageTimeoutMs,
+  type GeneratedImage,
+} from "@/lib/comfly";
 import {
   classifyImageUrl,
   isPotentiallyConsumableImageUrl,
@@ -168,6 +175,85 @@ function shouldUseImageEditEndpoint(model: string | undefined) {
   return (model || getComflyConfig().imageModel).toLowerCase().startsWith("gpt-image");
 }
 
+type ImageGenerationRouteInput = {
+  prompt: string;
+  size: string;
+  quality: ImageQuality;
+  count: number;
+  imageUrls: string[];
+  model?: string;
+};
+
+type ImageGenerationRouteResult = {
+  images: GeneratedImage[];
+  raw: unknown;
+};
+
+async function runImageGenerationRequest(input: ImageGenerationRouteInput): Promise<ImageGenerationRouteResult> {
+  if (input.imageUrls.length > 0 && shouldUseImageEditEndpoint(input.model)) {
+    return generateImageWithEdit(input);
+  }
+
+  if (input.imageUrls.length > 0) {
+    return generateImageWithChat(input);
+  }
+
+  return generateImage(input);
+}
+
+function mergeGeneratedImages(results: ImageGenerationRouteResult[]) {
+  const seen = new Set<string>();
+  const images: GeneratedImage[] = [];
+
+  for (const result of results) {
+    for (const image of result.images) {
+      const url = typeof image.url === "string" ? image.url.trim() : "";
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      images.push({ ...image, url });
+    }
+  }
+
+  return images;
+}
+
+async function fillMissingGeneratedImages(input: ImageGenerationRouteInput, initial: ImageGenerationRouteResult) {
+  const results: ImageGenerationRouteResult[] = [initial];
+  let images = mergeGeneratedImages(results);
+
+  for (let attempt = 1; images.length < input.count && attempt < input.count; attempt += 1) {
+    const missingCount = input.count - images.length;
+    const retry = await runImageGenerationRequest({
+      ...input,
+      count: missingCount,
+    });
+    results.push(retry);
+
+    const nextImages = mergeGeneratedImages(results);
+    if (nextImages.length <= images.length) break;
+    images = nextImages;
+  }
+
+  if (images.length < input.count) {
+    console.warn("[api/ai/image] generated fewer images than requested", {
+      requestedCount: input.count,
+      returnedCount: images.length,
+      model: input.model,
+    });
+  }
+
+  return {
+    images,
+    raw:
+      results.length === 1
+        ? initial.raw
+        : {
+            primary: initial.raw,
+            retries: results.slice(1).map((result) => result.raw),
+          },
+  };
+}
+
 export async function GET() {
   try {
     const { imageModel } = getComflyConfig();
@@ -198,35 +284,19 @@ export async function POST(request: NextRequest) {
     const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
     logImageRouteDiagnostics({ promptLength: prompt.length, imageUrls, ratio, resolution, quality, size, model });
 
-    let result;
-    if (imageUrls.length > 0 && shouldUseImageEditEndpoint(model)) {
-      result = await generateImageWithEdit({
-        prompt,
-        size,
-        quality,
-        count,
-        imageUrls,
-        model,
-      });
-    } else if (imageUrls.length > 0) {
-      result = await generateImageWithChat({
-        prompt,
-        size,
-        quality,
-        count,
-        imageUrls,
-        model,
-      });
-    } else {
-      result = await generateImage({
-        prompt,
-        size,
-        quality,
-        count,
-        imageUrls,
-        model,
-      });
-    }
+    const generationInput = {
+      prompt,
+      size,
+      quality,
+      count,
+      imageUrls,
+      model,
+    };
+    const initialResult = await runImageGenerationRequest(generationInput);
+    const result =
+      count > 1 && initialResult.images.length < count
+        ? await fillMissingGeneratedImages(generationInput, initialResult)
+        : initialResult;
 
     return NextResponse.json(result);
   } catch (error) {
