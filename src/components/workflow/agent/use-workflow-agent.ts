@@ -58,6 +58,8 @@ import type {
 } from "./agent-types";
 import {
   collectVisualBriefTaskRefs,
+  explicitlyUsesCurrentReferenceImages,
+  mentionsPreviousVisualBriefTask,
   resolveVisualBriefTaskTarget,
   type VisualBriefTaskTargetMode,
 } from "./visual-brief-task-resolver";
@@ -380,6 +382,34 @@ function buildVisualBriefContinuationPlannerMessage(input: {
   ].join("\n\n");
 }
 
+function getRecentUserRequirementContext(messages: AgentMessage[]) {
+  return [...messages]
+    .reverse()
+    .find((message) => {
+      if (message.role !== "user") return false;
+      const content = message.content.trim();
+      if (!content) return false;
+      return !isVisualBriefCorrectionRequest(content) || Boolean(message.attachments?.length);
+    })?.content.trim();
+}
+
+function buildNewVisualBriefPlannerMessage(input: {
+  userMessage: string;
+  messages: AgentMessage[];
+}) {
+  if (!mentionsPreviousVisualBriefTask(input.userMessage)) return undefined;
+
+  const previousRequirement = getRecentUserRequirementContext(input.messages);
+  if (!previousRequirement) return undefined;
+
+  return [
+    "这是用户本轮明确引用的新参考图组，请把本轮图1/图2/图3作为新的 VisualBrief 任务参考图，不要从旧 VisualBrief 结果里猜目标图组。",
+    "如果本轮用户说“刚才/最后的要求”，请优先指代下面这条最近的用户需求上下文；但参考图顺序必须使用本轮引用图片的顺序。",
+    `最近用户需求上下文：${previousRequirement}`,
+    `本轮用户要求：${input.userMessage}`,
+  ].join("\n\n");
+}
+
 async function resolveVisualBriefReferenceImages(input: {
   references: Array<{ nodeId: string; label?: string; imageUrl?: string }>;
   nodes: WorkflowCanvasNode[];
@@ -605,6 +635,14 @@ async function buildVisualBriefReferenceImages(input: {
 
   if (imageAttachments.length === 0) return { referenceImages: [] };
 
+  const plannerMessage =
+    explicitlyUsesCurrentReferenceImages(input.userMessage) || mentionsPreviousVisualBriefTask(input.userMessage)
+      ? buildNewVisualBriefPlannerMessage({
+          userMessage: input.userMessage,
+          messages: input.messages,
+        })
+      : undefined;
+
   return {
     referenceImages: await resolveVisualBriefReferenceImages({
       references: imageAttachments.map((attachment, index) => ({
@@ -615,6 +653,7 @@ async function buildVisualBriefReferenceImages(input: {
       nodes: input.nodes,
       resolveModelImageUrl: input.resolveModelImageUrl,
     }),
+    ...(plannerMessage ? { plannerMessage } : {}),
     visualBriefTask: {
       taskId: `visual_brief_task_${Date.now()}_${crypto.randomUUID()}`,
       intent: "visual_brief_generate",

@@ -61,6 +61,34 @@ export function mentionsPreviousVisualBriefTask(message: string) {
   ]);
 }
 
+export function explicitlyUsesCurrentReferenceImages(message: string) {
+  const normalized = normalizeMessage(message);
+  return includesAny(normalized, [
+    "这组参考图",
+    "這組參考圖",
+    "这组图",
+    "這組圖",
+    "这组图片",
+    "這組圖片",
+    "这些参考图",
+    "這些參考圖",
+    "这些图",
+    "這些圖",
+    "这几张",
+    "這幾張",
+    "这几张图",
+    "這幾張圖",
+    "这几张图片",
+    "這幾張圖片",
+    "参考这几张",
+    "參考這幾張",
+    "参考这些",
+    "參考這些",
+    "currentreferences",
+    "thesereferences",
+  ]);
+}
+
 export function explicitlyTargetsSelectedVisualBrief(message: string) {
   const normalized = normalizeMessage(message);
   return includesAny(normalized, [
@@ -223,14 +251,17 @@ export function resolveVisualBriefTaskTarget(
   const selectedTarget = findSelectedTask(input);
   const latestTask = getLatestTaskRef(input.recentTaskRefs);
   const hasPreviousSignal = mentionsPreviousVisualBriefTask(input.userMessage);
+  const hasCurrentReferenceSignal = explicitlyUsesCurrentReferenceImages(input.userMessage);
   const hasSelectedSignal = explicitlyTargetsSelectedVisualBrief(input.userMessage);
   const hasCorrectionSignal = hasVisualBriefCorrectionSignal(input.userMessage);
   const hasRegenerateSignal = hasVisualBriefRegenerateSignal(input.userMessage);
 
-  if (input.hasNewReferenceImages && !hasPreviousSignal) {
+  if (input.hasNewReferenceImages && (!hasPreviousSignal || hasCurrentReferenceSignal)) {
     return {
       mode: "new_visual_brief",
-      reason: "new reference images were provided without an explicit previous-task request",
+      reason: hasCurrentReferenceSignal
+        ? "current referenced images were explicitly named as the target group"
+        : "new reference images were provided without an explicit previous-task request",
     };
   }
 

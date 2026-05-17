@@ -131,13 +131,17 @@ assertIncludes(taskResolver, "new_visual_brief", "resolver new visual brief mode
 assertIncludes(taskResolver, "task_continuation", "resolver continuation mode");
 assertIncludes(taskResolver, "task_correction", "resolver correction mode");
 assertIncludes(taskResolver, "ask_clarify", "resolver clarify mode");
-assertIncludes(taskResolver, "input.hasNewReferenceImages && !hasPreviousSignal", "new references create new task by default");
+assertIncludes(taskResolver, "input.hasNewReferenceImages && (!hasPreviousSignal || hasCurrentReferenceSignal)", "new references create new task by default");
+assertIncludes(taskResolver, "explicitlyUsesCurrentReferenceImages", "current reference group signal");
+assertIncludes(taskResolver, "current referenced images were explicitly named as the target group", "current reference group overrides previous wording");
 assertIncludes(taskResolver, "hasSelectedSignal && selectedTarget", "selection only wins when explicitly targeted");
 assertIncludes(taskResolver, "latest VisualBriefTaskRef in agent conversation order", "latest taskRef priority");
 assertIncludes(taskResolver, "fallbackVisualBriefNodes.length > 1", "legacy multiple node ambiguity guard");
 assertIncludes(taskResolver, "collectVisualBriefTaskRefs", "task refs extracted from messages");
 assertIncludes(agentChatStore, "sanitizeVisualBriefTaskRef", "agent chat task ref persistence sanitizer");
 assertIncludes(agentChatStore, "visualBriefTaskRefs", "agent chat preserves task refs");
+assertIncludes(hook, "buildNewVisualBriefPlannerMessage", "current reference group uses recent requirement context");
+assertIncludes(hook, "最近用户需求上下文", "previous requirement context is added to planner message");
 assertIncludes(composer, "AgentImageSettingsPopover", "agent settings UI");
 assertIncludes(settingsPopover, "DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS", "agent settings defaults");
 assertIncludes(settingsPopover, "gpt-image-2", "agent settings model option");
