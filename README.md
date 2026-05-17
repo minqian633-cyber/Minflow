@@ -12,8 +12,10 @@ npm run dev
 The default local URL is:
 
 ```text
-http://127.0.0.1:3020/studio/workflow
+http://127.0.0.1:3020/canvas/projects
 ```
+
+The desktop entry should open the project list at `/canvas/projects`. Individual canvases remain available under `/canvas/project/[projectId]`.
 
 ## Build
 
@@ -44,6 +46,10 @@ Optional Minflow storage paths:
 
 ## Data Boundaries
 
+- Canvas project files are saved locally under `.minflow-data/projects/{projectId}.json`.
+- Do not manually delete `.minflow-data`; deleting it can remove local canvas projects.
+- After migration, browser `localStorage` is still kept as a compatibility backup, but `.minflow-data/projects` is the local file store.
+- When moving to another computer or backing up work, include `.minflow-data/projects` together with the source workspace.
 - Runtime JSON data defaults to `.minflow-data/asset-history`.
 - Runtime image media defaults to `D:\AI\Minflow-images`.
 - Generated public assets use `public/minflow-*` folders.
