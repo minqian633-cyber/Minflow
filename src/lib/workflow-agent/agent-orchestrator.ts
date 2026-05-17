@@ -1022,6 +1022,42 @@ function shouldRouteVisualIntent(input: {
   return collectRecentVisualBriefTaskRefs(input.conversation).length > 0;
 }
 
+function looksLikeVisualModificationRequest(message: string) {
+  const normalized = normalizeMessage(message);
+  if (!normalized) return false;
+  const visualSignals = [
+    "\u56fe",
+    "\u7167\u7247",
+    "\u56fe\u7247",
+    "\u6258\u76d8",
+    "\u676f",
+    "\u80cc\u666f",
+    "\u6750\u8d28",
+    "\u6b3e\u5f0f",
+    "\u98ce\u683c",
+    "\u6784\u56fe",
+  ];
+  const actionSignals = [
+    "\u6539",
+    "\u6362",
+    "\u66ff\u6362",
+    "\u6362\u6210",
+    "\u4fee\u6539",
+    "\u91cd\u65b0",
+    "\u91cd\u505a",
+    "\u518d\u751f\u6210",
+    "regenerate",
+    "replace",
+    "change",
+    "modify",
+  ];
+
+  return (
+    visualSignals.some((signal) => normalized.includes(signal.toLowerCase())) &&
+    actionSignals.some((signal) => normalized.includes(signal.toLowerCase()))
+  );
+}
+
 function isVisualIntentExecutionMode(decision: VisualIntentDecision) {
   return (
     decision.domain === "visual" &&
@@ -1068,6 +1104,17 @@ function buildVisualIntentBriefMessage(input: {
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+function buildVisualIntentRouterFallbackBriefMessage(message: string) {
+  return [
+    "Visual Intent Router did not return a fully valid decision, but the current request has explicit image context and looks like a visual modification task.",
+    "Safely treat this as visual_brief_controlled_regenerate.",
+    "Do not do in-place edit, do not do mask editing, and do not overwrite the old image. Always create a new image node through the existing VisualBrief and run_image_generation chain.",
+    `Original user request: ${message}`,
+    "Use the provided reference images in their current order. Infer which image is the target and which image is the style/material/layout reference from the user request.",
+    "If the user asks to change only one element, preserve all other subjects, composition, camera angle, lighting, and product photography quality.",
+  ].join("\n\n");
 }
 
 async function buildVisualIntentRoutedPlan(input: {
@@ -1905,14 +1952,51 @@ export async function runWorkflowAgentOrchestrator(
     referenceImages: visualBriefReferenceImages,
     imageGenerationSettings: input.options?.imageGenerationSettings,
     visualBriefTask: input.options?.visualBriefTask,
-  }).catch((error) => {
-    const detail =
-      error instanceof Error
-        ? `Visual Intent Router 暂时无法稳定判断这个图片需求：${clampText(error.message, 180)}`
-        : "Visual Intent Router 暂时无法稳定判断这个图片需求。";
-    if (visualBriefReferenceImages.length > 0 && !isVisualBriefGenerationRequest(input.message, visualBriefReferenceImages)) {
-      return buildFallbackPlan("这次没有修改画布。", detail);
+  }).catch(async (error) => {
+    logPlannerEvent("plan_rejected", {
+      planSource: FALLBACK_PLAN_SOURCE,
+      intent: "visual_intent_router_rejected",
+      actionCount: 0,
+      rejectedReason: summarizeWorkflowAgentSchemaError(error),
+    });
+
+    const fallbackReferenceImages =
+      visualBriefReferenceImages.length > 0
+        ? visualBriefReferenceImages
+        : getSelectedVisualBriefReferenceImages(input.canvasContext);
+    if (fallbackReferenceImages.length > 0 && looksLikeVisualModificationRequest(input.message)) {
+      try {
+        const brief = await planVisualBrief({
+          userMessage: buildVisualIntentRouterFallbackBriefMessage(input.message),
+          referenceImages: fallbackReferenceImages,
+        });
+        return buildVisualBriefGeneratePlan({
+          message: input.message,
+          context: input.canvasContext,
+          brief,
+          referenceImages: fallbackReferenceImages,
+          imageGenerationSettings: input.options?.imageGenerationSettings,
+          visualBriefTask: input.options?.visualBriefTask,
+        });
+      } catch (fallbackError) {
+        logPlannerEvent("plan_rejected", {
+          planSource: FALLBACK_PLAN_SOURCE,
+          intent: "visual_intent_router_fallback_rejected",
+          actionCount: 0,
+          rejectedReason: summarizeWorkflowAgentSchemaError(fallbackError),
+        });
+      }
     }
+
+    const hasVisualContext =
+      visualBriefReferenceImages.length > 0 || getSelectedImageSummaries(input.canvasContext).length > 0;
+    if (hasVisualContext) {
+      return buildFallbackPlan(
+        "需要确认图片修改目标。",
+        "我没能稳定识别这次图片修改需求，请重新选择目标图和参考图后再试。"
+      );
+    }
+
     return null;
   });
   if (visualIntentPlan) {

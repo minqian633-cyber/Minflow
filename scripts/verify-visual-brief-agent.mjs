@@ -17,6 +17,12 @@ function assertIncludes(source, needle, label) {
   }
 }
 
+function assertNotIncludes(source, needle, label) {
+  if (source.includes(needle)) {
+    throw new Error(`${label} should not include: ${needle}`);
+  }
+}
+
 const types = read("src/lib/workflow-agent/visual-brief-types.ts");
 const schemas = read("src/lib/workflow-agent/visual-brief-schemas.ts");
 const planner = read("src/lib/workflow-agent/visual-brief-planner.ts");
@@ -158,12 +164,26 @@ assertIncludes(visualIntentTypes, "visual_brief_controlled_regenerate", "control
 assertIncludes(visualIntentTypes, "material_reference", "material reference target role");
 assertIncludes(visualIntentSchemas, "visualIntentDecisionSchema", "visual intent decision schema");
 assertIncludes(visualIntentSchemas, "executionMode", "visual intent execution mode schema");
+assertIncludes(visualIntentSchemas, "normalizeVisualIntentDecisionInput", "visual intent raw decision normalization");
+assertIncludes(visualIntentSchemas, "DEFAULT_VISUAL_INTENT_CLARIFICATION_QUESTION", "visual intent default clarification question");
+assertIncludes(visualIntentSchemas, "delete normalized.requiresClarification", "non-clarify empty requiresClarification is removed");
+assertIncludes(visualIntentSchemas, "intent === \"ask_clarify\" || executionMode === \"ask_clarify\"", "ask clarify fallback normalization");
+assertIncludes(visualIntentSchemas, "normalizeConfidence", "visual intent confidence fallback");
+assertIncludes(visualIntentSchemas, "normalizeStringArray", "visual intent instruction array cleanup");
 assertIncludes(visualIntentRouter, "GPT-5.5 Visual Intent Router", "visual intent router prompt");
 assertIncludes(visualIntentRouter, "你不是执行器，不是 Planner", "router cannot execute");
 assertIncludes(visualIntentRouter, "不能输出自由步骤，不能输出 patch，不能输出 tool call", "router output restrictions");
 assertIncludes(visualIntentRouter, "局部修改不是 unsupported，应该转换为 visual_brief_controlled_regenerate", "local edit conversion rule");
 assertIncludes(visualIntentRouter, "normal_chat", "ordinary chat can avoid VisualBrief");
 assertIncludes(visualIntentRouter, "parseVisualIntentDecision", "router schema validation");
+assertIncludes(orchestrator, "looksLikeVisualModificationRequest", "router validation failure visual fallback guard");
+assertIncludes(orchestrator, "buildVisualIntentRouterFallbackBriefMessage", "router validation failure controlled regenerate prompt");
+assertIncludes(orchestrator, "visual_intent_router_rejected", "router validation failure is logged");
+assertIncludes(orchestrator, "visual_intent_router_fallback_rejected", "router fallback failure is logged");
+assertIncludes(orchestrator, "我没能稳定识别这次图片修改需求", "router user-facing validation fallback");
+assertIncludes(orchestrator, "Safely treat this as visual_brief_controlled_regenerate", "router fallback enters controlled regenerate");
+assertIncludes(orchestrator, "fallbackReferenceImages.length > 0 && looksLikeVisualModificationRequest", "router fallback only with image context and visual intent");
+assertNotIncludes(orchestrator, "Visual Intent Router 暂时无法稳定判断这个图片需求：${clampText(error.message", "router must not expose internal zod error");
 assertIncludes(composer, "AgentImageSettingsPopover", "agent settings UI");
 assertIncludes(settingsPopover, "DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS", "agent settings defaults");
 assertIncludes(settingsPopover, "gpt-image-2", "agent settings model option");
