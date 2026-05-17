@@ -9,6 +9,7 @@ import {
 import { planVisualBrief } from "./visual-brief-planner";
 import { buildVisualBriefCorrectionPrompt } from "./visual-brief-correction";
 import { isBlobVisualBriefImageUrl } from "./visual-brief-schemas";
+import { routeVisualIntent } from "./visual-intent-router";
 import type {
   AgentCanvasContext,
   AgentCanvasNodeSummary,
@@ -27,6 +28,7 @@ import type {
   WorkflowAgentVisualBriefTaskInput,
 } from "./agent-types";
 import type { VisualBriefPlan, VisualBriefReferenceImage, WorkflowVisualBriefMetadata } from "./visual-brief-types";
+import type { VisualIntentContextPack, VisualIntentDecision } from "./visual-intent-types";
 
 type RunWorkflowAgentOrchestratorInput = Pick<
   WorkflowAgentRunRequest,
@@ -926,6 +928,228 @@ function isVisualBriefGenerationRequest(message: string, referenceImages: Visual
   return generationKeywords.some((keyword) => normalized.includes(keyword.toLowerCase()));
 }
 
+function collectRecentVisualBriefTaskRefs(conversation?: AgentMessage[]) {
+  return (conversation ?? []).flatMap((message) => message.visualBriefTaskRefs ?? []);
+}
+
+function getSelectedImageSummaries(context: AgentCanvasContext) {
+  const preferredIds = [...context.selectedNodeIds, context.focusedNodeId]
+    .filter((nodeId): nodeId is string => Boolean(nodeId))
+    .filter((nodeId, index, list) => list.indexOf(nodeId) === index);
+
+  return preferredIds
+    .map((nodeId) => context.nodes.find((node) => node.id === nodeId))
+    .filter((node): node is AgentCanvasNodeSummary => Boolean(node) && node?.kind === "image");
+}
+
+function isModelReadableContextImageUrl(value: unknown) {
+  if (typeof value !== "string") return false;
+  const normalized = value.trim();
+  if (!normalized || normalized.toLowerCase().startsWith("blob:")) return false;
+  if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(normalized)) return true;
+  if (/^https?:\/\//i.test(normalized)) return true;
+  return false;
+}
+
+function getSelectedVisualBriefReferenceImages(context: AgentCanvasContext): VisualBriefReferenceImage[] {
+  return getSelectedImageSummaries(context)
+    .map((node, index) => {
+      const imageUrl = node.imageSummary?.usableImage?.imageUrl;
+      if (!isModelReadableContextImageUrl(imageUrl)) return null;
+      const safeImageUrl = imageUrl;
+      if (typeof safeImageUrl !== "string") return null;
+
+      return {
+        nodeId: node.id,
+        order: index + 1,
+        label: `图${index + 1}`,
+        imageUrl: safeImageUrl,
+      } satisfies VisualBriefReferenceImage;
+    })
+    .filter((image): image is VisualBriefReferenceImage => Boolean(image));
+}
+
+function buildVisualIntentContextPack(input: {
+  message: string;
+  context: AgentCanvasContext;
+  conversation?: AgentMessage[];
+  referenceImages: VisualBriefReferenceImage[];
+  imageGenerationSettings?: AgentImageGenerationSettings;
+}): VisualIntentContextPack {
+  const recentVisualBriefTasks = collectRecentVisualBriefTaskRefs(input.conversation);
+  const selectedImages = getSelectedImageSummaries(input.context);
+
+  return {
+    userMessage: input.message,
+    messageImages: input.referenceImages.map((image) => ({
+      label: image.label || `图${image.order}`,
+      nodeId: image.nodeId,
+      attachmentId: image.nodeId,
+      source: "message_chip",
+    })),
+    selectedNodeIds: input.context.selectedNodeIds,
+    selectedImages: selectedImages.map((node) => ({
+      nodeId: node.id,
+      title: node.title,
+      visualBriefTaskId: node.visualBrief?.taskId,
+    })),
+    recentVisualBriefTasks,
+    recentAgentMessages: (input.conversation ?? []).slice(-8).map((message) => ({
+      messageId: message.id,
+      role: message.role,
+      summary: message.content.slice(0, 500),
+      taskRefs: message.visualBriefTaskRefs,
+    })),
+    availableCapabilities: {
+      visualBriefGenerate: true,
+      visualBriefControlledRegenerate: true,
+      inPlaceImageEdit: false,
+      maskEdit: false,
+      canvasNodeOperation: true,
+      normalPlanner: true,
+    },
+    imageGenerationSettings: input.imageGenerationSettings,
+  };
+}
+
+function shouldRouteVisualIntent(input: {
+  context: AgentCanvasContext;
+  conversation?: AgentMessage[];
+  referenceImages: VisualBriefReferenceImage[];
+}) {
+  if (input.referenceImages.length > 0) return true;
+  if (getSelectedImageSummaries(input.context).length > 0) return true;
+  return collectRecentVisualBriefTaskRefs(input.conversation).length > 0;
+}
+
+function isVisualIntentExecutionMode(decision: VisualIntentDecision) {
+  return (
+    decision.domain === "visual" &&
+    (
+      decision.executionMode === "visual_brief_generate" ||
+      decision.executionMode === "visual_brief_regenerate" ||
+      decision.executionMode === "visual_brief_controlled_regenerate"
+    )
+  );
+}
+
+function buildVisualIntentBriefMessage(input: {
+  userMessage: string;
+  decision: VisualIntentDecision;
+}) {
+  const targetRefs = input.decision.targetRefs
+    .map((ref) => {
+      const label = ref.label ?? ref.nodeId ?? ref.attachmentId ?? "未知图片";
+      const reason = ref.reason ? `，原因：${ref.reason}` : "";
+      return `- ${label}：${ref.role}${reason}`;
+    })
+    .join("\n");
+
+  return [
+    "这是 GPT-5.5 Visual Intent Router 对用户视觉需求的结构化理解。请把它转换为 VisualBriefPlan，并最终通过现有 run_image_generation 生成新 image 节点。",
+    "执行方式约束：当前系统不做 in-place edit，不做 mask 局部编辑，不覆盖旧图；局部修改必须转换为受控重生成 controlled regenerate。",
+    `用户原始需求：${input.userMessage}`,
+    `Router 意图：${input.decision.intent}`,
+    `执行模式：${input.decision.executionMode}`,
+    targetRefs ? `图片角色/目标：\n${targetRefs}` : "",
+    input.decision.changeInstructions.length
+      ? `需要改变：\n- ${input.decision.changeInstructions.join("\n- ")}`
+      : "",
+    input.decision.preserveInstructions.length
+      ? `必须保留：\n- ${input.decision.preserveInstructions.join("\n- ")}`
+      : "",
+    input.decision.materialInstructions.length
+      ? `材质/颜色要求：\n- ${input.decision.materialInstructions.join("\n- ")}`
+      : "",
+    input.decision.negativeInstructions.length
+      ? `禁止事项：\n- ${input.decision.negativeInstructions.join("\n- ")}`
+      : "",
+    "如果用户要求只改某个元素，请在 finalImagePrompt 明确：保留其他主体、构图、光影和产品摄影质感，只改变指定元素。",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+async function buildVisualIntentRoutedPlan(input: {
+  message: string;
+  context: AgentCanvasContext;
+  conversation?: AgentMessage[];
+  referenceImages: VisualBriefReferenceImage[];
+  imageGenerationSettings?: AgentImageGenerationSettings;
+  visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
+}): Promise<WorkflowAgentPlan | null> {
+  if (!shouldRouteVisualIntent({
+    context: input.context,
+    conversation: input.conversation,
+    referenceImages: input.referenceImages,
+  })) {
+    return null;
+  }
+
+  const routedReferenceImages =
+    input.referenceImages.length > 0
+      ? input.referenceImages
+      : getSelectedVisualBriefReferenceImages(input.context);
+  const contextPack = buildVisualIntentContextPack({
+    message: input.message,
+    context: input.context,
+    conversation: input.conversation,
+    referenceImages: routedReferenceImages,
+    imageGenerationSettings: input.imageGenerationSettings,
+  });
+  const decision = await routeVisualIntent({
+    userMessage: input.message,
+    referenceImages: routedReferenceImages,
+    contextPack,
+  });
+
+  if (decision.executionMode === "normal_chat" || decision.executionMode === "normal_planner") {
+    return null;
+  }
+
+  if (decision.executionMode === "ask_clarify" || decision.requiresClarification) {
+    return buildFallbackPlan(
+      "需要确认图片修改目标。",
+      decision.requiresClarification?.question ?? "我需要确认你说的图1、图2或目标图片分别是哪张。"
+    );
+  }
+
+  if (!isVisualIntentExecutionMode(decision)) {
+    if (decision.domain === "visual") {
+      return buildFallbackPlan(
+        "这次没有修改画布。",
+        decision.reason || "这个视觉请求暂时无法安全转换成当前支持的 VisualBrief 出图链路。"
+      );
+    }
+    return null;
+  }
+
+  if (routedReferenceImages.length === 0) {
+    return buildFallbackPlan(
+      "需要图片引用。",
+      "这个请求属于图片修改任务，请先引用目标图和参考图，或选中一张有可读图片结果的 image 节点。"
+    );
+  }
+
+  const plannerMessage = buildVisualIntentBriefMessage({
+    userMessage: input.message,
+    decision,
+  });
+  const brief = await planVisualBrief({
+    userMessage: plannerMessage,
+    referenceImages: routedReferenceImages,
+  });
+
+  return buildVisualBriefGeneratePlan({
+    message: input.message,
+    context: input.context,
+    brief,
+    referenceImages: routedReferenceImages,
+    imageGenerationSettings: input.imageGenerationSettings,
+    visualBriefTask: input.visualBriefTask,
+  });
+}
+
 function buildVisualBriefSummary(brief: VisualBriefPlan) {
   const roleSummary = brief.referenceRoles
     .map((role) => `${role.imageId}:${role.role.replace("_reference", "")}`)
@@ -1674,6 +1898,27 @@ export async function runWorkflowAgentOrchestrator(
     }
   }
 
+  const visualIntentPlan = await buildVisualIntentRoutedPlan({
+    message: input.message,
+    context: input.canvasContext,
+    conversation: input.conversation,
+    referenceImages: visualBriefReferenceImages,
+    imageGenerationSettings: input.options?.imageGenerationSettings,
+    visualBriefTask: input.options?.visualBriefTask,
+  }).catch((error) => {
+    const detail =
+      error instanceof Error
+        ? `Visual Intent Router 暂时无法稳定判断这个图片需求：${clampText(error.message, 180)}`
+        : "Visual Intent Router 暂时无法稳定判断这个图片需求。";
+    if (visualBriefReferenceImages.length > 0 && !isVisualBriefGenerationRequest(input.message, visualBriefReferenceImages)) {
+      return buildFallbackPlan("这次没有修改画布。", detail);
+    }
+    return null;
+  });
+  if (visualIntentPlan) {
+    return buildResponse(input.message, visualIntentPlan);
+  }
+
   if (isVisualBriefGenerationRequest(input.message, visualBriefReferenceImages)) {
     if (visualBriefReferenceImages.some((image) => isBlobVisualBriefImageUrl(image.imageUrl))) {
       return buildResponse(
@@ -1741,14 +1986,17 @@ export async function runWorkflowAgentOrchestrator(
     return buildResponse(input.message, plan);
   } catch (error) {
     const rejectedReason = summarizeWorkflowAgentSchemaError(error);
+    const hasVisualContext =
+      visualBriefReferenceImages.length > 0 || getSelectedImageSummaries(input.canvasContext).length > 0;
     logPlannerEvent("plan_rejected", {
       planSource: FALLBACK_PLAN_SOURCE,
       intent: "reject_request",
       actionCount: 0,
       rejectedReason,
     });
-    const detail =
-      error instanceof Error
+    const detail = hasVisualContext
+      ? "这属于图片相关请求，但这次没有被安全转换成 VisualBrief 出图链路。请明确引用目标图和参考图后再试。"
+      : error instanceof Error
         ? `这次没有修改画布，因为 Planner 返回的结构不合法或无法安全执行：${rejectedReason || error.message}`
         : "这次没有修改画布，因为 Planner 返回的结构不合法或无法安全执行。";
     return buildResponse(input.message, buildFallbackPlan("Planner 未生成可执行计划。", detail));
