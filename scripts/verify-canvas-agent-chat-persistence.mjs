@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 const repoRoot = process.cwd();
 const MAX_MESSAGES = 200;
 const MAX_CONTENT_LENGTH = 12_000;
+const MAX_TASK_REFS = 4;
 
 function readSource(relativePath) {
   const filePath = path.join(repoRoot, relativePath);
@@ -72,6 +73,37 @@ function sanitizeMessages(messages) {
             })
             .filter(Boolean)
         : [];
+      const visualBriefTaskRefs = Array.isArray(message.visualBriefTaskRefs)
+        ? message.visualBriefTaskRefs
+            .map((taskRef) => {
+              if (!taskRef || typeof taskRef !== "object") return null;
+              if (
+                !["visual_brief_generate", "visual_brief_correction", "visual_brief_continuation"].includes(taskRef.intent) ||
+                !["scheduled", "running", "completed", "failed"].includes(taskRef.status)
+              ) {
+                return null;
+              }
+
+              return {
+                taskId: sanitizeText(taskRef.taskId, 240),
+                userMessageId: sanitizeText(taskRef.userMessageId, 240),
+                intent: taskRef.intent,
+                status: taskRef.status,
+                originalUserMessage: sanitizeText(taskRef.originalUserMessage, MAX_CONTENT_LENGTH),
+                finalImagePrompt: sanitizeText(taskRef.finalImagePrompt, MAX_CONTENT_LENGTH),
+                sourceReferenceNodeIds: Array.isArray(taskRef.sourceReferenceNodeIds)
+                  ? taskRef.sourceReferenceNodeIds.map((nodeId) => sanitizeText(nodeId, 240)).filter(Boolean)
+                  : [],
+                generatedNodeIds: Array.isArray(taskRef.generatedNodeIds)
+                  ? taskRef.generatedNodeIds.map((nodeId) => sanitizeText(nodeId, 240)).filter(Boolean)
+                  : [],
+                primaryGeneratedNodeId: sanitizeText(taskRef.primaryGeneratedNodeId, 240),
+                createdAt: typeof taskRef.createdAt === "string" ? taskRef.createdAt : "2026-01-01T00:00:00.000Z",
+              };
+            })
+            .filter(Boolean)
+            .slice(-MAX_TASK_REFS)
+        : [];
 
       return {
         id: sanitizeText(message.id, 240) || `message_${index}`,
@@ -79,6 +111,7 @@ function sanitizeMessages(messages) {
         content: sanitizeText(message.content, MAX_CONTENT_LENGTH),
         createdAt: typeof message.createdAt === "string" ? message.createdAt : "2026-01-01T00:00:00.000Z",
         ...(attachments.length > 0 ? { attachments } : {}),
+        ...(visualBriefTaskRefs.length > 0 ? { visualBriefTaskRefs } : {}),
       };
     })
     .filter(Boolean)
@@ -122,6 +155,8 @@ assertIncludes(storeSource, "MAX_AGENT_CHAT_MESSAGE_CONTENT_LENGTH = 12_000", "a
 assertIncludes(storeSource, ".agent-chat.json", "agent chat file suffix");
 assertIncludes(storeSource, "chatWriteQueues", "agent chat per-project write queue");
 assertIncludes(storeSource, "renameAgentChatFileWithRetry", "agent chat atomic rename retry");
+assertIncludes(storeSource, "sanitizeVisualBriefTaskRef", "agent chat visual brief task sanitizer");
+assertIncludes(storeSource, "visualBriefTaskRefs", "agent chat visual brief task refs");
 assertIncludes(projectStoreSource, "entry.name.endsWith(\".agent-chat.json\")", "project list skips chat files");
 assertIncludes(routeSource, "readCanvasProjectAgentChatFile", "agent chat read API");
 assertIncludes(routeSource, "writeCanvasProjectAgentChatFile", "agent chat save API");
@@ -159,6 +194,24 @@ try {
         imageUrl: "data:image/png;base64,AAAA",
       },
     ],
+    ...(index === 204
+      ? {
+          visualBriefTaskRefs: [
+            {
+              taskId: "visual_brief_task_verify",
+              userMessageId: "message_203",
+              intent: "visual_brief_continuation",
+              status: "completed",
+              originalUserMessage: "按最后一次要求重新生成",
+              finalImagePrompt: "保持图1产品造型，复用图2构图。",
+              sourceReferenceNodeIds: ["source_1", "source_2"],
+              generatedNodeIds: ["generated_1", "generated_2"],
+              primaryGeneratedNodeId: "generated_1",
+              createdAt: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        }
+      : {}),
   }));
 
   const written = await writeAgentChat(projectsDir, projectId, oversizedMessages);
@@ -166,6 +219,8 @@ try {
   assert.equal(written.messages.at(-1).content.length, MAX_CONTENT_LENGTH);
   assert.equal(written.messages.at(-1).attachments[0].imageUrl, undefined);
   assert.equal(written.messages.at(-1).attachments[1].imageUrl, undefined);
+  assert.equal(written.messages.at(-1).visualBriefTaskRefs[0].taskId, "visual_brief_task_verify");
+  assert.deepEqual(written.messages.at(-1).visualBriefTaskRefs[0].generatedNodeIds, ["generated_1", "generated_2"]);
 
   const readBack = await readAgentChat(projectsDir, projectId);
   assert.equal(readBack.projectId, projectId);

@@ -24,6 +24,7 @@ import type {
   WorkflowAgentPlannerDraft,
   WorkflowAgentRunRequest,
   WorkflowAgentRunResponse,
+  WorkflowAgentVisualBriefTaskInput,
 } from "./agent-types";
 import type { VisualBriefPlan, VisualBriefReferenceImage, WorkflowVisualBriefMetadata } from "./visual-brief-types";
 
@@ -940,6 +941,7 @@ function buildVisualBriefGeneratePlan(input: {
   brief: VisualBriefPlan;
   referenceImages: VisualBriefReferenceImage[];
   imageGenerationSettings?: AgentImageGenerationSettings;
+  visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
 }): WorkflowAgentPlan {
   const imageNodeId = createId("agent_image");
   const sourceReferenceNodeIds = input.referenceImages.map((image) => image.nodeId);
@@ -960,6 +962,8 @@ function buildVisualBriefGeneratePlan(input: {
       status: "ready",
       imageGenerationSettings: input.imageGenerationSettings,
       visualBrief: {
+        ...(input.visualBriefTask?.taskId ? { taskId: input.visualBriefTask.taskId } : {}),
+        ...(input.visualBriefTask?.parentTaskId ? { parentTaskId: input.visualBriefTask.parentTaskId } : {}),
         originalUserMessage: input.message,
         finalImagePrompt: input.brief.finalImagePrompt,
         referenceRoles: input.brief.referenceRoles,
@@ -1049,6 +1053,7 @@ function buildVisualBriefCorrectionGeneratePlan(input: {
   targetNode: AgentCanvasNodeSummary;
   referenceImages: VisualBriefReferenceImage[];
   imageGenerationSettings?: AgentImageGenerationSettings;
+  visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
 }): WorkflowAgentPlan {
   const baseVisualBrief = input.targetNode.visualBrief;
   if (!baseVisualBrief) {
@@ -1066,6 +1071,12 @@ function buildVisualBriefCorrectionGeneratePlan(input: {
   const imageGenerationSettings = input.imageGenerationSettings ?? input.targetNode.imageGenerationSettings;
   const nextVisualBrief: WorkflowVisualBriefMetadata = {
     ...baseVisualBrief,
+    ...(input.visualBriefTask?.taskId ? { taskId: input.visualBriefTask.taskId } : {}),
+    ...(input.visualBriefTask?.parentTaskId
+      ? { parentTaskId: input.visualBriefTask.parentTaskId }
+      : baseVisualBrief.taskId
+        ? { parentTaskId: baseVisualBrief.taskId }
+        : {}),
     originalUserMessage: input.message,
     finalImagePrompt: strengthenedPrompt,
     sourceReferenceNodeIds,
@@ -1657,6 +1668,7 @@ export async function runWorkflowAgentOrchestrator(
           targetNode,
           referenceImages: correctionReferenceImages,
           imageGenerationSettings: input.options?.imageGenerationSettings,
+          visualBriefTask: input.options?.visualBriefTask,
         })
       );
     }
@@ -1684,6 +1696,7 @@ export async function runWorkflowAgentOrchestrator(
           brief,
           referenceImages: visualBriefReferenceImages,
           imageGenerationSettings: input.options?.imageGenerationSettings,
+          visualBriefTask: input.options?.visualBriefTask,
         })
       );
     } catch (error) {

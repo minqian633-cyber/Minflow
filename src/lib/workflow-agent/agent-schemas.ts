@@ -19,6 +19,12 @@ const agentMessageRoleSchema = z.enum(["user", "assistant", "system"]);
 const agentRunStatusSchema = z.enum(["queued", "running", "completed", "failed", "partially_failed", "requires_confirmation", "undone"]);
 const agentRunStepStatusSchema = z.enum(["pending", "running", "completed", "failed", "skipped"]);
 const agentRunStepKindSchema = z.enum(["analysis", "planning", "patch", "tool_call", "message", "error"]);
+const visualBriefTaskIntentSchema = z.enum([
+  "visual_brief_generate",
+  "visual_brief_correction",
+  "visual_brief_continuation",
+]);
+const visualBriefTaskStatusSchema = z.enum(["scheduled", "running", "completed", "failed"]);
 const agentImageGenerationSettingsSchema = z.object({
   model: z.string().trim().min(1).max(120).optional(),
   aspectRatio: z.enum(["1:1", "3:4", "4:3", "2:3", "3:2", "4:5", "5:4", "16:9", "9:16", "21:9", "9:21"]).optional(),
@@ -188,12 +194,38 @@ const canvasContextSchema = z.object({
   edges: z.array(canvasEdgeSummarySchema).default([]),
 });
 
+const visualBriefTaskRefSchema = z.object({
+  taskId: z.string().trim().min(1).max(200),
+  runId: z.string().trim().min(1).max(200).optional(),
+  userMessageId: z.string().trim().min(1).max(200),
+  assistantMessageId: z.string().trim().min(1).max(200).optional(),
+  intent: visualBriefTaskIntentSchema,
+  status: visualBriefTaskStatusSchema,
+  originalUserMessage: z.string().trim().min(1).max(12000),
+  finalImagePrompt: z.string().trim().min(1).max(12000).optional(),
+  sourceReferenceNodeIds: z.array(z.string().trim().min(1).max(200)).max(16).default([]),
+  generatedNodeIds: z.array(z.string().trim().min(1).max(200)).max(16).default([]),
+  primaryGeneratedNodeId: z.string().trim().min(1).max(200).optional(),
+  baseTaskId: z.string().trim().min(1).max(200).optional(),
+  correctionOfNodeId: z.string().trim().min(1).max(200).optional(),
+  imageGenerationSettings: agentImageGenerationSettingsSchema.optional(),
+  createdAt: z.string().trim().min(1).max(80),
+  updatedAt: z.string().trim().min(1).max(80).optional(),
+});
+
+const workflowAgentVisualBriefTaskInputSchema = z.object({
+  taskId: z.string().trim().min(1).max(200),
+  parentTaskId: z.string().trim().min(1).max(200).optional(),
+  intent: visualBriefTaskIntentSchema,
+});
+
 const agentMessageSchema = z.object({
   id: z.string().min(1),
   role: agentMessageRoleSchema,
   content: z.string(),
   createdAt: z.string().min(1),
   runId: z.string().min(1).optional(),
+  visualBriefTaskRefs: z.array(visualBriefTaskRefSchema).max(4).optional(),
 });
 
 const agentPatchSchema = z.discriminatedUnion("op", [
@@ -527,6 +559,7 @@ export function parseWorkflowAgentRunRequest(body: unknown): WorkflowAgentRunReq
                 userFeedback: z.string().trim().min(1).max(2000),
               })
               .optional(),
+            visualBriefTask: workflowAgentVisualBriefTaskInputSchema.optional(),
             imageGenerationSettings: agentImageGenerationSettingsSchema.optional(),
           })
           .optional(),

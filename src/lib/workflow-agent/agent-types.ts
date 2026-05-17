@@ -87,6 +87,38 @@ export type AgentImageGenerationSettings = {
   multiplier?: "1x" | "2x" | "4x" | "8x";
 };
 
+export type VisualBriefTaskIntent =
+  | "visual_brief_generate"
+  | "visual_brief_correction"
+  | "visual_brief_continuation";
+
+export type VisualBriefTaskStatus = "scheduled" | "running" | "completed" | "failed";
+
+export type VisualBriefTaskRef = {
+  taskId: string;
+  runId?: string;
+  userMessageId: string;
+  assistantMessageId?: string;
+  intent: VisualBriefTaskIntent;
+  status: VisualBriefTaskStatus;
+  originalUserMessage: string;
+  finalImagePrompt?: string;
+  sourceReferenceNodeIds: string[];
+  generatedNodeIds: string[];
+  primaryGeneratedNodeId?: string;
+  baseTaskId?: string;
+  correctionOfNodeId?: string;
+  imageGenerationSettings?: AgentImageGenerationSettings;
+  createdAt: string;
+  updatedAt?: string;
+};
+
+export type WorkflowAgentVisualBriefTaskInput = {
+  taskId: string;
+  parentTaskId?: string;
+  intent: VisualBriefTaskIntent;
+};
+
 export type WorkflowAgentTemplateNodePlan = {
   kind: WorkflowNodeKind;
   title: string;
@@ -291,6 +323,7 @@ export type AgentToolExecutionResult = {
   artifactIds?: string[];
   generatedImageUrl?: string;
   generatedCount?: number;
+  generatedNodeIds?: string[];
   historyId?: string | null;
 };
 
@@ -533,6 +566,7 @@ export type AgentMessage = {
   createdAt: string;
   runId?: string;
   attachments?: AgentMessageAttachment[];
+  visualBriefTaskRefs?: VisualBriefTaskRef[];
 };
 
 export type WorkflowAgentRunRequest = {
@@ -548,6 +582,7 @@ export type WorkflowAgentRunRequest = {
       targetNodeId: string;
       userFeedback: string;
     };
+    visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
     imageGenerationSettings?: AgentImageGenerationSettings;
   };
 };

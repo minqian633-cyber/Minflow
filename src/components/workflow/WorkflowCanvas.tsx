@@ -4736,6 +4736,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           artifactIds,
           generatedImageUrl: firstGeneratedResult.displayUrl,
           generatedCount: generatedResults.length,
+          generatedNodeIds,
           historyId: primaryHistoryId,
         };
       } catch (error) {

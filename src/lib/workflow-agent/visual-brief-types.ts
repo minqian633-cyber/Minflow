@@ -53,6 +53,8 @@ export type VisualBriefCorrectionMetadata = {
 };
 
 export type WorkflowVisualBriefMetadata = {
+  taskId?: string;
+  parentTaskId?: string;
   originalUserMessage: string;
   finalImagePrompt: string;
   referenceRoles: VisualBriefPlan["referenceRoles"];

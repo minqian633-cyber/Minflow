@@ -51,9 +51,16 @@ import type {
   AgentRunStep,
   AgentToolCall,
   AgentToolExecutionResult,
+  VisualBriefTaskRef,
+  WorkflowAgentVisualBriefTaskInput,
   WorkflowAgentPlan,
   WorkflowAgentRunResponse,
 } from "./agent-types";
+import {
+  collectVisualBriefTaskRefs,
+  resolveVisualBriefTaskTarget,
+  type VisualBriefTaskTargetMode,
+} from "./visual-brief-task-resolver";
 import type {
   VisualBriefReferenceImage,
   WorkflowVisualBriefMetadata,
@@ -92,6 +99,12 @@ type UniversalDetailPageSession = {
   aspectRatio: string;
   imageCount: number;
   resolution: WorkflowImageParams["resolution"];
+};
+
+type AgentFrontendToolRunOutcome = {
+  hasFailure: boolean;
+  toolResults: AgentToolExecutionResult[];
+  failedNodeIds: string[];
 };
 
 function resolveRunHistoryScopeKey(workflowName?: string) {
@@ -270,30 +283,6 @@ function isVisualBriefCorrectionRequest(message: string) {
   ].some((keyword) => normalized.includes(keyword));
 }
 
-function isExplicitPreviousVisualBriefCorrectionRequest(message: string) {
-  const normalized = message.replace(/\s+/g, "").toLowerCase();
-  if (!isVisualBriefCorrectionRequest(message)) return false;
-
-  return [
-    "基于上一版",
-    "基于上版",
-    "基于上一轮",
-    "基于上次",
-    "根据上一版",
-    "根据上版",
-    "根据上一轮",
-    "根据上次",
-    "在上一版基础上",
-    "在上版基础上",
-    "上一版修正",
-    "上版修正",
-    "上一轮修正",
-    "上次修正",
-    "previous",
-    "last",
-  ].some((keyword) => normalized.includes(keyword));
-}
-
 function getRequestedVisualBriefMultiplier(message: string): AgentImageGenerationSettings["multiplier"] | undefined {
   const normalized = message.replace(/\s+/g, "").toLowerCase();
   const digitMatch = normalized.match(/([1248])(?:张|張|个|個|版|幅|images?|imgs?)/);
@@ -362,29 +351,6 @@ function hasUsableVisualBriefMetadata(node: WorkflowCanvasNode | undefined) {
   return Boolean(metadata?.finalImagePrompt?.trim() && metadata.sourceReferenceNodeIds.length > 0);
 }
 
-function hasSuccessfulImageResult(node: WorkflowCanvasNode) {
-  return node.data.kind === "image" && (node.data.status === "success" || Boolean(resolveAgentUsableImage(node)));
-}
-
-function findVisualBriefCorrectionTarget(input: {
-  nodes: WorkflowCanvasNode[];
-  preferredNodeIds?: string[];
-}): WorkflowCanvasNode | undefined {
-  const nodesById = new Map(input.nodes.map((node) => [node.id, node]));
-  const preferredNode = (input.preferredNodeIds ?? [])
-    .map((nodeId) => nodesById.get(nodeId))
-    .find((node) => hasUsableVisualBriefMetadata(node));
-  if (preferredNode) return preferredNode;
-
-  return input.nodes
-    .filter((node) => hasUsableVisualBriefMetadata(node) && hasSuccessfulImageResult(node))
-    .sort((left, right) => {
-      const leftCreatedAt = getVisualBriefMetadata(left)?.createdAt ?? "";
-      const rightCreatedAt = getVisualBriefMetadata(right)?.createdAt ?? "";
-      return rightCreatedAt.localeCompare(leftCreatedAt);
-    })[0];
-}
-
 function getImageGenerationSettingsFromNode(node: WorkflowCanvasNode): AgentImageGenerationSettings | undefined {
   if (node.data.kind !== "image") return undefined;
   const params = node.data.params as WorkflowImageParams;
@@ -400,28 +366,9 @@ function getImageGenerationSettingsFromNode(node: WorkflowCanvasNode): AgentImag
   };
 }
 
-function findVisualBriefSourceNode(input: {
-  nodes: WorkflowCanvasNode[];
-  preferredNodeIds?: string[];
-}): WorkflowCanvasNode | undefined {
-  const nodesById = new Map(input.nodes.map((node) => [node.id, node]));
-  const preferredNode = (input.preferredNodeIds ?? [])
-    .map((nodeId) => nodesById.get(nodeId))
-    .find((node) => getVisualBriefMetadata(node)?.sourceReferenceNodeIds.length);
-  if (preferredNode) return preferredNode;
-
-  return input.nodes
-    .filter((node) => getVisualBriefMetadata(node)?.sourceReferenceNodeIds.length)
-    .sort((left, right) => {
-      const leftCreatedAt = getVisualBriefMetadata(left)?.createdAt ?? "";
-      const rightCreatedAt = getVisualBriefMetadata(right)?.createdAt ?? "";
-      return rightCreatedAt.localeCompare(leftCreatedAt);
-    })[0];
-}
-
 function buildVisualBriefContinuationPlannerMessage(input: {
   userMessage: string;
-  metadata: WorkflowVisualBriefMetadata;
+  metadata: Pick<WorkflowVisualBriefMetadata, "originalUserMessage" | "finalImagePrompt">;
 }) {
   return [
     "这是用户要求基于上一轮 VisualBrief 任务继续出图，不是修改上一版成图，也不是把上一版成图当作 edit_target。",
@@ -473,9 +420,12 @@ async function resolveVisualBriefReferenceImages(input: {
 
 async function buildVisualBriefReferenceImages(input: {
   userMessage: string;
+  userMessageId: string;
   attachments?: AgentMessageAttachment[];
   selectedNodeIds?: string[];
+  focusedNodeId?: string | null;
   nodes: WorkflowCanvasNode[];
+  messages: AgentMessage[];
   resolveModelImageUrl?: (url: string) => Promise<string> | string;
 }): Promise<{
   referenceImages: VisualBriefReferenceImage[];
@@ -484,7 +434,12 @@ async function buildVisualBriefReferenceImages(input: {
     targetNodeId: string;
     userFeedback: string;
   };
+  visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
+  visualBriefTaskMode?: VisualBriefTaskTargetMode;
+  visualBriefTaskBaseId?: string;
+  visualBriefTaskCorrectionOfNodeId?: string;
   imageGenerationSettings?: AgentImageGenerationSettings;
+  clarifyingQuestion?: string;
 }> {
   const imageAttachments = getImageAttachments(input.attachments);
   const requestedMultiplier = getRequestedVisualBriefMultiplier(input.userMessage);
@@ -493,51 +448,38 @@ async function buildVisualBriefReferenceImages(input: {
     .filter((node): node is WorkflowCanvasNode => Boolean(node));
   const hasNewReferenceImages =
     imageAttachments.length > 0 && attachmentNodes.some((node) => !hasUsableVisualBriefMetadata(node));
-  const canUsePreviousVisualBrief =
-    !hasNewReferenceImages || isExplicitPreviousVisualBriefCorrectionRequest(input.userMessage);
-  const preferredVisualBriefNodeIds =
-    imageAttachments.length > 0 ? imageAttachments.map((attachment) => attachment.id) : input.selectedNodeIds ?? [];
+  const recentTaskRefs = collectVisualBriefTaskRefs(input.messages);
+  const targetResolution = resolveVisualBriefTaskTarget({
+    userMessage: input.userMessage,
+    hasNewReferenceImages,
+    selectedNodeIds: input.selectedNodeIds,
+    focusedNodeId: input.focusedNodeId,
+    nodes: input.nodes,
+    recentTaskRefs,
+  });
 
-  if (canUsePreviousVisualBrief && isVisualBriefContinuationRequest(input.userMessage)) {
-    const continuationSource = findVisualBriefSourceNode({
-      nodes: input.nodes,
-      preferredNodeIds: preferredVisualBriefNodeIds,
-    });
-    const metadata = getVisualBriefMetadata(continuationSource);
-
-    if (metadata?.sourceReferenceNodeIds.length) {
-      const sourceNodeIds = Array.from(new Set(metadata.sourceReferenceNodeIds));
-      const referenceImages = await resolveVisualBriefReferenceImages({
-        references: sourceNodeIds.map((nodeId, index) => ({
-          nodeId,
-          label: `图${index + 1}`,
-        })),
-        nodes: input.nodes,
-        resolveModelImageUrl: input.resolveModelImageUrl,
-      });
-
-      return {
-        referenceImages,
-        plannerMessage: buildVisualBriefContinuationPlannerMessage({
-          userMessage: input.userMessage,
-          metadata,
-        }),
-        ...(requestedMultiplier ? { imageGenerationSettings: { multiplier: requestedMultiplier } } : {}),
-      };
-    }
+  if (targetResolution.mode === "ask_clarify") {
+    return {
+      referenceImages: [],
+      clarifyingQuestion: "我找到了多组 Visual Brief 出图任务，但这次没法稳定判断你要重做哪一组。请选中目标结果，或说“按选中的这张修正”。",
+    };
   }
 
-  if (canUsePreviousVisualBrief && isVisualBriefCorrectionRequest(input.userMessage)) {
-    const correctionSource = findVisualBriefCorrectionTarget({
-      nodes: input.nodes,
-      preferredNodeIds: preferredVisualBriefNodeIds,
-    });
-    const metadata = getVisualBriefMetadata(correctionSource);
+  if (targetResolution.mode === "task_continuation" || targetResolution.mode === "task_correction") {
+    const nodesById = new Map(input.nodes.map((node) => [node.id, node]));
+    const targetNode = targetResolution.targetNodeId ? nodesById.get(targetResolution.targetNodeId) : undefined;
+    const metadata = getVisualBriefMetadata(targetNode);
+    const targetTask = targetResolution.targetTask;
+    const sourceNodeIds = Array.from(
+      new Set(
+        (targetTask?.sourceReferenceNodeIds.length
+          ? targetTask.sourceReferenceNodeIds
+          : metadata?.sourceReferenceNodeIds ?? []
+        ).filter((nodeId) => nodeId !== targetResolution.targetNodeId)
+      )
+    );
 
-    if (correctionSource && metadata?.sourceReferenceNodeIds.length) {
-      const sourceNodeIds = metadata.sourceReferenceNodeIds.filter((nodeId) => nodeId !== correctionSource.id);
-      if (sourceNodeIds.length === 0) return { referenceImages: [] };
-
+    if (sourceNodeIds.length > 0) {
       const referenceImages = await resolveVisualBriefReferenceImages({
         references: sourceNodeIds.map((nodeId, index) => ({
           nodeId,
@@ -547,16 +489,117 @@ async function buildVisualBriefReferenceImages(input: {
         resolveModelImageUrl: input.resolveModelImageUrl,
       }).catch(() => null);
 
-      if (!referenceImages?.length) return { referenceImages: [] };
+      if (referenceImages?.length) {
+        const baseTaskId = targetTask?.taskId ?? metadata?.taskId;
+        const visualBriefTask: WorkflowAgentVisualBriefTaskInput = {
+          taskId: `visual_brief_task_${Date.now()}_${crypto.randomUUID()}`,
+          ...(baseTaskId ? { parentTaskId: baseTaskId } : {}),
+          intent:
+            targetResolution.mode === "task_correction"
+              ? "visual_brief_correction"
+              : "visual_brief_continuation",
+        };
+        const inheritedSettings =
+          targetTask?.imageGenerationSettings || (targetNode ? getImageGenerationSettingsFromNode(targetNode) : undefined);
+        const imageGenerationSettings = {
+          ...inheritedSettings,
+          ...(requestedMultiplier ? { multiplier: requestedMultiplier } : {}),
+        };
 
-      return {
-        referenceImages,
-        visualBriefCorrection: {
-          targetNodeId: correctionSource.id,
-          userFeedback: input.userMessage,
-        },
-        imageGenerationSettings: getImageGenerationSettingsFromNode(correctionSource),
-      };
+        if (targetResolution.mode === "task_correction" && targetNode && metadata?.sourceReferenceNodeIds.length) {
+          return {
+            referenceImages,
+            visualBriefCorrection: {
+              targetNodeId: targetNode.id,
+              userFeedback: input.userMessage,
+            },
+            visualBriefTask,
+            visualBriefTaskMode: targetResolution.mode,
+            visualBriefTaskBaseId: baseTaskId,
+            visualBriefTaskCorrectionOfNodeId: targetNode.id,
+            ...(Object.keys(imageGenerationSettings).length > 0 ? { imageGenerationSettings } : {}),
+          };
+        }
+
+        return {
+          referenceImages,
+          plannerMessage: buildVisualBriefContinuationPlannerMessage({
+            userMessage: input.userMessage,
+            metadata: {
+              originalUserMessage:
+                targetTask?.originalUserMessage ?? metadata?.originalUserMessage ?? input.userMessage,
+              finalImagePrompt:
+                targetTask?.finalImagePrompt ?? metadata?.finalImagePrompt ?? "",
+            },
+          }),
+          visualBriefTask,
+          visualBriefTaskMode: targetResolution.mode,
+          visualBriefTaskBaseId: baseTaskId,
+          ...(Object.keys(imageGenerationSettings).length > 0 ? { imageGenerationSettings } : {}),
+        };
+      }
+    }
+  }
+
+  if (
+    targetResolution.mode === "fallback" &&
+    targetResolution.targetNodeId &&
+    (isVisualBriefContinuationRequest(input.userMessage) || isVisualBriefCorrectionRequest(input.userMessage))
+  ) {
+    const nodesById = new Map(input.nodes.map((node) => [node.id, node]));
+    const targetNode = nodesById.get(targetResolution.targetNodeId);
+    const metadata = getVisualBriefMetadata(targetNode);
+
+    if (targetNode && metadata?.sourceReferenceNodeIds.length) {
+      const sourceNodeIds = Array.from(new Set(metadata.sourceReferenceNodeIds.filter((nodeId) => nodeId !== targetNode.id)));
+      const referenceImages = await resolveVisualBriefReferenceImages({
+        references: sourceNodeIds.map((nodeId, index) => ({
+          nodeId,
+          label: `图${index + 1}`,
+        })),
+        nodes: input.nodes,
+        resolveModelImageUrl: input.resolveModelImageUrl,
+      }).catch(() => null);
+
+      if (referenceImages?.length) {
+        const baseTaskId = metadata.taskId;
+        const visualBriefTask: WorkflowAgentVisualBriefTaskInput = {
+          taskId: `visual_brief_task_${Date.now()}_${crypto.randomUUID()}`,
+          ...(baseTaskId ? { parentTaskId: baseTaskId } : {}),
+          intent: isVisualBriefCorrectionRequest(input.userMessage)
+            ? "visual_brief_correction"
+            : "visual_brief_continuation",
+        };
+
+        if (isVisualBriefCorrectionRequest(input.userMessage)) {
+          return {
+            referenceImages,
+            visualBriefCorrection: {
+              targetNodeId: targetNode.id,
+              userFeedback: input.userMessage,
+            },
+            visualBriefTask,
+            visualBriefTaskMode: "task_correction",
+            visualBriefTaskBaseId: baseTaskId,
+            visualBriefTaskCorrectionOfNodeId: targetNode.id,
+            imageGenerationSettings: getImageGenerationSettingsFromNode(targetNode),
+          };
+        }
+
+        return {
+          referenceImages,
+          plannerMessage: buildVisualBriefContinuationPlannerMessage({
+            userMessage: input.userMessage,
+            metadata,
+          }),
+          visualBriefTask,
+          visualBriefTaskMode: "task_continuation",
+          visualBriefTaskBaseId: baseTaskId,
+          imageGenerationSettings: requestedMultiplier
+            ? { ...getImageGenerationSettingsFromNode(targetNode), multiplier: requestedMultiplier }
+            : getImageGenerationSettingsFromNode(targetNode),
+        };
+      }
     }
   }
 
@@ -572,6 +615,11 @@ async function buildVisualBriefReferenceImages(input: {
       nodes: input.nodes,
       resolveModelImageUrl: input.resolveModelImageUrl,
     }),
+    visualBriefTask: {
+      taskId: `visual_brief_task_${Date.now()}_${crypto.randomUUID()}`,
+      intent: "visual_brief_generate",
+    },
+    visualBriefTaskMode: "new_visual_brief",
   };
 }
 
@@ -721,6 +769,67 @@ function parseResponse(payload: unknown): WorkflowAgentRunResponse {
   }
 
   return candidate as WorkflowAgentRunResponse;
+}
+
+function buildAssistantVisualBriefTaskRefs(input: {
+  assistantMessageId: string;
+  runId: string;
+  userMessageId: string;
+  requestMessage: string;
+  patches: AgentPatch[];
+  toolCalls: AgentToolCall[];
+  visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
+  visualBriefTaskBaseId?: string;
+  visualBriefTaskCorrectionOfNodeId?: string;
+  imageGenerationSettings?: AgentImageGenerationSettings;
+}): VisualBriefTaskRef[] {
+  if (!input.visualBriefTask) return [];
+
+  const createNodePatch = input.patches.find(
+    (patch): patch is Extract<AgentPatch, { op: "create_node" }> =>
+      patch.op === "create_node" &&
+      patch.nodeKind === "image" &&
+      patch.node.visualBrief?.taskId === input.visualBriefTask?.taskId
+  );
+  const visualBrief = createNodePatch?.node.visualBrief;
+  if (!createNodePatch || !visualBrief?.finalImagePrompt?.trim()) return [];
+
+  const willRunImageGeneration = input.toolCalls.some(
+    (toolCall) => toolCall.name === "run_image_generation" && toolCall.arguments.nodeId === createNodePatch.nodeId
+  );
+
+  return [
+    {
+      taskId: input.visualBriefTask.taskId,
+      runId: input.runId,
+      userMessageId: input.userMessageId,
+      assistantMessageId: input.assistantMessageId,
+      intent: input.visualBriefTask.intent,
+      status: willRunImageGeneration ? "running" : "scheduled",
+      originalUserMessage: visualBrief.originalUserMessage || input.requestMessage,
+      finalImagePrompt: visualBrief.finalImagePrompt,
+      sourceReferenceNodeIds: visualBrief.sourceReferenceNodeIds,
+      generatedNodeIds: [createNodePatch.nodeId],
+      primaryGeneratedNodeId: createNodePatch.nodeId,
+      ...(input.visualBriefTaskBaseId || input.visualBriefTask.parentTaskId
+        ? { baseTaskId: input.visualBriefTaskBaseId ?? input.visualBriefTask.parentTaskId }
+        : {}),
+      ...(input.visualBriefTaskCorrectionOfNodeId || visualBrief.correction?.correctionOf
+        ? { correctionOfNodeId: input.visualBriefTaskCorrectionOfNodeId ?? visualBrief.correction?.correctionOf }
+        : {}),
+      ...(input.imageGenerationSettings ? { imageGenerationSettings: input.imageGenerationSettings } : {}),
+      createdAt: visualBrief.createdAt || new Date().toISOString(),
+    },
+  ];
+}
+
+function withVisualBriefTaskRefs(message: AgentMessage, taskRefs: VisualBriefTaskRef[]): AgentMessage {
+  if (taskRefs.length === 0) return message;
+
+  return {
+    ...message,
+    visualBriefTaskRefs: [...(message.visualBriefTaskRefs ?? []), ...taskRefs],
+  };
 }
 
 function getNodeTitle(nodes: WorkflowCanvasNode[], nodeId: string) {
@@ -880,6 +989,7 @@ function deriveToolResult(toolCall: AgentToolCall, node: WorkflowCanvasNode | un
     artifactIds,
     generatedImageUrl,
     generatedCount: artifactIds.length || (generatedImageUrl ? 1 : 0),
+    generatedNodeIds: [node.id],
   };
 }
 
@@ -1661,6 +1771,58 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     [config]
   );
 
+  const updateVisualBriefTaskRefsForToolOutcome = useCallback(
+    (runId: string | undefined, outcome: AgentFrontendToolRunOutcome) => {
+      if (!runId || (outcome.toolResults.length === 0 && outcome.failedNodeIds.length === 0)) return;
+
+      setMessages((current) =>
+        current.map((message) => {
+          if (message.runId !== runId || !message.visualBriefTaskRefs?.length) return message;
+
+          let changed = false;
+          const nextTaskRefs = message.visualBriefTaskRefs.map((taskRef) => {
+            const matchingResult = outcome.toolResults.find(
+              (result) =>
+                result.nodeId === taskRef.primaryGeneratedNodeId ||
+                taskRef.generatedNodeIds.includes(result.nodeId)
+            );
+            if (matchingResult) {
+              const generatedNodeIds = Array.from(
+                new Set([
+                  ...taskRef.generatedNodeIds,
+                  ...(matchingResult.generatedNodeIds?.length ? matchingResult.generatedNodeIds : [matchingResult.nodeId]),
+                ])
+              );
+              changed = true;
+              return {
+                ...taskRef,
+                status: "completed" as const,
+                generatedNodeIds,
+                primaryGeneratedNodeId: taskRef.primaryGeneratedNodeId ?? matchingResult.nodeId,
+                updatedAt: new Date().toISOString(),
+              };
+            }
+
+            const failed = outcome.failedNodeIds.some(
+              (nodeId) => nodeId === taskRef.primaryGeneratedNodeId || taskRef.generatedNodeIds.includes(nodeId)
+            );
+            if (!failed) return taskRef;
+
+            changed = true;
+            return {
+              ...taskRef,
+              status: "failed" as const,
+              updatedAt: new Date().toISOString(),
+            };
+          });
+
+          return changed ? { ...message, visualBriefTaskRefs: nextTaskRefs } : message;
+        })
+      );
+    },
+    []
+  );
+
   const executeSingleToolCall = useCallback(
     async (
       toolCall: AgentToolCall,
@@ -1707,7 +1869,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       runId?: string
     ) => {
       if (toolCalls.length === 0) {
-        return { hasFailure: false };
+        return { hasFailure: false, toolResults: [], failedNodeIds: [] } satisfies AgentFrontendToolRunOutcome;
       }
 
       if (runId) {
@@ -1727,6 +1889,8 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       }
 
       let hasFailure = false;
+      const toolResults: AgentToolExecutionResult[] = [];
+      const failedNodeIds: string[] = [];
       const initialNodes = snapshot?.nodes ?? latestNodesRef.current;
       const initialEdges = snapshot?.edges ?? latestEdgesRef.current;
 
@@ -1748,6 +1912,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
 
         try {
           const toolResult = await executeSingleToolCall(toolCall, availableNodes, availableEdges);
+          toolResults.push(toolResult);
           if (runId) {
             const completedAt = new Date().toISOString();
             updateRunState(runId, (run) => ({
@@ -1771,6 +1936,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           const message = formattedError.message;
           config.addNotice(`${formatToolCallDisplayName(toolCall)}失败：${message}`);
           hasFailure = true;
+          failedNodeIds.push(toolCall.arguments.nodeId);
           if (runId) {
             const completedAt = new Date().toISOString();
             updateRunState(runId, (run) => ({
@@ -1808,9 +1974,11 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         }));
       }
 
-      return { hasFailure };
+      const outcome = { hasFailure, toolResults, failedNodeIds } satisfies AgentFrontendToolRunOutcome;
+      updateVisualBriefTaskRefsForToolOutcome(runId, outcome);
+      return outcome;
     },
-    [config, executeSingleToolCall, updateRunState]
+    [config, executeSingleToolCall, updateRunState, updateVisualBriefTaskRefsForToolOutcome]
   );
 
   const executeFrontendToolCalls = useCallback<
@@ -2414,6 +2582,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         content: message.content,
         createdAt: message.createdAt,
         ...(message.runId ? { runId: message.runId } : {}),
+        ...(message.visualBriefTaskRefs?.length ? { visualBriefTaskRefs: message.visualBriefTaskRefs } : {}),
       }));
 
       if (universalDetailPageSession) {
@@ -2548,11 +2717,18 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         });
         const visualBriefInput = await buildVisualBriefReferenceImages({
           userMessage: requestMessage,
+          userMessageId: userMessage.id,
           attachments: args.attachments,
           selectedNodeIds: selectedNodeIdsForRun,
+          focusedNodeId: focusedNodeIdForRun,
           nodes: config.nodes,
+          messages,
           resolveModelImageUrl: config.resolveModelImageUrl,
         });
+        if (visualBriefInput.clarifyingQuestion) {
+          setMessages([...nextConversation, createAssistantMessage(visualBriefInput.clarifyingQuestion)]);
+          return;
+        }
         const imageGenerationSettings =
           args.imageGenerationSettings || visualBriefInput.imageGenerationSettings
             ? {
@@ -2568,6 +2744,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           ...(visualBriefInput.visualBriefCorrection
             ? { visualBriefCorrection: visualBriefInput.visualBriefCorrection }
             : {}),
+          ...(visualBriefInput.visualBriefTask ? { visualBriefTask: visualBriefInput.visualBriefTask } : {}),
           ...(imageGenerationSettings ? { imageGenerationSettings } : {}),
         };
 
@@ -2594,9 +2771,22 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         }
 
         const parsed = parseResponse(payload);
+        const visualBriefTaskRefs = buildAssistantVisualBriefTaskRefs({
+          assistantMessageId: parsed.assistantMessage.id,
+          runId: parsed.run.id,
+          userMessageId: userMessage.id,
+          requestMessage,
+          patches: parsed.patches,
+          toolCalls: parsed.toolCalls,
+          visualBriefTask: visualBriefInput.visualBriefTask,
+          visualBriefTaskBaseId: visualBriefInput.visualBriefTaskBaseId,
+          visualBriefTaskCorrectionOfNodeId: visualBriefInput.visualBriefTaskCorrectionOfNodeId,
+          imageGenerationSettings,
+        });
+        const assistantMessage = withVisualBriefTaskRefs(parsed.assistantMessage, visualBriefTaskRefs);
         setRuns((current) => [...current, parsed.run]);
         setActiveRun(parsed.run);
-        setMessages((current) => [...current, parsed.assistantMessage]);
+        setMessages((current) => [...current, assistantMessage]);
 
         if (beforeSnapshot) {
           try {
