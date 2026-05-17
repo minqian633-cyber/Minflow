@@ -17,6 +17,10 @@ const eslintConfig = defineConfig([
     ".next/**",
     "out/**",
     "build/**",
+    "release/**",
+    "dist-electron/**",
+    "Minflow-portable/**",
+    "data/**",
     "next-env.d.ts",
   ]),
 ]);
