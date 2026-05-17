@@ -111,7 +111,6 @@ export default function AssistantPanel({
           </span>
           <div>
             <p className="text-sm font-semibold text-white">Workflow Agent</p>
-            <p className="mt-0.5 max-w-[220px] truncate text-[10px] text-zinc-500">读取节点、连线、选区和引用关系</p>
           </div>
         </div>
         <div className="flex items-center gap-2.5 text-zinc-500">

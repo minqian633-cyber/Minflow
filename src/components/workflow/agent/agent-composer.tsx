@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, BookOpen, Box, Image as ImageIcon, LoaderCircle, Plus, Sparkles, X } from "lucide-react";
+import { ArrowUp, BookOpen, Box, Image as ImageIcon, LoaderCircle, Sparkles, X } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import AgentImageSettingsPopover, { DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS } from "./agent-image-settings-popover";
 import type { AgentImageGenerationSettings, AgentMessageAttachment } from "./agent-types";
@@ -266,14 +266,7 @@ export default function AgentComposer({
             ))}
           </div>
         ) : null}
-        <div className="grid grid-cols-[42px_minmax(0,1fr)] gap-2.5">
-          <button
-            type="button"
-            className="flex h-[51px] w-[38px] items-center justify-center rounded-md bg-white/[0.06] text-[#9aa0aa] transition hover:bg-white/[0.09] hover:text-zinc-100"
-            aria-label="添加参考图"
-          >
-            <Plus className="h-4 w-4" />
-          </button>
+        <div className="min-w-0">
           <textarea
             ref={textareaRef}
             value={draft}
@@ -290,7 +283,7 @@ export default function AgentComposer({
               }
             }}
             rows={1}
-            placeholder="先上传参考图，再用 @ 引用，输入你的想法。"
+            aria-label="Agent 输入"
             className="mt-0.5 w-full resize-none bg-transparent text-[12px] leading-5 text-zinc-100 outline-none placeholder:text-[#9aa0aa]"
             style={{ height: TEXTAREA_MIN_HEIGHT }}
           />

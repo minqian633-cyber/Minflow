@@ -30,11 +30,7 @@ export default function AgentMessageList({ messages, isSending }: AgentMessageLi
   }, [safeMessages.length, isSending]);
 
   if (safeMessages.length === 0) {
-    return (
-      <div className="flex h-full items-end justify-center px-8 pb-10 text-center text-sm leading-6 text-[#9aa0aa]">
-        你可以让我创建节点、改 prompt、连线、反推图片 prompt，或者搭一条 Hero 创作流程。
-      </div>
-    );
+    return <div className="h-full" aria-hidden="true" />;
   }
 
   return (
