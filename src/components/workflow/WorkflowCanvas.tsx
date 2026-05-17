@@ -69,9 +69,12 @@ import {
 } from "./workflow-data";
 import {
   createCanvasProject,
+  deleteCanvasProjectFromServer,
   deleteCanvasProject,
   readCanvasProjectMeta,
+  readProjectDocumentFromServer,
   readProjectDocument,
+  saveProjectDocumentToServer,
   saveProjectDocument,
 } from "./project-storage";
 import { createWorkflowAssetObjectUrl, loadWorkflowAssetObjectUrl, storeWorkflowImageFile, storeWorkflowImageUrl } from "./workflow-storage";
@@ -1572,6 +1575,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const assetObjectUrlsRef = useRef<Set<string>>(new Set());
   const edgeReferenceValidationSignatureRef = useRef<string | null>(null);
   const workflowStorageQuotaNoticeShownRef = useRef(false);
+  const projectFileSaveNoticeShownRef = useRef(false);
   const imageGenerationControllersRef = useRef<globalThis.Map<string, AbortController>>(new globalThis.Map());
   const assetListCacheRef = useRef<globalThis.Map<string, AssetListCacheEntry>>(new globalThis.Map());
   const historyListCacheRef = useRef<globalThis.Map<string, HistoryListCacheEntry>>(new globalThis.Map());
@@ -2147,9 +2151,30 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     void refreshHistory();
   }, [activeModal, refreshHistory]);
 
+  const persistProjectDocumentToServer = useCallback(
+    (targetProjectId: string, document: ReturnType<typeof createDocument>, manual: boolean) => {
+      void saveProjectDocumentToServer(targetProjectId, document).then(
+        () => {
+          projectFileSaveNoticeShownRef.current = false;
+        },
+        (error) => {
+          console.warn("[workflow-canvas] failed to save project file", error);
+          if (manual || !projectFileSaveNoticeShownRef.current) {
+            showNotice("项目文件保存失败，已保留浏览器备份。");
+          }
+          projectFileSaveNoticeShownRef.current = true;
+        }
+      );
+    },
+    [showNotice]
+  );
+
   const saveWorkflow = useCallback(
     (manual = false) => {
       const document = createDocument();
+      if (projectId) {
+        persistProjectDocumentToServer(projectId, document, manual);
+      }
       try {
         if (projectId) {
           saveProjectDocument(projectId, document);
@@ -2188,7 +2213,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       if (manual) showNotice("工作流已保存到本地浏览器。");
       return document;
     },
-    [createDocument, projectId, showNotice]
+    [createDocument, persistProjectDocumentToServer, projectId, showNotice]
   );
 
   useEffect(() => {
@@ -2197,7 +2222,24 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
-          const document = projectId ? readProjectDocument(projectId) : readLegacyWorkflowDocument();
+          let document: ReturnType<typeof readLegacyWorkflowDocument> = null;
+          if (projectId) {
+            try {
+              document = await readProjectDocumentFromServer(projectId);
+            } catch (error) {
+              console.warn("[workflow-canvas] failed to load project file; using localStorage fallback", error);
+              showNotice("项目文件读取失败，正在尝试使用浏览器备份。");
+            }
+
+            if (!document) {
+              document = readProjectDocument(projectId);
+              if (document) {
+                persistProjectDocumentToServer(projectId, document, false);
+              }
+            }
+          } else {
+            document = readLegacyWorkflowDocument();
+          }
           if (document && !cancelled) {
             const hydratedNodes = await hydrateWorkflowNodeAssets(document.nodes, trackAssetObjectUrl);
             if (cancelled) return;
@@ -2239,7 +2281,15 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [applyCanvasSnapshot, projectId, reactFlow, setWorkflowName, trackAssetObjectUrl]);
+  }, [
+    applyCanvasSnapshot,
+    persistProjectDocumentToServer,
+    projectId,
+    reactFlow,
+    setWorkflowName,
+    showNotice,
+    trackAssetObjectUrl,
+  ]);
 
   useEffect(() => {
     if (!restoredRef.current) return;
@@ -4872,8 +4922,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const createNewProjectFromCanvas = useCallback(() => {
     saveWorkflow(false);
     const project = createCanvasProject("未命名项目");
+    const document = readProjectDocument(project.id);
+    if (document) {
+      persistProjectDocumentToServer(project.id, document, false);
+    }
     router.push(`/canvas/project/${encodeURIComponent(project.id)}`);
-  }, [router, saveWorkflow]);
+  }, [persistProjectDocumentToServer, router, saveWorkflow]);
 
   const deleteCurrentProject = useCallback(() => {
     if (!projectId) {
@@ -4884,8 +4938,17 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     const confirmed = window.confirm(`确定删除「${workflowName.trim() || "未命名项目"}」吗？删除后不会进入回收站。`);
     if (!confirmed) return;
 
-    deleteCanvasProject(projectId);
-    router.push("/canvas/projects");
+    void deleteCanvasProjectFromServer(projectId)
+      .catch((error) => {
+        console.warn("[workflow-canvas] failed to delete project file", error);
+        showNotice("项目文件删除失败，未删除浏览器备份。");
+        throw error;
+      })
+      .then(() => {
+        deleteCanvasProject(projectId);
+        router.push("/canvas/projects");
+      })
+      .catch(() => undefined);
   }, [projectId, router, showNotice, workflowName]);
 
   const importWorkflow = useCallback(
@@ -4924,6 +4987,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         setCanvasHistory(createCanvasHistoryState());
         reactFlow.setViewport(document.viewport, { duration: 0 });
         if (projectId) {
+          persistProjectDocumentToServer(projectId, storedDocument, true);
           saveProjectDocument(projectId, storedDocument);
         } else {
           localStorage.setItem(WORKFLOW_STORAGE_KEY, JSON.stringify(storedDocument));
@@ -4936,7 +5000,15 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         if (fileInputRef.current) fileInputRef.current.value = "";
       }
     },
-    [applyCanvasSnapshot, projectId, reactFlow, setWorkflowName, showNotice, trackAssetObjectUrl]
+    [
+      applyCanvasSnapshot,
+      persistProjectDocumentToServer,
+      projectId,
+      reactFlow,
+      setWorkflowName,
+      showNotice,
+      trackAssetObjectUrl,
+    ]
   );
 
   const minimapNodeColor = useCallback(

@@ -214,3 +214,180 @@ export function deleteCanvasProject(projectId: string) {
   localStorage.removeItem(getProjectDocumentStorageKey(projectId));
   writeCanvasProjects(readCanvasProjects().filter((project) => project.id !== projectId));
 }
+
+type CanvasProjectServerPayload = {
+  project?: CanvasProjectMeta;
+  projects?: CanvasProjectMeta[];
+  document?: WorkflowDocument;
+  error?: string;
+};
+
+function encodeProjectId(projectId: string) {
+  return encodeURIComponent(projectId);
+}
+
+function normalizeServerProjectPayload(value: unknown): CanvasProjectServerPayload {
+  const payload = value && typeof value === "object" ? (value as CanvasProjectServerPayload) : {};
+  return payload;
+}
+
+async function readProjectApiJson(response: Response): Promise<CanvasProjectServerPayload> {
+  const payload = normalizeServerProjectPayload(await response.json().catch(() => ({})));
+  if (!response.ok) {
+    throw new Error(payload.error || "Canvas project request failed.");
+  }
+
+  return payload;
+}
+
+export async function readCanvasProjectsFromServer(): Promise<CanvasProjectMeta[]> {
+  const response = await fetch("/api/canvas-projects", { cache: "no-store" });
+  const payload = await readProjectApiJson(response);
+  return normalizeProjectMetas(payload.projects ?? []);
+}
+
+export async function readProjectDocumentFromServer(projectId: string): Promise<WorkflowDocument | null> {
+  const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}`, { cache: "no-store" });
+  if (response.status === 404) return null;
+
+  const payload = await readProjectApiJson(response);
+  const document = normalizeWorkflowDocument(payload.document);
+  if (!document) return null;
+
+  saveProjectDocument(projectId, document);
+  if (payload.project) upsertCanvasProjectMeta(payload.project);
+  return document;
+}
+
+export async function saveProjectDocumentToServer(
+  projectId: string,
+  document: WorkflowDocument,
+  project?: Partial<CanvasProjectMeta>
+): Promise<CanvasProjectMeta> {
+  const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      document,
+      ...(project ? { project } : {}),
+    }),
+  });
+  const payload = await readProjectApiJson(response);
+
+  if (!payload.project) {
+    throw new Error("Canvas project save response is missing project metadata.");
+  }
+
+  upsertCanvasProjectMeta(payload.project);
+  return payload.project;
+}
+
+export async function createCanvasProjectWithServer(name = "未命名项目") {
+  const project = createCanvasProject(name);
+  const document = readProjectDocument(project.id);
+
+  if (document) {
+    await saveProjectDocumentToServer(project.id, document, project);
+  }
+
+  return project;
+}
+
+export async function renameCanvasProjectOnServer(projectId: string, name: string) {
+  const meta = renameCanvasProject(projectId, name);
+  const document = readProjectDocument(projectId);
+  await saveProjectDocumentToServer(
+    projectId,
+    document ?? buildWorkflowDocument({
+      id: projectId,
+      name: meta.name,
+      nodes: [],
+      edges: [],
+      assets: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      history: { undoStack: [], redoStack: [] },
+    }),
+    meta
+  );
+  return meta;
+}
+
+export async function updateCanvasProjectCoverOnServer(projectId: string, coverUrl: string) {
+  const meta = updateCanvasProjectCover(projectId, coverUrl);
+  if (!meta) return null;
+
+  const document = readProjectDocument(projectId);
+  await saveProjectDocumentToServer(
+    projectId,
+    document ?? buildWorkflowDocument({
+      id: projectId,
+      name: meta.name,
+      nodes: [],
+      edges: [],
+      assets: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      history: { undoStack: [], redoStack: [] },
+    }),
+    meta
+  );
+  return meta;
+}
+
+export async function duplicateCanvasProjectWithServer(projectId: string) {
+  const meta = duplicateCanvasProject(projectId);
+  const document = readProjectDocument(meta.id);
+
+  if (document) {
+    await saveProjectDocumentToServer(meta.id, document, meta);
+  }
+
+  return meta;
+}
+
+export async function deleteCanvasProjectFromServer(projectId: string) {
+  const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}`, {
+    method: "DELETE",
+  });
+  await readProjectApiJson(response);
+  deleteCanvasProject(projectId);
+}
+
+export async function migrateLocalCanvasProjectsToServer(serverProjects: CanvasProjectMeta[]) {
+  const serverProjectIds = new Set(serverProjects.map((project) => project.id));
+  const localProjects = readCanvasProjects();
+  let migratedCount = 0;
+  let failedCount = 0;
+
+  for (const localProject of localProjects) {
+    if (serverProjectIds.has(localProject.id)) continue;
+
+    const document = readProjectDocument(localProject.id);
+    if (!document) continue;
+
+    try {
+      const savedProject = await saveProjectDocumentToServer(localProject.id, document, localProject);
+      serverProjectIds.add(savedProject.id);
+      migratedCount += 1;
+    } catch (error) {
+      failedCount += 1;
+      console.warn("[canvas-projects] failed to migrate local project", {
+        projectId: localProject.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  const nextServerProjects = await readCanvasProjectsFromServer();
+  const mergedProjects = normalizeProjectMetas([
+    ...nextServerProjects,
+    ...localProjects.filter((project) => !serverProjectIds.has(project.id)),
+  ]);
+
+  return {
+    projects: mergedProjects,
+    migratedCount,
+    failedCount,
+  };
+}

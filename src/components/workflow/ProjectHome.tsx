@@ -1,15 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, MoreHorizontal, Plus } from "lucide-react";
 import {
   createCanvasProject,
-  deleteCanvasProject,
+  deleteCanvasProjectFromServer,
   duplicateCanvasProject,
+  migrateLocalCanvasProjectsToServer,
   readCanvasProjects,
+  readCanvasProjectsFromServer,
+  renameCanvasProjectOnServer,
   renameCanvasProject,
+  updateCanvasProjectCoverOnServer,
   updateCanvasProjectCover,
+  saveProjectDocumentToServer,
+  readProjectDocument,
   type CanvasProjectMeta,
 } from "./project-storage";
 
@@ -40,39 +46,9 @@ function ProjectCover({ project }: { project: CanvasProjectMeta }) {
   );
 }
 
-const EMPTY_PROJECTS: CanvasProjectMeta[] = [];
 const PROJECTS_CHANGED_EVENT = "minflow:projects-changed";
 
-let cachedProjectSignature = "[]";
-let cachedProjectSnapshot: CanvasProjectMeta[] = EMPTY_PROJECTS;
-
-function getProjectSnapshot() {
-  const nextProjects = readCanvasProjects();
-  const nextSignature = JSON.stringify(nextProjects);
-  if (nextSignature === cachedProjectSignature) return cachedProjectSnapshot;
-
-  cachedProjectSignature = nextSignature;
-  cachedProjectSnapshot = nextProjects;
-  return cachedProjectSnapshot;
-}
-
-function getServerProjectSnapshot() {
-  return EMPTY_PROJECTS;
-}
-
-function subscribeProjectSnapshot(onStoreChange: () => void) {
-  if (typeof window === "undefined") return () => {};
-
-  window.addEventListener("storage", onStoreChange);
-  window.addEventListener(PROJECTS_CHANGED_EVENT, onStoreChange);
-  return () => {
-    window.removeEventListener("storage", onStoreChange);
-    window.removeEventListener(PROJECTS_CHANGED_EVENT, onStoreChange);
-  };
-}
-
 function notifyProjectSnapshotChanged() {
-  cachedProjectSignature = "";
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(PROJECTS_CHANGED_EVENT));
   }
@@ -81,9 +57,28 @@ function notifyProjectSnapshotChanged() {
 export default function ProjectHome() {
   const router = useRouter();
   const coverInputRef = useRef<HTMLInputElement | null>(null);
-  const projects = useSyncExternalStore(subscribeProjectSnapshot, getProjectSnapshot, getServerProjectSnapshot);
+  const [projects, setProjects] = useState<CanvasProjectMeta[]>(() => readCanvasProjects());
+  const [projectStoreMessage, setProjectStoreMessage] = useState<string | null>(null);
   const [openMenuProjectId, setOpenMenuProjectId] = useState<string | null>(null);
   const [coverTargetProjectId, setCoverTargetProjectId] = useState<string | null>(null);
+
+  const refreshProjects = useCallback(async () => {
+    const localProjects = readCanvasProjects();
+    setProjects(localProjects);
+
+    try {
+      const serverProjects = await readCanvasProjectsFromServer();
+      const migration = await migrateLocalCanvasProjectsToServer(serverProjects);
+      setProjects(migration.projects);
+      setProjectStoreMessage(
+        migration.failedCount > 0 ? "部分旧项目迁移到本地文件失败，当前仍显示浏览器备份。" : null
+      );
+    } catch (error) {
+      console.warn("[canvas-projects] failed to load server projects; using localStorage fallback", error);
+      setProjectStoreMessage("项目文件读取失败，当前显示浏览器备份。");
+      setProjects(localProjects);
+    }
+  }, []);
 
   useEffect(() => {
     const closeMenu = () => setOpenMenuProjectId(null);
@@ -91,12 +86,38 @@ export default function ProjectHome() {
     return () => window.removeEventListener("click", closeMenu);
   }, []);
 
+  useEffect(() => {
+    const refreshTimer = window.setTimeout(() => {
+      void refreshProjects();
+    }, 0);
+
+    const handleProjectsChanged = () => {
+      void refreshProjects();
+    };
+
+    window.addEventListener("storage", handleProjectsChanged);
+    window.addEventListener(PROJECTS_CHANGED_EVENT, handleProjectsChanged);
+    return () => {
+      window.clearTimeout(refreshTimer);
+      window.removeEventListener("storage", handleProjectsChanged);
+      window.removeEventListener(PROJECTS_CHANGED_EVENT, handleProjectsChanged);
+    };
+  }, [refreshProjects]);
+
   const openProject = (projectId: string) => {
     router.push(`/canvas/project/${encodeURIComponent(projectId)}`);
   };
 
   const createProject = () => {
     const project = createCanvasProject("未命名项目");
+    setProjects(readCanvasProjects());
+    const document = readProjectDocument(project.id);
+    if (document) {
+      void saveProjectDocumentToServer(project.id, document, project).catch((error) => {
+        console.warn("[canvas-projects] failed to persist new project", error);
+        setProjectStoreMessage("新项目已保存在浏览器备份，但本地文件保存失败。");
+      });
+    }
     router.push(`/canvas/project/${encodeURIComponent(project.id)}`);
   };
 
@@ -105,12 +126,23 @@ export default function ProjectHome() {
     if (nextName === null) return;
     renameCanvasProject(project.id, nextName);
     notifyProjectSnapshotChanged();
+    void renameCanvasProjectOnServer(project.id, nextName).catch((error) => {
+      console.warn("[canvas-projects] failed to persist project rename", error);
+      setProjectStoreMessage("项目已在浏览器备份中重命名，但本地文件保存失败。");
+    });
     setOpenMenuProjectId(null);
   };
 
   const duplicateProject = (project: CanvasProjectMeta) => {
-    duplicateCanvasProject(project.id);
+    const duplicatedProject = duplicateCanvasProject(project.id);
     notifyProjectSnapshotChanged();
+    const document = readProjectDocument(duplicatedProject.id);
+    if (document) {
+      void saveProjectDocumentToServer(duplicatedProject.id, document, duplicatedProject).catch((error) => {
+        console.warn("[canvas-projects] failed to persist duplicated project", error);
+        setProjectStoreMessage("项目副本已保存在浏览器备份，但本地文件保存失败。");
+      });
+    }
     setOpenMenuProjectId(null);
   };
 
@@ -118,9 +150,15 @@ export default function ProjectHome() {
     const confirmed = window.confirm(`确定删除「${project.name}」吗？删除后不会进入回收站。`);
     if (!confirmed) return;
 
-    deleteCanvasProject(project.id);
-    notifyProjectSnapshotChanged();
-    setOpenMenuProjectId(null);
+    void deleteCanvasProjectFromServer(project.id)
+      .then(() => {
+        notifyProjectSnapshotChanged();
+        setOpenMenuProjectId(null);
+      })
+      .catch((error) => {
+        console.warn("[canvas-projects] failed to delete project file", error);
+        setProjectStoreMessage("项目文件删除失败，未删除浏览器备份。");
+      });
   };
 
   const chooseCover = (project: CanvasProjectMeta) => {
@@ -138,6 +176,10 @@ export default function ProjectHome() {
       if (result) {
         updateCanvasProjectCover(coverTargetProjectId, result);
         notifyProjectSnapshotChanged();
+        void updateCanvasProjectCoverOnServer(coverTargetProjectId, result).catch((error) => {
+          console.warn("[canvas-projects] failed to persist project cover", error);
+          setProjectStoreMessage("封面已保存在浏览器备份，但本地文件保存失败。");
+        });
       }
       setCoverTargetProjectId(null);
       if (coverInputRef.current) coverInputRef.current.value = "";
@@ -160,6 +202,12 @@ export default function ProjectHome() {
           <div className="h-4 w-px bg-white/20" />
           <h1 className="text-base font-bold text-white">全部项目</h1>
         </header>
+
+        {projectStoreMessage ? (
+          <div className="mb-5 rounded-lg border border-amber-300/25 bg-amber-300/10 px-4 py-3 text-sm font-semibold text-amber-100">
+            {projectStoreMessage}
+          </div>
+        ) : null}
 
         <input
           ref={coverInputRef}
