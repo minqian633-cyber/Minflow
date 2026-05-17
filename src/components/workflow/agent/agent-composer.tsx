@@ -310,7 +310,7 @@ export default function AgentComposer({
             type="button"
             onClick={() => void submit(draft)}
             disabled={isSending || (!draft.trim() && !selectedSkill && imageReferences.length === 0)}
-            className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-white text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-zinc-600"
+            className="mf-agent-submit flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-white text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-zinc-600"
             aria-label="发送 Agent 指令"
           >
             {isSending ? <LoaderCircle className="h-3 w-3 animate-spin" /> : <ArrowUp className="h-3 w-3" />}

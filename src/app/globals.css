@@ -203,6 +203,31 @@ body {
   color: var(--mf-text) !important;
 }
 
+.mf-agent-composer {
+  background: var(--mf-panel-bg) !important;
+  color: var(--mf-text) !important;
+}
+
+.mf-agent-input {
+  background: var(--mf-panel-bg-strong) !important;
+  border-color: var(--mf-panel-border) !important;
+  color: var(--mf-text) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-agent-input {
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-agent-submit {
+  background: #1f2937 !important;
+  color: #ffffff !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-agent-submit:disabled {
+  background: rgba(15, 23, 42, 0.08) !important;
+  color: rgba(71, 85, 105, 0.72) !important;
+}
+
 .mf-prompt-resize-grip {
   background: rgba(17, 18, 20, 0.78);
   border-color: rgba(255, 255, 255, 0.12);
