@@ -1,5 +1,6 @@
 import { buildWorkflowDocument, normalizeWorkflowDocument } from "./workflow-data";
 import type { WorkflowDocument } from "./workflow-types";
+import type { AgentMessage } from "./agent/agent-types";
 
 export type CanvasProjectMeta = {
   id: string;
@@ -222,6 +223,16 @@ type CanvasProjectServerPayload = {
   error?: string;
 };
 
+type CanvasProjectAgentChatPayload = {
+  agentChat?: {
+    version: 1;
+    projectId: string;
+    updatedAt: string;
+    messages: AgentMessage[];
+  };
+  error?: string;
+};
+
 function encodeProjectId(projectId: string) {
   return encodeURIComponent(projectId);
 }
@@ -235,6 +246,20 @@ async function readProjectApiJson(response: Response): Promise<CanvasProjectServ
   const payload = normalizeServerProjectPayload(await response.json().catch(() => ({})));
   if (!response.ok) {
     throw new Error(payload.error || "Canvas project request failed.");
+  }
+
+  return payload;
+}
+
+function normalizeAgentChatPayload(value: unknown): CanvasProjectAgentChatPayload {
+  const payload = value && typeof value === "object" ? (value as CanvasProjectAgentChatPayload) : {};
+  return payload;
+}
+
+async function readAgentChatApiJson(response: Response): Promise<CanvasProjectAgentChatPayload> {
+  const payload = normalizeAgentChatPayload(await response.json().catch(() => ({})));
+  if (!response.ok) {
+    throw new Error(payload.error || "Canvas project agent chat request failed.");
   }
 
   return payload;
@@ -282,6 +307,25 @@ export async function saveProjectDocumentToServer(
 
   upsertCanvasProjectMeta(payload.project);
   return payload.project;
+}
+
+export async function readProjectAgentMessagesFromServer(projectId: string): Promise<AgentMessage[]> {
+  const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}/agent-chat`, { cache: "no-store" });
+  if (response.status === 404) return [];
+
+  const payload = await readAgentChatApiJson(response);
+  return Array.isArray(payload.agentChat?.messages) ? payload.agentChat.messages : [];
+}
+
+export async function saveProjectAgentMessagesToServer(projectId: string, messages: AgentMessage[]) {
+  const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}/agent-chat`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ messages }),
+  });
+  await readAgentChatApiJson(response);
 }
 
 export async function createCanvasProjectWithServer(name = "未命名项目") {

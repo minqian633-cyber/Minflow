@@ -87,6 +87,7 @@ assertIncludes(storeSource, "assertSafeCanvasProjectId", "project id safety guar
 assertIncludes(storeSource, "writeFile(tempFilePath", "atomic temp write");
 assertIncludes(storeSource, "renameProjectFileWithRetry", "atomic rename retry");
 assertIncludes(storeSource, "projectWriteQueues", "per-project write queue");
+assertIncludes(storeSource, ".agent-chat.json", "project list ignores agent chat files");
 assertIncludes(storeSource, ".minflow-data", "project storage directory");
 assertIncludes(listRouteSource, "listCanvasProjectFiles", "project list API");
 assertIncludes(itemRouteSource, "readCanvasProjectFile", "project detail API");

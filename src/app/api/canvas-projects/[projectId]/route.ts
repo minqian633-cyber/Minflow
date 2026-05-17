@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { deleteCanvasProjectAgentChatFile } from "@/lib/canvas-project-agent-chat-store";
 import {
   assertSafeCanvasProjectId,
   deleteCanvasProjectFile,
@@ -79,6 +80,7 @@ export async function DELETE(_request: Request, context: CanvasProjectRouteConte
   try {
     const projectId = await resolveProjectId(context);
     await deleteCanvasProjectFile(projectId);
+    await deleteCanvasProjectAgentChatFile(projectId);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json(

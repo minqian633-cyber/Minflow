@@ -34,6 +34,10 @@ import {
   createUniversalDetailPageWorkflowTemplate,
   UNIVERSAL_DETAIL_PAGE_SKILL_ID,
 } from "../workflow-detail-page-template";
+import {
+  readProjectAgentMessagesFromServer,
+  saveProjectAgentMessagesToServer,
+} from "../project-storage";
 import { syncNodeReferencesWithEdges } from "../workflow-reference-sync";
 import type {
   AgentMessage,
@@ -95,6 +99,7 @@ function resolveRunHistoryScopeKey(workflowName?: string) {
 }
 
 type WorkflowAgentConfig = {
+  projectId?: string;
   workflowName?: string;
   nodes: WorkflowCanvasNode[];
   edges: WorkflowCanvasEdge[];
@@ -1250,6 +1255,8 @@ function createRunHistoryEntry(run: AgentRun, snapshot?: AgentRunSnapshot): Agen
 }
 
 export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentController {
+  const projectId = config.projectId;
+  const addNotice = config.addNotice;
   const runHistoryScopeKey = useMemo(() => resolveRunHistoryScopeKey(config.workflowName), [config.workflowName]);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [runs, setRuns] = useState<AgentRun[]>([]);
@@ -1267,10 +1274,81 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [universalDetailPageSession, setUniversalDetailPageSession] = useState<UniversalDetailPageSession | null>(null);
+  const [loadedAgentChatProjectId, setLoadedAgentChatProjectId] = useState<string | null>(null);
   const latestNodesRef = useRef(config.nodes);
   const latestEdgesRef = useRef(config.edges);
   const runHistoryRef = useRef<AgentRunSnapshot[]>([]);
   const undoneRunIdsRef = useRef<string[]>([]);
+  const agentChatSaveNoticeShownRef = useRef(false);
+  const agentChatLastSavedSignatureRef = useRef("");
+
+  useEffect(() => {
+    if (!projectId) {
+      const resetTimer = window.setTimeout(() => {
+        setMessages([]);
+        setLoadedAgentChatProjectId(null);
+        agentChatLastSavedSignatureRef.current = "";
+      }, 0);
+      return () => window.clearTimeout(resetTimer);
+    }
+
+    let cancelled = false;
+    const resetTimer = window.setTimeout(() => {
+      if (cancelled) return;
+      setMessages([]);
+      setLoadedAgentChatProjectId(null);
+      agentChatLastSavedSignatureRef.current = "";
+    }, 0);
+
+    void readProjectAgentMessagesFromServer(projectId).then(
+      (projectMessages) => {
+        if (cancelled) return;
+        window.clearTimeout(resetTimer);
+        setMessages(projectMessages);
+        setLoadedAgentChatProjectId(projectId);
+        agentChatLastSavedSignatureRef.current = JSON.stringify(projectMessages);
+        agentChatSaveNoticeShownRef.current = false;
+      },
+      (error) => {
+        if (cancelled) return;
+        window.clearTimeout(resetTimer);
+        console.warn("[workflow-agent] failed to load project agent chat", error);
+        setMessages([]);
+        setLoadedAgentChatProjectId(projectId);
+        agentChatLastSavedSignatureRef.current = "";
+        addNotice("Agent 对话读取失败，本次会话仍可继续，但刷新后可能不会恢复。");
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(resetTimer);
+    };
+  }, [addNotice, projectId]);
+
+  useEffect(() => {
+    if (!projectId || loadedAgentChatProjectId !== projectId || messages.length === 0) return;
+    const messagesSignature = JSON.stringify(messages);
+    if (agentChatLastSavedSignatureRef.current === messagesSignature) return;
+
+    const timeoutId = window.setTimeout(() => {
+      void saveProjectAgentMessagesToServer(projectId, messages).then(
+        () => {
+          agentChatLastSavedSignatureRef.current = messagesSignature;
+          agentChatSaveNoticeShownRef.current = false;
+        },
+        (error) => {
+          console.warn("[workflow-agent] failed to save project agent chat", error);
+          if (!agentChatSaveNoticeShownRef.current) {
+            addNotice("Agent 对话保存失败，本次刷新前仍可查看。");
+          }
+          agentChatSaveNoticeShownRef.current = true;
+        }
+      );
+    }, 800);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [addNotice, loadedAgentChatProjectId, messages, projectId]);
 
   useEffect(() => {
     latestNodesRef.current = config.nodes;

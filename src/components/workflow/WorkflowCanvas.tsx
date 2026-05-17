@@ -1342,6 +1342,30 @@ function getImageNodeRestingStatus(node: WorkflowCanvasNode): WorkflowCanvasNode
   return "idle";
 }
 
+function clearInterruptedImageGeneration(node: WorkflowCanvasNode, message: string): WorkflowCanvasNode {
+  if (
+    node.data.kind !== "image" ||
+    (node.data.status !== "running" && !node.data.runningStartedAt && !node.data.canCancelGeneration)
+  ) {
+    return node;
+  }
+
+  return {
+    ...node,
+    data: {
+      ...node.data,
+      status: getImageNodeRestingStatus(node),
+      runningStartedAt: undefined,
+      canCancelGeneration: false,
+      error: {
+        message,
+        code: "image_generation_interrupted",
+        at: new Date().toISOString(),
+      },
+    },
+  };
+}
+
 function getNodeVisualRect(nodeElement: HTMLElement, selectedNode: WorkflowCanvasNode) {
   const baseRect = nodeElement.getBoundingClientRect();
   let left = baseRect.left;
@@ -1877,15 +1901,27 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       if (!detail?.nodeId) return;
 
       const controller = imageGenerationControllersRef.current.get(detail.nodeId);
-      if (!controller || controller.signal.aborted) return;
-      controller.abort();
+      if (controller && !controller.signal.aborted) {
+        controller.abort();
+        return;
+      }
+
+      imageGenerationControllersRef.current.delete(detail.nodeId);
+      setNodes((current) =>
+        current.map((node) =>
+          node.id === detail.nodeId
+            ? clearInterruptedImageGeneration(node, "上次图片生成已中断，请重新生成。")
+            : node
+        )
+      );
+      showNotice("已停止这个节点的生成中状态，请重新生成。");
     };
 
     window.addEventListener(IMAGE_GENERATION_CANCEL_EVENT, handleCancelImageGeneration as EventListener);
     return () => {
       window.removeEventListener(IMAGE_GENERATION_CANCEL_EVENT, handleCancelImageGeneration as EventListener);
     };
-  }, []);
+  }, [setNodes, showNotice]);
 
   useEffect(() => {
     const handleNodeResizeHistory = (event: Event) => {
@@ -2243,11 +2279,14 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           if (document && !cancelled) {
             const hydratedNodes = await hydrateWorkflowNodeAssets(document.nodes, trackAssetObjectUrl);
             if (cancelled) return;
+            const restoredNodes = hydratedNodes.map((node) =>
+              clearInterruptedImageGeneration(node, "上次图片生成在页面关闭或刷新时中断，请重新生成。")
+            );
 
             workflowIdRef.current = projectId ?? document.id;
             setWorkflowName(document.name);
             applyCanvasSnapshot(
-              createCanvasSnapshot(hydratedNodes, document.edges, {
+              createCanvasSnapshot(restoredNodes, document.edges, {
                 selectedNodeId: null,
                 selectedNodeIds: [],
                 selectedEdgeIds: [],
@@ -4843,6 +4882,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   ]);
 
   const agent = useWorkflowAgent({
+    projectId,
     workflowName,
     nodes,
     edges,
