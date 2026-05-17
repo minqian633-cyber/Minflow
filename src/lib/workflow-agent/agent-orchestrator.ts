@@ -7,6 +7,7 @@ import {
   matchWorkflowAgentTemplate,
 } from "./agent-templates";
 import { planVisualBrief } from "./visual-brief-planner";
+import { buildVisualBriefCorrectionPrompt } from "./visual-brief-correction";
 import { isBlobVisualBriefImageUrl } from "./visual-brief-schemas";
 import type {
   AgentCanvasContext,
@@ -24,7 +25,7 @@ import type {
   WorkflowAgentRunRequest,
   WorkflowAgentRunResponse,
 } from "./agent-types";
-import type { VisualBriefPlan, VisualBriefReferenceImage } from "./visual-brief-types";
+import type { VisualBriefPlan, VisualBriefReferenceImage, WorkflowVisualBriefMetadata } from "./visual-brief-types";
 
 type RunWorkflowAgentOrchestratorInput = Pick<
   WorkflowAgentRunRequest,
@@ -1009,6 +1010,131 @@ function buildVisualBriefGeneratePlan(input: {
   };
 }
 
+function getVisualBriefCorrectionTarget(
+  context: AgentCanvasContext,
+  targetNodeId: string
+): AgentCanvasNodeSummary | null {
+  const targetNode = context.nodes.find((node) => node.id === targetNodeId);
+  if (!targetNode || targetNode.kind !== "image") return null;
+  if (!targetNode.visualBrief?.finalImagePrompt?.trim()) return null;
+  return targetNode;
+}
+
+function getVisualBriefCorrectionReferenceImages(input: {
+  baseVisualBrief: WorkflowVisualBriefMetadata;
+  targetNodeId: string;
+  referenceImages: VisualBriefReferenceImage[];
+}) {
+  const sourceReferenceNodeIds = input.baseVisualBrief.sourceReferenceNodeIds.filter(
+    (nodeId) => nodeId !== input.targetNodeId
+  );
+  if (sourceReferenceNodeIds.length === 0) return null;
+  if (input.referenceImages.length !== sourceReferenceNodeIds.length) return null;
+
+  const hasStableSourceOrder = sourceReferenceNodeIds.every(
+    (nodeId, index) => input.referenceImages[index]?.nodeId === nodeId
+  );
+  if (!hasStableSourceOrder) return null;
+
+  return input.referenceImages;
+}
+
+function buildVisualBriefCorrectionSummary(targetNode: AgentCanvasNodeSummary) {
+  return `已基于上一版 VisualBrief 重新生成修正版：${targetNode.title || targetNode.id}。`;
+}
+
+function buildVisualBriefCorrectionGeneratePlan(input: {
+  message: string;
+  context: AgentCanvasContext;
+  targetNode: AgentCanvasNodeSummary;
+  referenceImages: VisualBriefReferenceImage[];
+  imageGenerationSettings?: AgentImageGenerationSettings;
+}): WorkflowAgentPlan {
+  const baseVisualBrief = input.targetNode.visualBrief;
+  if (!baseVisualBrief) {
+    return buildFallbackPlan("这次没有修改画布。", "找不到上一轮 VisualBrief metadata，已退回普通 Agent 流程。");
+  }
+
+  const imageNodeId = createId("agent_image");
+  const sourceReferenceNodeIds = input.referenceImages.map((image) => image.nodeId);
+  const nodePosition = buildNodePosition(input.context, 420, 40, input.targetNode.id);
+  const metadataCreatedAt = nowIso();
+  const { strengthenedPrompt } = buildVisualBriefCorrectionPrompt({
+    baseVisualBrief,
+    userFeedback: input.message,
+  });
+  const imageGenerationSettings = input.imageGenerationSettings ?? input.targetNode.imageGenerationSettings;
+  const nextVisualBrief: WorkflowVisualBriefMetadata = {
+    ...baseVisualBrief,
+    originalUserMessage: input.message,
+    finalImagePrompt: strengthenedPrompt,
+    sourceReferenceNodeIds,
+    createdAt: metadataCreatedAt,
+    correction: {
+      correctionOf: input.targetNode.id,
+      userFeedback: input.message,
+      baseFinalImagePrompt: baseVisualBrief.finalImagePrompt,
+      strengthenedPrompt,
+      sourceReferenceNodeIds,
+      createdAt: metadataCreatedAt,
+    },
+  };
+  const createNodePatch: AgentPatch = {
+    op: "create_node",
+    nodeId: imageNodeId,
+    nodeKind: "image",
+    position: nodePosition,
+    node: {
+      title: "Visual Brief 修正版",
+      eyebrow: "图片",
+      prompt: strengthenedPrompt,
+      model: imageGenerationSettings?.model ?? input.targetNode.model ?? "gpt-image-2",
+      mode: "generate",
+      status: "ready",
+      imageGenerationSettings,
+      visualBrief: nextVisualBrief,
+    },
+  };
+  const referencePatches: AgentPatch[] = input.referenceImages.flatMap((image) => [
+    {
+      op: "create_edge" as const,
+      sourceNodeId: image.nodeId,
+      targetNodeId: imageNodeId,
+    },
+    {
+      op: "add_node_reference" as const,
+      nodeId: imageNodeId,
+      sourceNodeId: image.nodeId,
+    },
+  ]);
+
+  return {
+    source: LLM_PLAN_SOURCE,
+    intent: "visual_brief_correction",
+    summary: buildVisualBriefCorrectionSummary(input.targetNode),
+    steps: [
+      makePlanStep("analysis", "读取上一版 Visual Brief", "定位上一轮 image 节点，读取 finalImagePrompt、referenceRoles 和原始 sourceReferenceNodeIds。"),
+      makePlanStep("planning", "补强反馈约束", "根据本轮用户反馈生成 strengthenedPrompt，保留上一轮产品保护和 negative constraints。"),
+      makePlanStep("patch", "创建修正版图片节点", "永远新建 image 节点，并按上一轮原始参考图顺序绑定 references。"),
+      makePlanStep("tool_call", "执行图片生成", "调用现有 run_image_generation，把修正版结果回写到新 image 节点。"),
+    ],
+    actions: [],
+    patches: [
+      createNodePatch,
+      ...referencePatches,
+      { op: "show_notice", message: "已基于上一版 Visual Brief 创建修正版出图节点，开始重新生成。" },
+    ],
+    toolCalls: [
+      {
+        id: createId("agent_tool"),
+        name: "run_image_generation",
+        arguments: { nodeId: imageNodeId },
+      },
+    ],
+    requiresConfirmation: false,
+  };
+}
+
 function tryBuildTemplatePlan(message: string, context: AgentCanvasContext): WorkflowAgentPlan | null {
   const normalized = normalizeMessage(message);
   const focusedNode = getNodeByPreference(context);
@@ -1504,6 +1630,38 @@ export async function runWorkflowAgentOrchestrator(
   }
 
   const visualBriefReferenceImages = input.options?.visualBriefReferenceImages ?? [];
+  const visualBriefCorrection = input.options?.visualBriefCorrection;
+  if (visualBriefCorrection) {
+    const targetNode = getVisualBriefCorrectionTarget(input.canvasContext, visualBriefCorrection.targetNodeId);
+    const correctionReferenceImages = targetNode?.visualBrief
+      ? getVisualBriefCorrectionReferenceImages({
+          baseVisualBrief: targetNode.visualBrief,
+          targetNodeId: targetNode.id,
+          referenceImages: visualBriefReferenceImages,
+        })
+      : null;
+
+    if (targetNode && correctionReferenceImages) {
+      if (correctionReferenceImages.some((image) => isBlobVisualBriefImageUrl(image.imageUrl))) {
+        return buildResponse(
+          input.message,
+          buildFallbackPlan("参考图暂时不可读取。", "VisualBrief Feedback Correction 不能读取 blob: 图片，请先让前端把原始参考图转换为模型可读图片。")
+        );
+      }
+
+      return buildResponse(
+        input.message,
+        buildVisualBriefCorrectionGeneratePlan({
+          message: visualBriefCorrection.userFeedback || input.message,
+          context: input.canvasContext,
+          targetNode,
+          referenceImages: correctionReferenceImages,
+          imageGenerationSettings: input.options?.imageGenerationSettings,
+        })
+      );
+    }
+  }
+
   if (isVisualBriefGenerationRequest(input.message, visualBriefReferenceImages)) {
     if (visualBriefReferenceImages.some((image) => isBlobVisualBriefImageUrl(image.imageUrl))) {
       return buildResponse(

@@ -52,6 +52,7 @@ const workflowAgentIntentSchema = z.enum([
   "build_hero_flow",
   "build_ecommerce_main_image_flow",
   "visual_brief_generate",
+  "visual_brief_correction",
   "explain_workflow",
   "destructive_request",
   "reject_request",
@@ -164,6 +165,8 @@ const canvasNodeSummarySchema = z.object({
     .optional(),
   referenceCount: z.number().int().min(0).default(0),
   references: z.array(nodeReferenceSummarySchema).default([]),
+  visualBrief: workflowVisualBriefMetadataSchema.optional(),
+  imageGenerationSettings: agentImageGenerationSettingsSchema.optional(),
 });
 
 const canvasEdgeSummarySchema = z.object({
@@ -518,6 +521,12 @@ export function parseWorkflowAgentRunRequest(body: unknown): WorkflowAgentRunReq
               .optional()
               .transform((value) => (value ? parseVisualBriefReferenceImages(value) : undefined)),
             visualBriefPlannerMessage: z.string().trim().min(1).max(12000).optional(),
+            visualBriefCorrection: z
+              .object({
+                targetNodeId: z.string().trim().min(1).max(200),
+                userFeedback: z.string().trim().min(1).max(2000),
+              })
+              .optional(),
             imageGenerationSettings: agentImageGenerationSettingsSchema.optional(),
           })
           .optional(),

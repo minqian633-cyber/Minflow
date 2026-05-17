@@ -43,6 +43,15 @@ export type VisualBriefPlan = {
   finalImagePrompt: string;
 };
 
+export type VisualBriefCorrectionMetadata = {
+  correctionOf: string;
+  userFeedback: string;
+  baseFinalImagePrompt: string;
+  strengthenedPrompt: string;
+  sourceReferenceNodeIds: string[];
+  createdAt: string;
+};
+
 export type WorkflowVisualBriefMetadata = {
   originalUserMessage: string;
   finalImagePrompt: string;
@@ -52,4 +61,5 @@ export type WorkflowVisualBriefMetadata = {
   negativeConstraints: string[];
   sourceReferenceNodeIds: string[];
   createdAt: string;
+  correction?: VisualBriefCorrectionMetadata;
 };

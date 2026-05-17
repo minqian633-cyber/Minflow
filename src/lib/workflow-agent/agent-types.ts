@@ -61,6 +61,7 @@ export type WorkflowAgentIntent =
   | "build_hero_flow"
   | "build_ecommerce_main_image_flow"
   | "visual_brief_generate"
+  | "visual_brief_correction"
   | "explain_workflow"
   | "destructive_request"
   | "reject_request"
@@ -165,6 +166,8 @@ export type AgentCanvasNodeSummary = {
   };
   referenceCount: number;
   references: AgentNodeReferenceSummary[];
+  visualBrief?: WorkflowVisualBriefMetadata;
+  imageGenerationSettings?: AgentImageGenerationSettings;
 };
 
 export type WorkflowAgentTemplateValidationResult = {
@@ -541,6 +544,10 @@ export type WorkflowAgentRunRequest = {
     plannerModel?: string;
     visualBriefReferenceImages?: VisualBriefReferenceImage[];
     visualBriefPlannerMessage?: string;
+    visualBriefCorrection?: {
+      targetNodeId: string;
+      userFeedback: string;
+    };
     imageGenerationSettings?: AgentImageGenerationSettings;
   };
 };

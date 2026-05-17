@@ -1,5 +1,5 @@
 import type { Viewport } from "@xyflow/react";
-import type { AgentCanvasContext, AgentCanvasNodeSummary, AgentNodeReferenceSummary } from "./agent-types";
+import type { AgentCanvasContext, AgentCanvasNodeSummary, AgentImageGenerationSettings, AgentNodeReferenceSummary } from "./agent-types";
 import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams, WorkflowTextParams } from "../workflow-types";
 
 const MAX_CONTEXT_NODES = 80;
@@ -38,6 +38,19 @@ function summarizeReferences(node: WorkflowCanvasNode): AgentNodeReferenceSummar
     hasImage: Boolean(reference.imageUrl),
     imageName: reference.imageName,
   }));
+}
+
+function summarizeImageGenerationSettings(params: WorkflowImageParams): AgentImageGenerationSettings {
+  return {
+    model: params.model,
+    aspectRatio: params.aspectRatio,
+    quality: params.quality,
+    resolution: params.resolution,
+    multiplier:
+      params.multiplier === "1x" || params.multiplier === "2x" || params.multiplier === "4x" || params.multiplier === "8x"
+        ? params.multiplier
+        : undefined,
+  };
 }
 
 function isUsableImageUrl(value: unknown) {
@@ -156,6 +169,8 @@ function summarizeNode(node: WorkflowCanvasNode): AgentCanvasNodeSummary {
 
   return {
     ...baseSummary,
+    visualBrief: node.data.visualBrief,
+    imageGenerationSettings: summarizeImageGenerationSettings(params),
     imageSummary: {
       imageName: params.sourceImageName || undefined,
       hasImage: hasAnyImageSignal,
