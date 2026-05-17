@@ -211,8 +211,9 @@ const ASSET_HISTORY_PAGE_LIMIT = 30;
 const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
 const NODE_RESIZE_HISTORY_EVENT = "minflow:workflow-node-resize-history";
 const MODEL_REFERENCE_IMAGE_MAX_DIMENSION = 2048;
-const MODEL_REFERENCE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
-const MODEL_REFERENCE_DATA_URL_MAX_CHARS = 7 * 1024 * 1024;
+const MODEL_REFERENCE_IMAGE_TARGET_BYTES = 2 * 1024 * 1024;
+const MODEL_REFERENCE_DATA_URL_MAX_CHARS = Math.ceil((MODEL_REFERENCE_IMAGE_TARGET_BYTES * 4) / 3) + 256_000;
+const MODEL_REFERENCE_IMAGE_QUALITY_STEPS = [0.9, 0.82, 0.74, 0.66];
 const CANVAS_MIN_ZOOM = 0.25;
 const CANVAS_MAX_ZOOM = 1.8;
 const IMAGE_PROMPT_BOX_MIN_HEIGHT = 48;
@@ -473,37 +474,65 @@ function canvasToDataUrl(canvas: HTMLCanvasElement, type: string, quality?: numb
   });
 }
 
+async function createCompressedModelReferenceDataUrl(bitmap: ImageBitmap) {
+  const maxDimension = Math.max(bitmap.width, bitmap.height);
+  const scale = Math.min(1, MODEL_REFERENCE_IMAGE_MAX_DIMENSION / maxDimension);
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, width, height);
+  context.drawImage(bitmap, 0, 0, width, height);
+
+  let fallbackDataUrl: string | null = null;
+  for (const quality of MODEL_REFERENCE_IMAGE_QUALITY_STEPS) {
+    const dataUrl = await canvasToDataUrl(canvas, "image/jpeg", quality);
+    fallbackDataUrl = dataUrl;
+    if (dataUrl.length <= MODEL_REFERENCE_DATA_URL_MAX_CHARS) return dataUrl;
+  }
+
+  return fallbackDataUrl;
+}
+
 async function blobToModelReferenceDataUrl(blob: Blob) {
   if (!blob.type.startsWith("image/") || blob.type === "image/gif") {
-    return blobToDataUrl(blob);
+    const dataUrl = await blobToDataUrl(blob);
+    if (dataUrl.length > MODEL_REFERENCE_DATA_URL_MAX_CHARS) {
+      throw new Error("参考图过大，已中止生成，请压缩后重试。");
+    }
+    return dataUrl;
   }
 
   let bitmap: ImageBitmap | null = null;
   try {
     bitmap = await createImageBitmap(blob);
   } catch {
-    return blobToDataUrl(blob);
+    const dataUrl = await blobToDataUrl(blob);
+    if (dataUrl.length > MODEL_REFERENCE_DATA_URL_MAX_CHARS) {
+      throw new Error("参考图过大，已中止生成，请压缩后重试。");
+    }
+    return dataUrl;
   }
 
   try {
     const maxDimension = Math.max(bitmap.width, bitmap.height);
-    const shouldCompress = maxDimension > MODEL_REFERENCE_IMAGE_MAX_DIMENSION || blob.size > MODEL_REFERENCE_IMAGE_MAX_BYTES;
-    if (!shouldCompress) return blobToDataUrl(blob);
+    const shouldCompress =
+      maxDimension > MODEL_REFERENCE_IMAGE_MAX_DIMENSION || blob.size > MODEL_REFERENCE_IMAGE_TARGET_BYTES;
+    if (!shouldCompress) {
+      const dataUrl = await blobToDataUrl(blob);
+      if (dataUrl.length <= MODEL_REFERENCE_DATA_URL_MAX_CHARS) return dataUrl;
+    }
 
-    const scale = Math.min(1, MODEL_REFERENCE_IMAGE_MAX_DIMENSION / maxDimension);
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
+    const compressedDataUrl = await createCompressedModelReferenceDataUrl(bitmap);
+    if (compressedDataUrl && compressedDataUrl.length <= MODEL_REFERENCE_DATA_URL_MAX_CHARS) return compressedDataUrl;
 
-    const context = canvas.getContext("2d");
-    if (!context) return blobToDataUrl(blob);
-
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, width, height);
-    context.drawImage(bitmap, 0, 0, width, height);
-    return canvasToDataUrl(canvas, "image/jpeg", 0.9);
+    throw new Error("参考图过大，已中止生成，请减少参考图数量或压缩图片后重试。");
   } finally {
     bitmap.close();
   }
@@ -1264,7 +1293,7 @@ function getPromptPanelScale(zoom: number) {
 
 function getReasoningModelId(model: string) {
   const trimmed = model.trim();
-  return /^gpt[-_.a-z0-9]+$/i.test(trimmed) ? trimmed : "gpt-5.4";
+  return /^gpt[-_.a-z0-9]+$/i.test(trimmed) ? trimmed : "gpt-5.5";
 }
 
 function getImageModelId(model: string) {

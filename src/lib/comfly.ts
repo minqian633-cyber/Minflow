@@ -10,6 +10,7 @@ import {
 
 type ComflyJson = Record<string, unknown>;
 const DEFAULT_COMFLY_IMAGE_TIMEOUT_MS = 12 * 60 * 1000;
+const MAX_COMFLY_REFERENCE_IMAGE_BYTES = 8 * 1024 * 1024;
 
 export class ComflyApiError extends Error {
   status: number;
@@ -105,7 +106,7 @@ export function getComflyConfig() {
   const baseUrl = normalizeComflyBaseUrl(process.env.COMFLY_API_BASE_URL);
   const apiKey = process.env.COMFLY_API_KEY;
   const imageModel = process.env.COMFLY_IMAGE_MODEL || "gpt-image-2";
-  const reasoningModel = process.env.COMFLY_REASONING_MODEL || "gpt-5.4";
+  const reasoningModel = process.env.COMFLY_REASONING_MODEL || "gpt-5.5";
 
   if (!baseUrl) {
     throw new Error("Missing COMFLY_API_BASE_URL");
@@ -411,13 +412,29 @@ function bufferToArrayBuffer(buffer: Buffer) {
   return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
 }
 
+function parseImageDataUrl(url: string, index: number) {
+  const commaIndex = url.indexOf(",");
+  if (commaIndex < 0) throw new Error(`Reference image ${index + 1} is not a valid data URL`);
+
+  const header = url.slice(0, commaIndex);
+  const payload = url.slice(commaIndex + 1);
+  const mimeMatch = /^data:(image\/[a-zA-Z0-9.+-]+);base64$/i.exec(header);
+  if (!mimeMatch) throw new Error(`Reference image ${index + 1} is not a valid base64 image data URL`);
+
+  const buffer = Buffer.from(payload.replace(/\s/g, ""), "base64");
+  if (buffer.byteLength > MAX_COMFLY_REFERENCE_IMAGE_BYTES) {
+    throw new Error(`Reference image ${index + 1} is too large after compression`);
+  }
+
+  return {
+    mimeType: mimeMatch[1],
+    buffer,
+  };
+}
+
 async function imageUrlToBlob(url: string, index: number) {
   if (url.startsWith("data:image/")) {
-    const match = url.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/);
-    if (!match) throw new Error(`Reference image ${index + 1} is not a valid data URL`);
-
-    const mimeType = match[1];
-    const buffer = Buffer.from(match[2].replace(/\s/g, ""), "base64");
+    const { mimeType, buffer } = parseImageDataUrl(url, index);
     return {
       blob: new Blob([bufferToArrayBuffer(buffer)], { type: mimeType }),
       filename: `reference-${index + 1}.${mimeToExtension(mimeType)}`,

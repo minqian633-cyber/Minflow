@@ -82,9 +82,9 @@ class ReasonRouteError extends Error {
 }
 
 const MAX_REASON_IMAGE_BYTES = 8 * 1024 * 1024;
-const DEFAULT_REASONING_MODEL = "gpt-5.4";
-const DEFAULT_VISION_REASONING_MODEL = "gpt-5.4";
-const VISION_MODEL_ALLOWLIST = new Set(["gpt-5.4", "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini"]);
+const DEFAULT_REASONING_MODEL = "gpt-5.5";
+const DEFAULT_VISION_REASONING_MODEL = "gpt-5.5";
+const VISION_MODEL_ALLOWLIST = new Set(["gpt-5.5", "gpt-5.4", "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini"]);
 
 async function getReverseImagePrompt() {
   const promptPath =

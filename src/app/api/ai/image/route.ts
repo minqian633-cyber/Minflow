@@ -21,6 +21,18 @@ type ImageResolution = "1K" | "2K" | "4K";
 type ImageQuality = "low" | "medium" | "high";
 
 const validAspectRatios = new Set<ImageAspectRatio>(["1:1", "3:4", "4:3", "2:3", "3:2", "4:5", "5:4", "16:9", "9:16", "21:9", "9:21"]);
+const MAX_IMAGE_ROUTE_REFERENCE_URL_CHARS = 4 * 1024 * 1024;
+const MAX_IMAGE_ROUTE_REFERENCE_URLS_TOTAL_CHARS = 14 * 1024 * 1024;
+
+class ImageGenerationInputError extends Error {
+  status: number;
+
+  constructor(message: string, status = 413) {
+    super(message);
+    this.name = "ImageGenerationInputError";
+    this.status = status;
+  }
+}
 
 const sizeByResolutionAndRatio: Record<ImageResolution, Record<ImageAspectRatio, string>> = {
   "1K": {
@@ -129,6 +141,18 @@ function normalizeImageUrls(value: unknown, origin: string | undefined) {
   return imageUrlCandidates.filter((url): url is string => isPotentiallyConsumableImageUrl(url));
 }
 
+function assertImageUrlPayloadFitsRouteBudget(imageUrls: string[]) {
+  const oversizedIndex = imageUrls.findIndex((url) => url.startsWith("data:") && url.length > MAX_IMAGE_ROUTE_REFERENCE_URL_CHARS);
+  if (oversizedIndex >= 0) {
+    throw new ImageGenerationInputError(`第 ${oversizedIndex + 1} 张参考图数据过大，已中止生成。请压缩图片后重试。`);
+  }
+
+  const totalChars = imageUrls.reduce((sum, url) => sum + url.length, 0);
+  if (totalChars > MAX_IMAGE_ROUTE_REFERENCE_URLS_TOTAL_CHARS) {
+    throw new ImageGenerationInputError("参考图数据总量过大，已中止生成。请减少参考图数量或压缩图片后重试。");
+  }
+}
+
 function logImageRouteDiagnostics(input: {
   promptLength: number;
   imageUrls: string[];
@@ -148,6 +172,8 @@ function logImageRouteDiagnostics(input: {
       size: input.size,
       apiRouteReceivedImageCount: input.imageUrls.length,
       upstreamPayloadImageCount: input.imageUrls.length,
+      referenceUrlTotalChars: input.imageUrls.reduce((sum, url) => sum + url.length, 0),
+      referenceUrlMaxChars: Math.max(0, ...input.imageUrls.map((url) => url.length)),
       configuredTimeoutMs: getDefaultComflyImageTimeoutMs(),
       imageInputKinds: Array.from(new Set(input.imageUrls.map(classifyImageUrl))),
       hasDataUrl: input.imageUrls.some((url) => url.startsWith("data:")),
@@ -164,6 +190,8 @@ function logImageRouteDiagnostics(input: {
     size: input.size,
     apiRouteReceivedImageCount: input.imageUrls.length,
     upstreamPayloadImageCount: input.imageUrls.length,
+    referenceUrlTotalChars: input.imageUrls.reduce((sum, url) => sum + url.length, 0),
+    referenceUrlMaxChars: Math.max(0, ...input.imageUrls.map((url) => url.length)),
     configuredTimeoutMs: getDefaultComflyImageTimeoutMs(),
     imageInputKinds: Array.from(new Set(input.imageUrls.map(classifyImageUrl))),
     hasDataUrl: input.imageUrls.some((url) => url.startsWith("data:")),
@@ -215,6 +243,52 @@ function mergeGeneratedImages(results: ImageGenerationRouteResult[]) {
   }
 
   return images;
+}
+
+async function runSequentialImageGenerationRequests(input: ImageGenerationRouteInput) {
+  const results: ImageGenerationRouteResult[] = [];
+  let lastError: unknown;
+
+  for (let index = 0; index < input.count; index += 1) {
+    try {
+      results.push(
+        await runImageGenerationRequest({
+          ...input,
+          count: 1,
+        })
+      );
+    } catch (error) {
+      lastError = error;
+      if (mergeGeneratedImages(results).length === 0) throw error;
+      console.warn("[api/ai/image] stopped sequential image generation after partial success", {
+        requestedCount: input.count,
+        completedRequests: results.length,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      break;
+    }
+  }
+
+  const images = mergeGeneratedImages(results);
+  if (images.length === 0 && lastError) throw lastError;
+
+  if (images.length < input.count) {
+    console.warn("[api/ai/image] generated fewer images than requested", {
+      requestedCount: input.count,
+      returnedCount: images.length,
+      model: input.model,
+    });
+  }
+
+  return {
+    images,
+    raw:
+      results.length === 1
+        ? results[0]?.raw ?? {}
+        : {
+            sequential: results.map((result) => result.raw),
+          },
+  };
 }
 
 async function fillMissingGeneratedImages(input: ImageGenerationRouteInput, initial: ImageGenerationRouteResult) {
@@ -282,6 +356,7 @@ export async function POST(request: NextRequest) {
     const count = clampCount(body.count);
     const imageUrls = normalizeImageUrls(body.imageUrls, getRequestOrigin(request));
     const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
+    assertImageUrlPayloadFitsRouteBudget(imageUrls);
     logImageRouteDiagnostics({ promptLength: prompt.length, imageUrls, ratio, resolution, quality, size, model });
 
     const generationInput = {
@@ -292,17 +367,21 @@ export async function POST(request: NextRequest) {
       imageUrls,
       model,
     };
-    const initialResult = await runImageGenerationRequest(generationInput);
     const result =
-      count > 1 && initialResult.images.length < count
-        ? await fillMissingGeneratedImages(generationInput, initialResult)
-        : initialResult;
+      count > 1 && imageUrls.length > 0
+        ? await runSequentialImageGenerationRequests(generationInput)
+        : await (async () => {
+            const initialResult = await runImageGenerationRequest(generationInput);
+            return count > 1 && initialResult.images.length < count
+              ? fillMissingGeneratedImages(generationInput, initialResult)
+              : initialResult;
+          })();
 
     return NextResponse.json(result);
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Image generation failed" },
-      { status: 500 }
+      { status: error instanceof ImageGenerationInputError ? error.status : 500 }
     );
   }
 }
