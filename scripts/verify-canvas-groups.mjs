@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import path from "node:path";
+import ts from "typescript";
+
+const repoRoot = process.cwd();
+const sourcePath = path.join(repoRoot, "src", "components", "workflow", "canvas-groups.ts");
+const outputDir = path.join(repoRoot, ".codex-runlogs", "canvas-groups");
+const outputPath = path.join(outputDir, "canvas-groups.mjs");
+
+const source = await readFile(sourcePath, "utf8");
+const transpiled = ts.transpileModule(source, {
+  compilerOptions: {
+    module: ts.ModuleKind.ES2022,
+    target: ts.ScriptTarget.ES2022,
+  },
+});
+
+await mkdir(outputDir, { recursive: true });
+await writeFile(outputPath, transpiled.outputText, "utf8");
+
+const groups = await import(pathToFileURL(outputPath).href);
+
+const legacyGroups = groups.normalizeWorkflowCanvasGroups(undefined);
+assert.deepEqual(legacyGroups, [], "old documents without canvasGroups should normalize to []");
+
+const normalized = groups.normalizeWorkflowCanvasGroups([
+  {
+    id: "group-a",
+    name: "  First Group  ",
+    nodeIds: ["a", "b", "a"],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:01.000Z",
+  },
+  { id: "invalid-single-node", nodeIds: ["c"] },
+]);
+assert.equal(normalized.length, 1, "groups with fewer than two nodes should be dropped");
+assert.equal(normalized[0].name, "First Group");
+assert.deepEqual(normalized[0].nodeIds, ["a", "b"], "group nodeIds should be unique and stable");
+
+const cleaned = groups.cleanupWorkflowCanvasGroups(
+  [
+    { id: "group-a", name: "A", nodeIds: ["a", "b", "gone"], createdAt: "c", updatedAt: "u" },
+    { id: "group-b", name: "B", nodeIds: ["b", "c"], createdAt: "c", updatedAt: "u" },
+    { id: "group-c", name: "C", nodeIds: ["d", "gone"], createdAt: "c", updatedAt: "u" },
+  ],
+  ["a", "b", "c", "d"],
+  "2026-01-02T00:00:00.000Z"
+);
+assert.deepEqual(
+  cleaned.map((group) => ({ id: group.id, nodeIds: group.nodeIds })),
+  [{ id: "group-a", nodeIds: ["a", "b"] }],
+  "cleanup should remove missing nodes, enforce one group per node, and drop groups below two nodes"
+);
+
+const created = groups.createCanvasGroup({ id: "group-new", name: "", nodeIds: ["x", "y", "x"] });
+assert.equal(created.name, "Group");
+assert.deepEqual(created.nodeIds, ["x", "y"]);
+assert.equal(groups.createCanvasGroup({ id: "bad", name: "Bad", nodeIds: ["x"] }), null);
+
+const items = [
+  { id: "a", x: 100, y: 100, width: 100, height: 80 },
+  { id: "b", x: 260, y: 140, width: 120, height: 90 },
+  { id: "c", x: 110, y: 320, width: 80, height: 70 },
+  { id: "d", x: 900, y: 900, width: 60, height: 60 },
+];
+
+const horizontal = groups.layoutCanvasItems(items.slice(0, 3), "horizontal", 40);
+assert.deepEqual(
+  horizontal.map((item) => ({ id: item.id, x: item.x, y: item.y })),
+  [
+    { id: "a", x: 100, y: 100 },
+    { id: "b", x: 240, y: 100 },
+    { id: "c", x: 400, y: 100 },
+  ],
+  "horizontal layout should keep order and use uniform spacing"
+);
+
+const vertical = groups.layoutCanvasItems(items.slice(0, 3), "vertical", 40);
+assert.deepEqual(
+  vertical.map((item) => ({ id: item.id, x: item.x, y: item.y })),
+  [
+    { id: "a", x: 100, y: 100 },
+    { id: "b", x: 100, y: 220 },
+    { id: "c", x: 100, y: 350 },
+  ],
+  "vertical layout should keep order and use uniform spacing"
+);
+
+const grid = groups.layoutCanvasItems(items.slice(0, 3), "grid", 40);
+assert.deepEqual(
+  grid.map((item) => ({ id: item.id, x: item.x, y: item.y })),
+  [
+    { id: "a", x: 100, y: 100 },
+    { id: "b", x: 260, y: 100 },
+    { id: "c", x: 100, y: 230 },
+  ],
+  "grid layout should use near-square columns"
+);
+
+const targetIds = new Set(["a", "b", "c"]);
+const laidOutById = new Map(horizontal.map((item) => [item.id, item]));
+const nextItems = items.map((item) => {
+  if (!targetIds.has(item.id)) return item;
+  const layoutItem = laidOutById.get(item.id);
+  return { ...item, x: layoutItem.x, y: layoutItem.y };
+});
+assert.deepEqual(nextItems.find((item) => item.id === "d"), items[3], "layout application should not move untargeted nodes");
+
+const bounds = groups.getCanvasItemsBounds(items.slice(0, 2), 24);
+assert.deepEqual(
+  bounds && { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom },
+  { left: 76, top: 76, right: 404, bottom: 254 },
+  "group bounds should be derived from live node bounds plus padding"
+);
+
+console.log("Canvas group verification passed.");

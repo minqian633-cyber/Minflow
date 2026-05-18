@@ -1,5 +1,6 @@
 import type {
   WorkflowCanvasEdge,
+  WorkflowCanvasGroup,
   WorkflowCanvasNode,
   WorkflowArtifact,
   WorkflowDocumentAsset,
@@ -20,6 +21,7 @@ import type {
   WorkflowTextParams,
   WorkflowValidationIssue,
 } from "./workflow-types";
+import { cleanupWorkflowCanvasGroups, normalizeWorkflowCanvasGroups } from "./canvas-groups";
 
 export const WORKFLOW_STORAGE_KEY = "minflow.workflow.local.v1";
 const MAX_NODE_HISTORY = 20;
@@ -438,6 +440,7 @@ function sanitizeWorkflowDocumentSnapshot(snapshot: WorkflowDocumentSnapshot): W
   return {
     nodes: snapshot.nodes.map(sanitizeWorkflowNodeForStorage),
     edges: snapshot.edges,
+    canvasGroups: normalizeWorkflowCanvasGroups(snapshot.canvasGroups),
     selection: normalizeWorkflowDocumentSelection(snapshot.selection),
   };
 }
@@ -488,6 +491,7 @@ function normalizeWorkflowDocumentSnapshot(value: unknown): WorkflowDocumentSnap
   return {
     nodes: (candidate.nodes as WorkflowCanvasNode[]).map(normalizeNode),
     edges: candidate.edges as WorkflowCanvasEdge[],
+    canvasGroups: normalizeWorkflowCanvasGroups(candidate.canvasGroups),
     selection: normalizeWorkflowDocumentSelection(candidate.selection),
   };
 }
@@ -552,11 +556,13 @@ export function buildWorkflowDocument(input: {
   name: string;
   nodes: WorkflowCanvasNode[];
   edges: WorkflowCanvasEdge[];
+  canvasGroups?: WorkflowCanvasGroup[];
   assets?: WorkflowDocumentAsset[];
   viewport: WorkflowDocument["viewport"];
   history?: WorkflowDocumentHistory;
 }): WorkflowDocument {
   const sanitizedNodes = input.nodes.map(sanitizeWorkflowNodeForStorage);
+  const nodeIds = sanitizedNodes.map((node) => node.id);
 
   return {
     version: 1,
@@ -564,6 +570,7 @@ export function buildWorkflowDocument(input: {
     name: input.name,
     nodes: sanitizedNodes,
     edges: input.edges,
+    canvasGroups: cleanupWorkflowCanvasGroups(normalizeWorkflowCanvasGroups(input.canvasGroups), nodeIds),
     assets: input.assets ?? collectWorkflowDocumentAssets(sanitizedNodes),
     viewport: input.viewport,
     history: sanitizeWorkflowDocumentHistory(input.history),
@@ -576,14 +583,16 @@ export function normalizeWorkflowDocument(value: unknown): WorkflowDocument | nu
 
   const candidate = value as Partial<WorkflowDocument>;
   if (!Array.isArray(candidate.nodes) || !Array.isArray(candidate.edges)) return null;
+  const nodes = (candidate.nodes as WorkflowCanvasNode[]).map(normalizeNode);
 
   return {
     version: 1,
     id: typeof candidate.id === "string" ? candidate.id : "local-workflow",
     name: typeof candidate.name === "string" ? candidate.name : "Untitled",
     updatedAt: typeof candidate.updatedAt === "string" ? candidate.updatedAt : new Date().toISOString(),
-    nodes: (candidate.nodes as WorkflowCanvasNode[]).map(normalizeNode),
+    nodes,
     edges: candidate.edges as WorkflowCanvasEdge[],
+    canvasGroups: cleanupWorkflowCanvasGroups(normalizeWorkflowCanvasGroups(candidate.canvasGroups), nodes.map((node) => node.id)),
     assets: normalizeWorkflowDocumentAssets(candidate.assets),
     viewport: candidate.viewport ?? { x: 0, y: 0, zoom: 1 },
     history: normalizeWorkflowDocumentHistory(candidate.history),

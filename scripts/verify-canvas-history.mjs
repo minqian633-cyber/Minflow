@@ -69,7 +69,7 @@ function snapshot(nodes, edges, selection = {}) {
     selectedNodeId: selection.selectedNodeId ?? null,
     selectedNodeIds: selection.selectedNodeIds ?? [],
     selectedEdgeIds: selection.selectedEdgeIds ?? [],
-  });
+  }, selection.canvasGroups ?? []);
 }
 
 function commit(state, label, before, after) {
@@ -146,7 +146,29 @@ assert.deepEqual(
   "batch move should undo as one action"
 );
 
-state = result.state;
+state = history.createCanvasHistoryState();
+const group = {
+  id: "group-a-b",
+  name: "Group AB",
+  nodeIds: ["node-a", "node-b"],
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+const beforeGroup = snapshot([nodeA, nodeB], [], { selectedNodeId: "node-a", selectedNodeIds: ["node-a", "node-b"] });
+const afterGroup = snapshot([nodeA, nodeB], [], {
+  selectedNodeId: "node-a",
+  selectedNodeIds: ["node-a", "node-b"],
+  canvasGroups: [group],
+});
+state = commit(state, "group nodes", beforeGroup, afterGroup);
+result = history.undoCanvasHistory(state);
+assert.deepEqual(result.snapshot.canvasGroups, [], "undoing group creation should remove group data");
+
+const groupUndoState = result.state;
+result = history.redoCanvasHistory(groupUndoState);
+assert.deepEqual(result.snapshot.canvasGroups.map((canvasGroup) => canvasGroup.id), ["group-a-b"], "redoing group creation should restore group data");
+
+state = groupUndoState;
 const beforeNewAction = snapshot([makeNode("node-a")], [], { selectedNodeId: "node-a", selectedNodeIds: ["node-a"] });
 const afterNewAction = snapshot([makeNode("node-a"), makeNode("node-c")], [], { selectedNodeId: "node-c", selectedNodeIds: ["node-c"] });
 state = commit(state, "new add after undo", beforeNewAction, afterNewAction);

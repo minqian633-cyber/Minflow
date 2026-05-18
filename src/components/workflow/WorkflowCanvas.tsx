@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   addEdge,
@@ -31,18 +31,23 @@ import {
 } from "@xyflow/react";
 import {
   Bell,
+  ChevronDown,
+  Download,
   Eye,
   EyeOff,
   FileText,
   Grid3X3,
+  Layers3,
   Map,
   Moon,
+  Play,
   Redo2,
   Scan,
   Share2,
   Sun,
   Type,
   Undo2,
+  Ungroup,
   UserCircle,
   Video,
   WandSparkles,
@@ -92,6 +97,16 @@ import {
   type CanvasSnapshot,
 } from "./canvas-history";
 import {
+  cleanupWorkflowCanvasGroups,
+  createCanvasGroup,
+  findWorkflowCanvasGroupForNode,
+  getCanvasItemsBounds,
+  layoutCanvasItems,
+  type CanvasGroupBounds,
+  type CanvasLayoutItem,
+  type CanvasLayoutMode,
+} from "./canvas-groups";
+import {
   getClipboardImagePastePayload,
   type ClipboardImageSource,
 } from "./clipboard-images";
@@ -121,6 +136,7 @@ import {
 import type {
   WorkflowArtifact,
   WorkflowCanvasEdge,
+  WorkflowCanvasGroup,
   WorkflowCanvasNode,
   WorkflowDocument,
   WorkflowImageParams,
@@ -213,6 +229,9 @@ const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
 const NODE_RESIZE_HISTORY_EVENT = "minflow:workflow-node-resize-history";
 const NODE_IMAGE_DOWNLOAD_EVENT = "minflow:workflow-node-image-download";
 const NODE_IMAGE_PREVIEW_EVENT = "minflow:workflow-node-image-preview";
+const CANVAS_GROUP_PADDING = 28;
+const CANVAS_GROUP_TOOLBAR_OFFSET = 18;
+const CANVAS_LAYOUT_GAP = 72;
 const MODEL_REFERENCE_IMAGE_MAX_DIMENSION = 2048;
 const MODEL_REFERENCE_IMAGE_TARGET_BYTES = 2 * 1024 * 1024;
 const MODEL_REFERENCE_DATA_URL_MAX_CHARS = Math.ceil((MODEL_REFERENCE_IMAGE_TARGET_BYTES * 4) / 3) + 256_000;
@@ -380,6 +399,38 @@ function getEdgeIdsConnectedToSelectedNodes(edges: WorkflowCanvasEdge[], selecte
 
 function getNodeImageFileName(node: WorkflowCanvasNode, params: WorkflowImageParams) {
   return params.sourceImageName || `${node.data.title || node.id}.png`;
+}
+
+function createCanvasGroupId() {
+  const randomId = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2);
+  return `canvas-group-${Date.now()}-${randomId}`;
+}
+
+function getWorkflowNodeLayoutItem(node: WorkflowCanvasNode): CanvasLayoutItem {
+  const snapInput = getWorkflowNodeSnapInput(node);
+  return {
+    id: node.id,
+    x: node.position.x,
+    y: node.position.y,
+    width: snapInput.size.width,
+    height: snapInput.size.height,
+  };
+}
+
+function getCanvasGroupsForNodes(groups: WorkflowCanvasGroup[], nodes: WorkflowCanvasNode[]) {
+  return cleanupWorkflowCanvasGroups(groups, nodes.map((node) => node.id));
+}
+
+function getGroupBounds(group: WorkflowCanvasGroup, nodes: WorkflowCanvasNode[], padding = CANVAS_GROUP_PADDING) {
+  const nodeIds = new Set(group.nodeIds);
+  const groupNodes = nodes.filter((node) => nodeIds.has(node.id));
+  if (groupNodes.length < 2) return null;
+  return getCanvasItemsBounds(groupNodes.map(getWorkflowNodeLayoutItem), padding);
+}
+
+function getSelectedNodesBounds(nodes: WorkflowCanvasNode[], selectedNodeIds: string[]) {
+  const selectedIds = new Set(selectedNodeIds);
+  return getCanvasItemsBounds(nodes.filter((node) => selectedIds.has(node.id)).map(getWorkflowNodeLayoutItem));
 }
 
 function getAspectRatioValue(aspectRatio?: string) {
@@ -1277,6 +1328,201 @@ function CanvasSnapGuides({ guides, zoom }: { guides: NodeSnapGuide[]; zoom: num
   );
 }
 
+const layoutModeOptions: Array<{ mode: CanvasLayoutMode; label: string }> = [
+  { mode: "grid", label: "宫格布局" },
+  { mode: "horizontal", label: "水平布局" },
+  { mode: "vertical", label: "垂直布局" },
+];
+
+function CanvasLayoutMenuButton({ onLayout }: { onLayout: (mode: CanvasLayoutMode) => void }) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen((current) => !current);
+        }}
+        className="flex h-8 items-center gap-2 rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white"
+      >
+        <Grid3X3 className="h-4 w-4" />
+        <span>布局</span>
+        <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
+      </button>
+      {open ? (
+        <div className="absolute left-0 top-[calc(100%+8px)] z-50 w-36 overflow-hidden rounded-xl border border-white/10 bg-[#242426]/98 p-1.5 text-xs text-zinc-200 shadow-[0_18px_48px_rgba(0,0,0,0.45)] backdrop-blur-xl">
+          {layoutModeOptions.map((option) => (
+            <button
+              key={option.mode}
+              type="button"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                setOpen(false);
+                onLayout(option.mode);
+              }}
+              className="block w-full rounded-lg px-3 py-2.5 text-left transition hover:bg-white/10 hover:text-white"
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function CanvasFloatingToolbar({
+  bounds,
+  children,
+}: {
+  bounds: Pick<CanvasGroupBounds, "centerX" | "top">;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className="nodrag nopan pointer-events-auto absolute z-[1200] flex w-max items-center gap-1 rounded-[18px] border border-white/12 bg-[#202123]/96 px-3 py-2 text-[13px] font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl"
+      style={{
+        transform: `translate(${bounds.centerX}px, ${bounds.top - CANVAS_GROUP_TOOLBAR_OFFSET}px) translate(-50%, -100%)`,
+      }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    >
+      {children}
+    </div>
+  );
+}
+
+function CanvasMultiSelectToolbar({
+  bounds,
+  onCreateAsset,
+  onCreateGroup,
+  onBatchDownload,
+  onLayout,
+}: {
+  bounds: CanvasGroupBounds;
+  onCreateAsset: () => void;
+  onCreateGroup: () => void;
+  onBatchDownload: () => void;
+  onLayout: (mode: CanvasLayoutMode) => void;
+}) {
+  return (
+    <CanvasFloatingToolbar bounds={bounds}>
+      <button type="button" onClick={onCreateAsset} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white">
+        <FileText className="h-4 w-4" />
+        <span>创建资产</span>
+      </button>
+      <button type="button" onClick={onCreateGroup} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white">
+        <Layers3 className="h-4 w-4" />
+        <span>打组</span>
+      </button>
+      <div className="mx-1 h-7 w-px bg-white/10" />
+      <button type="button" onClick={onBatchDownload} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white">
+        <Download className="h-4 w-4" />
+        <span>批量下载</span>
+      </button>
+      <div className="mx-1 h-7 w-px bg-white/10" />
+      <CanvasLayoutMenuButton onLayout={onLayout} />
+    </CanvasFloatingToolbar>
+  );
+}
+
+function CanvasGroupFrame({
+  group,
+  bounds,
+  selected,
+  onSelect,
+}: {
+  group: WorkflowCanvasGroup;
+  bounds: CanvasGroupBounds;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <div
+      className={[
+        "pointer-events-none absolute z-[400] rounded-2xl border bg-[rgba(128,128,128,0.22)] shadow-[0_0_34px_rgba(45,255,206,0.08)]",
+        selected ? "border-[#6fffe0]/55" : "border-[#58f6d3]/24",
+      ].join(" ")}
+      style={{
+        transform: `translate(${bounds.left}px, ${bounds.top}px)`,
+        width: bounds.width,
+        height: bounds.height,
+      }}
+    >
+      <button
+        type="button"
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          onSelect();
+        }}
+        className="nodrag nopan pointer-events-auto absolute left-1/2 top-0 max-w-[220px] -translate-x-1/2 -translate-y-1/2 truncate rounded-full border border-white/10 bg-[#202123]/92 px-3 py-1 text-xs font-semibold text-zinc-300 shadow-[0_10px_30px_rgba(0,0,0,0.32)] backdrop-blur-xl transition hover:border-[#6fffe0]/45 hover:text-white"
+        title={group.name}
+      >
+        {group.name}
+      </button>
+    </div>
+  );
+}
+
+function CanvasGroupToolbar({
+  group,
+  bounds,
+  onLayout,
+  onRunGroup,
+  onRename,
+  onUngroup,
+}: {
+  group: WorkflowCanvasGroup;
+  bounds: CanvasGroupBounds;
+  onLayout: (mode: CanvasLayoutMode) => void;
+  onRunGroup: () => void;
+  onRename: (name: string) => void;
+  onUngroup: () => void;
+}) {
+  const [draftName, setDraftName] = useState(group.name);
+
+  const commitName = useCallback(() => {
+    onRename(draftName);
+  }, [draftName, onRename]);
+
+  return (
+    <CanvasFloatingToolbar bounds={bounds}>
+      <span className="mx-1 h-4 w-4 rounded-full border border-white/25 bg-white/10 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]" />
+      <div className="mx-1 h-7 w-px bg-white/10" />
+      <CanvasLayoutMenuButton onLayout={onLayout} />
+      <div className="mx-1 h-7 w-px bg-white/10" />
+      <button type="button" onClick={onRunGroup} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-[#67ffd8] transition hover:bg-[#67ffd8]/10 hover:text-[#a7ffe9]">
+        <Play className="h-4 w-4" />
+        <span>整组执行</span>
+      </button>
+      <div className="mx-1 h-7 w-px bg-white/10" />
+      <input
+        value={draftName}
+        onChange={(event) => setDraftName(event.target.value)}
+        onBlur={commitName}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.currentTarget.blur();
+          }
+        }}
+        onPointerDown={(event) => event.stopPropagation()}
+        className="h-8 w-40 rounded-full border border-transparent bg-white/[0.03] px-3 text-center text-xs font-semibold text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/10 focus:border-[#6fffe0]/50 focus:bg-black/20"
+        aria-label="组名"
+      />
+      <div className="mx-1 h-7 w-px bg-white/10" />
+      <button type="button" onClick={onUngroup} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white">
+        <Ungroup className="h-4 w-4" />
+        <span>解组</span>
+      </button>
+    </CanvasFloatingToolbar>
+  );
+}
+
 function EmptyState({ onAddNode }: { onAddNode: (kind: WorkflowNodeKind) => void }) {
   return (
     <div className="pointer-events-auto absolute left-1/2 top-1/2 z-20 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-8 text-zinc-500">
@@ -1589,9 +1835,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const activeCanvasId = projectId ?? DEFAULT_CANVAS_ID;
   const [nodes, setNodes, onNodesChange] = useNodesState<WorkflowCanvasNode>(initialNodes);
   const [edges, setEdges] = useEdgesState<WorkflowCanvasEdge>(initialEdges);
+  const [canvasGroups, setCanvasGroups] = useState<WorkflowCanvasGroup[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<string[]>([]);
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [canvasHistory, setCanvasHistory] = useState(createCanvasHistoryState);
   const [snapGuides, setSnapGuides] = useState<NodeSnapGuide[]>([]);
   const [activeModal, setActiveModal] = useState<WorkflowModal>(null);
@@ -1646,6 +1894,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const successfulConnectionPairRef = useRef<string | null>(null);
   const nodesRef = useRef<WorkflowCanvasNode[]>(initialNodes);
   const edgesRef = useRef<WorkflowCanvasEdge[]>(initialEdges);
+  const canvasGroupsRef = useRef<WorkflowCanvasGroup[]>([]);
   const selectionRef = useRef<CanvasSelectionSnapshot>({
     selectedNodeId: null,
     selectedNodeIds: [],
@@ -1785,6 +2034,10 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   }, [edges]);
 
   useEffect(() => {
+    canvasGroupsRef.current = canvasGroups;
+  }, [canvasGroups]);
+
+  useEffect(() => {
     selectionRef.current = {
       selectedNodeId,
       selectedNodeIds,
@@ -1792,19 +2045,32 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     };
   }, [selectedEdgeIds, selectedNodeId, selectedNodeIds]);
 
+  const createCanvasSnapshotRef = useRef(
+    (
+      snapshotNodes: WorkflowCanvasNode[],
+      snapshotEdges: WorkflowCanvasEdge[],
+      selection: CanvasSelectionSnapshot,
+      snapshotGroups?: WorkflowCanvasGroup[]
+    ) => createCanvasSnapshot(snapshotNodes, snapshotEdges, selection, snapshotGroups ?? canvasGroupsRef.current)
+  );
+
   const getCurrentCanvasSnapshot = useCallback(
-    () => createCanvasSnapshot(nodesRef.current, edgesRef.current, selectionRef.current),
+    () => createCanvasSnapshotRef.current(nodesRef.current, edgesRef.current, selectionRef.current, canvasGroupsRef.current),
     []
   );
 
   const applyCanvasSnapshot = useCallback(
     (snapshot: CanvasSnapshot) => {
       const nextSnapshot = cloneCanvasSnapshot(snapshot);
+      const nextGroups = getCanvasGroupsForNodes(nextSnapshot.canvasGroups, nextSnapshot.nodes);
       nodesRef.current = nextSnapshot.nodes;
       edgesRef.current = nextSnapshot.edges;
+      canvasGroupsRef.current = nextGroups;
       selectionRef.current = nextSnapshot.selection;
       setNodes(nextSnapshot.nodes);
       setEdges(nextSnapshot.edges);
+      setCanvasGroups(nextGroups);
+      setSelectedGroupId((current) => (current && nextGroups.some((group) => group.id === current) ? current : null));
       setSelectedNodeId(nextSnapshot.selection.selectedNodeId);
       setSelectedNodeIds(nextSnapshot.selection.selectedNodeIds);
       setSelectedEdgeIds(nextSnapshot.selection.selectedEdgeIds);
@@ -1866,10 +2132,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       name: workflowName.trim() || "Untitled",
       nodes,
       edges,
+      canvasGroups,
       viewport: snapshot.viewport,
       history: canvasHistory,
     });
-  }, [canvasHistory, edges, nodes, projectId, reactFlow, workflowName]);
+  }, [canvasGroups, canvasHistory, edges, nodes, projectId, reactFlow, workflowName]);
 
   const showNotice = useCallback((message: string) => {
     if (noticeTimerRef.current) {
@@ -1879,6 +2146,155 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setNotice(message);
     noticeTimerRef.current = window.setTimeout(() => setNotice(null), 2600);
   }, []);
+
+  const selectedNodesBounds = useMemo(
+    () => (selectedNodeIds.length >= 2 && !selectedGroupId ? getSelectedNodesBounds(nodes, selectedNodeIds) : null),
+    [nodes, selectedGroupId, selectedNodeIds]
+  );
+  const groupViews = useMemo(
+    () =>
+      canvasGroups.flatMap((group) => {
+        const bounds = getGroupBounds(group, nodes);
+        return bounds ? [{ group, bounds }] : [];
+      }),
+    [canvasGroups, nodes]
+  );
+  const selectedGroup = useMemo(
+    () => canvasGroups.find((group) => group.id === selectedGroupId) ?? null,
+    [canvasGroups, selectedGroupId]
+  );
+  const selectedGroupBounds = useMemo(
+    () => (selectedGroup ? getGroupBounds(selectedGroup, nodes) : null),
+    [nodes, selectedGroup]
+  );
+
+  const createGroupFromSelection = useCallback(() => {
+    const before = getCurrentCanvasSnapshot();
+    const nodeIds = before.selection.selectedNodeIds.filter((nodeId) => before.nodes.some((node) => node.id === nodeId));
+    if (nodeIds.length < 2) {
+      showNotice("请先选中至少 2 个节点再打组。");
+      return;
+    }
+
+    const existingGroup = nodeIds.map((nodeId) => findWorkflowCanvasGroupForNode(before.canvasGroups, nodeId)).find(Boolean);
+    if (existingGroup) {
+      showNotice("选区里有节点已经在组内，请先解组后再重新打组。");
+      return;
+    }
+
+    const group = createCanvasGroup({
+      id: createCanvasGroupId(),
+      name: `组 ${before.canvasGroups.length + 1}`,
+      nodeIds,
+    });
+    if (!group) return;
+
+    applyCanvasStateChange(
+      "打组",
+      createCanvasSnapshotRef.current(before.nodes, before.edges, before.selection, [...before.canvasGroups, group]),
+      before
+    );
+    setSelectedGroupId(group.id);
+    showNotice("已创建分组。");
+  }, [applyCanvasStateChange, getCurrentCanvasSnapshot, showNotice]);
+
+  const renameCanvasGroup = useCallback(
+    (groupId: string, name: string) => {
+      const trimmedName = name.trim() || "未命名组";
+      const before = getCurrentCanvasSnapshot();
+      const group = before.canvasGroups.find((currentGroup) => currentGroup.id === groupId);
+      if (!group || group.name === trimmedName) return;
+
+      const now = new Date().toISOString();
+      const nextGroups = before.canvasGroups.map((currentGroup) =>
+        currentGroup.id === groupId
+          ? {
+              ...currentGroup,
+              name: trimmedName,
+              updatedAt: now,
+            }
+          : currentGroup
+      );
+
+      applyCanvasStateChange(
+        "重命名分组",
+        createCanvasSnapshotRef.current(before.nodes, before.edges, before.selection, nextGroups),
+        before
+      );
+    },
+    [applyCanvasStateChange, getCurrentCanvasSnapshot]
+  );
+
+  const ungroupCanvasGroup = useCallback(
+    (groupId: string) => {
+      const before = getCurrentCanvasSnapshot();
+      const group = before.canvasGroups.find((currentGroup) => currentGroup.id === groupId);
+      if (!group) return;
+
+      const nextGroups = before.canvasGroups.filter((currentGroup) => currentGroup.id !== groupId);
+      applyCanvasStateChange(
+        "解组",
+        createCanvasSnapshotRef.current(
+          before.nodes,
+          before.edges,
+          {
+            selectedNodeId: group.nodeIds[0] ?? null,
+            selectedNodeIds: group.nodeIds,
+            selectedEdgeIds: [],
+          },
+          nextGroups
+        ),
+        before
+      );
+      setSelectedGroupId(null);
+      showNotice("已解组，组内节点已保留。");
+    },
+    [applyCanvasStateChange, getCurrentCanvasSnapshot, showNotice]
+  );
+
+  const layoutCanvasNodeIds = useCallback(
+    (nodeIds: string[], mode: CanvasLayoutMode, label: string) => {
+      const before = getCurrentCanvasSnapshot();
+      const targetIds = new Set(nodeIds);
+      const targetNodes = before.nodes.filter((node) => targetIds.has(node.id));
+      if (targetNodes.length < 2) {
+        showNotice("至少需要 2 个节点才能布局。");
+        return;
+      }
+
+      const layoutItemsById = new globalThis.Map(
+        layoutCanvasItems(targetNodes.map(getWorkflowNodeLayoutItem), mode, CANVAS_LAYOUT_GAP).map((item) => [item.id, item])
+      );
+      const nextNodes = before.nodes.map((node) => {
+        const layoutItem = layoutItemsById.get(node.id);
+        return layoutItem ? { ...node, position: { x: layoutItem.x, y: layoutItem.y } } : node;
+      });
+
+      applyCanvasStateChange(
+        label,
+        createCanvasSnapshotRef.current(nextNodes, before.edges, before.selection, before.canvasGroups),
+        before
+      );
+      showNotice("布局已更新。");
+    },
+    [applyCanvasStateChange, getCurrentCanvasSnapshot, showNotice]
+  );
+
+  const layoutSelectedNodes = useCallback(
+    (mode: CanvasLayoutMode) => {
+      layoutCanvasNodeIds(selectedNodeIds, mode, "选区布局");
+    },
+    [layoutCanvasNodeIds, selectedNodeIds]
+  );
+
+  const layoutGroupNodes = useCallback(
+    (groupId: string, mode: CanvasLayoutMode) => {
+      const group = canvasGroupsRef.current.find((currentGroup) => currentGroup.id === groupId);
+      if (!group) return;
+      layoutCanvasNodeIds(group.nodeIds, mode, "组内布局");
+    },
+    [layoutCanvasNodeIds]
+  );
 
   const toggleImageNodeHighlight = useCallback(
     (nodeId: string) => {
@@ -1901,7 +2317,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       applyCanvasStateChange(
         nextHighlighted ? "高亮图片节点" : "取消图片节点高亮",
-        createCanvasSnapshot(nextNodes, before.edges, before.selection),
+        createCanvasSnapshotRef.current(nextNodes, before.edges, before.selection),
         before
       );
       setImageContextMenu(null);
@@ -2011,7 +2427,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
         commitCanvasHistory(
           "调整节点大小",
-          createCanvasSnapshot(beforeNodes, after.edges, after.selection),
+          createCanvasSnapshotRef.current(beforeNodes, after.edges, after.selection),
           after
         );
       }, 0);
@@ -2442,11 +2858,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             workflowIdRef.current = projectId ?? document.id;
             setWorkflowName(document.name);
             applyCanvasSnapshot(
-              createCanvasSnapshot(restoredNodes, document.edges, {
+              createCanvasSnapshotRef.current(restoredNodes, document.edges, {
                 selectedNodeId: null,
                 selectedNodeIds: [],
                 selectedEdgeIds: [],
-              })
+              }, document.canvasGroups)
             );
             setCanvasHistory(document.history ?? createCanvasHistoryState());
             setLastSavedAt(new Date(document.updatedAt).toLocaleTimeString("zh-CN", { hour12: false }));
@@ -2456,11 +2872,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             workflowIdRef.current = projectId;
             setWorkflowName(project?.name ?? "未命名项目");
             applyCanvasSnapshot(
-              createCanvasSnapshot([], [], {
+              createCanvasSnapshotRef.current([], [], {
                 selectedNodeId: null,
                 selectedNodeIds: [],
                 selectedEdgeIds: [],
-              })
+              }, [])
             );
             setCanvasHistory(createCanvasHistoryState());
           }
@@ -2490,7 +2906,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     if (!restoredRef.current) return;
     const timer = window.setTimeout(() => saveWorkflow(false), 420);
     return () => window.clearTimeout(timer);
-  }, [canvasHistory, edges, nodes, saveWorkflow, workflowName]);
+  }, [canvasGroups, canvasHistory, edges, nodes, saveWorkflow, workflowName]);
 
   useEffect(() => {
     if (process.env.NODE_ENV !== "development") return;
@@ -2551,7 +2967,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       applyCanvasStateChange(
         "新增节点",
-        createCanvasSnapshot(nextNodes, nextEdges, {
+        createCanvasSnapshotRef.current(nextNodes, nextEdges, {
           selectedNodeId: nextNode.id,
           selectedNodeIds: [nextNode.id],
           selectedEdgeIds: [],
@@ -2611,7 +3027,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       applyCanvasStateChange(
         "更新节点图片",
-        createCanvasSnapshot(nextNodes, before.edges, {
+        createCanvasSnapshotRef.current(nextNodes, before.edges, {
           selectedNodeId: nodeId,
           selectedNodeIds: [nodeId],
           selectedEdgeIds: [],
@@ -2644,7 +3060,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       applyCanvasStateChange(
         "上传图片节点",
-        createCanvasSnapshot(
+        createCanvasSnapshotRef.current(
           [...before.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })), nextNode],
           before.edges,
           {
@@ -2694,7 +3110,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       applyCanvasStateChange(
         images.length > 1 ? "粘贴多张图片" : "粘贴图片",
-        createCanvasSnapshot(
+        createCanvasSnapshotRef.current(
           [...before.nodes.map((node): WorkflowCanvasNode => ({ ...node, selected: false })), ...createdNodes],
           before.edges,
           {
@@ -2806,7 +3222,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       applyCanvasStateChange(
         "插入素材节点",
-        createCanvasSnapshot(
+        createCanvasSnapshotRef.current(
           [...before.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })), nextNode],
           before.edges,
           {
@@ -3172,7 +3588,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       applyCanvasStateChange(
         "新增连线",
-        createCanvasSnapshot(nextNodes, nextEdges, before.selection),
+        createCanvasSnapshotRef.current(nextNodes, nextEdges, before.selection),
         before
       );
 
@@ -3203,7 +3619,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       applyCanvasStateChange(
         removedEdges.length > 0 ? "删除连线" : "修改连线",
-        createCanvasSnapshot(nextNodes, nextEdges, {
+        createCanvasSnapshotRef.current(nextNodes, nextEdges, {
           selectedNodeId: before.selection.selectedNodeId,
           selectedNodeIds: before.selection.selectedNodeIds,
           selectedEdgeIds: before.selection.selectedEdgeIds.filter((edgeId) => nextEdges.some((edge) => edge.id === edgeId)),
@@ -3224,7 +3640,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       const nextNodes = removeReferenceForEdge(before.nodes, edgeToDelete, nextEdges);
       applyCanvasStateChange(
         "删除连线",
-        createCanvasSnapshot(nextNodes, nextEdges, {
+        createCanvasSnapshotRef.current(nextNodes, nextEdges, {
           selectedNodeId: before.selection.selectedNodeId,
           selectedNodeIds: before.selection.selectedNodeIds,
           selectedEdgeIds: before.selection.selectedEdgeIds.filter((id) => id !== edgeId),
@@ -3257,7 +3673,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       applyCanvasStateChange(
         "移除上游引用",
-        createCanvasSnapshot(nextNodes, nextEdges, {
+        createCanvasSnapshotRef.current(nextNodes, nextEdges, {
           selectedNodeId: before.selection.selectedNodeId,
           selectedNodeIds: before.selection.selectedNodeIds,
           selectedEdgeIds: before.selection.selectedEdgeIds.filter((id) => nextEdgeIds.has(id)),
@@ -3340,6 +3756,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       setSelectedNodeIds(nodeIds);
       setSelectedEdgeIds(edgeIds);
       setSelectedNodeId(nodeIds[0] ?? null);
+      setSelectedGroupId(null);
 
       setNodes((current) => {
         let changed = false;
@@ -3447,9 +3864,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setSelectedNodeIds(nodeIds);
     setSelectedEdgeIds(edgeIds);
     setSelectedNodeId(nodeIds[0] ?? null);
+    setSelectedGroupId(null);
   }, [applyCanvasSelectionState, getPreciseSelectionDragSnapshot]);
 
   const onNodeClick = useCallback<NodeMouseHandler<WorkflowCanvasNode>>((event, node) => {
+    setSelectedGroupId(null);
     if (node.data.kind !== "image") return;
 
     setAssistantOpen(true);
@@ -3704,7 +4123,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       applyCanvasStateChange(
         snapshot.nodes.length > 1 ? "复制多个节点" : "复制节点",
-        createCanvasSnapshot(
+        createCanvasSnapshotRef.current(
           [
             ...snapshot.beforeSnapshot.nodes.map((currentNode) => ({
               ...currentNode,
@@ -3751,7 +4170,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             }
           : node
       );
-      const after = createCanvasSnapshot(nextNodes, before.edges, before.selection);
+      const after = createCanvasSnapshotRef.current(nextNodes, before.edges, before.selection);
 
       if (shouldTrackNodeParamsHistory(params)) {
         applyCanvasStateChange("修改节点配置", after, before);
@@ -3792,7 +4211,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       });
 
       if (!changed) return;
-      applyCanvasSnapshot(createCanvasSnapshot(nextNodes, before.edges, before.selection));
+      applyCanvasSnapshot(createCanvasSnapshotRef.current(nextNodes, before.edges, before.selection));
     },
     [applyCanvasSnapshot, getCurrentCanvasSnapshot, selectedNodeId]
   );
@@ -4948,8 +5367,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             selected: false,
           };
         });
-        const historyBeforeSnapshot = createCanvasSnapshot(historyBeforeNodes, currentSnapshot.edges, generationBeforeSnapshot.selection);
-        const historyAfterSnapshot = createCanvasSnapshot(nextNodes, currentSnapshot.edges, {
+        const historyBeforeSnapshot = createCanvasSnapshotRef.current(historyBeforeNodes, currentSnapshot.edges, generationBeforeSnapshot.selection);
+        const historyAfterSnapshot = createCanvasSnapshotRef.current(nextNodes, currentSnapshot.edges, {
           selectedNodeId: generationTargetNode.id,
           selectedNodeIds: generatedNodeIds,
           selectedEdgeIds: [],
@@ -5125,7 +5544,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
     applyCanvasStateChange(
       "插入一键详情页工作流",
-      createCanvasSnapshot(nextNodes, nextEdges, {
+      createCanvasSnapshotRef.current(nextNodes, nextEdges, {
         selectedNodeId: template.createdNodeIds[0] ?? template.productNodeId,
         selectedNodeIds: template.createdNodeIds,
         selectedEdgeIds: [],
@@ -5203,18 +5622,20 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           const nextReferences = references.filter((reference) => !nodeIds.has(reference.sourceNodeId));
           return nextReferences.length === references.length ? node : syncTextModeWithReferences(node, nextReferences);
         });
+      const nextGroups = getCanvasGroupsForNodes(before.canvasGroups, nextNodes);
 
       applyCanvasStateChange(
         nodeIds.size > 0 ? "删除节点" : "删除连线",
-        createCanvasSnapshot(nextNodes, remainingEdges, {
+        createCanvasSnapshotRef.current(nextNodes, remainingEdges, {
           selectedNodeId: null,
           selectedNodeIds: [],
           selectedEdgeIds: [],
-        }),
+        }, nextGroups),
         before
       );
       setReferenceMenu(null);
       setAddMenuPosition(null);
+      setSelectedGroupId(null);
       showNotice(nodeIds.size > 0 ? "已删除节点，并同步断开相关引用。" : "已删除选中连线，并同步断开引用。");
     };
 
@@ -5279,6 +5700,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           name: document.name,
           nodes: hydratedNodes,
           edges: document.edges,
+          canvasGroups: document.canvasGroups,
           viewport: document.viewport,
           history: createCanvasHistoryState(),
         });
@@ -5286,11 +5708,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         workflowIdRef.current = documentId;
         setWorkflowName(document.name);
         applyCanvasSnapshot(
-          createCanvasSnapshot(hydratedNodes, document.edges, {
+          createCanvasSnapshotRef.current(hydratedNodes, document.edges, {
             selectedNodeId: null,
             selectedNodeIds: [],
             selectedEdgeIds: [],
-          })
+          }, document.canvasGroups)
         );
         setCanvasHistory(createCanvasHistoryState());
         reactFlow.setViewport(document.viewport, { duration: 0 });
@@ -5359,6 +5781,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       ref={canvasRootRef}
       data-testid="workflow-canvas-root"
       data-theme={theme}
+      data-multi-node-selected={selectedNodeIds.length > 1 ? "true" : undefined}
       className="mf-theme-root mf-workflow-canvas fixed inset-0 z-[100] overflow-hidden bg-black text-white"
       onDragOver={onCanvasDragOver}
       onDrop={onCanvasDrop}
@@ -5394,6 +5817,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             return;
           }
 
+          setSelectedGroupId(null);
           if (event.detail === 2) {
             if (!agentImageReferencesPinned) setAgentImageReferenceNodeIds([]);
             setAddMenuPosition({ x: event.clientX, y: event.clientY });
@@ -5418,6 +5842,44 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         proOptions={{ hideAttribution: true }}
         className="workflow-canvas"
       >
+        <ViewportPortal>
+          <div className="pointer-events-none absolute left-0 top-0 z-[390]">
+            {groupViews.map(({ group, bounds }) => (
+              <CanvasGroupFrame
+                key={group.id}
+                group={group}
+                bounds={bounds}
+                selected={selectedGroupId === group.id}
+                onSelect={() => {
+                  setSelectedGroupId(group.id);
+                  setAddMenuPosition(null);
+                  setReferenceMenu(null);
+                  setImageContextMenu(null);
+                }}
+              />
+            ))}
+            {selectedGroup && selectedGroupBounds ? (
+              <CanvasGroupToolbar
+                key={`${selectedGroup.id}-${selectedGroup.name}`}
+                group={selectedGroup}
+                bounds={selectedGroupBounds}
+                onLayout={(mode) => layoutGroupNodes(selectedGroup.id, mode)}
+                onRunGroup={() => showNotice("整组执行入口已预留，本阶段不会执行 AI 逻辑。")}
+                onRename={(name) => renameCanvasGroup(selectedGroup.id, name)}
+                onUngroup={() => ungroupCanvasGroup(selectedGroup.id)}
+              />
+            ) : null}
+            {selectedNodesBounds ? (
+              <CanvasMultiSelectToolbar
+                bounds={selectedNodesBounds}
+                onCreateAsset={() => showNotice("创建资产入口已预留，本阶段不会写入资产。")}
+                onCreateGroup={createGroupFromSelection}
+                onBatchDownload={() => showNotice("批量下载入口已预留，本阶段不会写入文件。")}
+                onLayout={layoutSelectedNodes}
+              />
+            ) : null}
+          </div>
+        </ViewportPortal>
         <Background variant={BackgroundVariant.Dots} gap={24} size={1.35} color={gridDotColor} />
         <CanvasSnapGuides guides={snapGuides} zoom={viewport.zoom} />
         {minimapVisible ? (

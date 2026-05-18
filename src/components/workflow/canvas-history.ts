@@ -1,4 +1,4 @@
-import type { WorkflowCanvasEdge, WorkflowCanvasNode } from "./workflow-types";
+import type { WorkflowCanvasEdge, WorkflowCanvasGroup, WorkflowCanvasNode } from "./workflow-types";
 
 export type CanvasSelectionSnapshot = {
   selectedNodeId: string | null;
@@ -9,6 +9,7 @@ export type CanvasSelectionSnapshot = {
 export type CanvasSnapshot = {
   nodes: WorkflowCanvasNode[];
   edges: WorkflowCanvasEdge[];
+  canvasGroups: WorkflowCanvasGroup[];
   selection: CanvasSelectionSnapshot;
 };
 
@@ -60,6 +61,7 @@ export function cloneCanvasSnapshot(snapshot: CanvasSnapshot): CanvasSnapshot {
   return {
     nodes: clonePlain(snapshot.nodes),
     edges: clonePlain(snapshot.edges),
+    canvasGroups: clonePlain(snapshot.canvasGroups ?? []),
     selection: normalizeSelection(clonePlain(snapshot.selection)),
   };
 }
@@ -67,11 +69,13 @@ export function cloneCanvasSnapshot(snapshot: CanvasSnapshot): CanvasSnapshot {
 export function createCanvasSnapshot(
   nodes: WorkflowCanvasNode[],
   edges: WorkflowCanvasEdge[],
-  selection: CanvasSelectionSnapshot
+  selection: CanvasSelectionSnapshot,
+  canvasGroups: WorkflowCanvasGroup[] = []
 ): CanvasSnapshot {
   return cloneCanvasSnapshot({
     nodes,
     edges,
+    canvasGroups,
     selection,
   });
 }
@@ -87,6 +91,7 @@ function getCanvasContentSignature(snapshot: CanvasSnapshot): string {
   return JSON.stringify({
     nodes: snapshot.nodes,
     edges: snapshot.edges,
+    canvasGroups: snapshot.canvasGroups ?? [],
   });
 }
 

@@ -170,6 +170,8 @@ const itemRouteSource = readSource("src/app/api/canvas-projects/[projectId]/rout
 const dataRootSource = readSource("src/lib/minflow-data-root.ts");
 const projectStorageSource = readSource("src/components/workflow/project-storage.ts");
 const workflowCanvasSource = readSource("src/components/workflow/WorkflowCanvas.tsx");
+const workflowTypesSource = readSource("src/components/workflow/workflow-types.ts");
+const workflowDataSource = readSource("src/components/workflow/workflow-data.ts");
 
 assertIncludes(storeSource, "assertSafeCanvasProjectId", "project id safety guard");
 assertIncludes(storeSource, "writeFile(tempFilePath", "atomic temp write");
@@ -190,6 +192,9 @@ assertIncludes(projectStorageSource, "stripProjectCoverForLocalBackup", "localSt
 assertIncludes(projectStorageSource, "updateProjectMetaOnServer", "metadata updates preserve server document");
 assertIncludes(workflowCanvasSource, "readProjectDocumentFromServer", "server project load");
 assertIncludes(workflowCanvasSource, "saveProjectDocumentToServer", "server project save");
+assertIncludes(workflowTypesSource, "canvasGroups: WorkflowCanvasGroup[]", "canvas group document field");
+assertIncludes(workflowDataSource, "normalizeWorkflowCanvasGroups(candidate.canvasGroups)", "canvas group document normalization");
+assertIncludes(workflowCanvasSource, "canvasGroups: document.canvasGroups", "canvas group import persistence");
 assertIncludes(workflowCanvasSource, "浏览器兼容备份空间不足", "localStorage quota notice");
 
 const tempRoot = await mkdtemp(path.join(os.tmpdir(), "minflow-project-store-"));

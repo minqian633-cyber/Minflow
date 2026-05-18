@@ -139,6 +139,14 @@ export type WorkflowDocumentAsset = {
   height?: number;
 };
 
+export type WorkflowCanvasGroup = {
+  id: string;
+  name: string;
+  nodeIds: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type WorkflowDocumentSelection = {
   selectedNodeId: string | null;
   selectedNodeIds: string[];
@@ -148,6 +156,7 @@ export type WorkflowDocumentSelection = {
 export type WorkflowDocumentSnapshot = {
   nodes: WorkflowCanvasNode[];
   edges: WorkflowCanvasEdge[];
+  canvasGroups: WorkflowCanvasGroup[];
   selection: WorkflowDocumentSelection;
 };
 
@@ -170,6 +179,7 @@ export type WorkflowDocument = {
   updatedAt: string;
   nodes: WorkflowCanvasNode[];
   edges: WorkflowCanvasEdge[];
+  canvasGroups: WorkflowCanvasGroup[];
   assets: WorkflowDocumentAsset[];
   viewport: Viewport;
   history: WorkflowDocumentHistory;
