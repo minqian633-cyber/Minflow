@@ -39,6 +39,7 @@ const listRoute = read("src/app/api/canvas-projects/route.ts");
 const itemRoute = read("src/app/api/canvas-projects/[projectId]/route.ts");
 const agentChatRoute = read("src/app/api/canvas-projects/[projectId]/agent-chat/route.ts");
 const portableScript = read("scripts/make-portable-package.mjs");
+const standaloneSanitizer = read("scripts/sanitize-next-standalone.mjs");
 
 assert(existsSync(path.join(repoRoot, "electron", "main.cjs")), "electron/main.cjs is missing.");
 assert(existsSync(path.join(repoRoot, "electron", "preload.cjs")), "electron/preload.cjs is missing.");
@@ -46,6 +47,7 @@ assert(existsSync(path.join(repoRoot, "electron", "preload.cjs")), "electron/pre
 for (const scriptName of ["desktop:dev", "desktop:build", "desktop:dist", "desktop:pack", "verify:desktop"]) {
   assert(packageJson.scripts?.[scriptName], `package.json script is missing: ${scriptName}`);
 }
+assertIncludes(packageJson.scripts.build, "sanitize-next-standalone.mjs", "build standalone sanitization");
 
 assert(packageJson.main === "electron/main.cjs", "package.json main must point to electron/main.cjs.");
 assert(packageJson.build?.appId === "com.minflow.desktop", "electron-builder appId is missing.");
@@ -59,8 +61,32 @@ assert(
   JSON.stringify(packageJson.build.extraResources ?? []).includes(".next/standalone"),
   "electron-builder must include .next/standalone as an extraResource."
 );
+assert(
+  JSON.stringify(packageJson.build.extraResources ?? []).includes(".next/standalone/node_modules"),
+  "electron-builder must explicitly include standalone node_modules."
+);
+assert(
+  packageJson.build.win.signAndEditExecutable === false,
+  "electron-builder must skip Windows executable resource editing to avoid rcedit hangs."
+);
+
+const extraResourcesConfig = JSON.stringify(packageJson.build.extraResources ?? []);
+for (const excludedResource of [
+  "!.minflow-data/**",
+  "!.codex-runlogs/**",
+  "!release/**",
+  "!Minflow-portable/**",
+  "!data/**",
+  "!*.zip",
+]) {
+  assert(extraResourcesConfig.includes(excludedResource), `desktop extraResources must exclude ${excludedResource}`);
+}
 
 assertIncludes(nextConfig, 'output: "standalone"', "Next standalone config");
+assertIncludes(nextConfig, "outputFileTracingExcludes", "Next runtime data tracing excludes");
+for (const excludedTrace of [".minflow-data/**/*", ".codex-runlogs/**/*", "release/**/*", "Minflow-portable/**/*"]) {
+  assertIncludes(nextConfig, excludedTrace, "Next standalone trace exclusion");
+}
 assertIncludes(dataRoot, "MINFLOW_PROJECT_STORE_DIR", "project store env compatibility");
 assertIncludes(dataRoot, "MINFLOW_DATA_ROOT", "desktop data root env");
 assertIncludes(dataRoot, ".minflow-data", "development data root fallback");
@@ -115,5 +141,9 @@ for (const [label, source] of [
 assertIncludes(portableScript, "data\", \"projects", "portable empty projects directory");
 assertIncludes(portableScript, "Refusing to package existing project data", "portable data safety guard");
 assertNotIncludes(portableScript, 'path.join(repoRoot, ".minflow-data"', "portable script development data copy");
+assertIncludes(standaloneSanitizer, ".next\", \"standalone", "standalone sanitizer target root");
+assertIncludes(standaloneSanitizer, ".minflow-data", "standalone sanitizer runtime data exclusion");
+assertIncludes(standaloneSanitizer, "Refusing to remove path outside .next/standalone", "standalone sanitizer path guard");
+assertIncludes(standaloneSanitizer, "node_modules\", \"next", "standalone sanitizer full Next runtime copy");
 
 console.log("Desktop build verification passed.");

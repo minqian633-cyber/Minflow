@@ -8,9 +8,30 @@ const generatedPublicDirIgnores = [
   "**/public/minflow-assets/**",
 ];
 
+const runtimeDataTracingExcludes = [
+  ".codex-runlogs/**/*",
+  ".env*",
+  ".minflow-data/**/*",
+  "Minflow-portable/**/*",
+  "data/**/*",
+  "dist-electron/**/*",
+  "logs/**/*",
+  "release/**/*",
+  "*.zip",
+  "public/minflow-assets/**/*",
+  "public/minflow-detail-reference-slices/**/*",
+  "public/minflow-detail-results/**/*",
+  "public/minflow-detail-longpages/**/*",
+  "public/minflow-jobs/**/*",
+];
+
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   output: "standalone",
+  outputFileTracingExcludes: {
+    "next-server": runtimeDataTracingExcludes,
+    "**/*": runtimeDataTracingExcludes,
+  },
   webpack(config, { dev }) {
     if (dev) {
       const existingIgnored = config.watchOptions?.ignored;

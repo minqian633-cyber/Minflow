@@ -12,6 +12,7 @@ const STARTUP_TIMEOUT_MS = 60_000;
 
 let mainWindow = null;
 let nextServerProcess = null;
+let nextServerLogPath = null;
 
 function isDevMode() {
   return !app.isPackaged || process.env.MINFLOW_ELECTRON_DEV === "1";
@@ -103,6 +104,23 @@ async function ensureProductionDataDirs(dataRoot) {
   await fs.promises.mkdir(path.join(dataRoot, "projects"), { recursive: true });
 }
 
+async function appendDesktopLog(message) {
+  if (!nextServerLogPath) return;
+
+  const line = `[${new Date().toISOString()}] ${message}\n`;
+  await fs.promises.appendFile(nextServerLogPath, line, "utf8").catch(() => undefined);
+}
+
+function appendDesktopLogSync(message) {
+  if (!nextServerLogPath) return;
+
+  try {
+    fs.appendFileSync(nextServerLogPath, `[${new Date().toISOString()}] ${message}\n`, "utf8");
+  } catch {
+    // Startup logging must never block app shutdown.
+  }
+}
+
 function resolveStandaloneDir() {
   return app.isPackaged
     ? path.join(process.resourcesPath, "standalone")
@@ -114,12 +132,18 @@ async function startStandaloneServer() {
   const dataRoot = resolveProductionDataRoot();
   const standaloneDir = resolveStandaloneDir();
   const serverEntry = path.join(standaloneDir, "server.js");
+  const logDir = path.join(dataRoot, "logs");
 
   if (!fs.existsSync(serverEntry)) {
     throw new Error(`Missing Next standalone server: ${serverEntry}`);
   }
 
   await ensureProductionDataDirs(dataRoot);
+  await fs.promises.mkdir(logDir, { recursive: true });
+  nextServerLogPath = path.join(logDir, "desktop.log");
+  await appendDesktopLog(`Starting Minflow standalone server on ${LOCAL_HOST}:${port}`);
+  await appendDesktopLog(`Standalone dir: ${standaloneDir}`);
+  await appendDesktopLog(`Data root: ${dataRoot}`);
 
   nextServerProcess = spawn(process.execPath, [serverEntry], {
     cwd: standaloneDir,
@@ -131,16 +155,35 @@ async function startStandaloneServer() {
       NODE_ENV: "production",
       PORT: String(port),
     },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
 
+  nextServerProcess.stdout?.on("data", (chunk) => {
+    appendDesktopLogSync(`[server stdout] ${chunk.toString().trimEnd()}`);
+  });
+
+  nextServerProcess.stderr?.on("data", (chunk) => {
+    appendDesktopLogSync(`[server stderr] ${chunk.toString().trimEnd()}`);
+  });
+
+  nextServerProcess.once("error", (error) => {
+    appendDesktopLogSync(`[server error] ${error instanceof Error ? error.stack || error.message : String(error)}`);
+  });
+
   nextServerProcess.once("exit", () => {
+    appendDesktopLogSync("[server exit] Minflow standalone server exited.");
     nextServerProcess = null;
   });
 
   const url = buildLocalUrl(port);
-  await waitForHttp(url, STARTUP_TIMEOUT_MS);
+  try {
+    await waitForHttp(url, STARTUP_TIMEOUT_MS);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`${detail} Check desktop log: ${nextServerLogPath}`);
+  }
+
   return url;
 }
 
