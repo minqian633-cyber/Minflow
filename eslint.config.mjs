@@ -21,6 +21,10 @@ const eslintConfig = defineConfig([
     "dist-electron/**",
     "Minflow-portable/**",
     "data/**",
+    ".codex-runlogs/**",
+    ".minflow-data/**",
+    ".playwright-cli/**",
+    "logs/**",
     "next-env.d.ts",
   ]),
 ]);

@@ -20,7 +20,7 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type DragEvent, type UIEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type UIEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Asset, AssetCategory, HistoryCounts, HistoryItem, HistoryMediaType } from "./asset-history-types";
 import type { WorkflowModal } from "./workflow-types";
@@ -181,6 +181,59 @@ function formatDuration(durationMs?: number) {
 
 function formatDimensions(width?: number, height?: number) {
   return width && height ? `${width} × ${height}` : "暂无";
+}
+
+export function WorkflowImageLightbox({
+  testId,
+  imageUrl,
+  title,
+  width,
+  height,
+  onClose,
+  children,
+}: {
+  testId: string;
+  imageUrl?: string | null;
+  title: string;
+  width?: number;
+  height?: number;
+  onClose: () => void;
+  children?: ReactNode;
+}) {
+  const lightbox = (
+    <div
+      data-testid={testId}
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/76 px-6 py-5 backdrop-blur-md"
+      onClick={onClose}
+    >
+      <button
+        type="button"
+        onClick={onClose}
+        className="absolute right-8 top-8 z-20 rounded-lg p-2 text-zinc-400 transition hover:bg-white/8 hover:text-white"
+        aria-label="关闭预览"
+      >
+        <X className="h-5 w-5" />
+      </button>
+
+      <div className="inline-flex max-h-full max-w-[92vw] flex-col items-center" onClick={(event) => event.stopPropagation()}>
+        <div className="mb-2 self-stretch text-left text-xs font-medium text-zinc-400">{formatDimensions(width, height)}</div>
+        {imageUrl ? (
+          <img
+            src={imageUrl}
+            alt={title}
+            decoding="async"
+            className="block max-h-[calc(100dvh-158px)] max-w-[92vw] rounded-sm object-contain shadow-[0_22px_90px_rgba(0,0,0,0.55)]"
+          />
+        ) : (
+          <div className="flex h-[52vh] w-[52vw] items-center justify-center rounded-xl bg-white/6 text-sm text-zinc-500">暂无图片</div>
+        )}
+
+        {children}
+      </div>
+    </div>
+  );
+
+  return typeof document === "undefined" ? null : createPortal(lightbox, document.body);
 }
 
 function formatFileSize(sizeBytes?: number) {

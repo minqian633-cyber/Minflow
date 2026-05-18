@@ -51,7 +51,7 @@ import WorkflowNode from "./WorkflowNode";
 import LeftDock from "./LeftDock";
 import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
 import BottomPromptBar from "./BottomPromptBar";
-import WorkflowModals from "./WorkflowModals";
+import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
 import AssistantPanel from "./AssistantPanel";
 import { useWorkflowAgent } from "./agent/use-workflow-agent";
 import type { AgentComposerImageReference } from "./agent/agent-composer";
@@ -78,7 +78,7 @@ import {
   saveProjectDocument,
   stripVolatileHistoryForLocalStorage,
 } from "./project-storage";
-import { createWorkflowAssetObjectUrl, loadWorkflowAssetObjectUrl, storeWorkflowImageFile, storeWorkflowImageUrl } from "./workflow-storage";
+import { createWorkflowAssetObjectUrl, getWorkflowAsset, loadWorkflowAssetObjectUrl, storeWorkflowImageFile, storeWorkflowImageUrl } from "./workflow-storage";
 import {
   cloneCanvasSnapshot,
   commitCanvasHistoryAction,
@@ -211,6 +211,8 @@ const ASSET_HISTORY_LIST_CACHE_TTL_MS = 45_000;
 const ASSET_HISTORY_PAGE_LIMIT = 30;
 const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
 const NODE_RESIZE_HISTORY_EVENT = "minflow:workflow-node-resize-history";
+const NODE_IMAGE_DOWNLOAD_EVENT = "minflow:workflow-node-image-download";
+const NODE_IMAGE_PREVIEW_EVENT = "minflow:workflow-node-image-preview";
 const MODEL_REFERENCE_IMAGE_MAX_DIMENSION = 2048;
 const MODEL_REFERENCE_IMAGE_TARGET_BYTES = 2 * 1024 * 1024;
 const MODEL_REFERENCE_DATA_URL_MAX_CHARS = Math.ceil((MODEL_REFERENCE_IMAGE_TARGET_BYTES * 4) / 3) + 256_000;
@@ -223,6 +225,12 @@ type WorkflowTheme = "dark" | "light";
 type ImageContextMenuState = {
   nodeId: string;
   position: { x: number; y: number };
+};
+type NodeImagePreviewState = {
+  imageUrl: string;
+  title: string;
+  width?: number;
+  height?: number;
 };
 const DEFAULT_VISUAL_REVERSE_PROMPT =
   "请基于引用图片反推出适合后续生成图片的详细中文提示词。请描述主体、材质、颜色、构图、光影、背景、风格和关键细节。";
@@ -242,6 +250,13 @@ type NodeSnapDragContext = {
   activeNodeId: string;
   targetBounds: NodeSnapBounds[];
   lastSnappedPosition?: NodeSnapPosition;
+};
+
+type SelectionDragContext = {
+  pointerId: number;
+  start: { x: number; y: number };
+  current: { x: number; y: number };
+  active: boolean;
 };
 
 type AssetListCacheEntry = {
@@ -312,6 +327,59 @@ function getFloatingMenuPosition(point: { x: number; y: number }, size: { width:
     x: Math.min(Math.max(point.x, padding), maxX),
     y: Math.min(Math.max(point.y, padding), maxY),
   };
+}
+
+function getSelectionDragRect(selectionDrag: SelectionDragContext | null) {
+  if (!selectionDrag?.active) return null;
+
+  const { start, current } = selectionDrag;
+  return {
+    left: Math.min(start.x, current.x),
+    top: Math.min(start.y, current.y),
+    right: Math.max(start.x, current.x),
+    bottom: Math.max(start.y, current.y),
+  };
+}
+
+function doScreenRectsIntersect(
+  first: { left: number; top: number; right: number; bottom: number },
+  second: { left: number; top: number; right: number; bottom: number }
+) {
+  return first.left <= second.right && first.right >= second.left && first.top <= second.bottom && first.bottom >= second.top;
+}
+
+function getNodeElementById(nodeId: string) {
+  const escapedNodeId = CSS.escape(nodeId);
+  return document.querySelector<HTMLElement>(`.react-flow__node[data-id="${escapedNodeId}"]`);
+}
+
+function getNodeIdsInsideScreenRect(nodes: WorkflowCanvasNode[], rect: { left: number; top: number; right: number; bottom: number }) {
+  return nodes.flatMap((node) => {
+    if (node.hidden) return [];
+
+    const nodeElement = getNodeElementById(node.id);
+    if (!nodeElement) return [];
+
+    const nodeRect = getNodeVisualRect(nodeElement, node);
+    if (nodeRect.width <= 0 || nodeRect.height <= 0) return [];
+
+    const screenRect = {
+      left: nodeRect.left,
+      top: nodeRect.top,
+      right: nodeRect.left + nodeRect.width,
+      bottom: nodeRect.top + nodeRect.height,
+    };
+
+    return doScreenRectsIntersect(rect, screenRect) ? [node.id] : [];
+  });
+}
+
+function getEdgeIdsConnectedToSelectedNodes(edges: WorkflowCanvasEdge[], selectedNodeIds: ReadonlySet<string>) {
+  return edges.flatMap((edge) => (selectedNodeIds.has(edge.source) || selectedNodeIds.has(edge.target) ? [edge.id] : []));
+}
+
+function getNodeImageFileName(node: WorkflowCanvasNode, params: WorkflowImageParams) {
+  return params.sourceImageName || `${node.data.title || node.id}.png`;
 }
 
 function getAspectRatioValue(aspectRatio?: string) {
@@ -1564,6 +1632,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [addMenuPosition, setAddMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const [referenceMenu, setReferenceMenu] = useState<{ position: { x: number; y: number }; sourceNodeId: string } | null>(null);
   const [imageContextMenu, setImageContextMenu] = useState<ImageContextMenuState | null>(null);
+  const [nodeImagePreview, setNodeImagePreview] = useState<NodeImagePreviewState | null>(null);
   const [workflowName, setWorkflowName] = useState("Untitled");
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -1584,6 +1653,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   });
   const nodeDragSnapshotRef = useRef<CanvasSnapshot | null>(null);
   const nodeSnapDragRef = useRef<NodeSnapDragContext | null>(null);
+  const selectionDragRef = useRef<SelectionDragContext | null>(null);
   const lastCanvasPointerRef = useRef<{ x: number; y: number } | null>(null);
   const pasteSerialRef = useRef(0);
   const skipNextPaneClickRef = useRef(false);
@@ -2169,6 +2239,110 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     },
     []
   );
+
+  const openWorkflowNodeImagePreview = useCallback(
+    async (nodeId: string) => {
+      const node = nodesRef.current.find((currentNode) => currentNode.id === nodeId);
+      if (!node || node.data.kind !== "image") return;
+
+      const imageParams = node.data.params as WorkflowImageParams;
+      let imageUrl = imageParams.sourceImageUrl;
+      let width = imageParams.sourceImageWidth;
+      let height = imageParams.sourceImageHeight;
+
+      if (!imageUrl && imageParams.sourceImageArtifactId) {
+        const asset = await loadWorkflowAssetObjectUrl(imageParams.sourceImageArtifactId).catch(() => null);
+        if (asset) {
+          imageUrl = trackAssetObjectUrl(asset.url);
+          width = width || asset.asset.width;
+          height = height || asset.asset.height;
+        }
+      }
+
+      if (!imageUrl) {
+        showNotice("这个节点还没有可查看的图片。");
+        return;
+      }
+
+      setNodeImagePreview({
+        imageUrl,
+        title: imageParams.sourceImageName || node.data.title || "Image",
+        width,
+        height,
+      });
+    },
+    [showNotice, trackAssetObjectUrl]
+  );
+
+  const downloadWorkflowNodeImage = useCallback(
+    async (nodeId: string) => {
+      const node = nodesRef.current.find((currentNode) => currentNode.id === nodeId);
+      if (!node || node.data.kind !== "image") return;
+
+      const imageParams = node.data.params as WorkflowImageParams;
+      const fileName = getNodeImageFileName(node, imageParams);
+
+      try {
+        showNotice("正在保存节点图片...");
+
+        let imageBlob: Blob | null = null;
+        if (imageParams.sourceImageArtifactId) {
+          const asset = await getWorkflowAsset(imageParams.sourceImageArtifactId).catch(() => null);
+          imageBlob = asset?.blob ?? null;
+        }
+
+        if (!imageBlob && imageParams.sourceImageUrl) {
+          const response = await fetch(imageParams.sourceImageUrl);
+          if (!response.ok) throw new Error("读取节点图片失败");
+          imageBlob = await response.blob();
+        }
+
+        if (!imageBlob || imageBlob.size === 0) {
+          throw new Error("这个节点没有可下载的图片。");
+        }
+
+        const formData = new FormData();
+        formData.append("file", imageBlob, fileName);
+        formData.append("fileName", fileName);
+
+        const response = await fetch("/api/workflow/node-image-download", {
+          method: "POST",
+          body: formData,
+        });
+        const payload = (await response.json().catch(() => null)) as { error?: string; filePath?: string } | null;
+
+        if (!response.ok || !payload?.filePath) {
+          throw new Error(payload?.error || "节点图片保存失败");
+        }
+
+        showNotice(`节点图片已保存到 ${payload.filePath}`);
+      } catch (error) {
+        showNotice(error instanceof Error ? error.message : "节点图片保存失败");
+      }
+    },
+    [showNotice]
+  );
+
+  useEffect(() => {
+    const handleNodeImageDownload = (event: Event) => {
+      const detail = (event as CustomEvent<{ nodeId?: string }>).detail;
+      if (!detail?.nodeId) return;
+      void downloadWorkflowNodeImage(detail.nodeId);
+    };
+
+    const handleNodeImagePreview = (event: Event) => {
+      const detail = (event as CustomEvent<{ nodeId?: string }>).detail;
+      if (!detail?.nodeId) return;
+      void openWorkflowNodeImagePreview(detail.nodeId);
+    };
+
+    window.addEventListener(NODE_IMAGE_DOWNLOAD_EVENT, handleNodeImageDownload as EventListener);
+    window.addEventListener(NODE_IMAGE_PREVIEW_EVENT, handleNodeImagePreview as EventListener);
+    return () => {
+      window.removeEventListener(NODE_IMAGE_DOWNLOAD_EVENT, handleNodeImageDownload as EventListener);
+      window.removeEventListener(NODE_IMAGE_PREVIEW_EVENT, handleNodeImagePreview as EventListener);
+    };
+  }, [downloadWorkflowNodeImage, openWorkflowNodeImagePreview]);
 
   useEffect(() => {
     if (activeModal !== "assets") return;
@@ -3152,7 +3326,116 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [connectExistingNodes, showNotice]
   );
 
+  const applyCanvasSelectionState = useCallback(
+    (nodeIds: string[], edgeIds: string[]) => {
+      const selectedNodeIdSet = new Set(nodeIds);
+      const selectedEdgeIdSet = new Set(edgeIds);
+      const nextSelection = {
+        selectedNodeId: nodeIds[0] ?? null,
+        selectedNodeIds: nodeIds,
+        selectedEdgeIds: edgeIds,
+      };
+
+      selectionRef.current = nextSelection;
+      setSelectedNodeIds(nodeIds);
+      setSelectedEdgeIds(edgeIds);
+      setSelectedNodeId(nodeIds[0] ?? null);
+
+      setNodes((current) => {
+        let changed = false;
+        const nextNodes = current.map((node) => {
+          const selected = selectedNodeIdSet.has(node.id);
+          if (node.selected === selected) return node;
+          changed = true;
+          return { ...node, selected };
+        });
+
+        if (changed) nodesRef.current = nextNodes;
+        return changed ? nextNodes : current;
+      });
+
+      setEdges((current) => {
+        let changed = false;
+        const nextEdges = current.map((edge) => {
+          const selected = selectedEdgeIdSet.has(edge.id);
+          if (edge.selected === selected) return edge;
+          changed = true;
+          return { ...edge, selected };
+        });
+
+        if (changed) edgesRef.current = nextEdges;
+        return changed ? nextEdges : current;
+      });
+    },
+    [setEdges, setNodes]
+  );
+
+  const getPreciseSelectionDragSnapshot = useCallback(() => {
+    const selectionRect = getSelectionDragRect(selectionDragRef.current);
+    if (!selectionRect) return null;
+
+    const nodeIds = getNodeIdsInsideScreenRect(nodesRef.current, selectionRect);
+    const selectedNodeIdSet = new Set(nodeIds);
+
+    return {
+      nodeIds,
+      edgeIds: getEdgeIdsConnectedToSelectedNodes(edgesRef.current, selectedNodeIdSet),
+    };
+  }, []);
+
+  const handleSelectionPointerDownCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !event.ctrlKey || !event.isPrimary) return;
+    if (event.target instanceof Element && event.target.closest(".nokey")) return;
+
+    const point = { x: event.clientX, y: event.clientY };
+    selectionDragRef.current = {
+      pointerId: event.pointerId,
+      start: point,
+      current: point,
+      active: false,
+    };
+  }, []);
+
+  const handleSelectionPointerMoveCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const selectionDrag = selectionDragRef.current;
+    if (!selectionDrag || selectionDrag.pointerId !== event.pointerId) return;
+
+    selectionDrag.current = { x: event.clientX, y: event.clientY };
+    if (!selectionDrag.active) {
+      selectionDrag.active = Math.hypot(selectionDrag.current.x - selectionDrag.start.x, selectionDrag.current.y - selectionDrag.start.y) > 1;
+    }
+  }, []);
+
+  const handleSelectionPointerUpCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const pointerId = event.pointerId;
+    window.setTimeout(() => {
+      if (selectionDragRef.current?.pointerId === pointerId) {
+        selectionDragRef.current = null;
+      }
+    }, 0);
+  }, []);
+
+  const handleSelectionPointerCancelCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (selectionDragRef.current?.pointerId === event.pointerId) {
+      selectionDragRef.current = null;
+    }
+  }, []);
+
+  const onSelectionEnd = useCallback(() => {
+    const preciseSelection = getPreciseSelectionDragSnapshot();
+    if (preciseSelection) {
+      applyCanvasSelectionState(preciseSelection.nodeIds, preciseSelection.edgeIds);
+    }
+    selectionDragRef.current = null;
+  }, [applyCanvasSelectionState, getPreciseSelectionDragSnapshot]);
+
   const onSelectionChange = useCallback(({ nodes: selectedNodes, edges: selectedEdges }: OnSelectionChangeParams<WorkflowCanvasNode, WorkflowCanvasEdge>) => {
+    const preciseSelection = getPreciseSelectionDragSnapshot();
+    if (preciseSelection) {
+      applyCanvasSelectionState(preciseSelection.nodeIds, preciseSelection.edgeIds);
+      return;
+    }
+
     const nodeIds = selectedNodes.map((node) => node.id);
     const edgeIds = selectedEdges.map((edge) => edge.id);
 
@@ -3164,7 +3447,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setSelectedNodeIds(nodeIds);
     setSelectedEdgeIds(edgeIds);
     setSelectedNodeId(nodeIds[0] ?? null);
-  }, []);
+  }, [applyCanvasSelectionState, getPreciseSelectionDragSnapshot]);
 
   const onNodeClick = useCallback<NodeMouseHandler<WorkflowCanvasNode>>((event, node) => {
     if (node.data.kind !== "image") return;
@@ -5080,6 +5363,10 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       onDragOver={onCanvasDragOver}
       onDrop={onCanvasDrop}
       onPointerMove={onCanvasPointerMove}
+      onPointerDownCapture={handleSelectionPointerDownCapture}
+      onPointerMoveCapture={handleSelectionPointerMoveCapture}
+      onPointerUpCapture={handleSelectionPointerUpCapture}
+      onPointerCancelCapture={handleSelectionPointerCancelCapture}
       onContextMenuCapture={handleCanvasContextMenu}
     >
       <ReactFlow
@@ -5093,6 +5380,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         onConnectStart={onConnectStart}
         onConnectEnd={onConnectEnd}
         onSelectionChange={onSelectionChange}
+        onSelectionEnd={onSelectionEnd}
         onNodeClick={onNodeClick}
         onEdgeDoubleClick={onEdgeDoubleClick}
         onNodeDragStart={onNodeDragStart}
@@ -5225,6 +5513,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         <div className="absolute left-1/2 top-20 z-50 -translate-x-1/2 rounded-full border border-white/10 bg-[#202123]/95 px-5 py-2 text-sm text-zinc-100 shadow-[0_18px_50px_rgba(0,0,0,0.45)] backdrop-blur">
           {notice}
         </div>
+      ) : null}
+      {nodeImagePreview ? (
+        <WorkflowImageLightbox
+          testId="workflow-node-image-preview"
+          imageUrl={nodeImagePreview.imageUrl}
+          title={nodeImagePreview.title}
+          width={nodeImagePreview.width}
+          height={nodeImagePreview.height}
+          onClose={() => setNodeImagePreview(null)}
+        />
       ) : null}
       <WorkflowModals
         activeModal={activeModal}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { NodeProps } from "@xyflow/react";
 import { Handle, Position, useReactFlow } from "@xyflow/react";
 import { Brush, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, Plus, Scissors, Sparkles } from "lucide-react";
@@ -11,6 +11,8 @@ const handleClassName =
   "mf-node-handle !z-[12] !flex !h-6 !w-6 !items-center !justify-center !rounded-full !border !border-[var(--mf-node-handle-border)] !bg-[var(--mf-node-handle-bg)] !text-[var(--mf-node-handle-text)] !transition hover:!border-[#52ffd5] hover:!text-[#52ffd5] shadow-[0_0_0_1px_rgba(255,255,255,0.05)]";
 const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
 const NODE_RESIZE_HISTORY_EVENT = "minflow:workflow-node-resize-history";
+const NODE_IMAGE_DOWNLOAD_EVENT = "minflow:workflow-node-image-download";
+const NODE_IMAGE_PREVIEW_EVENT = "minflow:workflow-node-image-preview";
 
 const imageToolbarActions: Array<{
   label: string;
@@ -80,7 +82,18 @@ function constrainImageFrameWidth(width: number, ratio: number) {
   };
 }
 
-function ImageToolbar() {
+function ImageToolbar({ onDownload, onPreview }: { onDownload: (event: ReactMouseEvent<HTMLButtonElement>) => void; onPreview: (event: ReactMouseEvent<HTMLButtonElement>) => void }) {
+  const toolActions: Array<{
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    onClick?: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+  }> = [
+    { label: "编辑", icon: Brush },
+    { label: "预览", icon: Eye },
+    { label: "下载", icon: Download, onClick: onDownload },
+    { label: "放大查看", icon: Maximize2, onClick: onPreview },
+  ];
+
   return (
     <div className="mf-node-toolbar nodrag nopan absolute bottom-full left-1/2 z-30 mb-3 flex w-max max-w-[760px] origin-bottom -translate-x-1/2 scale-[1.1] items-center gap-1 rounded-xl border border-white/12 bg-[#202123]/96 px-3 py-2 text-[13px] font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl">
       {imageToolbarActions.map((action) => {
@@ -100,8 +113,15 @@ function ImageToolbar() {
         );
       })}
       <div className="mx-1 h-7 w-px bg-white/10" />
-      {[Brush, Eye, Download, Maximize2].map((Icon, index) => (
-        <button key={index} type="button" className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-300 transition hover:bg-white/8 hover:text-white">
+      {toolActions.map(({ label, icon: Icon, onClick }) => (
+        <button
+          key={label}
+          type="button"
+          title={label}
+          aria-label={label}
+          onClick={onClick}
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-300 transition hover:bg-white/8 hover:text-white"
+        >
           <Icon className="h-4 w-4" />
         </button>
       ))}
@@ -400,6 +420,24 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
     [id]
   );
 
+  const requestImageDownload = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      window.dispatchEvent(new CustomEvent(NODE_IMAGE_DOWNLOAD_EVENT, { detail: { nodeId: id } }));
+    },
+    [id]
+  );
+
+  const requestImagePreview = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      window.dispatchEvent(new CustomEvent(NODE_IMAGE_PREVIEW_EVENT, { detail: { nodeId: id } }));
+    },
+    [id]
+  );
+
   return (
     <div className="group relative select-none" style={imageFrameSize ? { width: imageFrameSize.width } : data.kind === "text" ? { width: textFrameWidth } : undefined}>
       <div className={`${data.kind === "image" && !isLongImageStitchNode ? "hidden " : ""}mb-2 flex items-center gap-2 px-2 text-[15px] font-semibold text-zinc-300`}>
@@ -407,7 +445,9 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
         <span>{displayTitle}</span>
         {data.kind === "image" && !isLongImageStitchNode ? <span className="ml-auto pr-2 text-xs text-zinc-400">上传</span> : null}
       </div>
-      {data.kind === "image" && sourceImageUrl && selected && !isImageGenerating && !isLongImageStitchNode ? <ImageToolbar /> : null}
+      {data.kind === "image" && sourceImageUrl && selected && !isImageGenerating && !isLongImageStitchNode ? (
+        <ImageToolbar onDownload={requestImageDownload} onPreview={requestImagePreview} />
+      ) : null}
 
       <div
         className={[

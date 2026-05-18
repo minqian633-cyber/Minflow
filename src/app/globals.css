@@ -132,6 +132,14 @@ body {
   color: var(--mf-text) !important;
 }
 
+.workflow-canvas .react-flow__selection,
+.workflow-canvas .react-flow__nodesselection-rect {
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.56) !important;
+  border-radius: 12px !important;
+  background: rgba(128, 128, 128, 0.22) !important;
+}
+
 .mf-canvas-glow {
   opacity: 1;
 }
