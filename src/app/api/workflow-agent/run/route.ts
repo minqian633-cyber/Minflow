@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { ZodError } from "zod";
 import { parseWorkflowAgentRunRequest, serializeWorkflowAgentRunResponse, summarizeWorkflowAgentSchemaError } from "@/lib/workflow-agent/agent-schemas";
 import { runWorkflowAgentOrchestrator } from "@/lib/workflow-agent/agent-orchestrator";
 
@@ -19,9 +20,15 @@ export async function POST(request: NextRequest) {
         rejectedReason: summarizeWorkflowAgentSchemaError(error),
       });
     }
+    const userVisibleError =
+      error instanceof ZodError
+        ? "Agent 请求参数校验失败，请重新选择图片或减少图片数量后再试。"
+        : error instanceof Error
+          ? error.message
+          : "Workflow agent request failed";
     return NextResponse.json(
       {
-        error: error instanceof Error ? error.message : "Workflow agent request failed",
+        error: userVisibleError,
       },
       { status: 400 }
     );

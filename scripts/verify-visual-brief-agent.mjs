@@ -125,6 +125,7 @@ const visualTaskContextPack = read("src/lib/workflow-agent/visual-task-context-p
 const visualTaskPlanSchemas = read("src/lib/workflow-agent/visual-task-plan-schemas.ts");
 const visualTaskPlanner = read("src/lib/workflow-agent/visual-task-planner.ts");
 const finalImagePromptValidator = read("src/lib/workflow-agent/final-image-prompt-validator.ts");
+const workflowAgentRunRoute = read("src/app/api/workflow-agent/run/route.ts");
 const composer = read("src/components/workflow/agent/agent-composer.tsx");
 const settingsPopover = read("src/components/workflow/agent/agent-image-settings-popover.tsx");
 const canvas = read("src/components/workflow/WorkflowCanvas.tsx");
@@ -489,10 +490,16 @@ assertIncludes(visualTaskContextPack, "VisualTaskContextPack", "visual task cont
 assertIncludes(visualTaskContextPack, "currentImageCandidates", "visual task context current image candidates");
 assertIncludes(visualTaskContextPack, "recent_generated", "visual task context recent generated source");
 assertIncludes(visualTaskContextPack, "finalImagePromptSummary", "visual task context prompt summary");
+assertIncludes(visualTaskContextPack, "VISUAL_TASK_CONTEXT_MAX_IMAGE_URL_LENGTH = 8 * 1024 * 1024", "visual task context accepts model-readable data URLs");
+assertNotIncludes(visualTaskContextPack, "max(20000)", "visual task context imageUrl should not reject normal data URLs");
 assertNotIncludes(visualTaskContextPack, "finalImagePrompt: string", "visual task context must not carry full prompt as required field");
 assertIncludes(agentTypes, "visualTaskContextPack?: VisualTaskContextPack", "agent request carries visual task context pack");
 assertIncludes(agentSchemas, "visualTaskContextPackSchema", "agent schema validates visual task context pack");
+assertIncludes(workflowAgentRunRoute, "error instanceof ZodError", "workflow agent route sanitizes schema validation errors");
+assertIncludes(workflowAgentRunRoute, "Agent 请求参数校验失败", "workflow agent route returns user-friendly schema validation errors");
 assertIncludes(hook, "buildVisualTaskContextPack", "frontend builds visual task context pack");
+assertIncludes(hook, "isCurrentImageDeltaRequest", "frontend detects current image delta requests before source reference fallback");
+assertIncludes(hook, "currentImageDeltaReferenceNodes", "current image delta keeps current image references");
 assertIncludes(hook, "resolveNodeModelReadableImageUrl", "frontend resolves model-readable image URLs for context candidates");
 assertIncludes(hook, "source: \"selected_node\"", "selected images enter visual task context");
 assertIncludes(hook, "source: \"recent_generated\"", "recent generated images enter visual task context");
@@ -513,9 +520,37 @@ assertIncludes(orchestrator, "validateFinalImagePromptForImageGeneration", "orch
 assertIncludes(orchestrator, "plan.taskType !== \"current_image_delta\"", "gated execution only for current image delta");
 assertIncludes(orchestrator, "plan.confidence < 0.65", "gated execution confidence threshold");
 assertIncludes(orchestrator, "finalImagePromptOverride: plan.finalImagePrompt", "gated execution uses validated GPT final prompt");
+if (orchestrator.indexOf("const gatedVisualTaskPlan = await buildGatedVisualTaskPlannerPlan") > orchestrator.indexOf("const decision = await routeVisualIntent")) {
+  throw new Error("GPT VisualTaskPlanner gated execution should run before Visual Intent Router can fallback to source references");
+}
 
 const { parseVisualTaskPlan } = loadTsRuntime("src/lib/workflow-agent/visual-task-plan-schemas.ts", {
   zod: require("zod"),
+});
+const { visualTaskContextPackSchema } = loadTsRuntime("src/lib/workflow-agent/visual-task-context-pack.ts", {
+  zod: require("zod"),
+});
+visualTaskContextPackSchema.parse({
+  userMessage: "Add airflow to the current image.",
+  messageImages: [
+    {
+      imageId: "node:message",
+      nodeId: "message",
+      label: "Image 1",
+      imageUrl: `data:image/png;base64,${"a".repeat(30000)}`,
+      source: "message_chip",
+      isUserAttached: true,
+    },
+  ],
+  selectedImages: [],
+  currentImageCandidates: [],
+  recentVisualBriefTasks: [],
+  capabilities: {
+    canUseMaskEdit: false,
+    canUseInPlaceEdit: false,
+    overwritesExistingImage: false,
+    executionMode: "controlled_regenerate_new_node",
+  },
 });
 const invalidCurrentDelta = parseVisualTaskPlan({
   value: {

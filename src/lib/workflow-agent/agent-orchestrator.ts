@@ -1308,6 +1308,25 @@ async function buildVisualIntentRoutedPlan(input: {
   visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
   visualTaskContextPack?: VisualTaskContextPack;
 }): Promise<WorkflowAgentPlan | null> {
+  const gatedVisualTaskPlan = await buildGatedVisualTaskPlannerPlan({
+    message: input.message,
+    context: input.context,
+    contextPack: input.visualTaskContextPack,
+    imageGenerationSettings: input.imageGenerationSettings,
+    visualBriefTask: input.visualBriefTask,
+  }).catch((error) => {
+    logPlannerEvent("plan_rejected", {
+      planSource: FALLBACK_PLAN_SOURCE,
+      intent: "visual_task_planner_rejected",
+      actionCount: 0,
+      rejectedReason: summarizeWorkflowAgentSchemaError(error),
+    });
+    return null;
+  });
+  if (gatedVisualTaskPlan) {
+    return gatedVisualTaskPlan;
+  }
+
   if (!shouldRouteVisualIntent({
     context: input.context,
     conversation: input.conversation,
@@ -1335,25 +1354,6 @@ async function buildVisualIntentRoutedPlan(input: {
 
   if (decision.executionMode === "normal_chat" || decision.executionMode === "normal_planner") {
     return null;
-  }
-
-  const gatedVisualTaskPlan = await buildGatedVisualTaskPlannerPlan({
-    message: input.message,
-    context: input.context,
-    contextPack: input.visualTaskContextPack,
-    imageGenerationSettings: input.imageGenerationSettings,
-    visualBriefTask: input.visualBriefTask,
-  }).catch((error) => {
-    logPlannerEvent("plan_rejected", {
-      planSource: FALLBACK_PLAN_SOURCE,
-      intent: "visual_task_planner_rejected",
-      actionCount: 0,
-      rejectedReason: summarizeWorkflowAgentSchemaError(error),
-    });
-    return null;
-  });
-  if (gatedVisualTaskPlan) {
-    return gatedVisualTaskPlan;
   }
 
   const clarificationQuestion = decision.requiresClarification?.question?.trim();

@@ -351,6 +351,52 @@ function isVisualBriefContinuationRequest(message: string) {
   return mentionsPreviousBrief && (asksForMoreImages || Boolean(getRequestedVisualBriefMultiplier(message)));
 }
 
+function isCurrentImageDeltaRequest(message: string) {
+  const normalized = message.replace(/\s+/g, "").toLowerCase();
+  if (!normalized) return false;
+
+  const hasCurrentAnchor = [
+    "\u57fa\u4e8e\u8fd9\u5f20\u56fe",
+    "\u57fa\u4e8e\u8fd9\u5f20",
+    "\u8fd9\u5f20\u56fe",
+    "\u8fd9\u5f20",
+    "\u5f53\u524d\u56fe",
+    "\u5f53\u524d\u8fd9\u5f20",
+    "\u8fd9\u7248",
+    "\u5c31\u5728\u8fd9\u7248",
+    "thisimage",
+    "currentimage",
+    "thisversion",
+  ].some((keyword) => normalized.includes(keyword));
+  const hasDelta = [
+    "\u53ea\u65b0\u589e",
+    "\u53ea\u589e\u52a0",
+    "\u53ea\u52a0",
+    "\u65b0\u589e",
+    "\u589e\u52a0",
+    "\u52a0\u4e00\u70b9",
+    "\u8865\u4e00\u4e2a",
+    "\u53ea\u4fee",
+    "\u53ea\u6539",
+    "\u4ec5\u4fee",
+    "\u4ec5\u6539",
+    "onlyadd",
+    "justadd",
+    "onlychange",
+  ].some((keyword) => normalized.includes(keyword));
+  const hasPreserveRest = [
+    "\u5176\u4ed6\u4fdd\u6301\u4e0d\u53d8",
+    "\u5176\u4ed6\u4e0d\u53d8",
+    "\u5176\u4f59\u4fdd\u6301\u4e0d\u53d8",
+    "\u522b\u7684\u90fd\u522b\u52a8",
+    "\u5176\u4ed6\u90fd\u522b\u52a8",
+    "keepeverythingelse",
+    "everythingelseunchanged",
+  ].some((keyword) => normalized.includes(keyword));
+
+  return hasCurrentAnchor && (hasDelta || hasPreserveRest);
+}
+
 function getVisualBriefMetadata(node: WorkflowCanvasNode | undefined): WorkflowVisualBriefMetadata | null {
   if (!node || node.data.kind !== "image") return null;
   return node.data.visualBrief ?? null;
@@ -699,6 +745,46 @@ async function buildVisualBriefReferenceImages(input: {
     nodes: input.nodes,
     recentTaskRefs,
   });
+  const currentImageDeltaReferenceNodes = isCurrentImageDeltaRequest(input.userMessage)
+    ? getUniqueImageNodesById(input.nodes, [
+        ...(input.selectedNodeIds ?? []),
+        input.focusedNodeId,
+        ...imageAttachments.map((attachment) => attachment.id),
+      ])
+    : [];
+
+  if (currentImageDeltaReferenceNodes.length > 0) {
+    const targetNode = currentImageDeltaReferenceNodes[0];
+    const metadata = getVisualBriefMetadata(targetNode);
+    const targetTask =
+      recentTaskRefs.find(
+        (taskRef) => taskRef.generatedNodeIds.includes(targetNode.id) || taskRef.primaryGeneratedNodeId === targetNode.id
+      ) ?? recentTaskRefs.find((taskRef) => taskRef.taskId === metadata?.taskId);
+    const referenceImages = await resolveVisualBriefReferenceImages({
+      references: [
+        {
+          nodeId: targetNode.id,
+          label: "Image 1",
+        },
+      ],
+      nodes: input.nodes,
+      resolveModelImageUrl: input.resolveModelImageUrl,
+    }).catch(() => []);
+    const baseTaskId = targetTask?.taskId ?? metadata?.taskId;
+
+    return {
+      referenceImages,
+      visualBriefTask: {
+        taskId: `visual_brief_task_${Date.now()}_${crypto.randomUUID()}`,
+        ...(baseTaskId ? { parentTaskId: baseTaskId } : {}),
+        intent: "visual_brief_continuation",
+      },
+      visualBriefTaskMode: "task_continuation",
+      visualBriefTaskBaseId: baseTaskId,
+      imageGenerationSettings:
+        targetTask?.imageGenerationSettings ?? getImageGenerationSettingsFromNode(targetNode),
+    };
+  }
 
   if (targetResolution.mode === "ask_clarify") {
     return {

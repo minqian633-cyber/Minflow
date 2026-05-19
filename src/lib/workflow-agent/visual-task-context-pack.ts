@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { VisualBriefTaskRef } from "./agent-types";
 
+const VISUAL_TASK_CONTEXT_MAX_IMAGE_URL_LENGTH = 8 * 1024 * 1024;
+
 export type VisualBriefImageSummary = {
   finalImagePromptSummary?: string;
   referenceRolesSummary?: string;
@@ -68,6 +70,10 @@ export function truncateVisualTaskContextText(value: string | undefined, limit =
   return normalized.length > limit ? `${normalized.slice(0, limit)}...` : normalized;
 }
 
+function isBlobImageUrl(value: unknown) {
+  return typeof value === "string" && value.trim().toLowerCase().startsWith("blob:");
+}
+
 export function summarizeVisualBriefTaskRef(taskRef: VisualBriefTaskRef) {
   return {
     taskId: taskRef.taskId,
@@ -100,7 +106,15 @@ const visualTaskContextImageSchema = z
     imageId: z.string().trim().min(1).max(240),
     nodeId: z.string().trim().min(1).max(240).optional(),
     label: z.string().trim().min(1).max(80).optional(),
-    imageUrl: z.string().trim().min(1).max(20000).optional(),
+    imageUrl: z
+      .string()
+      .trim()
+      .min(1)
+      .max(VISUAL_TASK_CONTEXT_MAX_IMAGE_URL_LENGTH)
+      .refine((value) => !isBlobImageUrl(value), {
+        message: "Visual task context imageUrl must not be a blob: URL.",
+      })
+      .optional(),
     title: z.string().trim().min(1).max(240).optional(),
     source: z.enum(["message_chip", "selected_node", "recent_generated", "visual_brief_task"]),
     isUserAttached: z.boolean().optional(),
