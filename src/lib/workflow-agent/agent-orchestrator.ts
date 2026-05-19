@@ -1334,14 +1334,14 @@ function buildVisualBriefCorrectionSummary(targetNode: AgentCanvasNodeSummary) {
   return `已基于上一版 VisualBrief 重新生成修正版：${targetNode.title || targetNode.id}。`;
 }
 
-function buildVisualBriefCorrectionGeneratePlan(input: {
+async function buildVisualBriefCorrectionGeneratePlan(input: {
   message: string;
   context: AgentCanvasContext;
   targetNode: AgentCanvasNodeSummary;
   referenceImages: VisualBriefReferenceImage[];
   imageGenerationSettings?: AgentImageGenerationSettings;
   visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
-}): WorkflowAgentPlan {
+}): Promise<WorkflowAgentPlan> {
   const baseVisualBrief = input.targetNode.visualBrief;
   if (!baseVisualBrief) {
     return buildFallbackPlan("这次没有修改画布。", "找不到上一轮 VisualBrief metadata，已退回普通 Agent 流程。");
@@ -1351,7 +1351,7 @@ function buildVisualBriefCorrectionGeneratePlan(input: {
   const sourceReferenceNodeIds = input.referenceImages.map((image) => image.nodeId);
   const nodePosition = buildNodePosition(input.context, 420, 40, input.targetNode.id);
   const metadataCreatedAt = nowIso();
-  const { strengthenedPrompt, internalExecutionNotes } = buildVisualBriefCorrectionPrompt({
+  const { strengthenedPrompt, internalExecutionNotes } = await buildVisualBriefCorrectionPrompt({
     baseVisualBrief,
     userFeedback: input.message,
   });
@@ -1950,7 +1950,7 @@ export async function runWorkflowAgentOrchestrator(
 
       return buildResponse(
         input.message,
-        buildVisualBriefCorrectionGeneratePlan({
+        await buildVisualBriefCorrectionGeneratePlan({
           message: visualBriefCorrection.userFeedback || input.message,
           context: input.canvasContext,
           targetNode,

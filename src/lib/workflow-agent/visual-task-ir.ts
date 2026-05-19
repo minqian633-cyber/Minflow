@@ -29,9 +29,29 @@ export type VisualTaskExecutionPolicy = {
   disallowFailedOutputAsReference?: boolean;
 };
 
+export type VisualCorrectionOperation = "fix" | "replace" | "adjust" | "remove" | "restore" | "refine";
+
+export type VisualCorrectionDelta = {
+  targetElement?: string;
+  operation?: VisualCorrectionOperation;
+  deltaInstructions: string[];
+  preserveEverythingElse?: boolean;
+  preservePriority?: "strict" | "normal";
+};
+
+export type VisualTaskTextPolicy = {
+  allowPosterText?: boolean;
+  preserveExistingPosterTextStyle?: boolean;
+  doNotCopyReferenceText?: boolean;
+  avoidGarbledText?: boolean;
+  avoidArrowsAndAnnotations?: boolean;
+  userRequestedNoText?: boolean;
+};
+
 export type VisualTaskIR = {
   taskMode: VisualTaskMode;
   targetRefs: VisualTaskReference[];
+  correctionDelta?: VisualCorrectionDelta;
   changeInstructions: string[];
   preserveInstructions: string[];
   materialInstructions: string[];
@@ -39,6 +59,7 @@ export type VisualTaskIR = {
   styleInstructions: string[];
   lightingInstructions: string[];
   negativeInstructions: string[];
+  textPolicy?: VisualTaskTextPolicy;
   executionPolicy: VisualTaskExecutionPolicy;
   internalExecutionNotes: string[];
   userVisibleSummary?: string;
@@ -89,6 +110,121 @@ function formatReferenceRole(ref: VisualTaskReference) {
   return `- ${ref.label}: ${ref.role}.${description}`.trim();
 }
 
+function normalizeForPolicyMatch(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/[\s"'`.,;:!?，。；：！？、（）()[\]{}<>《》【】_\-\\/]+/g, "");
+}
+
+function isGlobalNoTextConstraint(value: string) {
+  const normalized = normalizeForPolicyMatch(value);
+  return [
+    "notext",
+    "nocaptions",
+    "nopostercopy",
+    "removealltext",
+    "removeallcopy",
+    "withouttext",
+    "textfree",
+    "不要文字",
+    "不要任何文字",
+    "去掉文字",
+    "去掉所有文字",
+    "无文字",
+    "无文字版",
+    "不要文案",
+    "不要任何文案",
+    "无额外营销文字",
+    "无说明文字",
+  ].some((needle) => normalized.includes(needle));
+}
+
+function limitInstructionList(values: string[], limit: number) {
+  return uniqueNonEmpty(values).slice(0, limit);
+}
+
+function filterNegativeInstructionsForTextPolicy(values: string[], textPolicy?: VisualTaskTextPolicy) {
+  const instructions = uniqueNonEmpty(values);
+  if (textPolicy?.userRequestedNoText) return instructions;
+  return instructions.filter((item) => !isGlobalNoTextConstraint(item));
+}
+
+function formatTextPolicy(policy?: VisualTaskTextPolicy) {
+  if (!policy) return "";
+
+  if (policy.userRequestedNoText) {
+    return formatInstructionList("Text policy:", [
+      "No poster text, no captions, no labels, no watermarks, and no annotation text.",
+      "Keep the image clean and text-free because the user explicitly requested a no-text version.",
+    ]);
+  }
+
+  const instructions: string[] = [];
+  if (policy.allowPosterText) {
+    instructions.push(
+      "Clean ecommerce poster headline, subtitle, and selling-point copy is allowed when it supports the poster design."
+    );
+  }
+  if (policy.preserveExistingPosterTextStyle) {
+    instructions.push("Preserve the existing clean poster text style and hierarchy when the previous task used poster copy.");
+  }
+  if (policy.doNotCopyReferenceText) {
+    instructions.push("Do not copy reference-image text verbatim; use clean, relevant, non-garbled copy only when text is needed.");
+  }
+  if (policy.avoidGarbledText) {
+    instructions.push("Avoid garbled characters, random letters, fake brand marks, and unreadable typography.");
+  }
+  if (policy.avoidArrowsAndAnnotations) {
+    instructions.push("Do not add arrows, measurement lines, annotation marks, or UI-like labels unless explicitly requested.");
+  }
+
+  return formatInstructionList("Text policy:", instructions);
+}
+
+function formatCorrectionObjective(delta: VisualCorrectionDelta) {
+  const target = delta.targetElement ? ` for ${sanitizeVisualPromptText(delta.targetElement)}` : "";
+  const operation = delta.operation ? `${delta.operation} ` : "";
+  const objective = `Only ${operation}the requested correction${target}. Preserve everything else unless explicitly stated.`;
+  return formatInstructionList("Correction objective:", [objective]);
+}
+
+function compileCorrectionFinalImagePrompt(task: VisualTaskIR) {
+  const delta = task.correctionDelta;
+  const negativeInstructions = filterNegativeInstructionsForTextPolicy(task.negativeInstructions, task.textPolicy);
+  const productIdentityGuard = limitInstructionList(task.preserveInstructions, 8);
+  const deltaInstructions = limitInstructionList(
+    [...(delta?.deltaInstructions ?? []), ...task.changeInstructions],
+    8
+  );
+  const preserveInstructions = limitInstructionList(
+    [
+      delta?.preserveEverythingElse
+        ? delta.preservePriority === "strict"
+          ? "Strictly preserve all visual areas that are not part of this correction."
+          : "Preserve all visual areas that are not part of this correction."
+        : "",
+      ...task.compositionInstructions,
+      ...task.styleInstructions,
+      ...task.lightingInstructions,
+    ],
+    8
+  );
+
+  const promptSections = [
+    "Generate a corrected version of the image using the provided references.",
+    delta ? formatCorrectionObjective(delta) : "",
+    task.targetRefs.length ? ["Reference roles:", ...task.targetRefs.map(formatReferenceRole)].join("\n") : "",
+    formatInstructionList("Keep the previous result stable:", preserveInstructions),
+    formatInstructionList("Product identity guard:", productIdentityGuard),
+    formatInstructionList("Correction details:", deltaInstructions),
+    formatInstructionList("Material and color requirements:", limitInstructionList(task.materialInstructions, 6)),
+    formatTextPolicy(task.textPolicy),
+    formatInstructionList("Core negative constraints:", limitInstructionList(negativeInstructions, 8)),
+  ].filter((section) => section.trim().length > 0);
+
+  return clampVisualBriefPrompt(promptSections.join("\n\n"));
+}
+
 export function visualBriefRoleToTaskRole(role: VisualBriefReferenceRolePlan["role"]): VisualTaskReferenceRole {
   if (role === "product_reference") return "product_reference";
   if (role === "layout_reference") return "layout_reference";
@@ -112,6 +248,10 @@ export function visualBriefRolesToTaskRefs(referenceRoles: VisualBriefReferenceR
 }
 
 export function compileFinalImagePromptFromVisualTaskIR(task: VisualTaskIR) {
+  if (task.taskMode === "correction" && task.correctionDelta) {
+    return compileCorrectionFinalImagePrompt(task);
+  }
+
   const promptSections = [
     "Generate a premium product photography image.",
     task.targetRefs.length ? ["Reference roles:", ...task.targetRefs.map(formatReferenceRole)].join("\n") : "",

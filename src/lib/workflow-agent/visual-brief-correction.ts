@@ -1,3 +1,5 @@
+import { interpretVisualCorrectionFeedback } from "./visual-correction-interpreter";
+import type { VisualCorrectionIntent } from "./visual-correction-schemas";
 import {
   compileFinalImagePromptFromVisualTaskIR,
   visualBriefRolesToTaskRefs,
@@ -10,16 +12,8 @@ type BuildVisualBriefCorrectionPromptInput = {
   userFeedback: string;
 };
 
-function normalizeFeedback(value: string) {
-  return value.replace(/\s+/g, "").toLowerCase();
-}
-
 function uniqueNonEmpty(values: string[]) {
   return Array.from(new Set(values.map((value) => value.trim()).filter(Boolean)));
-}
-
-function includesAny(normalized: string, keywords: string[]) {
-  return keywords.some((keyword) => normalized.includes(keyword.toLowerCase()));
 }
 
 function imageLabel(role: VisualBriefReferenceRolePlan) {
@@ -78,182 +72,49 @@ function buildRoleNegativeInstructions(referenceRoles: VisualBriefReferenceRoleP
   });
 }
 
-function buildFeedbackInstructionGroups(userFeedback: string) {
-  const normalized = normalizeFeedback(userFeedback);
-  const changeInstructions: string[] = [];
-  const preserveInstructions: string[] = [];
-  const materialInstructions: string[] = [];
-  const compositionInstructions: string[] = [];
-  const styleInstructions: string[] = [];
-  const lightingInstructions: string[] = [];
-  const negativeInstructions: string[] = [];
-
-  if (userFeedback.trim()) {
-    changeInstructions.push(`Apply the latest user visual feedback: ${userFeedback.trim()}`);
-  }
-
-  if (
-    includesAny(normalized, [
-      "产品变形",
-      "造型变了",
-      "杯子变了",
-      "产品变了",
-      "形状变了",
-      "主体变形",
-      "变形",
-      "deformed",
-      "shapechanged",
-    ])
-  ) {
-    preserveInstructions.push(
-      "Strictly preserve the original product silhouette, proportions, material, color, and key structural details."
-    );
-    negativeInstructions.push(
-      "Do not redesign the product, change the cup body, cup rim, cup bottom, handle structure, or handle-free structure."
-    );
-  }
-
-  if (
-    includesAny(normalized, [
-      "背景不是纯白",
-      "不够白",
-      "纯白",
-      "白底",
-      "背景不白",
-      "purewhite",
-      "whitebackground",
-    ])
-  ) {
-    styleInstructions.push("Use a clean pure white background when requested.");
-    negativeInstructions.push(
-      "Do not use off-white, warm gray, gradients, lifestyle scenes, environmental shadows, text, numbers, size lines, or annotation marks."
-    );
-  }
-
-  if (includesAny(normalized, ["角度不像", "视角不像", "透视不像", "角度不对", "angle", "perspective"])) {
-    compositionInstructions.push(
-      "Match the camera angle, viewing height, perspective relationship, and product facing direction more strictly."
-    );
-  }
-
-  if (
-    includesAny(normalized, [
-      "摆放不像",
-      "构图不像",
-      "摆放不对",
-      "构图不对",
-      "位置关系不对",
-      "placement",
-      "layout",
-      "composition",
-    ])
-  ) {
-    compositionInstructions.push(
-      "Match the product placement, spacing, foreground/background layering, quantity relationship, and overall composition more strictly."
-    );
-  }
-
-  if (includesAny(normalized, ["主体偏右", "偏右", "right"])) {
-    compositionInstructions.push("Move the main subject away from the right side and restore a balanced visual center.");
-  }
-
-  if (includesAny(normalized, ["主体偏左", "偏左", "left"])) {
-    compositionInstructions.push("Move the main subject away from the left side and restore a balanced visual center.");
-  }
-
-  if (includesAny(normalized, ["不居中", "没居中", "没有居中", "center"])) {
-    compositionInstructions.push("Keep the main subject visually centered with balanced left and right negative space.");
-  }
-
-  if (
-    includesAny(normalized, [
-      "上方留白不够",
-      "顶部留白不够",
-      "留白不够",
-      "上面太满",
-      "顶部太满",
-      "topspace",
-      "whitespace",
-    ])
-  ) {
-    compositionInstructions.push(
-      "Reserve a larger clean top whitespace area, roughly 30%-40% of the frame, with no product, hands, text, or clutter in the top area."
-    );
-  }
-
-  if (includesAny(normalized, ["材质", "胡桃木", "木色", "walnut", "material"])) {
-    materialInstructions.push("Follow the material and color requirement stated in the latest user feedback exactly.");
-  }
-
-  if (includesAny(normalized, ["托盘", "杯垫", "tray", "coaster"])) {
-    changeInstructions.push("Adjust only the tray/coaster-related element unless the user explicitly requested other changes.");
-    preserveInstructions.push("Keep the cups, toothbrushes, toothpaste, main composition, camera angle, and lighting unchanged unless explicitly requested.");
-  }
-
-  if (
-    includesAny(normalized, [
-      "重新生成",
-      "再来一版",
-      "重做",
-      "重新",
-      "再做",
-      "retry",
-      "regenerate",
-      "again",
-    ])
-  ) {
-    changeInstructions.push("Create a revised version that better satisfies the visual requirements and feedback.");
-  }
-
-  if (
-    changeInstructions.length === 0 &&
-    preserveInstructions.length === 0 &&
-    materialInstructions.length === 0 &&
-    compositionInstructions.length === 0 &&
-    styleInstructions.length === 0 &&
-    lightingInstructions.length === 0 &&
-    negativeInstructions.length === 0
-  ) {
-    changeInstructions.push("Refine the image to better match the visual requirements and user feedback.");
-  }
-
-  return {
-    changeInstructions: uniqueNonEmpty(changeInstructions),
-    preserveInstructions: uniqueNonEmpty(preserveInstructions),
-    materialInstructions: uniqueNonEmpty(materialInstructions),
-    compositionInstructions: uniqueNonEmpty(compositionInstructions),
-    styleInstructions: uniqueNonEmpty(styleInstructions),
-    lightingInstructions: uniqueNonEmpty(lightingInstructions),
-    negativeInstructions: uniqueNonEmpty(negativeInstructions),
-  };
+function fallbackDeltaInstruction(userFeedback: string) {
+  return userFeedback.trim() || "Refine the image according to the latest correction feedback.";
 }
 
-export function buildVisualTaskIRFromCorrection(input: BuildVisualBriefCorrectionPromptInput): VisualTaskIR {
+export function buildVisualTaskIRFromCorrection(
+  input: BuildVisualBriefCorrectionPromptInput,
+  correctionIntent: VisualCorrectionIntent
+): VisualTaskIR {
   const baseVisualBrief = input.baseVisualBrief;
-  const feedback = buildFeedbackInstructionGroups(input.userFeedback);
   const targetRefs = visualBriefRolesToTaskRefs(baseVisualBrief.referenceRoles);
   const rolePreserveInstructions = buildRolePreserveInstructions(baseVisualBrief.referenceRoles);
   const roleNegativeInstructions = buildRoleNegativeInstructions(baseVisualBrief.referenceRoles);
+  const deltaInstructions = correctionIntent.deltaInstructions.length
+    ? correctionIntent.deltaInstructions
+    : [fallbackDeltaInstruction(input.userFeedback)];
 
   return {
     taskMode: "correction",
     targetRefs,
-    changeInstructions: feedback.changeInstructions,
+    correctionDelta: {
+      targetElement: correctionIntent.targetElement,
+      operation: correctionIntent.operation,
+      deltaInstructions,
+      preserveEverythingElse: correctionIntent.preserveEverythingElse,
+      preservePriority: correctionIntent.preservePriority,
+    },
+    changeInstructions: deltaInstructions,
     preserveInstructions: uniqueNonEmpty([
       ...rolePreserveInstructions,
       ...baseVisualBrief.mustPreserve,
-      ...baseVisualBrief.mustChange.map((item) => `Keep the intended change requirement: ${item}`),
-      ...feedback.preserveInstructions,
+      ...baseVisualBrief.mustChange.map((item) => `Keep the intended visual requirement: ${item}`),
+      ...correctionIntent.preserveInstructions,
     ]),
-    materialInstructions: feedback.materialInstructions,
-    compositionInstructions: feedback.compositionInstructions,
-    styleInstructions: feedback.styleInstructions,
-    lightingInstructions: feedback.lightingInstructions,
+    materialInstructions: correctionIntent.materialInstructions,
+    compositionInstructions: correctionIntent.compositionInstructions,
+    styleInstructions: correctionIntent.styleInstructions,
+    lightingInstructions: correctionIntent.lightingInstructions,
     negativeInstructions: uniqueNonEmpty([
       ...roleNegativeInstructions,
       ...baseVisualBrief.negativeConstraints,
-      ...feedback.negativeInstructions,
+      ...correctionIntent.negativeInstructions,
     ]),
+    textPolicy: correctionIntent.textPolicy,
     executionPolicy: {
       createNewImageNode: true,
       overwriteExistingNode: false,
@@ -267,16 +128,23 @@ export function buildVisualTaskIRFromCorrection(input: BuildVisualBriefCorrectio
       "Use only the stored original sourceReferenceNodeIds as generation references.",
       "Do not use the previous generated result as an edit target or reference image.",
       "Keep execution on the existing run_image_generation tool path.",
+      `Visual correction intent: ${correctionIntent.correctionType}; confidence=${correctionIntent.confidence}.`,
+      ...(correctionIntent.reason ? [`Correction interpreter reason: ${correctionIntent.reason}`] : []),
     ],
-    userVisibleSummary: "I will regenerate a corrected version from the original references while preserving unchanged visual elements.",
+    userVisibleSummary: "I will regenerate a focused corrected version from the original references.",
   };
 }
 
-export function buildVisualBriefCorrectionPrompt(input: BuildVisualBriefCorrectionPromptInput) {
-  const visualTaskIR = buildVisualTaskIRFromCorrection(input);
+export async function buildVisualBriefCorrectionPrompt(input: BuildVisualBriefCorrectionPromptInput) {
+  const correctionIntent = await interpretVisualCorrectionFeedback({
+    baseVisualBrief: input.baseVisualBrief,
+    userFeedback: input.userFeedback,
+  });
+  const visualTaskIR = buildVisualTaskIRFromCorrection(input, correctionIntent);
   const strengthenedPrompt = compileFinalImagePromptFromVisualTaskIR(visualTaskIR);
+  const correctionDelta = visualTaskIR.correctionDelta;
   const feedbackConstraints = uniqueNonEmpty([
-    ...visualTaskIR.changeInstructions,
+    ...(correctionDelta?.deltaInstructions ?? []),
     ...visualTaskIR.preserveInstructions,
     ...visualTaskIR.materialInstructions,
     ...visualTaskIR.compositionInstructions,
@@ -289,6 +157,7 @@ export function buildVisualBriefCorrectionPrompt(input: BuildVisualBriefCorrecti
     strengthenedPrompt,
     feedbackConstraints,
     visualTaskIR,
+    correctionIntent,
     internalExecutionNotes: visualTaskIR.internalExecutionNotes,
   };
 }
