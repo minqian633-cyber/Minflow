@@ -193,8 +193,11 @@ assertIncludes(projectStorageSource, "updateProjectMetaOnServer", "metadata upda
 assertIncludes(workflowCanvasSource, "readProjectDocumentFromServer", "server project load");
 assertIncludes(workflowCanvasSource, "saveProjectDocumentToServer", "server project save");
 assertIncludes(workflowTypesSource, "canvasGroups: WorkflowCanvasGroup[]", "canvas group document field");
+assertIncludes(workflowTypesSource, "canvasAssetRefs: WorkflowCanvasAssetRef[]", "canvas asset ref document field");
 assertIncludes(workflowDataSource, "normalizeWorkflowCanvasGroups(candidate.canvasGroups)", "canvas group document normalization");
+assertIncludes(workflowDataSource, "normalizeCanvasAssetRefs(candidate.canvasAssetRefs)", "canvas asset ref document normalization");
 assertIncludes(workflowCanvasSource, "canvasGroups: document.canvasGroups", "canvas group import persistence");
+assertIncludes(workflowCanvasSource, "canvasAssetRefs: document.canvasAssetRefs", "canvas asset ref import persistence");
 assertIncludes(workflowCanvasSource, "浏览器兼容备份空间不足", "localStorage quota notice");
 
 const tempRoot = await mkdtemp(path.join(os.tmpdir(), "minflow-project-store-"));

@@ -51,6 +51,7 @@ import {
   UserCircle,
   Video,
   WandSparkles,
+  X,
 } from "lucide-react";
 import WorkflowNode from "./WorkflowNode";
 import LeftDock from "./LeftDock";
@@ -107,6 +108,18 @@ import {
   type CanvasLayoutMode,
 } from "./canvas-groups";
 import {
+  addCanvasAssetRefs,
+  buildSavedFromCanvasAssetPayload,
+  cleanupCanvasAssetRefsAfterNodeDelete,
+  detectDuplicateCanvasAssetRefs,
+  extractStableAssetSourceFromHistory,
+  extractStableAssetSourceFromNode,
+  getCanvasAssetCandidateNodes,
+  isImageAssetCandidate,
+  type CanvasAssetGroup,
+  type StableCanvasAssetSource,
+} from "./canvas-assets";
+import {
   getClipboardImagePastePayload,
   type ClipboardImageSource,
 } from "./clipboard-images";
@@ -135,6 +148,7 @@ import {
 } from "./workflow-reference-sync";
 import type {
   WorkflowArtifact,
+  WorkflowCanvasAssetRef,
   WorkflowCanvasEdge,
   WorkflowCanvasGroup,
   WorkflowCanvasNode,
@@ -419,6 +433,10 @@ function getWorkflowNodeLayoutItem(node: WorkflowCanvasNode): CanvasLayoutItem {
 
 function getCanvasGroupsForNodes(groups: WorkflowCanvasGroup[], nodes: WorkflowCanvasNode[]) {
   return cleanupWorkflowCanvasGroups(groups, nodes.map((node) => node.id));
+}
+
+function getCanvasAssetRefsForNodes(refs: WorkflowCanvasAssetRef[], nodes: WorkflowCanvasNode[]) {
+  return cleanupCanvasAssetRefsAfterNodeDelete(refs, nodes);
 }
 
 function getGroupBounds(group: WorkflowCanvasGroup, nodes: WorkflowCanvasNode[], padding = CANVAS_GROUP_PADDING) {
@@ -1523,6 +1541,134 @@ function CanvasGroupToolbar({
   );
 }
 
+const canvasAssetGroupOptions: Array<{ key: CanvasAssetGroup | "all"; label: string }> = [
+  { key: "all", label: "全部" },
+  { key: "person", label: "人物" },
+  { key: "scene", label: "场景" },
+  { key: "object", label: "物品" },
+  { key: "style", label: "风格" },
+  { key: "other", label: "其他" },
+];
+
+type AddCanvasAssetsDialogStats = {
+  selectedCount: number;
+  imageCount: number;
+  addableCount: number;
+  skippedNonImage: number;
+  skippedUnstable: number;
+  duplicateCount: number;
+};
+
+type AddCanvasAssetsDialogCandidate = {
+  node: WorkflowCanvasNode;
+  source: StableCanvasAssetSource;
+};
+
+type AddCanvasAssetsDialogState = {
+  candidates: AddCanvasAssetsDialogCandidate[];
+  selectedCount: number;
+  imageCount: number;
+  skippedNonImage: number;
+  skippedUnstable: number;
+};
+
+function AddCanvasAssetsDialog({
+  group,
+  stats,
+  saving,
+  onGroupChange,
+  onClose,
+  onConfirm,
+}: {
+  group: CanvasAssetGroup | "all";
+  stats: AddCanvasAssetsDialogStats;
+  saving: boolean;
+  onGroupChange: (group: CanvasAssetGroup | "all") => void;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const canAdd = group !== "all" && stats.addableCount > 0 && !saving;
+
+  return (
+    <div className="absolute inset-0 z-[1800] flex items-center justify-center bg-black/48 p-5 backdrop-blur-sm" onPointerDown={onClose}>
+      <section
+        className="mf-modal-panel w-[560px] max-w-full overflow-hidden rounded-2xl border border-white/12 bg-[#191a1c]/97 text-zinc-100 shadow-[0_34px_110px_rgba(0,0,0,0.62)] backdrop-blur-xl"
+        onPointerDown={(event) => event.stopPropagation()}
+      >
+        <header className="flex items-center justify-between border-b border-white/10 px-6 py-4">
+          <h3 className="text-base font-semibold">添加到现有资产</h3>
+          <button type="button" onClick={onClose} className="rounded-lg p-2 text-zinc-500 transition hover:bg-white/8 hover:text-white" aria-label="关闭">
+            <X className="h-4 w-4" />
+          </button>
+        </header>
+
+        <div className="px-6 py-5">
+          <div className="flex flex-wrap gap-2">
+            {canvasAssetGroupOptions.map((option) => (
+              <button
+                key={option.key}
+                type="button"
+                onClick={() => onGroupChange(option.key)}
+                className={[
+                  "rounded-full border px-4 py-2 text-sm font-medium transition",
+                  group === option.key
+                    ? "border-[#00d7aa]/35 bg-[#00d7aa]/18 text-[#35e9c5]"
+                    : "border-white/10 bg-black/10 text-zinc-400 hover:border-white/18 hover:text-white",
+                ].join(" ")}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.035] p-5">
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div>
+                <p className="text-zinc-500">已选节点</p>
+                <p className="mt-1 text-lg font-semibold text-white">{stats.selectedCount}</p>
+              </div>
+              <div>
+                <p className="text-zinc-500">可添加图片</p>
+                <p className="mt-1 text-lg font-semibold text-[#67ffd8]">{stats.addableCount}</p>
+              </div>
+              <div>
+                <p className="text-zinc-500">图片节点</p>
+                <p className="mt-1 text-sm text-zinc-200">{stats.imageCount}</p>
+              </div>
+              <div>
+                <p className="text-zinc-500">已跳过</p>
+                <p className="mt-1 text-sm text-zinc-200">{stats.skippedNonImage + stats.skippedUnstable + stats.duplicateCount}</p>
+              </div>
+            </div>
+
+            <div className="mt-5 space-y-2 text-xs text-zinc-500">
+              {group === "all" ? <p className="text-amber-200/80">“全部”只用于查看候选，请选择人物、场景、物品、风格或其他后再添加。</p> : null}
+              {stats.skippedNonImage > 0 ? <p>已跳过 {stats.skippedNonImage} 个非图片节点。</p> : null}
+              {stats.skippedUnstable > 0 ? <p>部分图片缺少可持久化来源，已跳过 {stats.skippedUnstable} 个。</p> : null}
+              {stats.duplicateCount > 0 ? <p>已存在的资产已跳过 {stats.duplicateCount} 个。</p> : null}
+              {stats.imageCount === 0 ? <p>当前选区没有可添加的图片节点。</p> : null}
+            </div>
+          </div>
+        </div>
+
+        <footer className="flex justify-end gap-3 border-t border-white/10 px-6 py-4">
+          <button type="button" onClick={onClose} className="rounded-xl border border-white/12 px-4 py-2 text-sm text-zinc-300 transition hover:bg-white/8 hover:text-white">
+            取消
+          </button>
+          <button
+            type="button"
+            disabled={!canAdd}
+            onClick={onConfirm}
+            className="rounded-xl bg-white px-5 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:bg-zinc-600 disabled:text-zinc-300"
+          >
+            {saving ? "添加中..." : "添加"}
+          </button>
+        </footer>
+      </section>
+    </div>
+  );
+}
+
 function EmptyState({ onAddNode }: { onAddNode: (kind: WorkflowNodeKind) => void }) {
   return (
     <div className="pointer-events-auto absolute left-1/2 top-1/2 z-20 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-8 text-zinc-500">
@@ -1836,10 +1982,14 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [nodes, setNodes, onNodesChange] = useNodesState<WorkflowCanvasNode>(initialNodes);
   const [edges, setEdges] = useEdgesState<WorkflowCanvasEdge>(initialEdges);
   const [canvasGroups, setCanvasGroups] = useState<WorkflowCanvasGroup[]>([]);
+  const [canvasAssetRefs, setCanvasAssetRefs] = useState<WorkflowCanvasAssetRef[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<string[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [assetCreationDialog, setAssetCreationDialog] = useState<AddCanvasAssetsDialogState | null>(null);
+  const [assetCreationGroup, setAssetCreationGroup] = useState<CanvasAssetGroup | "all">("other");
+  const [assetCreationSaving, setAssetCreationSaving] = useState(false);
   const [canvasHistory, setCanvasHistory] = useState(createCanvasHistoryState);
   const [snapGuides, setSnapGuides] = useState<NodeSnapGuide[]>([]);
   const [activeModal, setActiveModal] = useState<WorkflowModal>(null);
@@ -1895,6 +2045,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const nodesRef = useRef<WorkflowCanvasNode[]>(initialNodes);
   const edgesRef = useRef<WorkflowCanvasEdge[]>(initialEdges);
   const canvasGroupsRef = useRef<WorkflowCanvasGroup[]>([]);
+  const canvasAssetRefsRef = useRef<WorkflowCanvasAssetRef[]>([]);
   const selectionRef = useRef<CanvasSelectionSnapshot>({
     selectedNodeId: null,
     selectedNodeIds: [],
@@ -2038,6 +2189,10 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   }, [canvasGroups]);
 
   useEffect(() => {
+    canvasAssetRefsRef.current = canvasAssetRefs;
+  }, [canvasAssetRefs]);
+
+  useEffect(() => {
     selectionRef.current = {
       selectedNodeId,
       selectedNodeIds,
@@ -2050,12 +2205,27 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       snapshotNodes: WorkflowCanvasNode[],
       snapshotEdges: WorkflowCanvasEdge[],
       selection: CanvasSelectionSnapshot,
-      snapshotGroups?: WorkflowCanvasGroup[]
-    ) => createCanvasSnapshot(snapshotNodes, snapshotEdges, selection, snapshotGroups ?? canvasGroupsRef.current)
+      snapshotGroups?: WorkflowCanvasGroup[],
+      snapshotAssetRefs?: WorkflowCanvasAssetRef[]
+    ) =>
+      createCanvasSnapshot(
+        snapshotNodes,
+        snapshotEdges,
+        selection,
+        snapshotGroups ?? canvasGroupsRef.current,
+        snapshotAssetRefs ?? canvasAssetRefsRef.current
+      )
   );
 
   const getCurrentCanvasSnapshot = useCallback(
-    () => createCanvasSnapshotRef.current(nodesRef.current, edgesRef.current, selectionRef.current, canvasGroupsRef.current),
+    () =>
+      createCanvasSnapshotRef.current(
+        nodesRef.current,
+        edgesRef.current,
+        selectionRef.current,
+        canvasGroupsRef.current,
+        canvasAssetRefsRef.current
+      ),
     []
   );
 
@@ -2063,13 +2233,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     (snapshot: CanvasSnapshot) => {
       const nextSnapshot = cloneCanvasSnapshot(snapshot);
       const nextGroups = getCanvasGroupsForNodes(nextSnapshot.canvasGroups, nextSnapshot.nodes);
+      const nextAssetRefs = getCanvasAssetRefsForNodes(nextSnapshot.canvasAssetRefs, nextSnapshot.nodes);
       nodesRef.current = nextSnapshot.nodes;
       edgesRef.current = nextSnapshot.edges;
       canvasGroupsRef.current = nextGroups;
+      canvasAssetRefsRef.current = nextAssetRefs;
       selectionRef.current = nextSnapshot.selection;
       setNodes(nextSnapshot.nodes);
       setEdges(nextSnapshot.edges);
       setCanvasGroups(nextGroups);
+      setCanvasAssetRefs(nextAssetRefs);
       setSelectedGroupId((current) => (current && nextGroups.some((group) => group.id === current) ? current : null));
       setSelectedNodeId(nextSnapshot.selection.selectedNodeId);
       setSelectedNodeIds(nextSnapshot.selection.selectedNodeIds);
@@ -2133,10 +2306,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       nodes,
       edges,
       canvasGroups,
+      canvasAssetRefs,
       viewport: snapshot.viewport,
       history: canvasHistory,
     });
-  }, [canvasGroups, canvasHistory, edges, nodes, projectId, reactFlow, workflowName]);
+  }, [canvasAssetRefs, canvasGroups, canvasHistory, edges, nodes, projectId, reactFlow, workflowName]);
 
   const showNotice = useCallback((message: string) => {
     if (noticeTimerRef.current) {
@@ -2640,6 +2814,147 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     return request;
   }, [activeCanvasId, historyMediaType, historySort]);
 
+  const openCanvasAssetCreationDialog = useCallback(async () => {
+    const snapshot = getCurrentCanvasSnapshot();
+    const selectedNodes = getCanvasAssetCandidateNodes(snapshot.nodes, snapshot.selection.selectedNodeIds);
+
+    if (selectedNodes.length === 0) {
+      showNotice(selectedGroupId ? "请先选中组内图片节点后再创建资产" : "当前选区没有可添加的图片节点");
+      return;
+    }
+
+    const imageNodes = selectedNodes.filter(isImageAssetCandidate);
+    const skippedNonImage = selectedNodes.length - imageNodes.length;
+    if (imageNodes.length === 0) {
+      showNotice("当前选区没有可添加的图片节点");
+      return;
+    }
+
+    let historyItemsForMatch: HistoryItem[] = [];
+    const nodesNeedingHistory = imageNodes.filter((node) => !extractStableAssetSourceFromNode(node));
+    if (nodesNeedingHistory.length > 0) {
+      try {
+        const historyResult = await historyService.listHistory({
+          canvasId: activeCanvasId,
+          mediaType: "image",
+          sort: "desc",
+          limit: ASSET_HISTORY_PAGE_LIMIT,
+        });
+        historyItemsForMatch = historyResult.items;
+      } catch (error) {
+        console.warn("[workflow-canvas] failed to inspect image history for canvas asset creation", error);
+      }
+    }
+
+    const candidates: AddCanvasAssetsDialogCandidate[] = [];
+    let skippedUnstable = 0;
+    for (const node of imageNodes) {
+      const source = extractStableAssetSourceFromNode(node) ?? extractStableAssetSourceFromHistory(node, historyItemsForMatch);
+      if (!source) {
+        skippedUnstable += 1;
+        continue;
+      }
+      candidates.push({ node, source });
+    }
+
+    if (skippedNonImage > 0 || skippedUnstable > 0) {
+      const parts = [
+        skippedNonImage > 0 ? `已跳过 ${skippedNonImage} 个非图片节点` : "",
+        skippedUnstable > 0 ? `部分图片缺少可持久化来源，已跳过 ${skippedUnstable} 个` : "",
+      ].filter(Boolean);
+      showNotice(parts.join(" / "));
+    }
+
+    setAssetCreationGroup("other");
+    setAssetCreationDialog({
+      candidates,
+      selectedCount: selectedNodes.length,
+      imageCount: imageNodes.length,
+      skippedNonImage,
+      skippedUnstable,
+    });
+  }, [activeCanvasId, getCurrentCanvasSnapshot, selectedGroupId, showNotice]);
+
+  const closeCanvasAssetCreationDialog = useCallback(() => {
+    if (assetCreationSaving) return;
+    setAssetCreationDialog(null);
+  }, [assetCreationSaving]);
+
+  const confirmCanvasAssetCreation = useCallback(async () => {
+    if (!assetCreationDialog) return;
+    if (assetCreationGroup === "all") {
+      showNotice("请选择具体资产分组后再添加");
+      return;
+    }
+
+    const before = getCurrentCanvasSnapshot();
+    const liveNodesById = new globalThis.Map(before.nodes.map((node) => [node.id, node]));
+    const createdAssets: Array<{ assetId: string; sourceNodeId: string }> = [];
+    let duplicateCount = 0;
+    let failedCount = 0;
+
+    setAssetCreationSaving(true);
+    try {
+      for (const candidate of assetCreationDialog.candidates) {
+        if (detectDuplicateCanvasAssetRefs(before.canvasAssetRefs, candidate.node.id, assetCreationGroup)) {
+          duplicateCount += 1;
+          continue;
+        }
+
+        const liveNode = liveNodesById.get(candidate.node.id);
+        if (!liveNode || !isImageAssetCandidate(liveNode)) {
+          failedCount += 1;
+          continue;
+        }
+
+        try {
+          const payload = buildSavedFromCanvasAssetPayload(liveNode, assetCreationGroup, projectId ?? null, activeCanvasId, candidate.source);
+          const asset = await assetService.createAsset(payload);
+          createdAssets.push({ assetId: asset.id, sourceNodeId: liveNode.id });
+        } catch (error) {
+          failedCount += 1;
+          console.warn("[workflow-canvas] failed to create saved canvas asset", error);
+        }
+      }
+
+      const result = addCanvasAssetRefs(before.canvasAssetRefs, createdAssets, assetCreationGroup);
+      const addedCount = result.addedCount;
+      const totalDuplicateCount = duplicateCount + result.duplicateCount;
+
+      if (addedCount > 0) {
+        applyCanvasStateChange(
+          "创建资产",
+          createCanvasSnapshotRef.current(before.nodes, before.edges, before.selection, before.canvasGroups, result.refs),
+          before
+        );
+        assetListCacheRef.current.clear();
+        if (activeModal === "assets") {
+          void refreshAssets({ force: true });
+        }
+      }
+
+      const noticeParts = [
+        addedCount > 0 ? `已添加 ${addedCount} 个资产` : "",
+        totalDuplicateCount > 0 ? `已跳过 ${totalDuplicateCount} 个已存在资产` : "",
+        failedCount > 0 ? `有 ${failedCount} 个资产添加失败` : "",
+      ].filter(Boolean);
+      showNotice(noticeParts.join(" / ") || "已存在的资产已跳过");
+      setAssetCreationDialog(null);
+    } finally {
+      setAssetCreationSaving(false);
+    }
+  }, [
+    activeCanvasId,
+    activeModal,
+    applyCanvasStateChange,
+    assetCreationDialog,
+    assetCreationGroup,
+    getCurrentCanvasSnapshot,
+    projectId,
+    refreshAssets,
+    showNotice,
+  ]);
+
   const trackAssetObjectUrl = useCallback((url: string) => {
     if (url.startsWith("blob:")) {
       assetObjectUrlsRef.current.add(url);
@@ -2862,7 +3177,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
                 selectedNodeId: null,
                 selectedNodeIds: [],
                 selectedEdgeIds: [],
-              }, document.canvasGroups)
+              }, document.canvasGroups, document.canvasAssetRefs)
             );
             setCanvasHistory(document.history ?? createCanvasHistoryState());
             setLastSavedAt(new Date(document.updatedAt).toLocaleTimeString("zh-CN", { hour12: false }));
@@ -2876,7 +3191,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
                 selectedNodeId: null,
                 selectedNodeIds: [],
                 selectedEdgeIds: [],
-              }, [])
+              }, [], [])
             );
             setCanvasHistory(createCanvasHistoryState());
           }
@@ -2906,7 +3221,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     if (!restoredRef.current) return;
     const timer = window.setTimeout(() => saveWorkflow(false), 420);
     return () => window.clearTimeout(timer);
-  }, [canvasGroups, canvasHistory, edges, nodes, saveWorkflow, workflowName]);
+  }, [canvasAssetRefs, canvasGroups, canvasHistory, edges, nodes, saveWorkflow, workflowName]);
 
   useEffect(() => {
     if (process.env.NODE_ENV !== "development") return;
@@ -3205,6 +3520,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           status: "ready",
           sourceType: payload.sourceType,
           sourceId: payload.sourceId,
+          thumbnailUrl: payload.thumbnailUrl,
           params: {
             ...(node.data.params as WorkflowImageParams),
             sourceKind: payload.sourceType,
@@ -5623,6 +5939,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           return nextReferences.length === references.length ? node : syncTextModeWithReferences(node, nextReferences);
         });
       const nextGroups = getCanvasGroupsForNodes(before.canvasGroups, nextNodes);
+      const nextAssetRefs = getCanvasAssetRefsForNodes(before.canvasAssetRefs, nextNodes);
 
       applyCanvasStateChange(
         nodeIds.size > 0 ? "删除节点" : "删除连线",
@@ -5630,7 +5947,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           selectedNodeId: null,
           selectedNodeIds: [],
           selectedEdgeIds: [],
-        }, nextGroups),
+        }, nextGroups, nextAssetRefs),
         before
       );
       setReferenceMenu(null);
@@ -5701,6 +6018,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           nodes: hydratedNodes,
           edges: document.edges,
           canvasGroups: document.canvasGroups,
+          canvasAssetRefs: document.canvasAssetRefs,
           viewport: document.viewport,
           history: createCanvasHistoryState(),
         });
@@ -5712,7 +6030,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             selectedNodeId: null,
             selectedNodeIds: [],
             selectedEdgeIds: [],
-          }, document.canvasGroups)
+          }, document.canvasGroups, document.canvasAssetRefs)
         );
         setCanvasHistory(createCanvasHistoryState());
         reactFlow.setViewport(document.viewport, { duration: 0 });
@@ -5775,6 +6093,25 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       };
     });
   }, [edgeFlowEnabled, edges, selectedEdgeIds, selectedNodeIds]);
+  const assetCreationStats = useMemo<AddCanvasAssetsDialogStats | null>(() => {
+    if (!assetCreationDialog) return null;
+    const duplicateCount =
+      assetCreationGroup === "all"
+        ? 0
+        : assetCreationDialog.candidates.filter((candidate) =>
+            detectDuplicateCanvasAssetRefs(canvasAssetRefs, candidate.node.id, assetCreationGroup)
+          ).length;
+    const addableCount = assetCreationGroup === "all" ? 0 : Math.max(0, assetCreationDialog.candidates.length - duplicateCount);
+
+    return {
+      selectedCount: assetCreationDialog.selectedCount,
+      imageCount: assetCreationDialog.imageCount,
+      addableCount,
+      skippedNonImage: assetCreationDialog.skippedNonImage,
+      skippedUnstable: assetCreationDialog.skippedUnstable,
+      duplicateCount,
+    };
+  }, [assetCreationDialog, assetCreationGroup, canvasAssetRefs]);
 
   return (
     <div
@@ -5872,7 +6209,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             {selectedNodesBounds ? (
               <CanvasMultiSelectToolbar
                 bounds={selectedNodesBounds}
-                onCreateAsset={() => showNotice("创建资产入口已预留，本阶段不会写入资产。")}
+                onCreateAsset={() => void openCanvasAssetCreationDialog()}
                 onCreateGroup={createGroupFromSelection}
                 onBatchDownload={() => showNotice("批量下载入口已预留，本阶段不会写入文件。")}
                 onLayout={layoutSelectedNodes}
@@ -5898,6 +6235,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           position={imageContextMenu.position}
           highlighted={Boolean(imageContextMenuNode.data.highlighted)}
           onToggleHighlight={() => toggleImageNodeHighlight(imageContextMenuNode.id)}
+        />
+      ) : null}
+      {assetCreationDialog && assetCreationStats ? (
+        <AddCanvasAssetsDialog
+          group={assetCreationGroup}
+          stats={assetCreationStats}
+          saving={assetCreationSaving}
+          onGroupChange={setAssetCreationGroup}
+          onClose={closeCanvasAssetCreationDialog}
+          onConfirm={() => void confirmCanvasAssetCreation()}
         />
       ) : null}
 

@@ -147,6 +147,17 @@ export type WorkflowCanvasGroup = {
   updatedAt: string;
 };
 
+export type WorkflowCanvasAssetRefGroup = "person" | "scene" | "object" | "style" | "other";
+
+export type WorkflowCanvasAssetRef = {
+  id: string;
+  assetId: string;
+  group: WorkflowCanvasAssetRefGroup;
+  sourceNodeId: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type WorkflowDocumentSelection = {
   selectedNodeId: string | null;
   selectedNodeIds: string[];
@@ -157,6 +168,7 @@ export type WorkflowDocumentSnapshot = {
   nodes: WorkflowCanvasNode[];
   edges: WorkflowCanvasEdge[];
   canvasGroups: WorkflowCanvasGroup[];
+  canvasAssetRefs: WorkflowCanvasAssetRef[];
   selection: WorkflowDocumentSelection;
 };
 
@@ -180,6 +192,7 @@ export type WorkflowDocument = {
   nodes: WorkflowCanvasNode[];
   edges: WorkflowCanvasEdge[];
   canvasGroups: WorkflowCanvasGroup[];
+  canvasAssetRefs: WorkflowCanvasAssetRef[];
   assets: WorkflowDocumentAsset[];
   viewport: Viewport;
   history: WorkflowDocumentHistory;

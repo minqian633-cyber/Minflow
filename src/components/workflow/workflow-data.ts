@@ -1,4 +1,5 @@
 import type {
+  WorkflowCanvasAssetRef,
   WorkflowCanvasEdge,
   WorkflowCanvasGroup,
   WorkflowCanvasNode,
@@ -21,6 +22,7 @@ import type {
   WorkflowTextParams,
   WorkflowValidationIssue,
 } from "./workflow-types";
+import { cleanupCanvasAssetRefsAfterNodeDelete, normalizeCanvasAssetRefs } from "./canvas-assets";
 import { cleanupWorkflowCanvasGroups, normalizeWorkflowCanvasGroups } from "./canvas-groups";
 
 export const WORKFLOW_STORAGE_KEY = "minflow.workflow.local.v1";
@@ -441,6 +443,7 @@ function sanitizeWorkflowDocumentSnapshot(snapshot: WorkflowDocumentSnapshot): W
     nodes: snapshot.nodes.map(sanitizeWorkflowNodeForStorage),
     edges: snapshot.edges,
     canvasGroups: normalizeWorkflowCanvasGroups(snapshot.canvasGroups),
+    canvasAssetRefs: normalizeCanvasAssetRefs(snapshot.canvasAssetRefs),
     selection: normalizeWorkflowDocumentSelection(snapshot.selection),
   };
 }
@@ -492,6 +495,7 @@ function normalizeWorkflowDocumentSnapshot(value: unknown): WorkflowDocumentSnap
     nodes: (candidate.nodes as WorkflowCanvasNode[]).map(normalizeNode),
     edges: candidate.edges as WorkflowCanvasEdge[],
     canvasGroups: normalizeWorkflowCanvasGroups(candidate.canvasGroups),
+    canvasAssetRefs: normalizeCanvasAssetRefs(candidate.canvasAssetRefs),
     selection: normalizeWorkflowDocumentSelection(candidate.selection),
   };
 }
@@ -557,6 +561,7 @@ export function buildWorkflowDocument(input: {
   nodes: WorkflowCanvasNode[];
   edges: WorkflowCanvasEdge[];
   canvasGroups?: WorkflowCanvasGroup[];
+  canvasAssetRefs?: WorkflowCanvasAssetRef[];
   assets?: WorkflowDocumentAsset[];
   viewport: WorkflowDocument["viewport"];
   history?: WorkflowDocumentHistory;
@@ -571,6 +576,7 @@ export function buildWorkflowDocument(input: {
     nodes: sanitizedNodes,
     edges: input.edges,
     canvasGroups: cleanupWorkflowCanvasGroups(normalizeWorkflowCanvasGroups(input.canvasGroups), nodeIds),
+    canvasAssetRefs: cleanupCanvasAssetRefsAfterNodeDelete(normalizeCanvasAssetRefs(input.canvasAssetRefs), sanitizedNodes),
     assets: input.assets ?? collectWorkflowDocumentAssets(sanitizedNodes),
     viewport: input.viewport,
     history: sanitizeWorkflowDocumentHistory(input.history),
@@ -593,6 +599,7 @@ export function normalizeWorkflowDocument(value: unknown): WorkflowDocument | nu
     nodes,
     edges: candidate.edges as WorkflowCanvasEdge[],
     canvasGroups: cleanupWorkflowCanvasGroups(normalizeWorkflowCanvasGroups(candidate.canvasGroups), nodes.map((node) => node.id)),
+    canvasAssetRefs: cleanupCanvasAssetRefsAfterNodeDelete(normalizeCanvasAssetRefs(candidate.canvasAssetRefs), nodes),
     assets: normalizeWorkflowDocumentAssets(candidate.assets),
     viewport: candidate.viewport ?? { x: 0, y: 0, zoom: 1 },
     history: normalizeWorkflowDocumentHistory(candidate.history),
