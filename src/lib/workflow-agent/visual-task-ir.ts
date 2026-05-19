@@ -13,10 +13,18 @@ export type VisualTaskReferenceRole =
   | "composition_reference"
   | "unknown";
 
+export type VisualTaskReferencePriority =
+  | "primary_visual_anchor"
+  | "identity_reference"
+  | "style_reference"
+  | "layout_reference"
+  | "supporting_reference";
+
 export type VisualTaskReference = {
   label: string;
   nodeId?: string;
   role: VisualTaskReferenceRole;
+  priority?: VisualTaskReferencePriority;
   description?: string;
 };
 
@@ -95,64 +103,96 @@ const INTERNAL_PROMPT_PATTERNS = [
   /\bpatch\b/gi,
   /toolcall/gi,
   /tool call/gi,
-  /执行方式约束/g,
-  /执行模式/g,
-  /后台/g,
-  /系统内部/g,
-  /节点/g,
+  /这是基于上一轮/gi,
+  /反馈修正版/gi,
+  /请新建生成/gi,
+  /不要编辑上一轮生成失败/gi,
+  /不要把上一轮成品图作为 reference image/gi,
+  /必须继续使用上一轮保存的原始参考图/gi,
+  /执行方式约束/gi,
+  /执行模式/gi,
+  /后台/gi,
+  /系统内部/gi,
+  /节点/gi,
 ];
 
-function uniqueNonEmpty(items: string[]) {
-  return Array.from(
-    new Set(
-      items
-        .map((item) => sanitizeVisualPromptText(item))
-        .map((item) => item.trim())
-        .filter(Boolean)
-    )
-  );
-}
+const PRODUCT_IDENTITY_KEYWORDS = [
+  "product",
+  "appearance",
+  "shape",
+  "proportion",
+  "material",
+  "color",
+  "structure",
+  "identity",
+  "logo",
+  "pattern",
+  "产品",
+  "外观",
+  "造型",
+  "比例",
+  "材质",
+  "颜色",
+  "结构",
+];
+
+const STYLE_REFERENCE_KEYWORDS = [
+  "style",
+  "composition",
+  "layout",
+  "lighting",
+  "atmosphere",
+  "scene",
+  "background",
+  "poster",
+  "风格",
+  "构图",
+  "摆放",
+  "光影",
+  "氛围",
+  "场景",
+  "背景",
+  "海报",
+];
 
 function sanitizeVisualPromptText(value: string) {
-  return INTERNAL_PROMPT_PATTERNS.reduce((current, pattern) => current.replace(pattern, ""), value).replace(/\s+/g, " ").trim();
+  return INTERNAL_PROMPT_PATTERNS.reduce((current, pattern) => current.replace(pattern, ""), value)
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-function formatInstructionList(title: string, values: string[]) {
-  const items = uniqueNonEmpty(values);
-  if (items.length === 0) return "";
-  return [title, ...items.map((item) => `- ${item}`)].join("\n");
+function normalizeInstructionFingerprint(value: string) {
+  return sanitizeVisualPromptText(value)
+    .toLowerCase()
+    .replace(/[\s"'`.,;:!?，。；：！？、（）()[\]{}<>《》【】_\-\\/]+/g, "");
 }
 
-function formatReferenceRole(ref: VisualTaskReference) {
-  const description = ref.description ? ` ${sanitizeVisualPromptText(ref.description)}` : "";
-  const label = sanitizeVisualPromptText(ref.label);
+function uniqueNonEmpty(items: string[]) {
+  const seen = new Set<string>();
+  const output: string[] = [];
 
-  if (ref.role === "product_reference") {
-    return `- ${label}: Use this image as the only source for product appearance. Preserve product shape, proportion, material, color, key structures, logo or product patterns when visible.${description}`;
-  }
-  if (ref.role === "edit_target") {
-    return `- ${label}: Use this as the target image. Preserve all areas that are not explicitly requested to change.${description}`;
-  }
-  if (ref.role === "layout_reference" || ref.role === "composition_reference") {
-    return `- ${label}: Use this image only for layout, placement, camera angle, composition, and spatial relationship. Do not copy product appearance from it.${description}`;
-  }
-  if (ref.role === "scene_reference") {
-    return `- ${label}: Use this image only for scene, environment, background, and spatial context. Do not replace the main product appearance with objects from it.${description}`;
-  }
-  if (ref.role === "style_reference") {
-    return `- ${label}: Use this image only for visual style, color tone, lighting mood, atmosphere, texture quality, and product photography feeling. Do not copy product appearance from it.${description}`;
-  }
-  if (ref.role === "material_reference") {
-    return `- ${label}: Use this image only for the requested material and color reference. Do not copy its product structure unless explicitly requested.${description}`;
+  for (const rawItem of items) {
+    const item = sanitizeVisualPromptText(rawItem).trim();
+    if (!item) continue;
+
+    const fingerprint = normalizeInstructionFingerprint(item);
+    if (!fingerprint || seen.has(fingerprint)) continue;
+
+    seen.add(fingerprint);
+    output.push(item);
   }
 
-  return `- ${label}: Use this image as a visual reference according to the user request.${description}`;
+  return output;
+}
+
+function compactInstructionList(values: string[], limit: number) {
+  return uniqueNonEmpty(values).slice(0, limit);
 }
 
 function normalizeForPolicyMatch(value: string) {
   return value
     .toLowerCase()
-    .replace(/[\s"'`.,;:!?，。；：！？、（）()[\]{}<>《》【】_\-\\/]+/g, "");
+    .replace(/[\s"'`.,;:!?，。；：！？、（）()[\]{}<>《》【】\-\\/]+/g, "");
 }
 
 function isGlobalNoTextConstraint(value: string) {
@@ -178,90 +218,193 @@ function isGlobalNoTextConstraint(value: string) {
   ].some((needle) => normalized.includes(needle));
 }
 
-function limitInstructionList(values: string[], limit: number) {
-  return uniqueNonEmpty(values).slice(0, limit);
-}
-
 function filterNegativeInstructionsForTextPolicy(values: string[], textPolicy?: VisualTaskTextPolicy) {
   const instructions = uniqueNonEmpty(values);
   if (textPolicy?.userRequestedNoText) return instructions;
   return instructions.filter((item) => !isGlobalNoTextConstraint(item));
 }
 
-function formatTextPolicy(policy?: VisualTaskTextPolicy) {
+function containsAnyInstructionKeyword(value: string, keywords: string[]) {
+  const normalized = normalizeForPolicyMatch(value);
+  return keywords.some((keyword) => normalized.includes(normalizeForPolicyMatch(keyword)));
+}
+
+function getPrimaryVisualAnchor(task: VisualTaskIR) {
+  return (
+    task.targetRefs.find((ref) => ref.priority === "primary_visual_anchor") ??
+    task.targetRefs.find((ref) => ref.role === "edit_target") ??
+    null
+  );
+}
+
+function getIdentityReference(task: VisualTaskIR) {
+  return (
+    task.targetRefs.find((ref) => ref.priority === "identity_reference") ??
+    task.targetRefs.find((ref) => ref.role === "product_reference") ??
+    null
+  );
+}
+
+function getStyleOrLayoutReferences(task: VisualTaskIR) {
+  return task.targetRefs.filter(
+    (ref) =>
+      ref.priority === "style_reference" ||
+      ref.priority === "layout_reference" ||
+      ref.role === "style_reference" ||
+      ref.role === "layout_reference" ||
+      ref.role === "scene_reference" ||
+      ref.role === "composition_reference" ||
+      ref.role === "material_reference"
+  );
+}
+
+function formatReferenceLabels(refs: VisualTaskReference[]) {
+  return refs.map((ref) => sanitizeVisualPromptText(ref.label)).filter(Boolean).join(" and ");
+}
+
+function summarizeReferenceScope(task: VisualTaskIR) {
+  const primaryAnchor = getPrimaryVisualAnchor(task);
+  const identityRef = getIdentityReference(task);
+  const styleRefs = getStyleOrLayoutReferences(task).filter((ref) => ref.nodeId !== primaryAnchor?.nodeId);
+  const sentences: string[] = [];
+
+  if (primaryAnchor) {
+    sentences.push(
+      `Use ${primaryAnchor.label} as the primary visual anchor; keep its composition, people or hands, product placement, background, lighting, poster layout, and overall ecommerce look stable.`
+    );
+    if (identityRef && identityRef.nodeId !== primaryAnchor.nodeId) {
+      sentences.push(
+        `Use ${identityRef.label} only as a lightweight product identity guard for shape, proportion, material, color, and key structures.`
+      );
+    }
+    if (styleRefs.length > 0) {
+      sentences.push(
+        `Keep only the relevant style, lighting, atmosphere, material, or layout cues from ${formatReferenceLabels(
+          styleRefs.slice(0, 3)
+        )}; do not let them override the primary image.`
+      );
+    }
+    return sentences;
+  }
+
+  if (identityRef) {
+    sentences.push(
+      `Use ${identityRef.label} as the only product appearance reference, preserving product shape, proportion, material, color, and key structures.`
+    );
+  }
+  if (styleRefs.length > 0) {
+    sentences.push(
+      `Use ${formatReferenceLabels(
+        styleRefs.slice(0, 3)
+      )} for visual style, composition, lighting, atmosphere, scene mood, and ecommerce poster feeling only.`
+    );
+  }
+
+  return sentences;
+}
+
+function summarizeProductIdentity(task: VisualTaskIR, limit: number) {
+  const identityRef = getIdentityReference(task);
+  const productInstructions = compactInstructionList(
+    task.preserveInstructions.filter((instruction) => containsAnyInstructionKeyword(instruction, PRODUCT_IDENTITY_KEYWORDS)),
+    limit
+  );
+
+  if (productInstructions.length > 0) {
+    return `Keep product identity consistent: ${productInstructions.join("; ")}.`;
+  }
+  if (identityRef) {
+    return `Keep the product appearance from ${identityRef.label} consistent, including shape, material, color, proportion, and key visible structures.`;
+  }
+  return "";
+}
+
+function summarizeStyleAndComposition(task: VisualTaskIR, limit: number) {
+  return compactInstructionList(
+    [
+      ...task.compositionInstructions,
+      ...task.styleInstructions,
+      ...task.lightingInstructions,
+      ...task.preserveInstructions.filter((instruction) => containsAnyInstructionKeyword(instruction, STYLE_REFERENCE_KEYWORDS)),
+    ],
+    limit
+  );
+}
+
+function formatCompactTextPolicy(policy?: VisualTaskTextPolicy) {
   if (!policy) return "";
 
   if (policy.userRequestedNoText) {
-    return formatInstructionList("Text policy:", [
-      "No poster text, no captions, no labels, no watermarks, and no annotation text.",
-      "Keep the image clean and text-free because the user explicitly requested a no-text version.",
-    ]);
+    return "No text, no captions, no labels, no watermarks, and no annotation copy because the user explicitly requested a text-free version.";
   }
 
   const instructions: string[] = [];
-  if (policy.allowPosterText) {
-    instructions.push(
-      "Clean ecommerce poster headline, subtitle, and selling-point copy is allowed when it supports the poster design."
-    );
-  }
-  if (policy.preserveExistingPosterTextStyle) {
-    instructions.push("Preserve the existing clean poster text style and hierarchy when the previous task used poster copy.");
+  if (policy.allowPosterText || policy.preserveExistingPosterTextStyle) {
+    instructions.push("Clean ecommerce headline, subtitle, or selling-point copy is allowed when it supports the poster design.");
   }
   if (policy.doNotCopyReferenceText) {
-    instructions.push("Do not copy reference-image text verbatim; use clean, relevant, non-garbled copy only when text is needed.");
+    instructions.push("Do not copy reference-image text verbatim.");
   }
-  if (policy.avoidGarbledText) {
-    instructions.push("Avoid garbled characters, random letters, fake brand marks, and unreadable typography.");
+  if (policy.avoidGarbledText && (policy.allowPosterText || policy.preserveExistingPosterTextStyle || policy.doNotCopyReferenceText)) {
+    instructions.push("Keep any typography readable and avoid garbled letters, fake brand marks, or unreadable text.");
   }
   if (policy.avoidArrowsAndAnnotations) {
     instructions.push("Do not add arrows, measurement lines, annotation marks, or UI-like labels unless explicitly requested.");
   }
 
-  return formatInstructionList("Text policy:", instructions);
+  return compactInstructionList(instructions, 3).join(" ");
 }
 
-function formatCorrectionObjective(delta: VisualCorrectionDelta) {
-  const target = delta.targetElement ? ` for ${sanitizeVisualPromptText(delta.targetElement)}` : "";
-  const operation = delta.operation ? `${delta.operation} ` : "";
-  const objective = `Only ${operation}the requested correction${target}. Preserve everything else unless explicitly stated.`;
-  return formatInstructionList("Correction objective:", [objective]);
+function formatCompactNegatives(values: string[], textPolicy?: VisualTaskTextPolicy) {
+  const negatives = compactInstructionList(filterNegativeInstructionsForTextPolicy(values, textPolicy), 7);
+  if (negatives.length === 0) return "";
+  return `Avoid: ${negatives.join("; ")}.`;
+}
+
+function operationToVerb(operation?: VisualCorrectionOperation) {
+  if (operation === "replace") return "replace";
+  if (operation === "adjust") return "adjust";
+  if (operation === "remove") return "remove";
+  if (operation === "restore") return "restore";
+  if (operation === "refine") return "refine";
+  return "correct";
+}
+
+function joinPromptParagraphs(parts: string[]) {
+  return uniqueNonEmpty(parts).join("\n\n");
 }
 
 function compileCorrectionFinalImagePrompt(task: VisualTaskIR) {
   const delta = task.correctionDelta;
-  const negativeInstructions = filterNegativeInstructionsForTextPolicy(task.negativeInstructions, task.textPolicy);
-  const productIdentityGuard = limitInstructionList(task.preserveInstructions, 8);
-  const deltaInstructions = limitInstructionList(
-    [...(delta?.deltaInstructions ?? []), ...task.changeInstructions],
-    8
-  );
-  const preserveInstructions = limitInstructionList(
-    [
-      delta?.preserveEverythingElse
-        ? delta.preservePriority === "strict"
-          ? "Strictly preserve all visual areas that are not part of this correction."
-          : "Preserve all visual areas that are not part of this correction."
-        : "",
-      ...task.compositionInstructions,
-      ...task.styleInstructions,
-      ...task.lightingInstructions,
-    ],
-    8
-  );
+  const primaryAnchor = getPrimaryVisualAnchor(task);
+  const verb = operationToVerb(delta?.operation);
+  const target = delta?.targetElement ? ` ${sanitizeVisualPromptText(delta.targetElement)}` : " the requested issue";
+  const deltaInstructions = compactInstructionList([...(delta?.deltaInstructions ?? []), ...task.changeInstructions], 6);
+  const stylePreserve = summarizeStyleAndComposition(task, 3);
+  const materialInstructions = compactInstructionList(task.materialInstructions, 3);
+  const identityGuard = summarizeProductIdentity(task, primaryAnchor ? 1 : 2);
+  const textPolicy = formatCompactTextPolicy(task.textPolicy);
+  const negatives = formatCompactNegatives(task.negativeInstructions, task.textPolicy);
+  const preserveSentence = delta?.preserveEverythingElse
+    ? "Everything else should remain unchanged, including the current composition, product placement, lighting, background, people or hands, poster layout, and overall ecommerce visual quality."
+    : "";
 
-  const promptSections = [
-    "Generate a corrected version of the image using the provided references.",
-    delta ? formatCorrectionObjective(delta) : "",
-    task.targetRefs.length ? ["Image reference guidance:", ...task.targetRefs.map(formatReferenceRole)].join("\n") : "",
-    formatInstructionList("Keep the previous result stable:", preserveInstructions),
-    formatInstructionList("Product identity guard:", productIdentityGuard),
-    formatInstructionList("Correction details:", deltaInstructions),
-    formatInstructionList("Material and color requirements:", limitInstructionList(task.materialInstructions, 6)),
-    formatTextPolicy(task.textPolicy),
-    formatInstructionList("Core negative constraints:", limitInstructionList(negativeInstructions, 8)),
-  ].filter((section) => section.trim().length > 0);
+  const opening = primaryAnchor
+    ? `Use ${primaryAnchor.label} as the base image and only ${verb}${target}.`
+    : `Generate a corrected version and only ${verb}${target}.`;
 
-  return clampVisualBriefPrompt(promptSections.join("\n\n"));
+  return clampVisualBriefPrompt(
+    joinPromptParagraphs([
+      opening,
+      deltaInstructions.length > 0 ? deltaInstructions.join("; ") + "." : "",
+      preserveSentence,
+      stylePreserve.length > 0 ? `Preserve the existing visual direction: ${stylePreserve.join("; ")}.` : "",
+      identityGuard,
+      materialInstructions.length > 0 ? `Material and color: ${materialInstructions.join("; ")}.` : "",
+      textPolicy,
+      negatives,
+    ])
+  );
 }
 
 export function visualBriefRoleToTaskRole(role: VisualBriefReferenceRolePlan["role"]): VisualTaskReferenceRole {
@@ -274,16 +417,28 @@ export function visualBriefRoleToTaskRole(role: VisualBriefReferenceRolePlan["ro
   return "unknown";
 }
 
+export function visualTaskRoleToReferencePriority(role: VisualTaskReferenceRole): VisualTaskReferencePriority {
+  if (role === "edit_target") return "primary_visual_anchor";
+  if (role === "product_reference") return "identity_reference";
+  if (role === "style_reference" || role === "scene_reference" || role === "material_reference") return "style_reference";
+  if (role === "layout_reference" || role === "composition_reference") return "layout_reference";
+  return "supporting_reference";
+}
+
 export function visualBriefRolesToTaskRefs(referenceRoles: VisualBriefReferenceRolePlan[]): VisualTaskReference[] {
   return referenceRoles
     .slice()
     .sort((left, right) => left.order - right.order)
-    .map((role) => ({
-      label: role.imageId || `Image ${role.order}`,
-      nodeId: role.nodeId,
-      role: visualBriefRoleToTaskRole(role.role),
-      description: role.roleDescription,
-    }));
+    .map((role) => {
+      const taskRole = visualBriefRoleToTaskRole(role.role);
+      return {
+        label: role.imageId || `Image ${role.order}`,
+        nodeId: role.nodeId,
+        role: taskRole,
+        priority: visualTaskRoleToReferencePriority(taskRole),
+        description: role.roleDescription,
+      };
+    });
 }
 
 export function compileFinalImagePromptFromVisualTaskIR(task: VisualTaskIR) {
@@ -291,17 +446,34 @@ export function compileFinalImagePromptFromVisualTaskIR(task: VisualTaskIR) {
     return compileCorrectionFinalImagePrompt(task);
   }
 
-  const promptSections = [
-    "Generate a premium product photography image.",
-    task.targetRefs.length ? ["Image reference guidance:", ...task.targetRefs.map(formatReferenceRole)].join("\n") : "",
-    formatInstructionList("Required changes:", task.changeInstructions),
-    formatInstructionList("Must preserve:", task.preserveInstructions),
-    formatInstructionList("Material and color requirements:", task.materialInstructions),
-    formatInstructionList("Composition requirements:", task.compositionInstructions),
-    formatInstructionList("Style requirements:", task.styleInstructions),
-    formatInstructionList("Lighting requirements:", task.lightingInstructions),
-    formatInstructionList("Negative constraints:", task.negativeInstructions),
-  ].filter((section) => section.trim().length > 0);
+  const primaryAnchor = getPrimaryVisualAnchor(task);
+  const referenceScope = summarizeReferenceScope(task);
+  const changes = compactInstructionList(task.changeInstructions, primaryAnchor ? 3 : 4);
+  const styleAndComposition = summarizeStyleAndComposition(task, primaryAnchor ? 2 : 3);
+  const materialInstructions = compactInstructionList(task.materialInstructions, 3);
+  const preserveInstructions = compactInstructionList(
+    task.preserveInstructions.filter((instruction) => !containsAnyInstructionKeyword(instruction, PRODUCT_IDENTITY_KEYWORDS)),
+    primaryAnchor ? 2 : 3
+  );
+  const identityGuard = summarizeProductIdentity(task, primaryAnchor ? 1 : 2);
+  const textPolicy = formatCompactTextPolicy(task.textPolicy);
+  const negatives = formatCompactNegatives(task.negativeInstructions, task.textPolicy);
 
-  return clampVisualBriefPrompt(promptSections.join("\n\n"));
+  const opening = primaryAnchor
+    ? `Use ${primaryAnchor.label} as the base image. Apply only the requested visual change and keep the rest of the image stable.`
+    : "Generate a new premium ecommerce visual image.";
+
+  return clampVisualBriefPrompt(
+    joinPromptParagraphs([
+      opening,
+      ...referenceScope,
+      changes.length > 0 ? changes.join("; ") + "." : "",
+      identityGuard,
+      preserveInstructions.length > 0 ? `Keep unchanged: ${preserveInstructions.join("; ")}.` : "",
+      styleAndComposition.length > 0 ? `Style and composition: ${styleAndComposition.join("; ")}.` : "",
+      materialInstructions.length > 0 ? `Material and color: ${materialInstructions.join("; ")}.` : "",
+      textPolicy,
+      negatives,
+    ])
+  );
 }

@@ -1,6 +1,7 @@
 import { isExplicitNoTextRequest, isReferenceTextCopyRequest } from "./visual-correction-schemas";
 import {
   visualBriefRoleToTaskRole,
+  visualTaskRoleToReferencePriority,
   type VisualTaskIR,
   type VisualTaskReference,
   type VisualTaskReferenceRole,
@@ -60,8 +61,38 @@ function findDecisionRoleForImage(image: VisualBriefReferenceImage, decision: Vi
   );
 }
 
+function hasCurrentImageAnchorSignal(value: string) {
+  return hasAnyNormalized(value, [
+    "基于这张图",
+    "基于当前图",
+    "这张图",
+    "当前图",
+    "当前这张",
+    "这版",
+    "只新增",
+    "只添加",
+    "只改",
+    "其他保持不变",
+    "其他不要变",
+    "based on this image",
+    "use this image",
+    "this image",
+    "current image",
+    "only add",
+    "only change",
+    "keep everything else",
+  ]);
+}
+
 function buildTargetRefs(input: BuildVisualTaskIRFromVisualIntentInput): VisualTaskReference[] {
   const briefRoles = input.brief?.referenceRoles ?? [];
+  const hasPrimaryAnchorSignal = hasCurrentImageAnchorSignal(
+    [
+      input.userMessage,
+      ...input.decision.changeInstructions,
+      ...input.decision.preserveInstructions,
+    ].join("\n")
+  );
   return input.referenceImages
     .slice()
     .sort((left, right) => left.order - right.order)
@@ -75,6 +106,10 @@ function buildTargetRefs(input: BuildVisualTaskIRFromVisualIntentInput): VisualT
           : index === 0
             ? "product_reference"
             : "style_reference";
+      const priority =
+        role === "edit_target" || (hasPrimaryAnchorSignal && index === 0 && decisionRole?.role !== "product_reference")
+          ? "primary_visual_anchor"
+          : visualTaskRoleToReferencePriority(role);
       const description = uniqueNonEmpty([
         briefRole?.roleDescription ?? "",
         decisionRole?.reason ?? "",
@@ -84,6 +119,7 @@ function buildTargetRefs(input: BuildVisualTaskIRFromVisualIntentInput): VisualT
         label: image.label || briefRole?.imageId || `Image ${image.order}`,
         nodeId: image.nodeId,
         role,
+        priority,
         description,
       };
     });
@@ -119,16 +155,30 @@ function inferVisualIntentTextPolicy(input: BuildVisualTaskIRFromVisualIntentInp
     ...(input.brief?.negativeConstraints ?? []),
   ].join("\n");
   const userRequestedNoText = isExplicitNoTextRequest(input.userMessage);
+  const hasPosterSignal = hasPosterTextSignal(combinedText);
+  const hasAnnotationAvoidanceSignal = hasAnyNormalized(combinedText, [
+    "不要箭头",
+    "不要标注",
+    "不要尺寸线",
+    "去掉箭头",
+    "去掉标注",
+    "去掉尺寸线",
+    "no arrows",
+    "no annotations",
+    "no measurement lines",
+    "remove arrows",
+    "remove annotations",
+  ]);
 
   return {
-    allowPosterText: !userRequestedNoText && hasPosterTextSignal(combinedText),
-    preserveExistingPosterTextStyle: !userRequestedNoText && hasPosterTextSignal(combinedText),
+    allowPosterText: !userRequestedNoText && hasPosterSignal,
+    preserveExistingPosterTextStyle: !userRequestedNoText && hasPosterSignal,
     doNotCopyReferenceText:
       !userRequestedNoText &&
       (isReferenceTextCopyRequest(input.userMessage) ||
         hasAnyNormalized(combinedText, ["do not copy reference text", "不要复制参考图文字"])),
     avoidGarbledText: true,
-    avoidArrowsAndAnnotations: true,
+    avoidArrowsAndAnnotations: hasAnnotationAvoidanceSignal,
     userRequestedNoText,
   };
 }
@@ -136,6 +186,14 @@ function inferVisualIntentTextPolicy(input: BuildVisualTaskIRFromVisualIntentInp
 function buildProductProtectionInstructions(targetRefs: VisualTaskReference[]) {
   const productRef = targetRefs.find((ref) => ref.role === "product_reference");
   if (!productRef) return [];
+  const primaryAnchor = targetRefs.find((ref) => ref.priority === "primary_visual_anchor");
+
+  if (primaryAnchor && primaryAnchor.nodeId !== productRef.nodeId) {
+    return [
+      `${productRef.label} is a lightweight product identity guard only.`,
+      `Keep the visible product identity, key structure, material, color, and proportion consistent with ${productRef.label}.`,
+    ];
+  }
 
   return [
     `${productRef.label} is the only product appearance source.`,
@@ -163,6 +221,7 @@ function buildCrossReferenceNegativeInstructions(targetRefs: VisualTaskReference
 
 export function buildVisualTaskIRFromVisualIntent(input: BuildVisualTaskIRFromVisualIntentInput): VisualTaskIR {
   const targetRefs = buildTargetRefs(input);
+  const hasPrimaryVisualAnchor = targetRefs.some((ref) => ref.priority === "primary_visual_anchor");
   const taskMode =
     input.decision.executionMode === "visual_brief_controlled_regenerate"
       ? "controlled_regenerate"
@@ -177,30 +236,33 @@ export function buildVisualTaskIRFromVisualIntent(input: BuildVisualTaskIRFromVi
     changeInstructions: uniqueNonEmpty([
       input.userMessage,
       ...input.decision.changeInstructions,
-      ...(input.brief?.mustChange ?? []),
+      ...(hasPrimaryVisualAnchor ? [] : input.brief?.mustChange ?? []),
     ]),
     preserveInstructions: uniqueNonEmpty([
+      hasPrimaryVisualAnchor
+        ? "Keep the current image composition, people or hands, product placement, lighting, background, poster text layout, and overall ecommerce visual quality unchanged."
+        : "",
       ...buildProductProtectionInstructions(targetRefs),
       ...input.decision.preserveInstructions,
-      ...(input.brief?.mustPreserve ?? []),
-      ...(input.brief?.referenceRoles.flatMap((role) => role.mustPreserve) ?? []),
+      ...(hasPrimaryVisualAnchor ? [] : input.brief?.mustPreserve ?? []),
+      ...(hasPrimaryVisualAnchor ? [] : input.brief?.referenceRoles.flatMap((role) => role.mustPreserve) ?? []),
     ]),
     materialInstructions: uniqueNonEmpty(input.decision.materialInstructions),
     compositionInstructions: uniqueNonEmpty([
-      ...(input.brief?.compositionRequirements ?? []),
+      ...(hasPrimaryVisualAnchor ? [] : input.brief?.compositionRequirements ?? []),
       ...(input.decision.intent === "visual_layout_reference" ? [input.userMessage] : []),
     ]),
     styleInstructions: uniqueNonEmpty([
-      ...(input.brief?.styleRequirements ?? []),
-      ...(input.brief?.sceneRequirements ?? []),
+      ...(hasPrimaryVisualAnchor ? [] : input.brief?.styleRequirements ?? []),
+      ...(hasPrimaryVisualAnchor ? [] : input.brief?.sceneRequirements ?? []),
       ...(input.decision.intent === "visual_style_reference" ? [input.userMessage] : []),
     ]),
     lightingInstructions: [],
     negativeInstructions: uniqueNonEmpty([
       ...buildCrossReferenceNegativeInstructions(targetRefs),
       ...input.decision.negativeInstructions,
-      ...(input.brief?.negativeConstraints ?? []),
-      ...(input.brief?.referenceRoles.flatMap((role) => role.mustNotCopy) ?? []),
+      ...(hasPrimaryVisualAnchor ? [] : input.brief?.negativeConstraints ?? []),
+      ...(hasPrimaryVisualAnchor ? [] : input.brief?.referenceRoles.flatMap((role) => role.mustNotCopy) ?? []),
     ]),
     textPolicy,
     executionPolicy: {

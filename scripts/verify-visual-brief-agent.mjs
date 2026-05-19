@@ -1,5 +1,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
+import ts from "typescript";
 
 const repoRoot = process.cwd();
 
@@ -48,6 +50,34 @@ function extractFunctionBody(source, functionName) {
   }
 
   throw new Error(`Unterminated function body: ${functionName}`);
+}
+
+function countOccurrences(source, needle) {
+  return source.split(needle).length - 1;
+}
+
+function loadVisualTaskIrRuntime() {
+  const source = read("src/lib/workflow-agent/visual-task-ir.ts");
+  const output = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const cjsModule = { exports: {} };
+  const sandbox = {
+    module: cjsModule,
+    exports: cjsModule.exports,
+    require: (id) => {
+      if (id === "./visual-brief-schemas") {
+        return { clampVisualBriefPrompt: (value) => String(value).slice(0, 8000) };
+      }
+      return {};
+    },
+  };
+  vm.runInNewContext(output, sandbox, { filename: "visual-task-ir.ts" });
+  return cjsModule.exports;
 }
 
 const types = read("src/lib/workflow-agent/visual-brief-types.ts");
@@ -181,16 +211,30 @@ assertIncludes(visualTaskIr, "textPolicy", "visual task ir text policy");
 assertIncludes(visualTaskIr, "executionPolicy", "visual task ir execution policy");
 assertIncludes(visualTaskIr, "internalExecutionNotes", "visual task ir internal execution notes");
 assertIncludes(visualTaskIr, "compileCorrectionFinalImagePrompt", "visual task ir correction prompt template");
-assertIncludes(visualTaskIr, "Correction objective", "correction prompt starts from localized objective");
-assertIncludes(visualTaskIr, "Text policy", "correction prompt has dedicated text policy section");
+assertIncludes(visualTaskIr, "primary_visual_anchor", "visual task ir primary anchor priority");
+assertIncludes(visualTaskIr, "identity_reference", "visual task ir identity reference priority");
+assertIncludes(visualTaskIr, "compactInstructionList", "prompt compiler compacts instruction lists");
+assertIncludes(visualTaskIr, "summarizeReferenceScope", "prompt compiler summarizes reference scope");
+assertIncludes(visualTaskIr, "summarizeProductIdentity", "prompt compiler summarizes product identity");
+assertIncludes(visualTaskIr, "formatCompactTextPolicy", "prompt compiler compacts text policy");
+assertIncludes(visualTaskIr, "formatCompactNegatives", "prompt compiler limits negative constraints");
+assertIncludes(visualTaskIr, "Use ${primaryAnchor.label} as the base image", "continuation prompt uses current image as base");
+assertIncludes(visualTaskIr, "Generate a new premium ecommerce visual image", "new visual task uses compact natural opening");
+assertIncludes(visualTaskIr, "only product appearance reference", "compiler preserves product identity without role enums");
 assertIncludes(visualTaskIr, "userRequestedNoText", "text policy distinguishes explicit no-text requests");
-assertIncludes(visualTaskIr, "Image reference guidance", "prompt compiler uses natural image guidance heading");
-assertIncludes(visualTaskIr, "Use this image as the only source for product appearance", "compiler translates product reference role");
-assertIncludes(visualTaskIr, "Do not copy product appearance from it", "compiler translates non-product reference role guard");
+assertNotIncludes(visualTaskIr, "Required changes:", "compact prompt compiler should not output debug-style section titles");
+assertNotIncludes(visualTaskIr, "Must preserve:", "compact prompt compiler should not output debug-style preserve sections");
+assertNotIncludes(visualTaskIr, "Image reference guidance:", "compact prompt compiler should not output report-style reference heading");
+assertNotIncludes(visualTaskIr, "Negative constraints:", "compact prompt compiler should not output debug-style negative sections");
 assertIncludes(visualTaskIrBuilder, "buildVisualTaskIRFromVisualIntent", "visual intent task ir builder");
 assertIncludes(visualTaskIrBuilder, "VisualIntentDecision", "visual intent builder consumes structured decision");
 assertIncludes(visualTaskIrBuilder, "isExplicitNoTextRequest", "visual intent builder reuses no-text policy");
 assertIncludes(visualTaskIrBuilder, "isReferenceTextCopyRequest", "visual intent builder distinguishes reference text copy");
+assertIncludes(visualTaskIrBuilder, "hasCurrentImageAnchorSignal", "visual intent builder detects current image anchor wording");
+assertIncludes(visualTaskIrBuilder, "primary_visual_anchor", "visual intent builder marks current image as primary visual anchor");
+assertIncludes(visualTaskIrBuilder, "hasPrimaryVisualAnchor", "visual intent builder scopes brief fields when current image is primary");
+assertIncludes(visualTaskIrBuilder, "avoidArrowsAndAnnotations: hasAnnotationAvoidanceSignal", "text policy no longer blocks annotations by default");
+assertNotIncludes(visualTaskIrBuilder, "avoidArrowsAndAnnotations: true", "text policy should not forbid annotations by default");
 assertIncludes(visualTaskIrBuilder, "Do not copy product appearance, shape, or identity", "visual intent builder protects product appearance");
 assertIncludes(visualTaskIrBuilder, "executionPolicy", "visual intent builder keeps execution policy structured");
 assertIncludes(visualCorrectionSchemas, "VisualCorrectionIntent", "visual correction intent schema type");
@@ -220,7 +264,6 @@ assertNotIncludes(correction, "不要编辑上一轮生成失败", "visual brief
 assertNotIncludes(correction, "不要把上一轮成品图作为 reference image", "visual brief correction must not paste reference backend wording");
 assertNotIncludes(correction, "必须继续使用上一轮保存的原始参考图", "visual brief correction must not paste source-reference backend wording");
 const compilerBody = extractFunctionBody(visualTaskIr, "compileFinalImagePromptFromVisualTaskIR");
-const referenceFormatterBody = extractFunctionBody(visualTaskIr, "formatReferenceRole");
 const visualIntentBriefBody = extractFunctionBody(orchestrator, "buildVisualIntentBriefMessage");
 assertNotIncludes(compilerBody, "internalExecutionNotes", "prompt compiler must not read internal execution notes");
 assertNotIncludes(compilerBody, "executionPolicy", "prompt compiler must not write execution policy into final prompt");
@@ -233,7 +276,121 @@ assertNotIncludes(compilerBody, "Planner", "prompt compiler must not write plann
 assertNotIncludes(compilerBody, "schema", "prompt compiler must not write schema details");
 assertNotIncludes(compilerBody, "Zod", "prompt compiler must not write zod details");
 assertNotIncludes(compilerBody, "run_image_generation", "prompt compiler must not write tool names");
-assertNotIncludes(referenceFormatterBody, "${ref.role}", "prompt compiler must translate role enums into natural visual language");
+assertNotIncludes(visualTaskIr, "${ref.role}", "prompt compiler must translate role enums into natural visual language");
+
+const { compileFinalImagePromptFromVisualTaskIR } = loadVisualTaskIrRuntime();
+const styleReferencePrompt = compileFinalImagePromptFromVisualTaskIR({
+  taskMode: "new_generation",
+  targetRefs: [
+    { label: "Image 1", role: "product_reference", priority: "identity_reference" },
+    { label: "Image 2", role: "style_reference", priority: "style_reference" },
+  ],
+  changeInstructions: ["Generate a new ecommerce visual image with Image 1 product unchanged and Image 2 outdoor commute poster style."],
+  preserveInstructions: [
+    "Image 1 is the only product appearance source.",
+    "Preserve product shape, proportion, material, color, and key structures from Image 1.",
+    "Do not redesign the product.",
+  ],
+  materialInstructions: [],
+  compositionInstructions: ["Use Image 2 outdoor blue sky, person holding a phone, commute atmosphere, and vertical ecommerce poster feeling."],
+  styleInstructions: ["Bright natural light and clean outdoor lifestyle poster style."],
+  lightingInstructions: [],
+  negativeInstructions: ["Do not copy product appearance from Image 2.", "Do not redesign the product."],
+  textPolicy: {
+    allowPosterText: true,
+    preserveExistingPosterTextStyle: true,
+    doNotCopyReferenceText: true,
+    avoidGarbledText: true,
+    userRequestedNoText: false,
+  },
+  executionPolicy: {
+    createNewImageNode: true,
+    overwriteExistingNode: false,
+    useMaskEdit: false,
+    useInPlaceEdit: false,
+  },
+  internalExecutionNotes: ["not for prompt"],
+});
+assertIncludes(styleReferencePrompt, "Image 1", "style reference prompt keeps Image 1 product anchor");
+assertIncludes(styleReferencePrompt, "only product appearance reference", "style reference prompt keeps single product source");
+assertIncludes(styleReferencePrompt, "Image 2", "style reference prompt keeps Image 2 style source");
+assertIncludes(styleReferencePrompt, "outdoor blue sky", "style reference prompt keeps outdoor style cues");
+assertIncludes(styleReferencePrompt, "ecommerce", "style reference prompt keeps ecommerce visual target");
+assertNotIncludes(styleReferencePrompt, "product_reference", "style reference prompt should not expose role enums");
+assertNotIncludes(styleReferencePrompt, "style_reference", "style reference prompt should not expose role enums");
+assertNotIncludes(styleReferencePrompt.toLowerCase(), "no text", "style reference prompt should not default to no-text mode");
+assertNotIncludes(styleReferencePrompt, "无说明文字", "style reference prompt should not forbid poster copy by default");
+if (countOccurrences(styleReferencePrompt, "only product appearance reference") > 1) {
+  throw new Error("style reference prompt repeats product anchor too many times");
+}
+
+const currentImagePrompt = compileFinalImagePromptFromVisualTaskIR({
+  taskMode: "continuation",
+  targetRefs: [
+    { label: "current image", role: "edit_target", priority: "primary_visual_anchor" },
+    { label: "Image 1", role: "product_reference", priority: "identity_reference" },
+  ],
+  changeInstructions: ["Only add visible airflow from the fan outlet toward the model's face; keep everything else unchanged."],
+  preserveInstructions: [
+    "Keep the current image composition, model, product position, hand pose, outdoor blue sky background, natural lighting, poster text layout, and ecommerce quality unchanged.",
+    "Keep the pink portable fan identity, transparent fan cover, black front panel, buttons, digital display, side loop, and pink fabric strap.",
+  ],
+  materialInstructions: [],
+  compositionInstructions: [],
+  styleInstructions: [],
+  lightingInstructions: [],
+  negativeInstructions: [
+    "Do not obscure the product front panel, buttons, digital display, strap connection point, or model face.",
+    "Do not make the airflow look like smoke, fire, water, steam, or dust.",
+  ],
+  textPolicy: {
+    allowPosterText: true,
+    preserveExistingPosterTextStyle: true,
+    doNotCopyReferenceText: true,
+    avoidGarbledText: true,
+    userRequestedNoText: false,
+  },
+  executionPolicy: {
+    createNewImageNode: true,
+    overwriteExistingNode: false,
+    useMaskEdit: false,
+    useInPlaceEdit: false,
+  },
+  internalExecutionNotes: ["not for prompt"],
+});
+assertIncludes(currentImagePrompt, "current image", "continuation prompt uses current image as primary anchor");
+assertIncludes(currentImagePrompt, "Only add visible airflow", "continuation prompt keeps latest delta first");
+assertIncludes(currentImagePrompt, "keep everything else unchanged", "continuation prompt preserves current image");
+assertIncludes(currentImagePrompt, "model's face", "continuation prompt keeps airflow direction");
+assertNotIncludes(currentImagePrompt, "product_reference", "continuation prompt should not expose role enums");
+assertNotIncludes(currentImagePrompt.toLowerCase(), "no text", "continuation prompt should not add no-text unless requested");
+if (countOccurrences(currentImagePrompt, "pink portable fan") > 1) {
+  throw new Error("continuation prompt repeats product identity too many times");
+}
+
+const noTextPrompt = compileFinalImagePromptFromVisualTaskIR({
+  taskMode: "new_generation",
+  targetRefs: [{ label: "Image 1", role: "product_reference", priority: "identity_reference" }],
+  changeInstructions: ["Create a no-text product poster."],
+  preserveInstructions: ["Image 1 is the only product appearance source."],
+  materialInstructions: [],
+  compositionInstructions: [],
+  styleInstructions: [],
+  lightingInstructions: [],
+  negativeInstructions: [],
+  textPolicy: {
+    userRequestedNoText: true,
+  },
+  executionPolicy: {
+    createNewImageNode: true,
+    overwriteExistingNode: false,
+    useMaskEdit: false,
+    useInPlaceEdit: false,
+  },
+  internalExecutionNotes: [],
+});
+assertIncludes(noTextPrompt.toLowerCase(), "no text", "explicit no-text request should allow no-text prompt wording");
+
 assertNotIncludes(visualIntentBriefBody, "GPT-5.5 Visual Intent Router", "visual intent planner message should not include router prose");
 assertNotIncludes(visualIntentBriefBody, "run_image_generation", "visual intent planner message should not include tool names");
 assertNotIncludes(visualIntentBriefBody, "执行方式约束", "visual intent planner message should not include execution policy prose");
