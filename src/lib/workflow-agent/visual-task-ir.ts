@@ -66,11 +66,19 @@ export type VisualTaskIR = {
 };
 
 const INTERNAL_PROMPT_PATTERNS = [
+  /gpt-5\.5 visual intent router/gi,
+  /visual intent router/gi,
+  /visualbriefplan/gi,
   /based on the previous visualbrief/gi,
   /visualbrief feedback correction/gi,
+  /visualbrief/gi,
   /do not edit the previous failed output/gi,
   /failed output/gi,
   /reference image or edit_target/gi,
+  /controlled regenerate/gi,
+  /in-place edit/gi,
+  /mask editing/gi,
+  /mask edit/gi,
   /taskref/gi,
   /taskid/gi,
   /parenttaskid/gi,
@@ -82,6 +90,16 @@ const INTERNAL_PROMPT_PATTERNS = [
   /zod/gi,
   /run_image_generation/gi,
   /executionmode/gi,
+  /execution mode/gi,
+  /\bnode\b/gi,
+  /\bpatch\b/gi,
+  /toolcall/gi,
+  /tool call/gi,
+  /执行方式约束/g,
+  /执行模式/g,
+  /后台/g,
+  /系统内部/g,
+  /节点/g,
 ];
 
 function uniqueNonEmpty(items: string[]) {
@@ -107,7 +125,28 @@ function formatInstructionList(title: string, values: string[]) {
 
 function formatReferenceRole(ref: VisualTaskReference) {
   const description = ref.description ? ` ${sanitizeVisualPromptText(ref.description)}` : "";
-  return `- ${ref.label}: ${ref.role}.${description}`.trim();
+  const label = sanitizeVisualPromptText(ref.label);
+
+  if (ref.role === "product_reference") {
+    return `- ${label}: Use this image as the only source for product appearance. Preserve product shape, proportion, material, color, key structures, logo or product patterns when visible.${description}`;
+  }
+  if (ref.role === "edit_target") {
+    return `- ${label}: Use this as the target image. Preserve all areas that are not explicitly requested to change.${description}`;
+  }
+  if (ref.role === "layout_reference" || ref.role === "composition_reference") {
+    return `- ${label}: Use this image only for layout, placement, camera angle, composition, and spatial relationship. Do not copy product appearance from it.${description}`;
+  }
+  if (ref.role === "scene_reference") {
+    return `- ${label}: Use this image only for scene, environment, background, and spatial context. Do not replace the main product appearance with objects from it.${description}`;
+  }
+  if (ref.role === "style_reference") {
+    return `- ${label}: Use this image only for visual style, color tone, lighting mood, atmosphere, texture quality, and product photography feeling. Do not copy product appearance from it.${description}`;
+  }
+  if (ref.role === "material_reference") {
+    return `- ${label}: Use this image only for the requested material and color reference. Do not copy its product structure unless explicitly requested.${description}`;
+  }
+
+  return `- ${label}: Use this image as a visual reference according to the user request.${description}`;
 }
 
 function normalizeForPolicyMatch(value: string) {
@@ -213,7 +252,7 @@ function compileCorrectionFinalImagePrompt(task: VisualTaskIR) {
   const promptSections = [
     "Generate a corrected version of the image using the provided references.",
     delta ? formatCorrectionObjective(delta) : "",
-    task.targetRefs.length ? ["Reference roles:", ...task.targetRefs.map(formatReferenceRole)].join("\n") : "",
+    task.targetRefs.length ? ["Image reference guidance:", ...task.targetRefs.map(formatReferenceRole)].join("\n") : "",
     formatInstructionList("Keep the previous result stable:", preserveInstructions),
     formatInstructionList("Product identity guard:", productIdentityGuard),
     formatInstructionList("Correction details:", deltaInstructions),
@@ -254,7 +293,7 @@ export function compileFinalImagePromptFromVisualTaskIR(task: VisualTaskIR) {
 
   const promptSections = [
     "Generate a premium product photography image.",
-    task.targetRefs.length ? ["Reference roles:", ...task.targetRefs.map(formatReferenceRole)].join("\n") : "",
+    task.targetRefs.length ? ["Image reference guidance:", ...task.targetRefs.map(formatReferenceRole)].join("\n") : "",
     formatInstructionList("Required changes:", task.changeInstructions),
     formatInstructionList("Must preserve:", task.preserveInstructions),
     formatInstructionList("Material and color requirements:", task.materialInstructions),

@@ -9,6 +9,8 @@ import {
 import { planVisualBrief } from "./visual-brief-planner";
 import { buildVisualBriefCorrectionPrompt } from "./visual-brief-correction";
 import { isBlobVisualBriefImageUrl } from "./visual-brief-schemas";
+import { buildVisualTaskIRFromVisualIntent } from "./visual-task-ir-builder";
+import { compileFinalImagePromptFromVisualTaskIR } from "./visual-task-ir";
 import { routeVisualIntent } from "./visual-intent-router";
 import type {
   AgentCanvasContext,
@@ -1075,32 +1077,29 @@ function buildVisualIntentBriefMessage(input: {
 }) {
   const targetRefs = input.decision.targetRefs
     .map((ref) => {
-      const label = ref.label ?? ref.nodeId ?? ref.attachmentId ?? "未知图片";
-      const reason = ref.reason ? `，原因：${ref.reason}` : "";
-      return `- ${label}：${ref.role}${reason}`;
+      const label = ref.label ?? ref.nodeId ?? ref.attachmentId ?? "unknown image";
+      const reason = ref.reason ? `; reason: ${ref.reason}` : "";
+      return `- ${label}: ${ref.role}${reason}`;
     })
     .join("\n");
 
   return [
-    "这是 GPT-5.5 Visual Intent Router 对用户视觉需求的结构化理解。请把它转换为 VisualBriefPlan，并最终通过现有 run_image_generation 生成新 image 节点。",
-    "执行方式约束：当前系统不做 in-place edit，不做 mask 局部编辑，不覆盖旧图；局部修改必须转换为受控重生成 controlled regenerate。",
-    `用户原始需求：${input.userMessage}`,
-    `Router 意图：${input.decision.intent}`,
-    `执行模式：${input.decision.executionMode}`,
-    targetRefs ? `图片角色/目标：\n${targetRefs}` : "",
+    "Analyze the user's visual request and infer structured reference image roles and visual constraints.",
+    `Original user request: ${input.userMessage}`,
+    targetRefs ? `Image role hints:\n${targetRefs}` : "",
     input.decision.changeInstructions.length
-      ? `需要改变：\n- ${input.decision.changeInstructions.join("\n- ")}`
+      ? `Requested visual changes:\n- ${input.decision.changeInstructions.join("\n- ")}`
       : "",
     input.decision.preserveInstructions.length
-      ? `必须保留：\n- ${input.decision.preserveInstructions.join("\n- ")}`
+      ? `Must preserve:\n- ${input.decision.preserveInstructions.join("\n- ")}`
       : "",
     input.decision.materialInstructions.length
-      ? `材质/颜色要求：\n- ${input.decision.materialInstructions.join("\n- ")}`
+      ? `Material and color requirements:\n- ${input.decision.materialInstructions.join("\n- ")}`
       : "",
     input.decision.negativeInstructions.length
-      ? `禁止事项：\n- ${input.decision.negativeInstructions.join("\n- ")}`
+      ? `Visual negative constraints:\n- ${input.decision.negativeInstructions.join("\n- ")}`
       : "",
-    "如果用户要求只改某个元素，请在 finalImagePrompt 明确：保留其他主体、构图、光影和产品摄影质感，只改变指定元素。",
+    "Focus only on visual content, image roles, product preservation, composition, material, style, lighting, and negative visual constraints.",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -1108,13 +1107,26 @@ function buildVisualIntentBriefMessage(input: {
 
 function buildVisualIntentRouterFallbackBriefMessage(message: string) {
   return [
-    "Visual Intent Router did not return a fully valid decision, but the current request has explicit image context and looks like a visual modification task.",
-    "Safely treat this as visual_brief_controlled_regenerate.",
-    "Do not do in-place edit, do not do mask editing, and do not overwrite the old image. Always create a new image node through the existing VisualBrief and run_image_generation chain.",
+    "Analyze this visual request from the available reference images.",
     `Original user request: ${message}`,
     "Use the provided reference images in their current order. Infer which image is the target and which image is the style/material/layout reference from the user request.",
     "If the user asks to change only one element, preserve all other subjects, composition, camera angle, lighting, and product photography quality.",
   ].join("\n\n");
+}
+
+function buildFallbackVisualIntentDecision(message: string): VisualIntentDecision {
+  return {
+    domain: "visual",
+    intent: "visual_controlled_regenerate",
+    executionMode: "visual_brief_controlled_regenerate",
+    targetRefs: [],
+    changeInstructions: [message],
+    preserveInstructions: [],
+    materialInstructions: [],
+    negativeInstructions: [],
+    confidence: 0.5,
+    reason: "Fallback visual intent decision for a visual request with image context.",
+  };
 }
 
 async function buildVisualIntentRoutedPlan(input: {
@@ -1161,6 +1173,12 @@ async function buildVisualIntentRoutedPlan(input: {
         userMessage: buildVisualIntentRouterFallbackBriefMessage(input.message),
         referenceImages: routedReferenceImages,
       });
+      const visualTaskIR = buildVisualTaskIRFromVisualIntent({
+        userMessage: input.message,
+        decision: buildFallbackVisualIntentDecision(input.message),
+        referenceImages: routedReferenceImages,
+        brief,
+      });
       return buildVisualBriefGeneratePlan({
         message: input.message,
         context: input.context,
@@ -1168,6 +1186,7 @@ async function buildVisualIntentRoutedPlan(input: {
         referenceImages: routedReferenceImages,
         imageGenerationSettings: input.imageGenerationSettings,
         visualBriefTask: input.visualBriefTask,
+        finalImagePromptOverride: compileFinalImagePromptFromVisualTaskIR(visualTaskIR),
       });
     }
 
@@ -1202,6 +1221,12 @@ async function buildVisualIntentRoutedPlan(input: {
     userMessage: plannerMessage,
     referenceImages: routedReferenceImages,
   });
+  const visualTaskIR = buildVisualTaskIRFromVisualIntent({
+    userMessage: input.message,
+    decision,
+    referenceImages: routedReferenceImages,
+    brief,
+  });
 
   return buildVisualBriefGeneratePlan({
     message: input.message,
@@ -1210,6 +1235,7 @@ async function buildVisualIntentRoutedPlan(input: {
     referenceImages: routedReferenceImages,
     imageGenerationSettings: input.imageGenerationSettings,
     visualBriefTask: input.visualBriefTask,
+    finalImagePromptOverride: compileFinalImagePromptFromVisualTaskIR(visualTaskIR),
   });
 }
 
@@ -1229,22 +1255,24 @@ function buildVisualBriefGeneratePlan(input: {
   referenceImages: VisualBriefReferenceImage[];
   imageGenerationSettings?: AgentImageGenerationSettings;
   visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
+  finalImagePromptOverride?: string;
 }): WorkflowAgentPlan {
   const imageNodeId = createId("agent_image");
   const sourceReferenceNodeIds = input.referenceImages.map((image) => image.nodeId);
   const anchorNodeId = sourceReferenceNodeIds[0];
   const nodePosition = buildNodePosition(input.context, 420, 40, anchorNodeId);
   const metadataCreatedAt = nowIso();
+  const finalImagePrompt = input.finalImagePromptOverride ?? input.brief.finalImagePrompt;
   const createNodePatch: AgentPatch = {
     op: "create_node",
     nodeId: imageNodeId,
     nodeKind: "image",
     position: nodePosition,
-    node: {
-      title: "Visual Brief 出图",
-      eyebrow: "图片",
-      prompt: input.brief.finalImagePrompt,
-      model: input.imageGenerationSettings?.model ?? "gpt-image-2",
+      node: {
+        title: "Visual Brief 出图",
+        eyebrow: "图片",
+        prompt: finalImagePrompt,
+        model: input.imageGenerationSettings?.model ?? "gpt-image-2",
       mode: "generate",
       status: "ready",
       imageGenerationSettings: input.imageGenerationSettings,
@@ -1252,7 +1280,7 @@ function buildVisualBriefGeneratePlan(input: {
         ...(input.visualBriefTask?.taskId ? { taskId: input.visualBriefTask.taskId } : {}),
         ...(input.visualBriefTask?.parentTaskId ? { parentTaskId: input.visualBriefTask.parentTaskId } : {}),
         originalUserMessage: input.message,
-        finalImagePrompt: input.brief.finalImagePrompt,
+        finalImagePrompt,
         referenceRoles: input.brief.referenceRoles,
         mustPreserve: input.brief.mustPreserve,
         mustChange: input.brief.mustChange,
@@ -1987,6 +2015,12 @@ export async function runWorkflowAgentOrchestrator(
           userMessage: buildVisualIntentRouterFallbackBriefMessage(input.message),
           referenceImages: fallbackReferenceImages,
         });
+        const visualTaskIR = buildVisualTaskIRFromVisualIntent({
+          userMessage: input.message,
+          decision: buildFallbackVisualIntentDecision(input.message),
+          referenceImages: fallbackReferenceImages,
+          brief,
+        });
         return buildVisualBriefGeneratePlan({
           message: input.message,
           context: input.canvasContext,
@@ -1994,6 +2028,7 @@ export async function runWorkflowAgentOrchestrator(
           referenceImages: fallbackReferenceImages,
           imageGenerationSettings: input.options?.imageGenerationSettings,
           visualBriefTask: input.options?.visualBriefTask,
+          finalImagePromptOverride: compileFinalImagePromptFromVisualTaskIR(visualTaskIR),
         });
       } catch (fallbackError) {
         logPlannerEvent("plan_rejected", {
