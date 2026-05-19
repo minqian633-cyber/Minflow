@@ -50,6 +50,7 @@ export type VisualBriefCorrectionMetadata = {
   strengthenedPrompt: string;
   sourceReferenceNodeIds: string[];
   createdAt: string;
+  internalExecutionNotes?: string[];
 };
 
 export type WorkflowVisualBriefMetadata = {

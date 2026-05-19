@@ -1351,7 +1351,7 @@ function buildVisualBriefCorrectionGeneratePlan(input: {
   const sourceReferenceNodeIds = input.referenceImages.map((image) => image.nodeId);
   const nodePosition = buildNodePosition(input.context, 420, 40, input.targetNode.id);
   const metadataCreatedAt = nowIso();
-  const { strengthenedPrompt } = buildVisualBriefCorrectionPrompt({
+  const { strengthenedPrompt, internalExecutionNotes } = buildVisualBriefCorrectionPrompt({
     baseVisualBrief,
     userFeedback: input.message,
   });
@@ -1375,6 +1375,7 @@ function buildVisualBriefCorrectionGeneratePlan(input: {
       strengthenedPrompt,
       sourceReferenceNodeIds,
       createdAt: metadataCreatedAt,
+      internalExecutionNotes,
     },
   };
   const createNodePatch: AgentPatch = {

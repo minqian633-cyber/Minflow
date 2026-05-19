@@ -66,6 +66,7 @@ const visualBriefCorrectionMetadataSchema = z.object({
   strengthenedPrompt: z.string().trim().min(1).max(VISUAL_BRIEF_MAX_PROMPT_LENGTH * 2).transform(clampVisualBriefPrompt),
   sourceReferenceNodeIds: z.array(z.string().trim().min(1).max(200)).max(MAX_VISUAL_BRIEF_REFERENCES),
   createdAt: z.string().trim().min(1).max(80),
+  internalExecutionNotes: visualBriefStringArraySchema.default([]).optional(),
 });
 
 export const visualBriefPlanSchema = z

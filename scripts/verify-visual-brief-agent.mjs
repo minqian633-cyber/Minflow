@@ -23,6 +23,33 @@ function assertNotIncludes(source, needle, label) {
   }
 }
 
+function extractFunctionBody(source, functionName) {
+  const marker = `function ${functionName}`;
+  const start = source.indexOf(marker);
+  if (start === -1) {
+    throw new Error(`Missing function: ${functionName}`);
+  }
+
+  const firstBrace = source.indexOf("{", start);
+  if (firstBrace === -1) {
+    throw new Error(`Missing function body: ${functionName}`);
+  }
+
+  let depth = 0;
+  for (let index = firstBrace; index < source.length; index += 1) {
+    const char = source[index];
+    if (char === "{") depth += 1;
+    if (char === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return source.slice(firstBrace + 1, index);
+      }
+    }
+  }
+
+  throw new Error(`Unterminated function body: ${functionName}`);
+}
+
 const types = read("src/lib/workflow-agent/visual-brief-types.ts");
 const schemas = read("src/lib/workflow-agent/visual-brief-schemas.ts");
 const planner = read("src/lib/workflow-agent/visual-brief-planner.ts");
@@ -33,6 +60,7 @@ const orchestrator = read("src/lib/workflow-agent/agent-orchestrator.ts");
 const patches = read("src/components/workflow/agent/apply-agent-patches.ts");
 const hook = read("src/components/workflow/agent/use-workflow-agent.ts");
 const taskResolver = read("src/components/workflow/agent/visual-brief-task-resolver.ts");
+const visualTaskIr = read("src/lib/workflow-agent/visual-task-ir.ts");
 const visualIntentTypes = read("src/lib/workflow-agent/visual-intent-types.ts");
 const visualIntentSchemas = read("src/lib/workflow-agent/visual-intent-schemas.ts");
 const visualIntentRouter = read("src/lib/workflow-agent/visual-intent-router.ts");
@@ -133,14 +161,49 @@ assertIncludes(hook, "buildVisualBriefContinuationPlannerMessage", "visual brief
 assertIncludes(hook, "...visualBriefInput.imageGenerationSettings", "visual brief requested count settings override");
 assertIncludes(hook, "sourceReferenceNodeIds", "visual brief correction original references");
 assertIncludes(hook, "nodeId !== targetResolution.targetNodeId", "frontend excludes task target from references");
-assertIncludes(correction, "不要编辑上一轮生成失败的成品图", "visual brief correction avoids editing failed result");
-assertIncludes(correction, "背景必须是纯白色", "visual brief correction pure white feedback");
-assertIncludes(correction, "上方保留更大面积干净留白", "visual brief correction top whitespace feedback");
+assertIncludes(visualTaskIr, "VisualTaskIR", "visual task ir type");
+assertIncludes(visualTaskIr, "compileFinalImagePromptFromVisualTaskIR", "visual task ir prompt compiler");
+assertIncludes(visualTaskIr, "targetRefs", "visual task ir target refs");
+assertIncludes(visualTaskIr, "changeInstructions", "visual task ir change instructions");
+assertIncludes(visualTaskIr, "preserveInstructions", "visual task ir preserve instructions");
+assertIncludes(visualTaskIr, "materialInstructions", "visual task ir material instructions");
+assertIncludes(visualTaskIr, "compositionInstructions", "visual task ir composition instructions");
+assertIncludes(visualTaskIr, "styleInstructions", "visual task ir style instructions");
+assertIncludes(visualTaskIr, "lightingInstructions", "visual task ir lighting instructions");
+assertIncludes(visualTaskIr, "negativeInstructions", "visual task ir negative instructions");
+assertIncludes(visualTaskIr, "executionPolicy", "visual task ir execution policy");
+assertIncludes(visualTaskIr, "internalExecutionNotes", "visual task ir internal execution notes");
+assertIncludes(correction, "buildVisualTaskIRFromCorrection", "visual brief correction builds visual task ir");
+assertIncludes(correction, "compileFinalImagePromptFromVisualTaskIR", "visual brief correction uses clean prompt compiler");
+assertIncludes(correction, "Use a clean pure white background", "visual brief correction pure white feedback");
+assertIncludes(correction, "Reserve a larger clean top whitespace area", "visual brief correction top whitespace feedback");
+assertIncludes(correction, "Follow the material and color requirement", "visual brief correction material feedback");
+assertIncludes(correction, "Keep the cups, toothbrushes, toothpaste", "visual brief correction preserves unchanged objects");
+assertNotIncludes(correction, "baseVisualBrief.finalImagePrompt", "visual brief correction must not inherit the full previous prompt");
+assertNotIncludes(correction, "上一轮 finalImagePrompt", "visual brief correction must not paste previous prompt label");
+assertNotIncludes(correction, "这是基于上一轮", "visual brief correction must not paste backend correction wording");
+assertNotIncludes(correction, "不要编辑上一轮生成失败", "visual brief correction must not paste failed-output backend wording");
+assertNotIncludes(correction, "不要把上一轮成品图作为 reference image", "visual brief correction must not paste reference backend wording");
+assertNotIncludes(correction, "必须继续使用上一轮保存的原始参考图", "visual brief correction must not paste source-reference backend wording");
+const compilerBody = extractFunctionBody(visualTaskIr, "compileFinalImagePromptFromVisualTaskIR");
+assertNotIncludes(compilerBody, "internalExecutionNotes", "prompt compiler must not read internal execution notes");
+assertNotIncludes(compilerBody, "executionPolicy", "prompt compiler must not write execution policy into final prompt");
+assertNotIncludes(compilerBody, "taskId", "prompt compiler must not write task ids");
+assertNotIncludes(compilerBody, "parentTaskId", "prompt compiler must not write parent task ids");
+assertNotIncludes(compilerBody, "router", "prompt compiler must not write router details");
+assertNotIncludes(compilerBody, "orchestrator", "prompt compiler must not write orchestrator details");
+assertNotIncludes(compilerBody, "dispatcher", "prompt compiler must not write dispatcher details");
+assertNotIncludes(compilerBody, "Planner", "prompt compiler must not write planner details");
+assertNotIncludes(compilerBody, "schema", "prompt compiler must not write schema details");
+assertNotIncludes(compilerBody, "Zod", "prompt compiler must not write zod details");
+assertNotIncludes(compilerBody, "run_image_generation", "prompt compiler must not write tool names");
 assertIncludes(types, "VisualBriefCorrectionMetadata", "visual brief correction metadata type");
 assertIncludes(types, "correction?: VisualBriefCorrectionMetadata", "visual brief metadata correction field");
+assertIncludes(types, "internalExecutionNotes?: string[]", "visual brief correction internal notes metadata type");
 assertIncludes(types, "taskId?: string", "visual brief metadata task id");
 assertIncludes(types, "parentTaskId?: string", "visual brief metadata parent task id");
 assertIncludes(schemas, "visualBriefCorrectionMetadataSchema", "visual brief correction metadata schema");
+assertIncludes(schemas, "internalExecutionNotes", "visual brief correction internal notes schema");
 assertIncludes(schemas, "parentTaskId", "visual brief metadata parent task schema");
 assertIncludes(taskResolver, "resolveVisualBriefTaskTarget", "visual brief task resolver");
 assertIncludes(taskResolver, "new_visual_brief", "resolver new visual brief mode");
