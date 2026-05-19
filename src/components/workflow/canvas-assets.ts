@@ -3,7 +3,7 @@ import type { WorkflowCanvasAssetRef, WorkflowCanvasNode, WorkflowImageParams } 
 
 export type CanvasAssetGroup = Extract<AssetCategory, "person" | "scene" | "object" | "style" | "other">;
 
-export type StableCanvasAssetSource = {
+export type CanvasAssetSource = {
   url: string;
   thumbnailUrl?: string;
   previewUrl?: string;
@@ -18,6 +18,7 @@ export type StableCanvasAssetSource = {
   historyId?: string;
 };
 
+export type StableCanvasAssetSource = CanvasAssetSource;
 export type SavedFromCanvasAssetPayload = Partial<Asset> & Pick<Asset, "name" | "mediaType" | "url">;
 
 const stableLocalUrlPrefixes = ["/api/asset-media/", "/api/history-media/", "/minflow-assets/"];
@@ -66,7 +67,7 @@ export function isStableCanvasAssetUrl(url?: string | null) {
   return stableLocalUrlPrefixes.some((prefix) => url.startsWith(prefix));
 }
 
-function isExistingThumbnailUsable(source: Pick<StableCanvasAssetSource, "url" | "thumbnailUrl" | "thumbnailRef">) {
+function isExistingThumbnailUsable(source: Pick<CanvasAssetSource, "url" | "thumbnailUrl" | "thumbnailRef">) {
   if (!source.thumbnailUrl || source.thumbnailUrl === source.url) return false;
   return Boolean(
     source.thumbnailRef ||
@@ -75,7 +76,7 @@ function isExistingThumbnailUsable(source: Pick<StableCanvasAssetSource, "url" |
   );
 }
 
-export function canCreateAssetWithoutMediaWrite(source: StableCanvasAssetSource) {
+export function canCreateAssetWithoutMediaWrite(source: CanvasAssetSource) {
   if (!isStableCanvasAssetUrl(source.url)) return false;
   if (/^https?:\/\//i.test(source.url)) return true;
   const isExistingMediaRoute =
@@ -135,13 +136,13 @@ export function isImageAssetCandidate(node: WorkflowCanvasNode) {
   return node.data.kind === "image";
 }
 
-export function extractStableAssetSourceFromNode(node: WorkflowCanvasNode): StableCanvasAssetSource | null {
+export function extractCanvasAssetSourceFromNode(node: WorkflowCanvasNode): CanvasAssetSource | null {
   if (!isImageAssetCandidate(node)) return null;
   const params = node.data.params as WorkflowImageParams;
   const url = readString(params.sourceImageUrl);
-  if (!url || !isStableCanvasAssetUrl(url)) return null;
+  if (!url) return null;
 
-  const source: StableCanvasAssetSource = {
+  return {
     url,
     thumbnailUrl: readNestedString(node.data, ["asset", "thumbnailUrl"]) ?? readNestedString(node.data, ["thumbnailUrl"]),
     previewUrl: readNestedString(node.data, ["asset", "previewUrl"]) ?? url,
@@ -154,11 +155,14 @@ export function extractStableAssetSourceFromNode(node: WorkflowCanvasNode): Stab
     height: params.sourceImageHeight,
     source: "node",
   };
-
-  return canCreateAssetWithoutMediaWrite(source) ? source : null;
 }
 
-export function extractStableAssetSourceFromHistory(node: WorkflowCanvasNode, historyItems: readonly HistoryItem[]): StableCanvasAssetSource | null {
+export function extractStableAssetSourceFromNode(node: WorkflowCanvasNode): CanvasAssetSource | null {
+  const source = extractCanvasAssetSourceFromNode(node);
+  return source && canCreateAssetWithoutMediaWrite(source) ? source : null;
+}
+
+export function extractCanvasAssetSourceFromHistory(node: WorkflowCanvasNode, historyItems: readonly HistoryItem[]): CanvasAssetSource | null {
   if (!isImageAssetCandidate(node)) return null;
   const params = node.data.params as WorkflowImageParams;
   const candidates = historyItems
@@ -173,8 +177,8 @@ export function extractStableAssetSourceFromHistory(node: WorkflowCanvasNode, hi
 
   for (const item of candidates) {
     const url = readString(item.url);
-    if (!url || !isStableCanvasAssetUrl(url)) continue;
-    const source: StableCanvasAssetSource = {
+    if (!url || isTransientCanvasAssetUrl(url)) continue;
+    return {
       url,
       thumbnailUrl: item.thumbnailUrl,
       previewUrl: item.previewUrl ?? item.url,
@@ -188,10 +192,14 @@ export function extractStableAssetSourceFromHistory(node: WorkflowCanvasNode, hi
       source: "history",
       historyId: item.id,
     };
-    if (canCreateAssetWithoutMediaWrite(source)) return source;
   }
 
   return null;
+}
+
+export function extractStableAssetSourceFromHistory(node: WorkflowCanvasNode, historyItems: readonly HistoryItem[]): CanvasAssetSource | null {
+  const source = extractCanvasAssetSourceFromHistory(node, historyItems);
+  return source && canCreateAssetWithoutMediaWrite(source) ? source : null;
 }
 
 export function buildSavedFromCanvasAssetPayload(
@@ -199,7 +207,7 @@ export function buildSavedFromCanvasAssetPayload(
   category: CanvasAssetGroup,
   projectId: string | null | undefined,
   canvasId: string,
-  stableSource: StableCanvasAssetSource
+  stableSource: CanvasAssetSource
 ): SavedFromCanvasAssetPayload {
   const params = node.data.params as WorkflowImageParams;
   const name = params.sourceImageName || node.data.title || node.id;

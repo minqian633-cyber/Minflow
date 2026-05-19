@@ -112,12 +112,12 @@ import {
   buildSavedFromCanvasAssetPayload,
   cleanupCanvasAssetRefsAfterNodeDelete,
   detectDuplicateCanvasAssetRefs,
-  extractStableAssetSourceFromHistory,
-  extractStableAssetSourceFromNode,
+  extractCanvasAssetSourceFromHistory,
+  extractCanvasAssetSourceFromNode,
   getCanvasAssetCandidateNodes,
   isImageAssetCandidate,
   type CanvasAssetGroup,
-  type StableCanvasAssetSource,
+  type CanvasAssetSource,
 } from "./canvas-assets";
 import {
   getClipboardImagePastePayload,
@@ -594,6 +594,36 @@ function blobToDataUrl(blob: Blob): Promise<string> {
     };
     reader.readAsDataURL(blob);
   });
+}
+
+async function resolveCanvasAssetSourceForWrite(node: WorkflowCanvasNode, source: CanvasAssetSource): Promise<CanvasAssetSource> {
+  if (!source.url.startsWith("blob:")) return source;
+
+  const params = node.data.params as WorkflowImageParams;
+  let sourceBlob: Blob | null = null;
+  if (params.sourceImageArtifactId) {
+    const storedAsset = await getWorkflowAsset(params.sourceImageArtifactId).catch(() => null);
+    sourceBlob = storedAsset?.blob ?? null;
+  }
+  if (!sourceBlob) {
+    const response = await fetch(source.url);
+    if (!response.ok) throw new Error("canvas-asset-blob-fetch-failed");
+    sourceBlob = await response.blob();
+  }
+  if (!sourceBlob || sourceBlob.size === 0) throw new Error("canvas-asset-empty-blob");
+
+  const dataUrl = await blobToDataUrl(sourceBlob);
+  return {
+    ...source,
+    url: dataUrl,
+    previewUrl: dataUrl,
+    thumbnailUrl: source.thumbnailUrl?.startsWith("blob:") ? undefined : source.thumbnailUrl,
+    mediaRef: undefined,
+    thumbnailRef: undefined,
+    previewRef: undefined,
+    mimeType: sourceBlob.type || source.mimeType,
+    sizeBytes: sourceBlob.size || source.sizeBytes,
+  };
 }
 
 function canvasToDataUrl(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<string> {
@@ -1561,7 +1591,7 @@ type AddCanvasAssetsDialogStats = {
 
 type AddCanvasAssetsDialogCandidate = {
   node: WorkflowCanvasNode;
-  source: StableCanvasAssetSource;
+  source: CanvasAssetSource;
 };
 
 type AddCanvasAssetsDialogState = {
@@ -1644,7 +1674,7 @@ function AddCanvasAssetsDialog({
             <div className="mt-5 space-y-2 text-xs text-zinc-500">
               {group === "all" ? <p className="text-amber-200/80">“全部”只用于查看候选，请选择人物、场景、物品、风格或其他后再添加。</p> : null}
               {stats.skippedNonImage > 0 ? <p>已跳过 {stats.skippedNonImage} 个非图片节点。</p> : null}
-              {stats.skippedUnstable > 0 ? <p>部分图片缺少可持久化来源，已跳过 {stats.skippedUnstable} 个。</p> : null}
+              {stats.skippedUnstable > 0 ? <p>部分图片缺少可保存的图片来源，已跳过 {stats.skippedUnstable} 个。</p> : null}
               {stats.duplicateCount > 0 ? <p>已存在的资产已跳过 {stats.duplicateCount} 个。</p> : null}
               {stats.imageCount === 0 ? <p>当前选区没有可添加的图片节点。</p> : null}
             </div>
@@ -1946,10 +1976,12 @@ function ImageNodeContextMenu({
   position,
   highlighted,
   onToggleHighlight,
+  onAddAsset,
 }: {
   position: { x: number; y: number };
   highlighted: boolean;
   onToggleHighlight: () => void;
+  onAddAsset: () => void;
 }) {
   return (
     <div
@@ -1969,6 +2001,14 @@ function ImageNodeContextMenu({
       >
         <WandSparkles className="h-4 w-4 shrink-0" />
         <span>{highlighted ? "取消高亮" : "高亮显示"}</span>
+      </button>
+      <button
+        type="button"
+        className="mf-image-context-menu-item flex h-11 w-full items-center gap-3 rounded-lg px-3 text-left transition"
+        onClick={onAddAsset}
+      >
+        <FileText className="h-4 w-4 shrink-0" />
+        <span>加入资产</span>
       </button>
     </div>
   );
@@ -2814,9 +2854,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     return request;
   }, [activeCanvasId, historyMediaType, historySort]);
 
-  const openCanvasAssetCreationDialog = useCallback(async () => {
+  const openCanvasAssetCreationDialog = useCallback(async (targetNodeIds?: string[]) => {
     const snapshot = getCurrentCanvasSnapshot();
-    const selectedNodes = getCanvasAssetCandidateNodes(snapshot.nodes, snapshot.selection.selectedNodeIds);
+    const selectedNodes = getCanvasAssetCandidateNodes(snapshot.nodes, targetNodeIds ?? snapshot.selection.selectedNodeIds);
 
     if (selectedNodes.length === 0) {
       showNotice(selectedGroupId ? "请先选中组内图片节点后再创建资产" : "当前选区没有可添加的图片节点");
@@ -2831,7 +2871,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     }
 
     let historyItemsForMatch: HistoryItem[] = [];
-    const nodesNeedingHistory = imageNodes.filter((node) => !extractStableAssetSourceFromNode(node));
+    const nodesNeedingHistory = imageNodes.filter((node) => !extractCanvasAssetSourceFromNode(node));
     if (nodesNeedingHistory.length > 0) {
       try {
         const historyResult = await historyService.listHistory({
@@ -2849,7 +2889,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     const candidates: AddCanvasAssetsDialogCandidate[] = [];
     let skippedUnstable = 0;
     for (const node of imageNodes) {
-      const source = extractStableAssetSourceFromNode(node) ?? extractStableAssetSourceFromHistory(node, historyItemsForMatch);
+      const source = extractCanvasAssetSourceFromNode(node) ?? extractCanvasAssetSourceFromHistory(node, historyItemsForMatch);
       if (!source) {
         skippedUnstable += 1;
         continue;
@@ -2860,7 +2900,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     if (skippedNonImage > 0 || skippedUnstable > 0) {
       const parts = [
         skippedNonImage > 0 ? `已跳过 ${skippedNonImage} 个非图片节点` : "",
-        skippedUnstable > 0 ? `部分图片缺少可持久化来源，已跳过 ${skippedUnstable} 个` : "",
+        skippedUnstable > 0 ? `部分图片缺少可保存的图片来源，已跳过 ${skippedUnstable} 个` : "",
       ].filter(Boolean);
       showNotice(parts.join(" / "));
     }
@@ -2889,6 +2929,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
     const before = getCurrentCanvasSnapshot();
     const liveNodesById = new globalThis.Map(before.nodes.map((node) => [node.id, node]));
+    const activeAssetIds = await assetService
+      .listAssets({ scope: "personal", limit: 1000 })
+      .then((result) => new Set(result.items.map((asset) => asset.id)))
+      .catch(() => null);
+    const baseCanvasAssetRefs = activeAssetIds
+      ? before.canvasAssetRefs.filter((ref) => activeAssetIds.has(ref.assetId))
+      : before.canvasAssetRefs;
     const createdAssets: Array<{ assetId: string; sourceNodeId: string }> = [];
     let duplicateCount = 0;
     let failedCount = 0;
@@ -2896,7 +2943,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setAssetCreationSaving(true);
     try {
       for (const candidate of assetCreationDialog.candidates) {
-        if (detectDuplicateCanvasAssetRefs(before.canvasAssetRefs, candidate.node.id, assetCreationGroup)) {
+        if (detectDuplicateCanvasAssetRefs(baseCanvasAssetRefs, candidate.node.id, assetCreationGroup)) {
           duplicateCount += 1;
           continue;
         }
@@ -2908,7 +2955,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         }
 
         try {
-          const payload = buildSavedFromCanvasAssetPayload(liveNode, assetCreationGroup, projectId ?? null, activeCanvasId, candidate.source);
+          const writableSource = await resolveCanvasAssetSourceForWrite(liveNode, candidate.source);
+          const payload = buildSavedFromCanvasAssetPayload(liveNode, assetCreationGroup, projectId ?? null, activeCanvasId, writableSource);
           const asset = await assetService.createAsset(payload);
           createdAssets.push({ assetId: asset.id, sourceNodeId: liveNode.id });
         } catch (error) {
@@ -2917,7 +2965,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         }
       }
 
-      const result = addCanvasAssetRefs(before.canvasAssetRefs, createdAssets, assetCreationGroup);
+      const result = addCanvasAssetRefs(baseCanvasAssetRefs, createdAssets, assetCreationGroup);
       const addedCount = result.addedCount;
       const totalDuplicateCount = duplicateCount + result.duplicateCount;
 
@@ -3731,6 +3779,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     (asset: Asset) => {
       void assetService.deleteAsset(asset.id).then(() => {
         assetListCacheRef.current.clear();
+        setCanvasAssetRefs((current) => {
+          const nextRefs = current.filter((ref) => ref.assetId !== asset.id);
+          canvasAssetRefsRef.current = nextRefs;
+          return nextRefs;
+        });
         void refreshAssets({ force: true });
         showNotice("资产已删除。");
       });
@@ -6235,6 +6288,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           position={imageContextMenu.position}
           highlighted={Boolean(imageContextMenuNode.data.highlighted)}
           onToggleHighlight={() => toggleImageNodeHighlight(imageContextMenuNode.id)}
+          onAddAsset={() => {
+            const nodeId = imageContextMenuNode.id;
+            setImageContextMenu(null);
+            void openCanvasAssetCreationDialog([nodeId]);
+          }}
         />
       ) : null}
       {assetCreationDialog && assetCreationStats ? (

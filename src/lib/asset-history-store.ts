@@ -30,6 +30,7 @@ import {
   isUsageAction,
 } from "@/components/workflow/asset-history-types";
 import {
+  archiveAssetMediaForDelete,
   prepareAssetMediaForWrite,
   storeAssetOriginal,
   stripDataUrlsFromAsset,
@@ -366,9 +367,29 @@ export async function updateAsset(assetId: string, patch: Partial<Asset>) {
 }
 
 export async function softDeleteAsset(assetId: string) {
+  const database = await readAssetHistoryDatabase();
+  const asset = database.assets.find((item) => item.id === assetId);
+  if (!asset) return null;
+
+  const protectedRefs = new Set(
+    database.assets
+      .filter((item) => item.id !== assetId && !item.isDeleted)
+      .flatMap((item) => [item.mediaRef, item.thumbnailRef, item.previewRef])
+      .filter((ref): ref is string => typeof ref === "string" && ref.length > 0)
+  );
+  const archive = await archiveAssetMediaForDelete(asset, protectedRefs);
+  if (archive.warnings.length) {
+    console.warn(`[asset-history] archived deleted asset ${asset.id}: ${archive.warnings.join(", ")}`);
+  }
+
   return updateAsset(assetId, {
     isDeleted: true,
     deletedAt: new Date().toISOString(),
+    metadata: {
+      ...(asset.metadata ?? {}),
+      deletedMediaArchiveRefs: archive.refs,
+      deletedMediaArchivedAt: new Date().toISOString(),
+    },
   });
 }
 

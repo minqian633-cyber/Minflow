@@ -1,8 +1,8 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { basename, extname, join, resolve, sep } from "node:path";
+import { copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import sharp from "sharp";
 import type { Asset } from "@/components/workflow/asset-history-types";
 import { DEFAULT_MINFLOW_IMAGE_ROOT, resolveHistoryMediaPath } from "@/lib/history-media-store";
@@ -15,11 +15,13 @@ export const ASSET_MEDIA_ROOT = readRuntimeEnv("MINFLOW_IMAGE_ROOT") || readRunt
 
 const ASSET_ORIGINAL_DIR = join(ASSET_MEDIA_ROOT, "assets", "originals");
 const ASSET_THUMBNAIL_DIR = join(ASSET_MEDIA_ROOT, "assets", "thumbnails");
+const ASSET_DELETED_DIR = join(ASSET_MEDIA_ROOT, "assets", "deleted");
 const ASSET_DOWNLOAD_DIR = join(ASSET_MEDIA_ROOT, "downloads");
 const ASSET_MEDIA_URL_PREFIX = "/api/asset-media";
 const PUBLIC_ASSET_DIR = join(process.cwd(), "public", "minflow-assets");
 const PUBLIC_ASSET_URL_PREFIX = "/minflow-assets/";
 const ALLOWED_ROUTE_PREFIXES = ["assets/originals/", "assets/thumbnails/"];
+const ARCHIVE_ROUTE_PREFIXES = ["assets/originals/", "assets/thumbnails/"];
 const SAFE_IMAGE_TYPES: Record<string, string> = {
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
@@ -64,6 +66,11 @@ export type AssetMediaResult = {
 export type AssetMediaPrepareResult<T extends Asset> = {
   asset: T;
   changed: boolean;
+  warnings: string[];
+};
+
+export type AssetMediaArchiveResult = {
+  refs: Record<string, string>;
   warnings: string[];
 };
 
@@ -179,6 +186,7 @@ function mimeForPath(path: string) {
 async function ensureAssetMediaDirs() {
   await mkdir(ASSET_ORIGINAL_DIR, { recursive: true });
   await mkdir(ASSET_THUMBNAIL_DIR, { recursive: true });
+  await mkdir(ASSET_DELETED_DIR, { recursive: true });
 }
 
 async function createThumbnail(buffer: Buffer, outputPath: string) {
@@ -206,10 +214,19 @@ function refFromApiUrl(url: string, prefix: string) {
     .join("/");
 }
 
-async function readAssetSource(url: string) {
+async function readAssetSource(url: string, options: { allowRemote?: boolean } = {}) {
   if (isAssetDataUrl(url)) {
     const { buffer, mimeType } = parseDataUrl(url);
     return { buffer, mimeType, sizeBytes: buffer.length };
+  }
+
+  if (options.allowRemote && /^https?:\/\//i.test(url)) {
+    const response = await fetch(url).catch(() => null);
+    if (!response?.ok) return null;
+    const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || "application/octet-stream";
+    if (!contentType.startsWith("image/")) return null;
+    const bytes = Buffer.from(await response.arrayBuffer());
+    return { buffer: bytes, mimeType: contentType, sizeBytes: bytes.length };
   }
 
   let filePath: string | null = null;
@@ -231,6 +248,51 @@ async function readAssetSource(url: string) {
   if (!bytes) return null;
   const info = await stat(filePath).catch(() => null);
   return { buffer: bytes, mimeType: mimeForPath(filePath), sizeBytes: info?.size ?? bytes.length };
+}
+
+function isAssetOriginalMedia(asset: Pick<Asset, "url" | "mediaRef">) {
+  if (typeof asset.mediaRef === "string" && asset.mediaRef.startsWith("assets/originals/")) return true;
+  const urlRef = assetMediaUrlToRef(asset.url);
+  return Boolean(urlRef?.startsWith("assets/originals/"));
+}
+
+async function archiveAssetMediaRef(ref: string, protectedRefs: ReadonlySet<string>, warnings: string[]) {
+  const normalized = normalizeSafeMediaRef(normalizeRef(ref), ARCHIVE_ROUTE_PREFIXES);
+  if (!normalized || protectedRefs.has(normalized)) return null;
+
+  const sourcePath = resolveAssetMediaPath(normalized);
+  if (!sourcePath || !existsSync(sourcePath)) return null;
+
+  const archiveRef = `assets/deleted/${normalized.slice("assets/".length)}`;
+  const archivePath = join(ASSET_MEDIA_ROOT, ...archiveRef.split("/"));
+  try {
+    await mkdir(dirname(archivePath), { recursive: true });
+    if (!existsSync(archivePath)) {
+      await rename(sourcePath, archivePath);
+    }
+    return archiveRef;
+  } catch (error) {
+    warnings.push(`asset-archive-failed:${normalized}:${error instanceof Error ? error.message : "unknown"}`);
+    return null;
+  }
+}
+
+export async function archiveAssetMediaForDelete(asset: Asset, protectedRefs: ReadonlySet<string> = new Set()): Promise<AssetMediaArchiveResult> {
+  const warnings: string[] = [];
+  const refs: Record<string, string> = {};
+  const entries: Array<[keyof Asset, string | undefined]> = [
+    ["mediaRef", asset.mediaRef],
+    ["thumbnailRef", asset.thumbnailRef],
+    ["previewRef", asset.previewRef],
+  ];
+
+  for (const [field, ref] of entries) {
+    if (!ref) continue;
+    const archivedRef = await archiveAssetMediaRef(ref, protectedRefs, warnings);
+    if (archivedRef) refs[field] = archivedRef;
+  }
+
+  return { refs, warnings };
 }
 
 async function createThumbnailForBuffer(buffer: Buffer, warnings: string[]) {
@@ -310,15 +372,16 @@ export async function prepareAssetMediaForWrite<T extends Asset>(asset: T): Prom
   );
   const needsSvgRefMigration = next.mimeType === "image/svg+xml" && typeof next.mediaRef === "string" && next.mediaRef.endsWith(".bin");
   const needsMetadata = !next.width || !next.height || !next.mimeType || !next.sizeBytes;
-  if (hasUsableThumbnail && !needsMetadata && !needsSvgRefMigration) return { asset: next, changed, warnings };
+  const shouldCopySavedCanvasOriginal = next.source === "saved_from_canvas" && !isAssetOriginalMedia(next);
+  if (hasUsableThumbnail && !needsMetadata && !needsSvgRefMigration && !shouldCopySavedCanvasOriginal) return { asset: next, changed, warnings };
 
-  const source = await readAssetSource(next.url);
+  const source = await readAssetSource(next.url, { allowRemote: shouldCopySavedCanvasOriginal });
   if (!source) {
     warnings.push("asset-source-not-found");
     return { asset: next, changed, warnings };
   }
 
-  if (needsSvgRefMigration) {
+  if (shouldCopySavedCanvasOriginal || needsSvgRefMigration) {
     const stored = await storeAssetOriginal(source.buffer, next.mimeType ?? source.mimeType);
     next.url = stored.url ?? next.url;
     next.mediaRef = stored.mediaRef;
@@ -326,7 +389,12 @@ export async function prepareAssetMediaForWrite<T extends Asset>(asset: T): Prom
     next.previewRef = stored.mediaRef;
     next.thumbnailUrl = stored.thumbnailUrl ?? next.thumbnailUrl;
     next.thumbnailRef = stored.thumbnailRef ?? next.thumbnailRef;
+    next.mimeType = next.mimeType ?? stored.mimeType;
+    next.sizeBytes = next.sizeBytes ?? stored.sizeBytes;
+    next.width = next.width ?? stored.width;
+    next.height = next.height ?? stored.height;
     changed = true;
+    if (shouldCopySavedCanvasOriginal) return { asset: next, changed, warnings };
   }
 
   if (!hasUsableThumbnail) {

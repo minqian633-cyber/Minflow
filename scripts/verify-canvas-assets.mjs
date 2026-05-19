@@ -38,6 +38,8 @@ await transpileModule("src/components/workflow/canvas-history.ts", "canvas-histo
 const assets = await import(pathToFileURL(path.join(outputDir, "canvas-assets.mjs")).href);
 const workflowData = await import(pathToFileURL(path.join(outputDir, "workflow-data.mjs")).href);
 const history = await import(pathToFileURL(path.join(outputDir, "canvas-history.mjs")).href);
+const workflowCanvasSource = await readFile(path.join(repoRoot, "src", "components", "workflow", "WorkflowCanvas.tsx"), "utf8");
+const assetMediaStoreSource = await readFile(path.join(repoRoot, "src", "lib", "asset-media-store.ts"), "utf8");
 
 function makeImageNode(id, params = {}) {
   return {
@@ -105,17 +107,17 @@ const textNode = makeTextNode("text-a");
 assert.equal(assets.isImageAssetCandidate(imageNode), true, "image nodes are asset candidates");
 assert.equal(assets.isImageAssetCandidate(textNode), false, "non-image nodes are skipped");
 assert.equal(
-  assets.extractStableAssetSourceFromNode(makeImageNode("data-url", { sourceImageUrl: "data:image/png;base64,aaaa" })),
-  null,
-  "data URLs must not be used as asset sources"
+  assets.extractCanvasAssetSourceFromNode(makeImageNode("data-url", { sourceImageUrl: "data:image/png;base64,aaaa" }))?.url,
+  "data:image/png;base64,aaaa",
+  "data URLs should be accepted for explicit asset saves"
 );
 assert.equal(
-  assets.extractStableAssetSourceFromNode(makeImageNode("blob-url", { sourceImageUrl: "blob:http://local/temp" })),
-  null,
-  "blob URLs must not be used as asset sources"
+  assets.extractCanvasAssetSourceFromNode(makeImageNode("blob-url", { sourceImageUrl: "blob:http://local/temp" }))?.url,
+  "blob:http://local/temp",
+  "blob URLs should be accepted before the UI materializes them for writing"
 );
 
-const stableNodeSource = assets.extractStableAssetSourceFromNode(imageNode);
+const stableNodeSource = assets.extractCanvasAssetSourceFromNode(imageNode);
 assert.ok(stableNodeSource, "stable http image source should be accepted");
 const payload = assets.buildSavedFromCanvasAssetPayload(imageNode, "person", "project-a", "canvas-a", stableNodeSource);
 assert.equal(payload.source, "saved_from_canvas");
@@ -125,9 +127,8 @@ assert.equal(payload.projectId, "project-a");
 assert.equal(payload.canvasId, "canvas-a");
 assert.equal(payload.url, "https://example.com/image-a.png");
 assert.equal(payload.mediaType, "image");
-assert.ok(!payload.url.startsWith("data:") && !payload.url.startsWith("blob:"), "payload must not contain transient URLs");
 
-const historySource = assets.extractStableAssetSourceFromHistory(
+const historySource = assets.extractCanvasAssetSourceFromHistory(
   makeImageNode("history-node", { sourceImageUrl: "blob:http://local/temp" }),
   [
     {
@@ -215,5 +216,17 @@ const changedSnapshot = history.createCanvasSnapshot(
   []
 );
 assert.equal(history.areCanvasSnapshotsEqual(snapshot, changedSnapshot), false, "canvasAssetRefs should participate in history signatures");
+assert.ok(
+  workflowCanvasSource.includes("current.filter((ref) => ref.assetId !== asset.id)"),
+  "deleting an asset from the asset library should remove matching canvasAssetRefs"
+);
+assert.ok(
+  assetMediaStoreSource.includes("assets/deleted/"),
+  "deleted asset media should be archived under the fixed deleted asset media directory"
+);
+assert.ok(
+  assetMediaStoreSource.includes("shouldCopySavedCanvasOriginal"),
+  "saved_from_canvas asset creation should copy originals into asset media storage"
+);
 
 console.log("Canvas asset verification passed.");
