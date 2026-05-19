@@ -5,6 +5,7 @@ import type {
   WorkflowNodeKind,
   WorkflowRunStatus,
 } from "@/components/workflow/workflow-types";
+import type { VisualTaskContextPack } from "./visual-task-context-pack";
 import type { VisualBriefReferenceImage, WorkflowVisualBriefMetadata } from "./visual-brief-types";
 
 export type AgentMessageRole = "user" | "assistant" | "system";
@@ -584,6 +585,7 @@ export type WorkflowAgentRunRequest = {
     };
     visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
     imageGenerationSettings?: AgentImageGenerationSettings;
+    visualTaskContextPack?: VisualTaskContextPack;
   };
 };
 

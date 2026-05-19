@@ -67,6 +67,14 @@ import type {
   VisualBriefReferenceImage,
   WorkflowVisualBriefMetadata,
 } from "@/lib/workflow-agent/visual-brief-types";
+import {
+  createVisualTaskImageId,
+  summarizeVisualBriefTaskRef,
+  truncateVisualTaskContextText,
+  type VisualBriefImageSummary,
+  type VisualTaskContextImage,
+  type VisualTaskContextPack,
+} from "@/lib/workflow-agent/visual-task-context-pack";
 import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 
 const MAX_AGENT_RUN_HISTORY = 20;
@@ -365,6 +373,210 @@ function getImageGenerationSettingsFromNode(node: WorkflowCanvasNode): AgentImag
     ...(params.multiplier === "1x" || params.multiplier === "2x" || params.multiplier === "4x" || params.multiplier === "8x"
       ? { multiplier: params.multiplier }
       : {}),
+  };
+}
+
+function summarizeVisualBriefForTaskContext(input: {
+  metadata?: WorkflowVisualBriefMetadata | null;
+  taskRef?: VisualBriefTaskRef;
+}): VisualBriefImageSummary | undefined {
+  const metadata = input.metadata;
+  const taskRef = input.taskRef;
+  if (!metadata && !taskRef) return undefined;
+
+  const referenceRolesSummary = metadata?.referenceRoles
+    .slice(0, 8)
+    .map((role) => `${role.imageId}:${role.role}:${role.roleDescription}`)
+    .join("; ");
+
+  return {
+    finalImagePromptSummary: truncateVisualTaskContextText(taskRef?.finalImagePrompt ?? metadata?.finalImagePrompt, 700),
+    referenceRolesSummary: truncateVisualTaskContextText(referenceRolesSummary, 700),
+    mustPreserveSummary: truncateVisualTaskContextText(metadata?.mustPreserve.join("; "), 700),
+    mustChangeSummary: truncateVisualTaskContextText(metadata?.mustChange.join("; "), 700),
+    negativeConstraintsSummary: truncateVisualTaskContextText(metadata?.negativeConstraints.join("; "), 700),
+    sourceReferenceNodeIds: metadata?.sourceReferenceNodeIds ?? taskRef?.sourceReferenceNodeIds,
+    generatedNodeIds: taskRef?.generatedNodeIds,
+    primaryGeneratedNodeId: taskRef?.primaryGeneratedNodeId,
+  };
+}
+
+async function resolveNodeModelReadableImageUrl(input: {
+  node: WorkflowCanvasNode;
+  resolveModelImageUrl?: (url: string) => Promise<string> | string;
+}) {
+  const usableImage = resolveAgentUsableImage(input.node);
+  const rawImageUrl = usableImage?.imageUrl;
+  if (!rawImageUrl) return undefined;
+
+  try {
+    const imageUrl = input.resolveModelImageUrl
+      ? await Promise.resolve(input.resolveModelImageUrl(rawImageUrl))
+      : rawImageUrl;
+    return isBlobImageUrl(imageUrl) ? undefined : imageUrl;
+  } catch {
+    return undefined;
+  }
+}
+
+function getUniqueImageNodesById(nodes: WorkflowCanvasNode[], nodeIds: Array<string | undefined | null>) {
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const seen = new Set<string>();
+  return nodeIds.flatMap((nodeId) => {
+    if (!nodeId || seen.has(nodeId)) return [];
+    seen.add(nodeId);
+    const node = nodesById.get(nodeId);
+    return node?.data.kind === "image" ? [node] : [];
+  });
+}
+
+async function buildVisualTaskContextImage(input: {
+  node: WorkflowCanvasNode;
+  label: string;
+  source: VisualTaskContextImage["source"];
+  resolveModelImageUrl?: (url: string) => Promise<string> | string;
+  isUserAttached?: boolean;
+  isGenerated?: boolean;
+  priority?: number;
+  reason?: string;
+  taskRef?: VisualBriefTaskRef;
+}): Promise<VisualTaskContextImage> {
+  const metadata = getVisualBriefMetadata(input.node);
+  const imageUrl = await resolveNodeModelReadableImageUrl({
+    node: input.node,
+    resolveModelImageUrl: input.resolveModelImageUrl,
+  });
+
+  return {
+    imageId: createVisualTaskImageId(input.node.id, `${input.source}:${input.label}`),
+    nodeId: input.node.id,
+    label: input.label,
+    ...(imageUrl ? { imageUrl } : {}),
+    title: input.node.data.title,
+    source: input.source,
+    isUserAttached: input.isUserAttached,
+    isGenerated: input.isGenerated,
+    priority: input.priority,
+    reason: input.reason,
+    visualBriefTaskId: metadata?.taskId ?? input.taskRef?.taskId,
+    visualBriefSummary: summarizeVisualBriefForTaskContext({ metadata, taskRef: input.taskRef }),
+  };
+}
+
+async function buildVisualTaskContextPack(input: {
+  userMessage: string;
+  attachments?: AgentMessageAttachment[];
+  selectedNodeIds?: string[];
+  focusedNodeId?: string | null;
+  nodes: WorkflowCanvasNode[];
+  messages: AgentMessage[];
+  resolveModelImageUrl?: (url: string) => Promise<string> | string;
+}): Promise<VisualTaskContextPack> {
+  const recentTaskRefs = collectVisualBriefTaskRefs(input.messages);
+  const imageAttachments = getImageAttachments(input.attachments);
+  const attachmentNodes = getUniqueImageNodesById(
+    input.nodes,
+    imageAttachments.map((attachment) => attachment.id)
+  );
+  const selectedNodes = getUniqueImageNodesById(input.nodes, [
+    ...(input.selectedNodeIds ?? []),
+    input.focusedNodeId,
+  ]);
+  const taskRefByGeneratedNodeId = new Map<string, VisualBriefTaskRef>();
+  const recentGeneratedNodeIds: string[] = [];
+
+  for (const taskRef of [...recentTaskRefs].reverse()) {
+    const nodeIds = [taskRef.primaryGeneratedNodeId, ...taskRef.generatedNodeIds].filter(
+      (nodeId): nodeId is string => Boolean(nodeId)
+    );
+    for (const nodeId of nodeIds) {
+      if (taskRefByGeneratedNodeId.has(nodeId)) continue;
+      taskRefByGeneratedNodeId.set(nodeId, taskRef);
+      recentGeneratedNodeIds.push(nodeId);
+    }
+    if (recentGeneratedNodeIds.length >= 6) break;
+  }
+
+  const recentGeneratedNodes = getUniqueImageNodesById(input.nodes, recentGeneratedNodeIds);
+  const messageImages = await Promise.all(
+    attachmentNodes.map((node, index) =>
+      buildVisualTaskContextImage({
+        node,
+        label: `Image ${index + 1}`,
+        source: "message_chip",
+        resolveModelImageUrl: input.resolveModelImageUrl,
+        isUserAttached: true,
+        priority: 90 - index,
+        reason: "Image referenced in the current user message.",
+      })
+    )
+  );
+  const selectedImages = await Promise.all(
+    selectedNodes.map((node, index) =>
+      buildVisualTaskContextImage({
+        node,
+        label: `Selected ${index + 1}`,
+        source: "selected_node",
+        resolveModelImageUrl: input.resolveModelImageUrl,
+        isGenerated: Boolean(getVisualBriefMetadata(node)),
+        priority: 110 - index,
+        reason: "Image node selected or focused when the user submitted the Agent request.",
+        taskRef: recentTaskRefs.find(
+          (taskRef) => taskRef.generatedNodeIds.includes(node.id) || taskRef.primaryGeneratedNodeId === node.id
+        ),
+      })
+    )
+  );
+  const recentGeneratedImages = await Promise.all(
+    recentGeneratedNodes.map((node, index) =>
+      buildVisualTaskContextImage({
+        node,
+        label: `Recent result ${index + 1}`,
+        source: "recent_generated",
+        resolveModelImageUrl: input.resolveModelImageUrl,
+        isGenerated: true,
+        priority: 80 - index,
+        reason: "Recent generated VisualBrief image from the Agent conversation task ledger.",
+        taskRef: taskRefByGeneratedNodeId.get(node.id),
+      })
+    )
+  );
+  const candidateByImageId = new Map<string, VisualTaskContextImage & { priority: number; reason: string }>();
+  for (const candidate of [...selectedImages, ...messageImages, ...recentGeneratedImages]) {
+    const priority = candidate.priority ?? 0;
+    const reason = candidate.reason ?? "Candidate image for the current visual task.";
+    const existing = candidateByImageId.get(candidate.imageId);
+    if (existing && existing.priority >= priority) continue;
+    candidateByImageId.set(candidate.imageId, {
+      ...candidate,
+      priority,
+      reason,
+    });
+  }
+
+  return {
+    userMessage: input.userMessage,
+    messageImages: messageImages.map((image) => ({
+      ...image,
+      source: "message_chip",
+      isUserAttached: true,
+    })),
+    selectedImages: selectedImages
+      .filter((image): image is VisualTaskContextImage & { nodeId: string } => Boolean(image.nodeId))
+      .map((image) => ({
+        ...image,
+        source: "selected_node",
+      })),
+    currentImageCandidates: Array.from(candidateByImageId.values())
+      .sort((left, right) => right.priority - left.priority)
+      .slice(0, 8),
+    recentVisualBriefTasks: recentTaskRefs.slice(-8).map(summarizeVisualBriefTaskRef),
+    capabilities: {
+      canUseMaskEdit: false,
+      canUseInPlaceEdit: false,
+      overwritesExistingImage: false,
+      executionMode: "controlled_regenerate_new_node",
+    },
   };
 }
 
@@ -2764,10 +2976,30 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           messages,
           resolveModelImageUrl: config.resolveModelImageUrl,
         });
+        const visualTaskContextPack = await buildVisualTaskContextPack({
+          userMessage: requestMessage,
+          attachments: args.attachments,
+          selectedNodeIds: selectedNodeIdsForRun,
+          focusedNodeId: focusedNodeIdForRun,
+          nodes: config.nodes,
+          messages,
+          resolveModelImageUrl: config.resolveModelImageUrl,
+        });
         if (visualBriefInput.clarifyingQuestion) {
           setMessages([...nextConversation, createAssistantMessage(visualBriefInput.clarifyingQuestion)]);
           return;
         }
+        const visualBriefTaskForRequest =
+          visualBriefInput.visualBriefTask ??
+          (visualTaskContextPack.currentImageCandidates.length > 0
+            ? {
+                taskId: `visual_brief_task_${Date.now()}_${crypto.randomUUID()}`,
+                intent: "visual_brief_continuation" as const,
+              }
+            : undefined);
+        const visualBriefTaskBaseId =
+          visualBriefInput.visualBriefTaskBaseId ??
+          visualTaskContextPack.currentImageCandidates.find((candidate) => candidate.visualBriefTaskId)?.visualBriefTaskId;
         const imageGenerationSettings =
           args.imageGenerationSettings || visualBriefInput.imageGenerationSettings
             ? {
@@ -2783,8 +3015,13 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           ...(visualBriefInput.visualBriefCorrection
             ? { visualBriefCorrection: visualBriefInput.visualBriefCorrection }
             : {}),
-          ...(visualBriefInput.visualBriefTask ? { visualBriefTask: visualBriefInput.visualBriefTask } : {}),
+          ...(visualBriefTaskForRequest ? { visualBriefTask: visualBriefTaskForRequest } : {}),
           ...(imageGenerationSettings ? { imageGenerationSettings } : {}),
+          ...(visualTaskContextPack.currentImageCandidates.length > 0 ||
+          visualTaskContextPack.messageImages.length > 0 ||
+          visualTaskContextPack.selectedImages.length > 0
+            ? { visualTaskContextPack }
+            : {}),
         };
 
         const response = await fetch("/api/workflow-agent/run", {
@@ -2817,8 +3054,8 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           requestMessage,
           patches: parsed.patches,
           toolCalls: parsed.toolCalls,
-          visualBriefTask: visualBriefInput.visualBriefTask,
-          visualBriefTaskBaseId: visualBriefInput.visualBriefTaskBaseId,
+          visualBriefTask: visualBriefTaskForRequest,
+          visualBriefTaskBaseId,
           visualBriefTaskCorrectionOfNodeId: visualBriefInput.visualBriefTaskCorrectionOfNodeId,
           imageGenerationSettings,
         });

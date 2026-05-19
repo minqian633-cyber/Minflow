@@ -2,8 +2,10 @@ import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import ts from "typescript";
+import { createRequire } from "node:module";
 
 const repoRoot = process.cwd();
+const require = createRequire(import.meta.url);
 
 function read(relativePath) {
   const filePath = path.join(repoRoot, relativePath);
@@ -80,6 +82,28 @@ function loadVisualTaskIrRuntime() {
   return cjsModule.exports;
 }
 
+function loadTsRuntime(relativePath, requireMap = {}) {
+  const source = read(relativePath);
+  const output = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const cjsModule = { exports: {} };
+  const sandbox = {
+    module: cjsModule,
+    exports: cjsModule.exports,
+    require: (id) => {
+      if (id in requireMap) return requireMap[id];
+      return require(id);
+    },
+  };
+  vm.runInNewContext(output, sandbox, { filename: relativePath });
+  return cjsModule.exports;
+}
+
 const types = read("src/lib/workflow-agent/visual-brief-types.ts");
 const schemas = read("src/lib/workflow-agent/visual-brief-schemas.ts");
 const planner = read("src/lib/workflow-agent/visual-brief-planner.ts");
@@ -97,6 +121,10 @@ const visualCorrectionInterpreter = read("src/lib/workflow-agent/visual-correcti
 const visualIntentTypes = read("src/lib/workflow-agent/visual-intent-types.ts");
 const visualIntentSchemas = read("src/lib/workflow-agent/visual-intent-schemas.ts");
 const visualIntentRouter = read("src/lib/workflow-agent/visual-intent-router.ts");
+const visualTaskContextPack = read("src/lib/workflow-agent/visual-task-context-pack.ts");
+const visualTaskPlanSchemas = read("src/lib/workflow-agent/visual-task-plan-schemas.ts");
+const visualTaskPlanner = read("src/lib/workflow-agent/visual-task-planner.ts");
+const finalImagePromptValidator = read("src/lib/workflow-agent/final-image-prompt-validator.ts");
 const composer = read("src/components/workflow/agent/agent-composer.tsx");
 const settingsPopover = read("src/components/workflow/agent/agent-image-settings-popover.tsx");
 const canvas = read("src/components/workflow/WorkflowCanvas.tsx");
@@ -457,6 +485,131 @@ assertIncludes(orchestrator, "const clarificationQuestion = decision.requiresCla
 assertIncludes(orchestrator, "!clarificationQuestion && routedReferenceImages.length > 0 && looksLikeVisualModificationRequest", "ask clarify no-op can fall back to controlled regenerate");
 assertNotIncludes(orchestrator, "decision.executionMode === \"ask_clarify\" || decision.requiresClarification", "requiresClarification alone must not force ask clarify");
 assertNotIncludes(orchestrator, "Visual Intent Router 暂时无法稳定判断这个图片需求：${clampText(error.message", "router must not expose internal zod error");
+assertIncludes(visualTaskContextPack, "VisualTaskContextPack", "visual task context pack type");
+assertIncludes(visualTaskContextPack, "currentImageCandidates", "visual task context current image candidates");
+assertIncludes(visualTaskContextPack, "recent_generated", "visual task context recent generated source");
+assertIncludes(visualTaskContextPack, "finalImagePromptSummary", "visual task context prompt summary");
+assertNotIncludes(visualTaskContextPack, "finalImagePrompt: string", "visual task context must not carry full prompt as required field");
+assertIncludes(agentTypes, "visualTaskContextPack?: VisualTaskContextPack", "agent request carries visual task context pack");
+assertIncludes(agentSchemas, "visualTaskContextPackSchema", "agent schema validates visual task context pack");
+assertIncludes(hook, "buildVisualTaskContextPack", "frontend builds visual task context pack");
+assertIncludes(hook, "resolveNodeModelReadableImageUrl", "frontend resolves model-readable image URLs for context candidates");
+assertIncludes(hook, "source: \"selected_node\"", "selected images enter visual task context");
+assertIncludes(hook, "source: \"recent_generated\"", "recent generated images enter visual task context");
+assertIncludes(hook, "currentImageCandidates", "current image candidates are sent to the orchestrator");
+assertIncludes(visualTaskPlanSchemas, "current_image_delta", "visual task plan supports current image delta");
+assertIncludes(visualTaskPlanSchemas, "forbiddenExecutionKeys", "visual task plan forbids execution fields");
+assertIncludes(visualTaskPlanSchemas, "current_image_delta requires a baseImage", "current image delta requires base image");
+assertIncludes(visualTaskPlanSchemas, "userRequestedNoText", "visual task plan text policy");
+assertIncludes(visualTaskPlanner, "planVisualTaskWithGPT", "gpt visual task planner function");
+assertIncludes(visualTaskPlanner, "image_url", "gpt visual task planner sends image_url blocks");
+assertIncludes(visualTaskPlanner, "Do not output patches, toolCalls, steps", "gpt visual task planner execution restriction");
+assertIncludes(visualTaskPlanner, "current_image_delta", "gpt visual task planner current image delta guidance");
+assertIncludes(finalImagePromptValidator, "validateFinalImagePromptForImageGeneration", "final prompt validator function");
+assertIncludes(finalImagePromptValidator, "current_image_delta prompt must mention the current/base image", "final prompt validator current image guard");
+assertIncludes(finalImagePromptValidator, "forbids text even though the user did not request", "final prompt validator no-text guard");
+assertIncludes(orchestrator, "planVisualTaskWithGPT", "orchestrator calls GPT visual task planner");
+assertIncludes(orchestrator, "validateFinalImagePromptForImageGeneration", "orchestrator validates GPT final prompt");
+assertIncludes(orchestrator, "plan.taskType !== \"current_image_delta\"", "gated execution only for current image delta");
+assertIncludes(orchestrator, "plan.confidence < 0.65", "gated execution confidence threshold");
+assertIncludes(orchestrator, "finalImagePromptOverride: plan.finalImagePrompt", "gated execution uses validated GPT final prompt");
+
+const { parseVisualTaskPlan } = loadTsRuntime("src/lib/workflow-agent/visual-task-plan-schemas.ts", {
+  zod: require("zod"),
+});
+const invalidCurrentDelta = parseVisualTaskPlan({
+  value: {
+    taskType: "current_image_delta",
+    references: [],
+    userIntentSummary: "Add airflow.",
+    changeInstructions: ["Only add airflow."],
+    preserveInstructions: ["Keep everything else."],
+    textPolicy: { userRequestedNoText: false },
+    finalImagePrompt: "Use the current image and only add airflow.",
+    userVisibleSummary: "Add airflow.",
+    confidence: 0.9,
+  },
+});
+if (invalidCurrentDelta.taskType === "current_image_delta") {
+  throw new Error("VisualTaskPlan schema should reject current_image_delta without baseImage");
+}
+const forbiddenPlan = parseVisualTaskPlan({
+  value: {
+    taskType: "current_image_delta",
+    baseImage: { imageId: "node:a", reason: "selected" },
+    references: [],
+    userIntentSummary: "Add airflow.",
+    changeInstructions: ["Only add airflow."],
+    preserveInstructions: ["Keep everything else."],
+    textPolicy: { userRequestedNoText: false },
+    finalImagePrompt: "Use the current image and only add airflow; keep everything else unchanged.",
+    userVisibleSummary: "Add airflow.",
+    confidence: 0.9,
+    steps: [],
+  },
+});
+if (forbiddenPlan.taskType === "current_image_delta") {
+  throw new Error("VisualTaskPlan schema should reject execution fields like steps");
+}
+const { validateFinalImagePromptForImageGeneration } = loadTsRuntime("src/lib/workflow-agent/final-image-prompt-validator.ts");
+const validCurrentDelta = {
+  taskType: "current_image_delta",
+  baseImage: { imageId: "node:current", nodeId: "current", reason: "selected current result" },
+  references: [],
+  userIntentSummary: "Add visible airflow.",
+  changeInstructions: ["Only add visible airflow from the fan outlet toward the face."],
+  preserveInstructions: ["Keep everything else unchanged."],
+  textPolicy: {
+    preserveExistingText: true,
+    allowPosterText: true,
+    doNotCopyReferenceText: true,
+    avoidGarbledText: true,
+    userRequestedNoText: false,
+  },
+  finalImagePrompt:
+    "Use the current image as the base image. Only add visible airflow from the fan outlet toward the model face and keep everything else unchanged, including existing title, subtitle, poster copy, and text layout.",
+  userVisibleSummary: "Add airflow only.",
+  confidence: 0.9,
+};
+const validContextPack = {
+  userMessage: "基于这张图，只新增从风扇吹向人脸的可视化风效，其他保持不变。",
+  messageImages: [],
+  selectedImages: [],
+  currentImageCandidates: [
+    {
+      imageId: "node:current",
+      nodeId: "current",
+      label: "Selected 1",
+      imageUrl: "https://example.com/current.png",
+      source: "selected_node",
+      priority: 100,
+      reason: "selected current result",
+    },
+  ],
+  recentVisualBriefTasks: [],
+  capabilities: {
+    canUseMaskEdit: false,
+    canUseInPlaceEdit: false,
+    overwritesExistingImage: false,
+    executionMode: "controlled_regenerate_new_node",
+  },
+};
+const validPromptCheck = validateFinalImagePromptForImageGeneration({
+  prompt: validCurrentDelta.finalImagePrompt,
+  plan: validCurrentDelta,
+  contextPack: validContextPack,
+});
+if (!validPromptCheck.ok) {
+  throw new Error(`Valid current_image_delta prompt should pass validator: ${validPromptCheck.issues.join("; ")}`);
+}
+const noTextPromptCheck = validateFinalImagePromptForImageGeneration({
+  prompt: "Use the current image as the base image. Only add airflow and keep everything else unchanged. no text.",
+  plan: validCurrentDelta,
+  contextPack: validContextPack,
+});
+if (noTextPromptCheck.ok) {
+  throw new Error("Validator should reject no-text wording when userRequestedNoText is false");
+}
 assertIncludes(composer, "AgentImageSettingsPopover", "agent settings UI");
 assertIncludes(settingsPopover, "DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS", "agent settings defaults");
 assertIncludes(settingsPopover, "gpt-image-2", "agent settings model option");

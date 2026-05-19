@@ -12,6 +12,8 @@ import { isBlobVisualBriefImageUrl } from "./visual-brief-schemas";
 import { buildVisualTaskIRFromVisualIntent } from "./visual-task-ir-builder";
 import { compileFinalImagePromptFromVisualTaskIR } from "./visual-task-ir";
 import { routeVisualIntent } from "./visual-intent-router";
+import { planVisualTaskWithGPT } from "./visual-task-planner";
+import { validateFinalImagePromptForImageGeneration } from "./final-image-prompt-validator";
 import type {
   AgentCanvasContext,
   AgentCanvasNodeSummary,
@@ -30,6 +32,8 @@ import type {
   WorkflowAgentVisualBriefTaskInput,
 } from "./agent-types";
 import type { VisualBriefPlan, VisualBriefReferenceImage, WorkflowVisualBriefMetadata } from "./visual-brief-types";
+import type { VisualTaskContextImage, VisualTaskContextPack } from "./visual-task-context-pack";
+import type { VisualTaskPlan, VisualTaskPlanReferenceRole } from "./visual-task-plan-schemas";
 import type { VisualIntentContextPack, VisualIntentDecision } from "./visual-intent-types";
 
 type RunWorkflowAgentOrchestratorInput = Pick<
@@ -1129,6 +1133,172 @@ function buildFallbackVisualIntentDecision(message: string): VisualIntentDecisio
   };
 }
 
+function collectVisualTaskContextImages(contextPack: VisualTaskContextPack) {
+  const images: VisualTaskContextImage[] = [
+    ...contextPack.currentImageCandidates,
+    ...contextPack.messageImages,
+    ...contextPack.selectedImages,
+  ];
+  const byKey = new Map<string, VisualTaskContextImage>();
+  for (const image of images) {
+    const key = image.imageId || (image.nodeId ? `node:${image.nodeId}` : "");
+    if (!key) continue;
+    if (!byKey.has(key)) byKey.set(key, image);
+    if (image.nodeId && !byKey.has(`node:${image.nodeId}`)) {
+      byKey.set(`node:${image.nodeId}`, image);
+    }
+  }
+  return byKey;
+}
+
+function findVisualTaskContextImage(
+  contextPack: VisualTaskContextPack,
+  ref: { imageId?: string; nodeId?: string; label?: string } | undefined
+) {
+  if (!ref) return undefined;
+  const byKey = collectVisualTaskContextImages(contextPack);
+  if (ref.imageId) {
+    const byImageId = byKey.get(ref.imageId);
+    if (byImageId) return byImageId;
+  }
+  if (ref.nodeId) {
+    const byNodeId = byKey.get(`node:${ref.nodeId}`);
+    if (byNodeId) return byNodeId;
+  }
+  if (ref.label) {
+    return Array.from(byKey.values()).find((image) => image.label === ref.label);
+  }
+  return undefined;
+}
+
+function visualTaskPlanRoleToBriefRole(role: VisualTaskPlanReferenceRole) {
+  if (role === "base_image") return "edit_target" as const;
+  if (role === "product_identity") return "product_reference" as const;
+  if (role === "layout_reference") return "layout_reference" as const;
+  if (role === "background_reference") return "scene_reference" as const;
+  if (role === "style_reference" || role === "material_reference") return "style_reference" as const;
+  return "style_reference" as const;
+}
+
+function buildReferenceImagesFromVisualTaskPlan(input: {
+  plan: VisualTaskPlan;
+  contextPack: VisualTaskContextPack;
+}) {
+  const orderedRefs = [
+    ...(input.plan.baseImage ? [{ ...input.plan.baseImage, role: "base_image" as const }] : []),
+    ...input.plan.references.filter((ref) => ref.role !== "ignore"),
+  ];
+  const seenNodeIds = new Set<string>();
+  const referenceImages: VisualBriefReferenceImage[] = [];
+
+  for (const ref of orderedRefs) {
+    const image = findVisualTaskContextImage(input.contextPack, ref);
+    if (!image?.nodeId || !image.imageUrl || seenNodeIds.has(image.nodeId)) continue;
+    seenNodeIds.add(image.nodeId);
+    referenceImages.push({
+      nodeId: image.nodeId,
+      order: referenceImages.length + 1,
+      label: `Image ${referenceImages.length + 1}`,
+      imageUrl: image.imageUrl,
+    });
+    if (referenceImages.length >= 8) break;
+  }
+
+  return referenceImages;
+}
+
+function buildVisualBriefPlanFromVisualTaskPlan(input: {
+  plan: VisualTaskPlan;
+  referenceImages: VisualBriefReferenceImage[];
+}): VisualBriefPlan {
+  const referenceRoles = input.referenceImages.map((image) => {
+    const planRef =
+      input.plan.references.find((ref) => ref.nodeId === image.nodeId || ref.imageId === `node:${image.nodeId}`) ??
+      (input.plan.baseImage?.nodeId === image.nodeId || input.plan.baseImage?.imageId === `node:${image.nodeId}`
+        ? { role: "base_image" as const, reason: input.plan.baseImage.reason }
+        : null);
+    const role = planRef ? visualTaskPlanRoleToBriefRole(planRef.role) : image.order === 1 ? "edit_target" : "style_reference";
+
+    return {
+      imageId: image.label,
+      nodeId: image.nodeId,
+      order: image.order,
+      role,
+      roleDescription: planRef?.reason ?? "Reference selected by GPT VisualTaskPlanner.",
+      mustPreserve: input.plan.preserveInstructions.slice(0, 6),
+      mustNotCopy: [],
+    };
+  });
+
+  return {
+    intent:
+      input.plan.taskType === "current_image_delta" || input.plan.taskType === "correction"
+        ? "add_elements"
+        : input.plan.taskType === "reference_style_generation"
+          ? "style_transfer"
+          : "generate_image",
+    referenceRoles,
+    mustPreserve: input.plan.preserveInstructions,
+    mustChange: input.plan.changeInstructions,
+    compositionRequirements: [],
+    sceneRequirements: [],
+    styleRequirements: [],
+    negativeConstraints: [],
+    finalImagePrompt: input.plan.finalImagePrompt,
+  };
+}
+
+async function buildGatedVisualTaskPlannerPlan(input: {
+  message: string;
+  context: AgentCanvasContext;
+  contextPack?: VisualTaskContextPack;
+  imageGenerationSettings?: AgentImageGenerationSettings;
+  visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
+}): Promise<WorkflowAgentPlan | null> {
+  if (!input.contextPack || input.contextPack.currentImageCandidates.length === 0) return null;
+
+  const plan = await planVisualTaskWithGPT({ contextPack: input.contextPack });
+  if (plan.taskType !== "current_image_delta" || plan.confidence < 0.65 || !plan.baseImage) {
+    return null;
+  }
+
+  const referenceImages = buildReferenceImagesFromVisualTaskPlan({
+    plan,
+    contextPack: input.contextPack,
+  });
+  if (referenceImages.length === 0) return null;
+
+  const validation = validateFinalImagePromptForImageGeneration({
+    prompt: plan.finalImagePrompt,
+    plan,
+    contextPack: input.contextPack,
+  });
+  if (!validation.ok) {
+    logPlannerEvent("plan_rejected", {
+      planSource: FALLBACK_PLAN_SOURCE,
+      intent: "visual_task_planner_validator_rejected",
+      actionCount: 0,
+      rejectedReason: validation.issues.join("; "),
+    });
+    return null;
+  }
+
+  const brief = buildVisualBriefPlanFromVisualTaskPlan({
+    plan,
+    referenceImages,
+  });
+
+  return buildVisualBriefGeneratePlan({
+    message: input.message,
+    context: input.context,
+    brief,
+    referenceImages,
+    imageGenerationSettings: input.imageGenerationSettings,
+    visualBriefTask: input.visualBriefTask,
+    finalImagePromptOverride: plan.finalImagePrompt,
+  });
+}
+
 async function buildVisualIntentRoutedPlan(input: {
   message: string;
   context: AgentCanvasContext;
@@ -1136,6 +1306,7 @@ async function buildVisualIntentRoutedPlan(input: {
   referenceImages: VisualBriefReferenceImage[];
   imageGenerationSettings?: AgentImageGenerationSettings;
   visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
+  visualTaskContextPack?: VisualTaskContextPack;
 }): Promise<WorkflowAgentPlan | null> {
   if (!shouldRouteVisualIntent({
     context: input.context,
@@ -1164,6 +1335,25 @@ async function buildVisualIntentRoutedPlan(input: {
 
   if (decision.executionMode === "normal_chat" || decision.executionMode === "normal_planner") {
     return null;
+  }
+
+  const gatedVisualTaskPlan = await buildGatedVisualTaskPlannerPlan({
+    message: input.message,
+    context: input.context,
+    contextPack: input.visualTaskContextPack,
+    imageGenerationSettings: input.imageGenerationSettings,
+    visualBriefTask: input.visualBriefTask,
+  }).catch((error) => {
+    logPlannerEvent("plan_rejected", {
+      planSource: FALLBACK_PLAN_SOURCE,
+      intent: "visual_task_planner_rejected",
+      actionCount: 0,
+      rejectedReason: summarizeWorkflowAgentSchemaError(error),
+    });
+    return null;
+  });
+  if (gatedVisualTaskPlan) {
+    return gatedVisualTaskPlan;
   }
 
   const clarificationQuestion = decision.requiresClarification?.question?.trim();
@@ -1997,6 +2187,7 @@ export async function runWorkflowAgentOrchestrator(
     referenceImages: visualBriefReferenceImages,
     imageGenerationSettings: input.options?.imageGenerationSettings,
     visualBriefTask: input.options?.visualBriefTask,
+    visualTaskContextPack: input.options?.visualTaskContextPack,
   }).catch(async (error) => {
     logPlannerEvent("plan_rejected", {
       planSource: FALLBACK_PLAN_SOURCE,

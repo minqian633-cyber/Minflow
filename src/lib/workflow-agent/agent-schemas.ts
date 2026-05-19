@@ -12,6 +12,7 @@ import {
   visualBriefReferenceImageSchema,
   workflowVisualBriefMetadataSchema,
 } from "./visual-brief-schemas";
+import { visualTaskContextPackSchema } from "./visual-task-context-pack";
 
 const workflowNodeKindSchema = z.enum(["text", "image"]);
 const workflowRunStatusSchema = z.enum(["idle", "ready", "warning", "running", "success", "error"]);
@@ -561,6 +562,7 @@ export function parseWorkflowAgentRunRequest(body: unknown): WorkflowAgentRunReq
               .optional(),
             visualBriefTask: workflowAgentVisualBriefTaskInputSchema.optional(),
             imageGenerationSettings: agentImageGenerationSettingsSchema.optional(),
+            visualTaskContextPack: visualTaskContextPackSchema.optional(),
           })
           .optional(),
     })
