@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Bot, Clock3, Sparkles, X } from "lucide-react";
 import AgentComposer, { type AgentComposerImageReference } from "./agent/agent-composer";
 import AgentErrorBoundary from "./agent/agent-error-boundary";
@@ -22,6 +22,15 @@ type AssistantPanelProps = {
   onClearImageReferences?: () => void;
   onRemoveImageReference?: (nodeId: string) => void;
 };
+
+const AGENT_PANEL_MIN_WIDTH = 340;
+const AGENT_PANEL_STORAGE_KEY = "minflow.agentPanel.width";
+
+function clampAgentPanelWidth(width: number) {
+  if (typeof window === "undefined") return AGENT_PANEL_MIN_WIDTH;
+  const maxWidth = Math.max(AGENT_PANEL_MIN_WIDTH, Math.floor(window.innerWidth * 0.5));
+  return Math.min(maxWidth, Math.max(AGENT_PANEL_MIN_WIDTH, Math.floor(width)));
+}
 
 const quickActions = [
   "创建一个文本节点",
@@ -49,6 +58,69 @@ export default function AssistantPanel({
   onClearImageReferences,
   onRemoveImageReference,
 }: AssistantPanelProps) {
+  const [panelWidth, setPanelWidth] = useState(AGENT_PANEL_MIN_WIDTH);
+  const isResizingRef = useRef(false);
+
+  useEffect(() => {
+    const frameId = window.requestAnimationFrame(() => {
+      const storedWidth = Number(localStorage.getItem(AGENT_PANEL_STORAGE_KEY));
+      setPanelWidth(clampAgentPanelWidth(Number.isFinite(storedWidth) ? storedWidth : AGENT_PANEL_MIN_WIDTH));
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, []);
+
+  useEffect(() => {
+    const handleResize = () => {
+      setPanelWidth((currentWidth) => {
+        const nextWidth = clampAgentPanelWidth(currentWidth);
+        localStorage.setItem(AGENT_PANEL_STORAGE_KEY, String(nextWidth));
+        return nextWidth;
+      });
+    };
+
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  const updatePanelWidthFromPointer = useCallback((clientX: number) => {
+    const nextWidth = clampAgentPanelWidth(window.innerWidth - clientX);
+    setPanelWidth(nextWidth);
+    localStorage.setItem(AGENT_PANEL_STORAGE_KEY, String(nextWidth));
+  }, []);
+
+  const handleResizePointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      isResizingRef.current = true;
+      const previousUserSelect = document.body.style.userSelect;
+      const previousCursor = document.body.style.cursor;
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "ew-resize";
+      updatePanelWidthFromPointer(event.clientX);
+
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        if (!isResizingRef.current) return;
+        moveEvent.preventDefault();
+        updatePanelWidthFromPointer(moveEvent.clientX);
+      };
+
+      const stopResize = () => {
+        isResizingRef.current = false;
+        document.body.style.userSelect = previousUserSelect;
+        document.body.style.cursor = previousCursor;
+        window.removeEventListener("pointermove", handlePointerMove);
+        window.removeEventListener("pointerup", stopResize);
+        window.removeEventListener("pointercancel", stopResize);
+      };
+
+      window.addEventListener("pointermove", handlePointerMove, { passive: false });
+      window.addEventListener("pointerup", stopResize);
+      window.addEventListener("pointercancel", stopResize);
+    },
+    [updatePanelWidthFromPointer]
+  );
+
   const templateActions = useMemo(
     () => [
       {
@@ -99,7 +171,23 @@ export default function AssistantPanel({
   }
 
   return (
-    <aside className="mf-agent-panel absolute bottom-0 right-0 top-0 z-[35] flex w-[340px] max-w-[calc(100vw-16px)] flex-col overflow-visible border-l border-white/10 bg-[#1d1d20]/98 text-zinc-200 shadow-[-24px_0_80px_rgba(0,0,0,0.45)] backdrop-blur-xl">
+    <aside
+      className="mf-agent-panel absolute bottom-0 right-0 top-0 z-[35] flex flex-col overflow-visible border-l border-white/10 bg-[#1d1d20]/98 text-zinc-200 shadow-[-24px_0_80px_rgba(0,0,0,0.45)] backdrop-blur-xl"
+      style={{ width: panelWidth }}
+    >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整 Workflow Agent 宽度"
+        aria-valuemin={AGENT_PANEL_MIN_WIDTH}
+        aria-valuemax={Math.max(AGENT_PANEL_MIN_WIDTH, Math.floor((typeof window === "undefined" ? AGENT_PANEL_MIN_WIDTH * 2 : window.innerWidth) * 0.5))}
+        aria-valuenow={panelWidth}
+        className="group absolute bottom-0 left-[-5px] top-0 z-20 w-2 cursor-ew-resize touch-none"
+        onPointerDown={handleResizePointerDown}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <span className="absolute bottom-0 left-1/2 top-0 w-px -translate-x-1/2 bg-white/0 transition group-hover:bg-[#9aff75]/70" />
+      </div>
       <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/8 bg-[#1d1d20]/98 px-4">
         <div className="flex items-center gap-2">
           <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#9aff75] text-zinc-950 shadow-[0_0_16px_rgba(154,255,117,0.68)]">
