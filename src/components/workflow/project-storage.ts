@@ -1,6 +1,12 @@
 import { buildWorkflowDocument, normalizeWorkflowDocument } from "./workflow-data";
 import type { WorkflowArtifact, WorkflowCanvasNode, WorkflowDocument, WorkflowImageParams } from "./workflow-types";
 import type { AgentMessage } from "./agent/agent-types";
+import {
+  createEmptyAgentChatSession,
+  deriveAgentChatSessionTitle,
+  type AgentChatSession,
+  type ProjectAgentChatState,
+} from "@/lib/workflow-agent/agent-chat-sessions";
 
 export type CanvasProjectMeta = {
   id: string;
@@ -291,12 +297,7 @@ type CanvasProjectServerPayload = {
 };
 
 type CanvasProjectAgentChatPayload = {
-  agentChat?: {
-    version: 1;
-    projectId: string;
-    updatedAt: string;
-    messages: AgentMessage[];
-  };
+  agentChat?: ProjectAgentChatState;
   error?: string;
 };
 
@@ -330,6 +331,58 @@ async function readAgentChatApiJson(response: Response): Promise<CanvasProjectAg
   }
 
   return payload;
+}
+
+function normalizeProjectAgentChatFromPayload(projectId: string, value: unknown): ProjectAgentChatState {
+  const candidate = value && typeof value === "object" ? (value as Partial<ProjectAgentChatState>) : {};
+  const now = getNowIso();
+  const sessions = Array.isArray(candidate.sessions)
+    ? candidate.sessions
+        .map((session, index): AgentChatSession | null => {
+          if (!session || typeof session !== "object") return null;
+          const item = session as Partial<AgentChatSession>;
+          const messages = Array.isArray(item.messages) ? item.messages : [];
+          const createdAt = typeof item.createdAt === "string" ? item.createdAt : now;
+          return {
+            id: typeof item.id === "string" && item.id ? item.id : `agent_session_${Date.now()}_${index}`,
+            title:
+              typeof item.title === "string" && item.title.trim()
+                ? item.title
+                : deriveAgentChatSessionTitle(messages, index === 0 ? "新会话" : `会话 ${index + 1}`),
+            createdAt,
+            updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : createdAt,
+            messages,
+          };
+        })
+        .filter((session): session is AgentChatSession => Boolean(session))
+    : [];
+  const legacyMessages = Array.isArray(candidate.messages) ? candidate.messages : [];
+  const nextSessions =
+    sessions.length > 0
+      ? sessions
+      : legacyMessages.length > 0
+        ? [
+            {
+              ...createEmptyAgentChatSession(now),
+              title: deriveAgentChatSessionTitle(legacyMessages, "历史会话"),
+              messages: legacyMessages,
+            },
+          ]
+        : [createEmptyAgentChatSession(now)];
+  const requestedActiveSessionId = typeof candidate.activeSessionId === "string" ? candidate.activeSessionId : "";
+  const activeSession =
+    nextSessions.find((session) => session.id === requestedActiveSessionId) ??
+    nextSessions.find((session) => session.messages.length > 0) ??
+    nextSessions[0];
+
+  return {
+    version: 2,
+    projectId,
+    updatedAt: typeof candidate.updatedAt === "string" ? candidate.updatedAt : now,
+    activeSessionId: activeSession.id,
+    sessions: nextSessions,
+    messages: activeSession.messages,
+  };
 }
 
 export async function readCanvasProjectsFromServer(): Promise<CanvasProjectMeta[]> {
@@ -412,23 +465,35 @@ async function updateProjectMetaOnServer(
   return payload.project;
 }
 
-export async function readProjectAgentMessagesFromServer(projectId: string): Promise<AgentMessage[]> {
+export async function readProjectAgentChatFromServer(projectId: string): Promise<ProjectAgentChatState> {
   const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}/agent-chat`, { cache: "no-store" });
-  if (response.status === 404) return [];
+  if (response.status === 404) return normalizeProjectAgentChatFromPayload(projectId, {});
 
   const payload = await readAgentChatApiJson(response);
-  return Array.isArray(payload.agentChat?.messages) ? payload.agentChat.messages : [];
+  return normalizeProjectAgentChatFromPayload(projectId, payload.agentChat);
 }
 
-export async function saveProjectAgentMessagesToServer(projectId: string, messages: AgentMessage[]) {
+export async function saveProjectAgentChatToServer(
+  projectId: string,
+  agentChat: Pick<ProjectAgentChatState, "activeSessionId" | "sessions"> | { messages: AgentMessage[] }
+) {
   const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}/agent-chat`, {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ messages }),
+    body: JSON.stringify(agentChat),
   });
   await readAgentChatApiJson(response);
+}
+
+export async function readProjectAgentMessagesFromServer(projectId: string): Promise<AgentMessage[]> {
+  const agentChat = await readProjectAgentChatFromServer(projectId);
+  return agentChat.messages;
+}
+
+export async function saveProjectAgentMessagesToServer(projectId: string, messages: AgentMessage[]) {
+  await saveProjectAgentChatToServer(projectId, { messages });
 }
 
 export async function createCanvasProjectWithServer(name = "未命名项目") {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   deleteCanvasProjectAgentChatFile,
+  normalizeAgentChatFile,
   readCanvasProjectAgentChatFile,
   writeCanvasProjectAgentChatFile,
 } from "@/lib/canvas-project-agent-chat-store";
@@ -25,12 +26,7 @@ export async function GET(_request: Request, context: CanvasProjectAgentChatRout
     const agentChat = await readCanvasProjectAgentChatFile(projectId);
 
     return NextResponse.json({
-      agentChat: agentChat ?? {
-        version: 1,
-        projectId,
-        updatedAt: new Date().toISOString(),
-        messages: [],
-      },
+      agentChat: agentChat ?? normalizeAgentChatFile(projectId, {}),
     });
   } catch (error) {
     return NextResponse.json(
@@ -44,7 +40,7 @@ export async function PUT(request: Request, context: CanvasProjectAgentChatRoute
   try {
     const projectId = await resolveProjectId(context);
     const body = await request.json().catch(() => ({}));
-    const agentChat = await writeCanvasProjectAgentChatFile(projectId, body.messages ?? []);
+    const agentChat = await writeCanvasProjectAgentChatFile(projectId, body.agentChat ?? body);
 
     return NextResponse.json({ agentChat });
   } catch (error) {

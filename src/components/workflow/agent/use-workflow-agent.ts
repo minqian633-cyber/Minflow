@@ -35,9 +35,14 @@ import {
   UNIVERSAL_DETAIL_PAGE_SKILL_ID,
 } from "../workflow-detail-page-template";
 import {
-  readProjectAgentMessagesFromServer,
-  saveProjectAgentMessagesToServer,
+  readProjectAgentChatFromServer,
+  saveProjectAgentChatToServer,
 } from "../project-storage";
+import {
+  createEmptyAgentChatSession,
+  deriveAgentChatSessionTitle,
+  type AgentChatSession,
+} from "@/lib/workflow-agent/agent-chat-sessions";
 import { syncNodeReferencesWithEdges } from "../workflow-reference-sync";
 import type {
   AgentMessage,
@@ -154,6 +159,8 @@ type WorkflowAgentConfig = {
 
 export type WorkflowAgentController = {
   messages: AgentMessage[];
+  chatSessions: AgentChatSession[];
+  activeChatSessionId: string | null;
   runs: AgentRun[];
   activeRun: AgentRun | null;
   activeRunSnapshot: AgentRunSnapshot | null;
@@ -169,6 +176,9 @@ export type WorkflowAgentController = {
   hasCanvasChangedSinceActiveRun: boolean;
   activeSkillSession: AgentSkillSessionView | null;
   chooseSkillSessionOption: (value: string) => Promise<void>;
+  createChatSession: () => void;
+  switchChatSession: (sessionId: string) => void;
+  refreshChatSessions: () => Promise<void>;
   sendMessage: (
     message: string,
     options?: {
@@ -196,6 +206,10 @@ type CanvasSelectionState = {
   selectedEdgeIds?: string[];
   focusedNodeId?: string | null;
 };
+
+function createAgentChatSignature(activeSessionId: string | null, sessions: AgentChatSession[]) {
+  return JSON.stringify({ activeSessionId, sessions });
+}
 
 type AgentSkillSessionChoice = {
   label: string;
@@ -1774,6 +1788,8 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
   const addNotice = config.addNotice;
   const runHistoryScopeKey = useMemo(() => resolveRunHistoryScopeKey(config.workflowName), [config.workflowName]);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [chatSessions, setChatSessions] = useState<AgentChatSession[]>([]);
+  const [activeChatSessionId, setActiveChatSessionId] = useState<string | null>(null);
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [activeRun, setActiveRun] = useState<AgentRun | null>(null);
   const [pendingPatches, setPendingPatches] = useState<AgentPatch[]>([]);
@@ -1801,6 +1817,8 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     if (!projectId) {
       const resetTimer = window.setTimeout(() => {
         setMessages([]);
+        setChatSessions([]);
+        setActiveChatSessionId(null);
         setLoadedAgentChatProjectId(null);
         agentChatLastSavedSignatureRef.current = "";
       }, 0);
@@ -1811,26 +1829,36 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     const resetTimer = window.setTimeout(() => {
       if (cancelled) return;
       setMessages([]);
+      setChatSessions([]);
+      setActiveChatSessionId(null);
       setLoadedAgentChatProjectId(null);
       agentChatLastSavedSignatureRef.current = "";
     }, 0);
 
-    void readProjectAgentMessagesFromServer(projectId).then(
-      (projectMessages) => {
+    void readProjectAgentChatFromServer(projectId).then(
+      (projectAgentChat) => {
         if (cancelled) return;
         window.clearTimeout(resetTimer);
-        setMessages(projectMessages);
+        setChatSessions(projectAgentChat.sessions);
+        setActiveChatSessionId(projectAgentChat.activeSessionId);
+        setMessages(projectAgentChat.messages);
         setLoadedAgentChatProjectId(projectId);
-        agentChatLastSavedSignatureRef.current = JSON.stringify(projectMessages);
+        agentChatLastSavedSignatureRef.current = createAgentChatSignature(
+          projectAgentChat.activeSessionId,
+          projectAgentChat.sessions
+        );
         agentChatSaveNoticeShownRef.current = false;
       },
       (error) => {
         if (cancelled) return;
         window.clearTimeout(resetTimer);
         console.warn("[workflow-agent] failed to load project agent chat", error);
+        const fallbackSession = createEmptyAgentChatSession();
+        setChatSessions([fallbackSession]);
+        setActiveChatSessionId(fallbackSession.id);
         setMessages([]);
         setLoadedAgentChatProjectId(projectId);
-        agentChatLastSavedSignatureRef.current = "";
+        agentChatLastSavedSignatureRef.current = createAgentChatSignature(fallbackSession.id, [fallbackSession]);
         addNotice("Agent 对话读取失败，本次会话仍可继续，但刷新后可能不会恢复。");
       }
     );
@@ -1842,14 +1870,44 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
   }, [addNotice, projectId]);
 
   useEffect(() => {
-    if (!projectId || loadedAgentChatProjectId !== projectId || messages.length === 0) return;
-    const messagesSignature = JSON.stringify(messages);
-    if (agentChatLastSavedSignatureRef.current === messagesSignature) return;
+    if (!projectId || loadedAgentChatProjectId !== projectId || !activeChatSessionId) return;
 
     const timeoutId = window.setTimeout(() => {
-      void saveProjectAgentMessagesToServer(projectId, messages).then(
+      setChatSessions((currentSessions) => {
+        const sessionIndex = currentSessions.findIndex((session) => session.id === activeChatSessionId);
+        if (sessionIndex < 0) return currentSessions;
+
+        const currentSession = currentSessions[sessionIndex];
+        const nextTitle = deriveAgentChatSessionTitle(messages, currentSession.title || "新会话");
+        const messagesUnchanged = JSON.stringify(currentSession.messages) === JSON.stringify(messages);
+        if (messagesUnchanged && currentSession.title === nextTitle) return currentSessions;
+
+        const nextSessions = [...currentSessions];
+        nextSessions[sessionIndex] = {
+          ...currentSession,
+          title: nextTitle,
+          updatedAt: new Date().toISOString(),
+          messages,
+        };
+        return nextSessions;
+      });
+    }, 0);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [activeChatSessionId, loadedAgentChatProjectId, messages, projectId]);
+
+  useEffect(() => {
+    if (!projectId || loadedAgentChatProjectId !== projectId || !activeChatSessionId || chatSessions.length === 0) return;
+    const chatSignature = createAgentChatSignature(activeChatSessionId, chatSessions);
+    if (agentChatLastSavedSignatureRef.current === chatSignature) return;
+
+    const timeoutId = window.setTimeout(() => {
+      void saveProjectAgentChatToServer(projectId, {
+        activeSessionId: activeChatSessionId,
+        sessions: chatSessions,
+      }).then(
         () => {
-          agentChatLastSavedSignatureRef.current = messagesSignature;
+          agentChatLastSavedSignatureRef.current = chatSignature;
           agentChatSaveNoticeShownRef.current = false;
         },
         (error) => {
@@ -1863,7 +1921,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     }, 800);
 
     return () => window.clearTimeout(timeoutId);
-  }, [addNotice, loadedAgentChatProjectId, messages, projectId]);
+  }, [activeChatSessionId, addNotice, chatSessions, loadedAgentChatProjectId, projectId]);
 
   useEffect(() => {
     latestNodesRef.current = config.nodes;
@@ -3377,8 +3435,144 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     return computeCanvasHash(config.nodes, config.edges) !== activeRunSnapshot.afterHash;
   }, [activeRunSnapshot, config.edges, config.nodes]);
 
+  const clearCurrentAgentRuntimeState = useCallback(() => {
+    setRuns([]);
+    setActiveRun(null);
+    setPendingPatches([]);
+    setPendingToolCalls([]);
+    setPendingRunId(null);
+    setError(null);
+    setUniversalDetailPageSession(null);
+  }, []);
+
+  const createChatSession = useCallback(() => {
+    if (!projectId || loadedAgentChatProjectId !== projectId) {
+      addNotice("Agent 会话还在加载，请稍后再新建。");
+      return;
+    }
+    if (isSending) {
+      addNotice("Agent 正在回复，完成后再新建会话。");
+      return;
+    }
+    if (pendingPatches.length > 0) {
+      addNotice("请先确认或放弃待应用的 Agent 修改，再新建会话。");
+      return;
+    }
+    if (messages.length === 0 && activeChatSessionId) {
+      addNotice("当前已经是新会话。");
+      return;
+    }
+
+    const nextSession = createEmptyAgentChatSession();
+    setChatSessions((currentSessions) => {
+      const syncedSessions = currentSessions.map((session) =>
+        session.id === activeChatSessionId
+          ? {
+              ...session,
+              title: deriveAgentChatSessionTitle(messages, session.title || "新会话"),
+              updatedAt: new Date().toISOString(),
+              messages,
+            }
+          : session
+      );
+      return [nextSession, ...syncedSessions];
+    });
+    setActiveChatSessionId(nextSession.id);
+    setMessages([]);
+    clearCurrentAgentRuntimeState();
+  }, [
+    activeChatSessionId,
+    addNotice,
+    clearCurrentAgentRuntimeState,
+    isSending,
+    loadedAgentChatProjectId,
+    messages,
+    pendingPatches.length,
+    projectId,
+  ]);
+
+  const switchChatSession = useCallback(
+    (sessionId: string) => {
+      if (!projectId || loadedAgentChatProjectId !== projectId) {
+        addNotice("Agent 会话还在加载，请稍后再切换。");
+        return;
+      }
+      if (isSending) {
+        addNotice("Agent 正在回复，完成后再切换会话。");
+        return;
+      }
+      if (pendingPatches.length > 0) {
+        addNotice("请先确认或放弃待应用的 Agent 修改，再切换会话。");
+        return;
+      }
+
+      const targetSession = chatSessions.find((session) => session.id === sessionId);
+      if (!targetSession || targetSession.id === activeChatSessionId) return;
+
+      setChatSessions((currentSessions) =>
+        currentSessions.map((session) =>
+          session.id === activeChatSessionId
+            ? {
+                ...session,
+                title: deriveAgentChatSessionTitle(messages, session.title || "新会话"),
+                updatedAt: new Date().toISOString(),
+                messages,
+              }
+            : session
+        )
+      );
+      setActiveChatSessionId(targetSession.id);
+      setMessages(targetSession.messages);
+      clearCurrentAgentRuntimeState();
+    },
+    [
+      activeChatSessionId,
+      addNotice,
+      chatSessions,
+      clearCurrentAgentRuntimeState,
+      isSending,
+      loadedAgentChatProjectId,
+      messages,
+      pendingPatches.length,
+      projectId,
+    ]
+  );
+
+  const refreshChatSessions = useCallback(async () => {
+    if (!projectId) {
+      addNotice("当前项目还没有可刷新的 Agent 历史。");
+      return;
+    }
+    if (isSending) {
+      addNotice("Agent 正在回复，完成后再刷新历史会话。");
+      return;
+    }
+    if (pendingPatches.length > 0) {
+      addNotice("请先确认或放弃待应用的 Agent 修改，再刷新历史会话。");
+      return;
+    }
+
+    try {
+      const projectAgentChat = await readProjectAgentChatFromServer(projectId);
+      setChatSessions(projectAgentChat.sessions);
+      setActiveChatSessionId(projectAgentChat.activeSessionId);
+      setMessages(projectAgentChat.messages);
+      setLoadedAgentChatProjectId(projectId);
+      agentChatLastSavedSignatureRef.current = createAgentChatSignature(
+        projectAgentChat.activeSessionId,
+        projectAgentChat.sessions
+      );
+      addNotice("Agent 历史会话已刷新。");
+    } catch (error) {
+      console.warn("[workflow-agent] failed to refresh project agent chat", error);
+      addNotice("Agent 历史会话刷新失败。");
+    }
+  }, [addNotice, isSending, pendingPatches.length, projectId]);
+
   return {
     messages,
+    chatSessions,
+    activeChatSessionId,
     runs,
     activeRun,
     activeRunSnapshot,
@@ -3394,6 +3588,9 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     hasCanvasChangedSinceActiveRun,
     activeSkillSession,
     chooseSkillSessionOption,
+    createChatSession,
+    switchChatSession,
+    refreshChatSessions,
     sendMessage,
     retryRun,
     clearRunHistory,

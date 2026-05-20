@@ -10,16 +10,26 @@ import type {
   VisualBriefTaskRef,
   VisualBriefTaskStatus,
 } from "./workflow-agent/agent-types";
+import {
+  createEmptyAgentChatSession,
+  createAgentChatSessionId,
+  deriveAgentChatSessionTitle,
+  type AgentChatSession,
+} from "./workflow-agent/agent-chat-sessions";
 
 export type CanvasProjectAgentChatFile = {
-  version: 1;
+  version: 2;
   projectId: string;
   updatedAt: string;
+  activeSessionId: string;
+  sessions: AgentChatSession[];
   messages: AgentMessage[];
 };
 
 const MAX_AGENT_CHAT_MESSAGES = 200;
+const MAX_AGENT_CHAT_SESSIONS = 50;
 const MAX_AGENT_CHAT_MESSAGE_CONTENT_LENGTH = 12_000;
+const MAX_AGENT_CHAT_SESSION_TITLE_LENGTH = 80;
 const MAX_AGENT_CHAT_ATTACHMENT_LABEL_LENGTH = 240;
 const MAX_AGENT_CHAT_ATTACHMENT_URL_LENGTH = 2_000;
 const MAX_VISUAL_BRIEF_TASK_REFS_PER_MESSAGE = 4;
@@ -216,6 +226,61 @@ export function sanitizeCanvasProjectAgentMessages(value: unknown): AgentMessage
     .slice(-MAX_AGENT_CHAT_MESSAGES);
 }
 
+function sanitizeDate(value: unknown, fallback = getNowIso()) {
+  return typeof value === "string" && !Number.isNaN(new Date(value).getTime()) ? value : fallback;
+}
+
+function sanitizeAgentChatSession(value: unknown, index: number): AgentChatSession | null {
+  if (!value || typeof value !== "object") return null;
+
+  const candidate = value as Partial<AgentChatSession>;
+  const now = getNowIso();
+  const id = sanitizeText(candidate.id, 240) || createAgentChatSessionId();
+  const messages = sanitizeCanvasProjectAgentMessages(candidate.messages);
+  const title =
+    sanitizeText(candidate.title, MAX_AGENT_CHAT_SESSION_TITLE_LENGTH) ||
+    deriveAgentChatSessionTitle(messages, index === 0 ? "新会话" : `会话 ${index + 1}`);
+  const createdAt = sanitizeDate(candidate.createdAt, now);
+  const updatedAt = sanitizeDate(candidate.updatedAt, createdAt);
+
+  return {
+    id,
+    title,
+    createdAt,
+    updatedAt,
+    messages,
+  };
+}
+
+export function sanitizeCanvasProjectAgentChatSessions(value: unknown): AgentChatSession[] {
+  if (!Array.isArray(value)) return [];
+
+  const seenSessionIds = new Set<string>();
+  return value
+    .map(sanitizeAgentChatSession)
+    .filter((session): session is AgentChatSession => Boolean(session))
+    .filter((session) => {
+      if (seenSessionIds.has(session.id)) return false;
+      seenSessionIds.add(session.id);
+      return true;
+    })
+    .slice(-MAX_AGENT_CHAT_SESSIONS);
+}
+
+type CanvasProjectAgentChatWriteInput =
+  | AgentMessage[]
+  | Partial<Pick<CanvasProjectAgentChatFile, "activeSessionId" | "sessions" | "messages" | "updatedAt">>;
+
+function buildLegacyAgentChatSession(messages: AgentMessage[]): AgentChatSession {
+  const now = getNowIso();
+  return {
+    ...createEmptyAgentChatSession(now),
+    title: deriveAgentChatSessionTitle(messages, "历史会话"),
+    updatedAt: now,
+    messages,
+  };
+}
+
 function isRetriableFileReplaceError(error: unknown) {
   const code = (error as NodeJS.ErrnoException).code;
   return code === "EPERM" || code === "EACCES" || code === "EBUSY";
@@ -252,18 +317,33 @@ async function ensureProjectStoreDir(storeDir: string) {
   await mkdir(storeDir, { recursive: true });
 }
 
-function normalizeAgentChatFile(projectId: string, value: unknown): CanvasProjectAgentChatFile {
+export function normalizeAgentChatFile(projectId: string, value: unknown): CanvasProjectAgentChatFile {
   const candidate = value && typeof value === "object" ? (value as Partial<CanvasProjectAgentChatFile>) : {};
   const updatedAt =
     typeof candidate.updatedAt === "string" && !Number.isNaN(new Date(candidate.updatedAt).getTime())
       ? candidate.updatedAt
       : getNowIso();
+  const legacyMessages = sanitizeCanvasProjectAgentMessages(candidate.messages);
+  const sanitizedSessions = sanitizeCanvasProjectAgentChatSessions(candidate.sessions);
+  const sessions =
+    sanitizedSessions.length > 0
+      ? sanitizedSessions
+      : legacyMessages.length > 0
+        ? [buildLegacyAgentChatSession(legacyMessages)]
+        : [createEmptyAgentChatSession(updatedAt)];
+  const requestedActiveSessionId = sanitizeText(candidate.activeSessionId, 240);
+  const activeSession =
+    sessions.find((session) => session.id === requestedActiveSessionId) ??
+    sessions.find((session) => session.messages.length > 0) ??
+    sessions[0];
 
   return {
-    version: 1,
+    version: 2,
     projectId,
     updatedAt,
-    messages: sanitizeCanvasProjectAgentMessages(candidate.messages),
+    activeSessionId: activeSession.id,
+    sessions,
+    messages: activeSession.messages,
   };
 }
 
@@ -281,17 +361,14 @@ export async function readCanvasProjectAgentChatFile(projectId: string): Promise
 
 async function writeCanvasProjectAgentChatFileNow(
   projectId: string,
-  messages: AgentMessage[]
+  input: CanvasProjectAgentChatWriteInput
 ): Promise<CanvasProjectAgentChatFile> {
   const chatPath = buildAgentChatFilePath(projectId);
   await ensureProjectStoreDir(chatPath.storeDir);
-
-  const agentChat: CanvasProjectAgentChatFile = {
-    version: 1,
-    projectId: chatPath.projectId,
+  const agentChat = normalizeAgentChatFile(chatPath.projectId, {
+    ...(Array.isArray(input) ? { messages: input } : input),
     updatedAt: getNowIso(),
-    messages: sanitizeCanvasProjectAgentMessages(messages),
-  };
+  });
   const tempFilePath = path.join(
     chatPath.storeDir,
     `${chatPath.projectId}.agent-chat.${process.pid}.${Date.now()}.tmp`
@@ -305,11 +382,11 @@ async function writeCanvasProjectAgentChatFileNow(
 
 export async function writeCanvasProjectAgentChatFile(
   projectId: string,
-  messages: AgentMessage[]
+  input: CanvasProjectAgentChatWriteInput
 ): Promise<CanvasProjectAgentChatFile> {
   const safeProjectId = assertSafeCanvasProjectId(projectId);
   const previousWrite = chatWriteQueues.get(safeProjectId) ?? Promise.resolve(null);
-  const nextWrite = previousWrite.catch(() => null).then(() => writeCanvasProjectAgentChatFileNow(safeProjectId, messages));
+  const nextWrite = previousWrite.catch(() => null).then(() => writeCanvasProjectAgentChatFileNow(safeProjectId, input));
 
   chatWriteQueues.set(safeProjectId, nextWrite);
 

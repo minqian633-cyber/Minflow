@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 
 const repoRoot = process.cwd();
 const MAX_MESSAGES = 200;
+const MAX_SESSIONS = 50;
 const MAX_CONTENT_LENGTH = 12_000;
 const MAX_TASK_REFS = 4;
 
@@ -21,6 +22,12 @@ function readSource(relativePath) {
 function assertIncludes(source, needle, label) {
   if (!source.includes(needle)) {
     throw new Error(`${label} is missing: ${needle}`);
+  }
+}
+
+function assertNotIncludes(source, needle, label) {
+  if (source.includes(needle)) {
+    throw new Error(`${label} should not include: ${needle}`);
   }
 }
 
@@ -118,17 +125,70 @@ function sanitizeMessages(messages) {
     .slice(-MAX_MESSAGES);
 }
 
-async function writeAgentChat(projectsDir, projectId, messages) {
+function deriveTitle(messages, fallback = "新会话") {
+  const sourceMessage = messages.find((message) => message.role === "user" && message.content.trim()) ?? messages[0];
+  const rawTitle = sourceMessage?.content.replace(/\s+/g, " ").trim() ?? "";
+  if (!rawTitle) return fallback;
+  return rawTitle.length > 24 ? `${rawTitle.slice(0, 24)}...` : rawTitle;
+}
+
+function createSession(messages = [], id = "session_verify", title) {
+  const sanitizedMessages = sanitizeMessages(messages);
+  return {
+    id,
+    title: title || deriveTitle(sanitizedMessages),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    messages: sanitizedMessages,
+  };
+}
+
+function normalizeAgentChat(projectId, input) {
+  const candidate = Array.isArray(input) ? { messages: input } : input && typeof input === "object" ? input : {};
+  const legacyMessages = sanitizeMessages(candidate.messages);
+  const sessions = Array.isArray(candidate.sessions)
+    ? candidate.sessions
+        .map((session, index) => {
+          if (!session || typeof session !== "object") return null;
+          const messages = sanitizeMessages(session.messages);
+          return {
+            id: sanitizeText(session.id, 240) || `session_${index}`,
+            title: sanitizeText(session.title, 80) || deriveTitle(messages, index === 0 ? "新会话" : `会话 ${index + 1}`),
+            createdAt: typeof session.createdAt === "string" ? session.createdAt : "2026-01-01T00:00:00.000Z",
+            updatedAt: typeof session.updatedAt === "string" ? session.updatedAt : "2026-01-01T00:00:00.000Z",
+            messages,
+          };
+        })
+        .filter(Boolean)
+        .slice(-MAX_SESSIONS)
+    : [];
+  const normalizedSessions =
+    sessions.length > 0
+      ? sessions
+      : legacyMessages.length > 0
+        ? [createSession(legacyMessages, "legacy_session", "历史会话")]
+        : [createSession([], "empty_session", "新会话")];
+  const activeSession =
+    normalizedSessions.find((session) => session.id === candidate.activeSessionId) ??
+    normalizedSessions.find((session) => session.messages.length > 0) ??
+    normalizedSessions[0];
+
+  return {
+    version: 2,
+    projectId,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    activeSessionId: activeSession.id,
+    sessions: normalizedSessions,
+    messages: activeSession.messages,
+  };
+}
+
+async function writeAgentChat(projectsDir, projectId, input) {
   const safeProjectId = assertSafeProjectId(projectId);
   await mkdir(projectsDir, { recursive: true });
   const filePath = path.join(projectsDir, `${safeProjectId}.agent-chat.json`);
   const tempPath = path.join(projectsDir, `${safeProjectId}.agent-chat.${process.pid}.${Date.now()}.tmp`);
-  const agentChat = {
-    version: 1,
-    projectId: safeProjectId,
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    messages: sanitizeMessages(messages),
-  };
+  const agentChat = normalizeAgentChat(safeProjectId, input);
 
   await writeFile(tempPath, `${JSON.stringify(agentChat, null, 2)}\n`, "utf8");
   await rename(tempPath, filePath);
@@ -142,31 +202,48 @@ async function readAgentChat(projectsDir, projectId) {
 }
 
 const storeSource = readSource("src/lib/canvas-project-agent-chat-store.ts");
+const sessionSource = readSource("src/lib/workflow-agent/agent-chat-sessions.ts");
 const projectStoreSource = readSource("src/lib/canvas-project-store.ts");
 const routeSource = readSource("src/app/api/canvas-projects/[projectId]/agent-chat/route.ts");
 const itemRouteSource = readSource("src/app/api/canvas-projects/[projectId]/route.ts");
 const projectStorageSource = readSource("src/components/workflow/project-storage.ts");
 const workflowCanvasSource = readSource("src/components/workflow/WorkflowCanvas.tsx");
 const hookSource = readSource("src/components/workflow/agent/use-workflow-agent.ts");
+const assistantPanelSource = readSource("src/components/workflow/AssistantPanel.tsx");
 
 assertIncludes(storeSource, "sanitizeCanvasProjectAgentMessages", "agent chat sanitizer");
+assertIncludes(storeSource, "sanitizeCanvasProjectAgentChatSessions", "agent chat session sanitizer");
 assertIncludes(storeSource, "MAX_AGENT_CHAT_MESSAGES = 200", "agent chat message cap");
+assertIncludes(storeSource, "MAX_AGENT_CHAT_SESSIONS = 50", "agent chat session cap");
 assertIncludes(storeSource, "MAX_AGENT_CHAT_MESSAGE_CONTENT_LENGTH = 12_000", "agent chat content cap");
 assertIncludes(storeSource, ".agent-chat.json", "agent chat file suffix");
 assertIncludes(storeSource, "chatWriteQueues", "agent chat per-project write queue");
 assertIncludes(storeSource, "renameAgentChatFileWithRetry", "agent chat atomic rename retry");
 assertIncludes(storeSource, "sanitizeVisualBriefTaskRef", "agent chat visual brief task sanitizer");
 assertIncludes(storeSource, "visualBriefTaskRefs", "agent chat visual brief task refs");
+assertIncludes(storeSource, "activeSessionId", "agent chat active session id");
+assertIncludes(storeSource, "sessions", "agent chat sessions");
+assertIncludes(sessionSource, "ProjectAgentChatState", "shared project agent chat state");
+assertIncludes(sessionSource, "deriveAgentChatSessionTitle", "agent chat title helper");
 assertIncludes(projectStoreSource, "entry.name.endsWith(\".agent-chat.json\")", "project list skips chat files");
+assertIncludes(routeSource, "normalizeAgentChatFile", "agent chat default API state");
 assertIncludes(routeSource, "readCanvasProjectAgentChatFile", "agent chat read API");
 assertIncludes(routeSource, "writeCanvasProjectAgentChatFile", "agent chat save API");
 assertIncludes(itemRouteSource, "deleteCanvasProjectAgentChatFile", "project delete removes agent chat");
-assertIncludes(projectStorageSource, "readProjectAgentMessagesFromServer", "client agent chat read helper");
-assertIncludes(projectStorageSource, "saveProjectAgentMessagesToServer", "client agent chat save helper");
+assertIncludes(projectStorageSource, "readProjectAgentChatFromServer", "client session read helper");
+assertIncludes(projectStorageSource, "saveProjectAgentChatToServer", "client session save helper");
+assertIncludes(projectStorageSource, "readProjectAgentMessagesFromServer", "legacy client message read helper");
+assertIncludes(projectStorageSource, "saveProjectAgentMessagesToServer", "legacy client message save helper");
 assertIncludes(workflowCanvasSource, "projectId,", "canvas passes project id to agent");
 assertIncludes(hookSource, "loadedAgentChatProjectId", "agent chat load guard");
-assertIncludes(hookSource, "messages.length === 0", "agent chat empty initial save guard");
-assertIncludes(hookSource, "saveProjectAgentMessagesToServer", "agent chat save effect");
+assertIncludes(hookSource, "createChatSession", "agent new session controller");
+assertIncludes(hookSource, "switchChatSession", "agent session switch controller");
+assertIncludes(hookSource, "refreshChatSessions", "agent session refresh controller");
+assertIncludes(hookSource, "saveProjectAgentChatToServer", "agent chat session save effect");
+assertNotIncludes(hookSource, "messages.length === 0) return", "agent chat save empty-session guard");
+assertIncludes(assistantPanelSource, "AgentSessionHistoryDrawer", "agent history drawer UI");
+assertIncludes(assistantPanelSource, "历史会话", "agent history label");
+assertIncludes(assistantPanelSource, "新建会话", "agent new session label");
 
 const tempRoot = await mkdtemp(path.join(os.tmpdir(), "minflow-agent-chat-"));
 const projectsDir = path.join(tempRoot, "projects");
@@ -214,17 +291,48 @@ try {
       : {}),
   }));
 
-  const written = await writeAgentChat(projectsDir, projectId, oversizedMessages);
-  assert.equal(written.messages.length, MAX_MESSAGES);
-  assert.equal(written.messages.at(-1).content.length, MAX_CONTENT_LENGTH);
-  assert.equal(written.messages.at(-1).attachments[0].imageUrl, undefined);
-  assert.equal(written.messages.at(-1).attachments[1].imageUrl, undefined);
-  assert.equal(written.messages.at(-1).visualBriefTaskRefs[0].taskId, "visual_brief_task_verify");
-  assert.deepEqual(written.messages.at(-1).visualBriefTaskRefs[0].generatedNodeIds, ["generated_1", "generated_2"]);
+  const legacyWritten = await writeAgentChat(projectsDir, projectId, oversizedMessages);
+  assert.equal(legacyWritten.version, 2);
+  assert.equal(legacyWritten.sessions.length, 1);
+  assert.equal(legacyWritten.messages.length, MAX_MESSAGES);
+  assert.equal(legacyWritten.sessions[0].messages.length, MAX_MESSAGES);
+  assert.equal(legacyWritten.messages.at(-1).content.length, MAX_CONTENT_LENGTH);
+  assert.equal(legacyWritten.messages.at(-1).attachments[0].imageUrl, undefined);
+  assert.equal(legacyWritten.messages.at(-1).attachments[1].imageUrl, undefined);
+  assert.equal(legacyWritten.messages.at(-1).visualBriefTaskRefs[0].taskId, "visual_brief_task_verify");
+  assert.deepEqual(legacyWritten.messages.at(-1).visualBriefTaskRefs[0].generatedNodeIds, ["generated_1", "generated_2"]);
+
+  const multiSessionInput = {
+    activeSessionId: "session_two",
+    sessions: [
+      createSession([{ id: "one", role: "user", content: "第一个会话", createdAt: "2026-01-01T00:00:00.000Z" }], "session_one"),
+      createSession([{ id: "two", role: "assistant", content: "第二个会话", createdAt: "2026-01-01T00:00:00.000Z" }], "session_two"),
+    ],
+  };
+  const multiWritten = await writeAgentChat(projectsDir, projectId, multiSessionInput);
+  assert.equal(multiWritten.activeSessionId, "session_two");
+  assert.equal(multiWritten.sessions.length, 2);
+  assert.equal(multiWritten.messages[0].content, "第二个会话");
+
+  const manySessions = await writeAgentChat(projectsDir, projectId, {
+    activeSessionId: "session_54",
+    sessions: Array.from({ length: 55 }, (_, index) =>
+      createSession([{ id: `m_${index}`, role: "user", content: `session ${index}`, createdAt: "2026-01-01T00:00:00.000Z" }], `session_${index}`)
+    ),
+  });
+  assert.equal(manySessions.sessions.length, MAX_SESSIONS);
+  assert.equal(manySessions.sessions[0].id, "session_5");
+  assert.equal(manySessions.activeSessionId, "session_54");
+
+  const emptyWritten = await writeAgentChat(projectsDir, projectId, { activeSessionId: "", sessions: [] });
+  assert.equal(emptyWritten.version, 2);
+  assert.equal(emptyWritten.sessions.length, 1);
+  assert.equal(emptyWritten.messages.length, 0);
 
   const readBack = await readAgentChat(projectsDir, projectId);
   assert.equal(readBack.projectId, projectId);
-  assert.equal(readBack.messages.length, MAX_MESSAGES);
+  assert.equal(readBack.version, 2);
+  assert.equal(readBack.sessions.length, 1);
 
   await writeFile(path.join(projectsDir, `${projectId}.json`), "{}\n", "utf8");
   const entries = await readdir(projectsDir);
