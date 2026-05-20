@@ -331,7 +331,7 @@ function summarizeStyleAndComposition(task: VisualTaskIR, limit: number) {
   );
 }
 
-function formatCompactTextPolicy(policy?: VisualTaskTextPolicy) {
+function formatCompactTextPolicy(policy?: VisualTaskTextPolicy, mode: "new_or_style" | "current_delta" = "new_or_style") {
   if (!policy) return "";
 
   if (policy.userRequestedNoText) {
@@ -339,7 +339,9 @@ function formatCompactTextPolicy(policy?: VisualTaskTextPolicy) {
   }
 
   const instructions: string[] = [];
-  if (policy.allowPosterText || policy.preserveExistingPosterTextStyle) {
+  if (mode === "current_delta" && (policy.preserveExistingPosterTextStyle || policy.allowPosterText)) {
+    instructions.push("Preserve existing title, subtitle, selling-point text, and text layout; do not add, delete, rewrite, or change existing text unless explicitly requested.");
+  } else if (policy.allowPosterText || policy.preserveExistingPosterTextStyle) {
     instructions.push("Clean ecommerce headline, subtitle, or selling-point copy is allowed when it supports the poster design.");
   }
   if (policy.doNotCopyReferenceText) {
@@ -383,7 +385,7 @@ function compileCorrectionFinalImagePrompt(task: VisualTaskIR) {
   const stylePreserve = summarizeStyleAndComposition(task, 3);
   const materialInstructions = compactInstructionList(task.materialInstructions, 3);
   const identityGuard = summarizeProductIdentity(task, primaryAnchor ? 1 : 2);
-  const textPolicy = formatCompactTextPolicy(task.textPolicy);
+  const textPolicy = formatCompactTextPolicy(task.textPolicy, primaryAnchor ? "current_delta" : "new_or_style");
   const negatives = formatCompactNegatives(task.negativeInstructions, task.textPolicy);
   const preserveSentence = delta?.preserveEverythingElse
     ? "Everything else should remain unchanged, including the current composition, product placement, lighting, background, people or hands, poster layout, and overall ecommerce visual quality."
@@ -456,7 +458,7 @@ export function compileFinalImagePromptFromVisualTaskIR(task: VisualTaskIR) {
     primaryAnchor ? 2 : 3
   );
   const identityGuard = summarizeProductIdentity(task, primaryAnchor ? 1 : 2);
-  const textPolicy = formatCompactTextPolicy(task.textPolicy);
+  const textPolicy = formatCompactTextPolicy(task.textPolicy, primaryAnchor ? "current_delta" : "new_or_style");
   const negatives = formatCompactNegatives(task.negativeInstructions, task.textPolicy);
 
   const opening = primaryAnchor

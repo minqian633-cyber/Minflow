@@ -345,6 +345,7 @@ assertIncludes(styleReferencePrompt, "only product appearance reference", "style
 assertIncludes(styleReferencePrompt, "Image 2", "style reference prompt keeps Image 2 style source");
 assertIncludes(styleReferencePrompt, "outdoor blue sky", "style reference prompt keeps outdoor style cues");
 assertIncludes(styleReferencePrompt, "ecommerce", "style reference prompt keeps ecommerce visual target");
+assertIncludes(styleReferencePrompt, "Clean ecommerce headline", "style reference generation can still allow clean ecommerce copy");
 assertNotIncludes(styleReferencePrompt, "product_reference", "style reference prompt should not expose role enums");
 assertNotIncludes(styleReferencePrompt, "style_reference", "style reference prompt should not expose role enums");
 assertNotIncludes(styleReferencePrompt.toLowerCase(), "no text", "style reference prompt should not default to no-text mode");
@@ -391,6 +392,9 @@ assertIncludes(currentImagePrompt, "current image", "continuation prompt uses cu
 assertIncludes(currentImagePrompt, "Only add visible airflow", "continuation prompt keeps latest delta first");
 assertIncludes(currentImagePrompt, "keep everything else unchanged", "continuation prompt preserves current image");
 assertIncludes(currentImagePrompt, "model's face", "continuation prompt keeps airflow direction");
+assertIncludes(currentImagePrompt, "Preserve existing title", "current image delta preserves existing poster text");
+assertIncludes(currentImagePrompt, "do not add, delete, rewrite, or change existing text", "current image delta does not allow automatic copy edits");
+assertNotIncludes(currentImagePrompt, "Clean ecommerce headline", "current image delta should not allow new ecommerce copy");
 assertNotIncludes(currentImagePrompt, "product_reference", "continuation prompt should not expose role enums");
 assertNotIncludes(currentImagePrompt.toLowerCase(), "no text", "continuation prompt should not add no-text unless requested");
 if (countOccurrences(currentImagePrompt, "pink portable fan") > 1) {
@@ -586,6 +590,45 @@ const forbiddenPlan = parseVisualTaskPlan({
 if (forbiddenPlan.taskType === "current_image_delta") {
   throw new Error("VisualTaskPlan schema should reject execution fields like steps");
 }
+const normalizedCurrentDeltaTextPolicy = parseVisualTaskPlan({
+  value: {
+    taskType: "current_image_delta",
+    baseImage: { imageId: "node:current", reason: "selected current result" },
+    references: [],
+    userIntentSummary: "Add airflow.",
+    changeInstructions: ["Only add airflow."],
+    preserveInstructions: ["Keep everything else."],
+    textPolicy: {
+      preserveExistingText: false,
+      allowPosterText: true,
+      userRequestedNoText: false,
+    },
+    finalImagePrompt:
+      "Use the current image as the base image. Only add airflow and keep everything else unchanged. Preserve existing text layout and do not add, delete, rewrite, or change existing text.",
+    userVisibleSummary: "Add airflow.",
+    confidence: 0.9,
+  },
+  contextPack: {
+    userMessage: "就在这版上加一点风吹到脸上的效果，别的都别动。",
+    messageImages: [],
+    selectedImages: [],
+    currentImageCandidates: [],
+    recentVisualBriefTasks: [],
+    capabilities: {
+      canUseMaskEdit: false,
+      canUseInPlaceEdit: false,
+      overwritesExistingImage: false,
+      executionMode: "controlled_regenerate_new_node",
+    },
+  },
+});
+if (
+  normalizedCurrentDeltaTextPolicy.taskType !== "current_image_delta" ||
+  !normalizedCurrentDeltaTextPolicy.textPolicy.preserveExistingText ||
+  normalizedCurrentDeltaTextPolicy.textPolicy.allowPosterText
+) {
+  throw new Error("current_image_delta should preserve existing text and disable automatic poster copy unless text changes are explicit");
+}
 const { validateFinalImagePromptForImageGeneration } = loadTsRuntime("src/lib/workflow-agent/final-image-prompt-validator.ts");
 const validCurrentDelta = {
   taskType: "current_image_delta",
@@ -602,7 +645,7 @@ const validCurrentDelta = {
     userRequestedNoText: false,
   },
   finalImagePrompt:
-    "Use the current image as the base image. Only add visible airflow from the fan outlet toward the model face and keep everything else unchanged, including existing title, subtitle, poster copy, and text layout.",
+    "Use the current image as the base image. Only add visible airflow from the fan outlet toward the model face and keep everything else unchanged, including existing title, subtitle, poster copy, and text layout. Do not add, delete, rewrite, or change existing text.",
   userVisibleSummary: "Add airflow only.",
   confidence: 0.9,
 };
@@ -644,6 +687,15 @@ const noTextPromptCheck = validateFinalImagePromptForImageGeneration({
 });
 if (noTextPromptCheck.ok) {
   throw new Error("Validator should reject no-text wording when userRequestedNoText is false");
+}
+const genericPosterCopyCheck = validateFinalImagePromptForImageGeneration({
+  prompt:
+    "Use the current image as the base image. Only add airflow and keep everything else unchanged, including existing title, subtitle, poster copy, and text layout. Do not add, delete, rewrite, or change existing text. Clean ecommerce headline, subtitle, or selling-point copy is allowed when it supports the poster design.",
+  plan: validCurrentDelta,
+  contextPack: validContextPack,
+});
+if (genericPosterCopyCheck.ok) {
+  throw new Error("Validator should reject generic ecommerce copy permission wording for current_image_delta");
 }
 assertIncludes(composer, "AgentImageSettingsPopover", "agent settings UI");
 assertIncludes(settingsPopover, "DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS", "agent settings defaults");

@@ -92,6 +92,35 @@ function normalizeConfidence(value: unknown) {
   return Math.min(Math.max(numeric, 0), 1);
 }
 
+function normalizeTextSignal(value: string | undefined) {
+  return (value ?? "").replace(/\s+/g, "").toLowerCase();
+}
+
+function userExplicitlyRequestsTextChange(message: string | undefined) {
+  const normalized = normalizeTextSignal(message);
+  if (!normalized) return false;
+
+  return [
+    "\u52a0\u4e00\u4e2a\u6807\u9898",
+    "\u65b0\u589e\u6807\u9898",
+    "\u6dfb\u52a0\u6807\u9898",
+    "\u6539\u6807\u9898",
+    "\u6539\u6587\u6848",
+    "\u4fee\u6539\u6587\u6848",
+    "\u91cd\u65b0\u8bbe\u8ba1\u6587\u6848",
+    "\u52a0\u6587\u6848",
+    "\u6dfb\u52a0\u6587\u6848",
+    "\u52a0\u5356\u70b9",
+    "\u751f\u6210\u6807\u9898",
+    "\u751f\u6210\u6587\u6848",
+    "addheadline",
+    "addtitle",
+    "changecopy",
+    "rewritecopy",
+    "addcopy",
+  ].some((keyword) => normalized.includes(keyword));
+}
+
 function hasForbiddenExecutionKeys(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   if (Array.isArray(value)) return value.some(hasForbiddenExecutionKeys);
@@ -225,5 +254,17 @@ export function parseVisualTaskPlan(input: {
     return createFallbackVisualTaskPlan(input.fallbackReason ?? "VisualTaskPlanner returned an invalid plan.");
   }
 
-  return parsed.data;
+  if (parsed.data.taskType !== "current_image_delta" || parsed.data.textPolicy.userRequestedNoText) {
+    return parsed.data;
+  }
+
+  const allowsTextChange = userExplicitlyRequestsTextChange(input.contextPack?.userMessage);
+  return {
+    ...parsed.data,
+    textPolicy: {
+      ...parsed.data.textPolicy,
+      preserveExistingText: true,
+      allowPosterText: allowsTextChange,
+    },
+  };
 }

@@ -14,7 +14,9 @@ const VISUAL_TASK_PLANNER_SYSTEM_PROMPT = [
   "Do not output patches, toolCalls, steps, markdown, or explanatory prose outside JSON.",
   "Do not put internal backend terms in finalImagePrompt. Avoid words like Visual Intent Router, VisualBriefPlan, run_image_generation, executionMode, controlled regenerate, in-place edit, mask, node, patch, toolCall, schema, Zod, product_reference, style_reference, edit_target.",
   "For current_image_delta, finalImagePrompt must say to use the current/base image, only apply the requested change, and keep everything else unchanged.",
-  "If existing poster text should be preserved, say to preserve existing title, subtitle, selling-point text, and text layout. Do not say no text unless the user explicitly asks for no text.",
+  "For current_image_delta with keep-everything-else wording, preserve existing title, subtitle, selling-point text, and text layout. Say not to add, delete, rewrite, or change existing text unless the user explicitly asks to change text.",
+  "For current_image_delta, do not use generic first-poster-generation copy permission wording such as clean ecommerce headline, subtitle, or selling-point copy is allowed. That wording is only suitable for new/reference-style poster generation, not local deltas on an existing image.",
+  "Do not say no text unless the user explicitly asks for no text.",
   "Return JSON only with this shape: { taskType, baseImage, references, userIntentSummary, changeInstructions, preserveInstructions, textPolicy, finalImagePrompt, userVisibleSummary, confidence, clarificationQuestion }.",
 ].join("\n");
 

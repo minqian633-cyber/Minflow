@@ -38,6 +38,20 @@ const noTextPatterns = [
   /去掉所有文字/,
 ];
 
+const currentDeltaPosterCopyPermissionPatterns = [
+  /clean ecommerce headline/i,
+  /subtitle,\s*or\s*selling-?point copy is allowed/i,
+  /selling-?point copy is allowed/i,
+  /headline,\s*subtitle/i,
+  /文案可生成/,
+  /允许新增标题/,
+  /允许新增卖点/,
+  /允许生成文案/,
+  /生成标题/,
+  /生成文案/,
+  /生成卖点文案/,
+];
+
 function hasAny(value: string, patterns: RegExp[]) {
   return patterns.some((pattern) => pattern.test(value));
 }
@@ -110,15 +124,35 @@ function promptMentionsTextPreservation(prompt: string) {
   const normalized = normalize(prompt);
   return [
     "existing text",
+    "existing title",
+    "preserve existing",
     "headline",
     "subtitle",
     "poster copy",
     "text layout",
+    "保留已有文字",
+    "保留文字内容",
+    "保留原有文字",
     "标题",
     "副标题",
     "文案",
     "文字版式",
     "卖点",
+  ].some((phrase) => normalized.includes(phrase.toLowerCase()));
+}
+
+function promptForbidsTextRewrite(prompt: string) {
+  const normalized = normalize(prompt);
+  return [
+    "do not add, delete, rewrite, or change existing text",
+    "do not add, delete, or rewrite existing text",
+    "do not delete or rewrite existing text",
+    "do not add or rewrite text",
+    "not add, delete, rewrite",
+    "不新增、不删除、不改写已有文字",
+    "不要新增、删除或改写已有文字",
+    "不要删除或改写已有文字",
+    "不改写已有文字",
   ].some((phrase) => normalized.includes(phrase.toLowerCase()));
 }
 
@@ -141,6 +175,9 @@ export function validateFinalImagePromptForImageGeneration(input: {
   }
 
   if (input.plan.taskType === "current_image_delta") {
+    if (!input.plan.textPolicy.userRequestedNoText && hasAny(prompt, currentDeltaPosterCopyPermissionPatterns)) {
+      issues.push("current_image_delta prompt must not allow new ecommerce headline or selling-point copy.");
+    }
     if (!promptMentionsCurrentImage(prompt)) {
       issues.push("current_image_delta prompt must mention the current/base image.");
     }
@@ -150,14 +187,17 @@ export function validateFinalImagePromptForImageGeneration(input: {
     if (!promptMentionsKeepRest(prompt)) {
       issues.push("current_image_delta prompt must preserve everything else.");
     }
+    if (!input.plan.textPolicy.userRequestedNoText && (!promptMentionsTextPreservation(prompt) || !promptForbidsTextRewrite(prompt))) {
+      issues.push("current_image_delta prompt must preserve existing text content and layout without adding, deleting, or rewriting text.");
+    }
   }
 
   if (
     input.plan.textPolicy.preserveExistingText &&
     messageRequestsKeepRest(input.contextPack.userMessage) &&
-    !promptMentionsTextPreservation(prompt)
+    (!promptMentionsTextPreservation(prompt) || !promptForbidsTextRewrite(prompt))
   ) {
-    issues.push("Prompt should preserve existing poster text and layout for this current-image delta.");
+    issues.push("Prompt should preserve existing poster text and layout without adding, deleting, or rewriting text.");
   }
 
   return {
