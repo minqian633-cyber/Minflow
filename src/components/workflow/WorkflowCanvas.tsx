@@ -243,6 +243,7 @@ const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
 const NODE_RESIZE_HISTORY_EVENT = "minflow:workflow-node-resize-history";
 const NODE_IMAGE_DOWNLOAD_EVENT = "minflow:workflow-node-image-download";
 const NODE_IMAGE_PREVIEW_EVENT = "minflow:workflow-node-image-preview";
+const NODE_IMAGE_SET_PRIMARY_EVENT = "minflow:workflow-node-image-set-primary";
 const CANVAS_GROUP_PADDING = 28;
 const CANVAS_GROUP_TOOLBAR_OFFSET = 18;
 const CANVAS_LAYOUT_GAP = 72;
@@ -1772,27 +1773,6 @@ function getImageCountForRequest(multiplier: string) {
   return Math.min(Math.max(count, 1), 8);
 }
 
-function getGeneratedImageGridColumns(count: number) {
-  if (count <= 1) return 1;
-  if (count <= 2) return 2;
-  if (count <= 4) return 2;
-  return 4;
-}
-
-function getGeneratedImageGridPosition(input: {
-  basePosition: { x: number; y: number };
-  index: number;
-  total: number;
-  cellWidth: number;
-  cellHeight: number;
-}) {
-  const columns = getGeneratedImageGridColumns(input.total);
-  return {
-    x: input.basePosition.x + (input.index % columns) * input.cellWidth,
-    y: input.basePosition.y + Math.floor(input.index / columns) * input.cellHeight,
-  };
-}
-
 function buildCancelledGenerationError() {
   const error = new Error("IMAGE_GENERATION_CANCELLED");
   error.name = "AbortError";
@@ -3053,25 +3033,96 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [showNotice, trackAssetObjectUrl]
   );
 
+  const setWorkflowNodePrimaryImage = useCallback(
+    (nodeId: string, artifactId: string) => {
+      const before = getCurrentCanvasSnapshot();
+      const targetNode = before.nodes.find((currentNode) => currentNode.id === nodeId);
+      if (!targetNode || targetNode.data.kind !== "image") return;
+
+      const targetArtifact = (targetNode.data.artifacts ?? []).find(
+        (artifact) => artifact.id === artifactId && artifact.kind === "image" && typeof artifact.url === "string" && artifact.url.trim()
+      );
+      if (!targetArtifact?.url) {
+        showNotice("没有找到这张图片。");
+        return;
+      }
+
+      const currentParams = targetNode.data.params as WorkflowImageParams;
+      if (currentParams.sourceImageArtifactId === targetArtifact.id && currentParams.sourceImageUrl === targetArtifact.url) return;
+
+      const nextParams: WorkflowImageParams = {
+        ...currentParams,
+        sourceKind: "generated",
+        sourceImageUrl: targetArtifact.url,
+        sourceImageName: targetArtifact.label,
+        sourceImageArtifactId: targetArtifact.id,
+        sourceImageWidth: targetArtifact.width,
+        sourceImageHeight: targetArtifact.height,
+      };
+
+      const nextNodes = before.nodes.map((currentNode): WorkflowCanvasNode => {
+        if (currentNode.id === nodeId && currentNode.data.kind === "image") {
+          return {
+            ...currentNode,
+            data: {
+              ...currentNode.data,
+              params: nextParams,
+            },
+          };
+        }
+
+        const references = currentNode.data.references ?? [];
+        let hasUpdatedReference = false;
+        const nextReferences = references.map((reference) => {
+          if (reference.sourceNodeId !== nodeId) return reference;
+          hasUpdatedReference = true;
+          return {
+            ...reference,
+            label: targetArtifact.label,
+            imageUrl: targetArtifact.url,
+            imageName: targetArtifact.label,
+            imageArtifactId: targetArtifact.id,
+          };
+        });
+
+        if (!hasUpdatedReference) return currentNode;
+        return {
+          ...currentNode,
+          data: {
+            ...currentNode.data,
+            references: nextReferences,
+          },
+        };
+      });
+
+      applyCanvasStateChange("设置图片主图", createCanvasSnapshotRef.current(nextNodes, before.edges, before.selection), before);
+      showNotice("已设为主图。");
+    },
+    [applyCanvasStateChange, getCurrentCanvasSnapshot, showNotice]
+  );
+
   const downloadWorkflowNodeImage = useCallback(
-    async (nodeId: string) => {
+    async (nodeId: string, artifactId?: string) => {
       const node = nodesRef.current.find((currentNode) => currentNode.id === nodeId);
       if (!node || node.data.kind !== "image") return;
 
       const imageParams = node.data.params as WorkflowImageParams;
-      const fileName = getNodeImageFileName(node, imageParams);
+      const artifact = artifactId ? (node.data.artifacts ?? []).find((item) => item.id === artifactId && item.kind === "image") : null;
+      const fileName = artifact?.label || getNodeImageFileName(node, imageParams);
 
       try {
         showNotice("正在保存节点图片...");
 
         let imageBlob: Blob | null = null;
-        if (imageParams.sourceImageArtifactId) {
-          const asset = await getWorkflowAsset(imageParams.sourceImageArtifactId).catch(() => null);
+        const imageArtifactId = artifact?.id || imageParams.sourceImageArtifactId;
+        const imageUrl = artifact?.url || imageParams.sourceImageUrl;
+        if (imageArtifactId) {
+          const asset = await getWorkflowAsset(imageArtifactId).catch(() => null);
           imageBlob = asset?.blob ?? null;
         }
 
-        if (!imageBlob && imageParams.sourceImageUrl) {
-          const response = await fetch(imageParams.sourceImageUrl);
+        if (!imageBlob && imageUrl) {
+          const response = await fetch(imageUrl);
           if (!response.ok) throw new Error("读取节点图片失败");
           imageBlob = await response.blob();
         }
@@ -3104,9 +3155,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
   useEffect(() => {
     const handleNodeImageDownload = (event: Event) => {
-      const detail = (event as CustomEvent<{ nodeId?: string }>).detail;
+      const detail = (event as CustomEvent<{ nodeId?: string; artifactId?: string }>).detail;
       if (!detail?.nodeId) return;
-      void downloadWorkflowNodeImage(detail.nodeId);
+      void downloadWorkflowNodeImage(detail.nodeId, detail.artifactId);
     };
 
     const handleNodeImagePreview = (event: Event) => {
@@ -3115,13 +3166,21 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       void openWorkflowNodeImagePreview(detail.nodeId);
     };
 
+    const handleNodeImageSetPrimary = (event: Event) => {
+      const detail = (event as CustomEvent<{ nodeId?: string; artifactId?: string }>).detail;
+      if (!detail?.nodeId || !detail.artifactId) return;
+      setWorkflowNodePrimaryImage(detail.nodeId, detail.artifactId);
+    };
+
     window.addEventListener(NODE_IMAGE_DOWNLOAD_EVENT, handleNodeImageDownload as EventListener);
     window.addEventListener(NODE_IMAGE_PREVIEW_EVENT, handleNodeImagePreview as EventListener);
+    window.addEventListener(NODE_IMAGE_SET_PRIMARY_EVENT, handleNodeImageSetPrimary as EventListener);
     return () => {
       window.removeEventListener(NODE_IMAGE_DOWNLOAD_EVENT, handleNodeImageDownload as EventListener);
       window.removeEventListener(NODE_IMAGE_PREVIEW_EVENT, handleNodeImagePreview as EventListener);
+      window.removeEventListener(NODE_IMAGE_SET_PRIMARY_EVENT, handleNodeImageSetPrimary as EventListener);
     };
-  }, [downloadWorkflowNodeImage, openWorkflowNodeImagePreview]);
+  }, [downloadWorkflowNodeImage, openWorkflowNodeImagePreview, setWorkflowNodePrimaryImage]);
 
   useEffect(() => {
     if (activeModal !== "assets") return;
@@ -5585,74 +5644,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           };
         }
 
-        const resultSizes = generatedResults.map((result) =>
-          getFallbackImageNodeSnapSize({
-            ...imageParams,
-            sourceImageWidth: result.dimensions.width,
-            sourceImageHeight: result.dimensions.height,
-            displayImageWidth: undefined,
-            displayImageHeight: undefined,
-          })
-        );
-        const cellWidth = Math.max(...resultSizes.map((size) => size.width), 360) + 96;
-        const cellHeight = Math.max(...resultSizes.map((size) => size.height), 320) + 96;
         const artifactIds = generatedResults.map((result) => result.artifact.id);
-        const additionalNodes = generatedResults.slice(1).map((result, index) => {
-          const resultIndex = index + 1;
-          const position = getGeneratedImageGridPosition({
-            basePosition: currentTargetNode.position,
-            index: resultIndex,
-            total: generatedResults.length,
-            cellWidth,
-            cellHeight,
-          });
-          const childNode = createWorkflowNode("image", position, currentSnapshot.nodes.length + index);
-          const childParams: WorkflowImageParams = {
-            ...(childNode.data.params as WorkflowImageParams),
-            prompt: imageParams.prompt,
-            model: imageParams.model,
-            sourceKind: "generated",
-            sourcePrompt: prompt,
-            sourceModelName: imageParams.model,
-            sourceImageUrl: result.displayUrl,
-            sourceImageName: result.imageName,
-            sourceImageArtifactId: result.imageArtifactId,
-            sourceImageWidth: result.dimensions.width,
-            sourceImageHeight: result.dimensions.height,
-            aspectRatio: imageParams.aspectRatio,
-            quality: imageParams.quality,
-            resolution: imageParams.resolution,
-            cameraControl: imageParams.cameraControl,
-            panorama: imageParams.panorama,
-            multiplier: "1x",
-            price: imageParams.price,
-          };
-
-          return {
-            ...childNode,
-            selected: true,
-            data: {
-              ...childNode.data,
-              title: `${generationTargetNode.data.title} ${resultIndex + 1}`,
-              status: "success",
-              references: currentTargetNode.data.references ?? childNode.data.references,
-              visualBrief: currentTargetNode.data.visualBrief,
-              params: childParams,
-              artifacts: [result.artifact],
-              history: upsertNodeHistoryEntry(childNode.data.history ?? [], {
-                id: `${runId}-${resultIndex + 1}`,
-                status: "success",
-                startedAt: historyStartedAt,
-                completedAt,
-                inputArtifactIds,
-                outputArtifactIds: [result.artifact.id],
-                message: "图片生成完成",
-              }),
-              outputs: updateNodeOutputArtifacts(childNode.data.outputs, "image", [result.artifact.id]),
-            },
-          } satisfies WorkflowCanvasNode;
-        });
-        const generatedNodeIds = [generationTargetNode.id, ...additionalNodes.map((node) => node.id)];
+        const generatedNodeIds = [generationTargetNode.id];
         const nextNodes = [
           ...currentSnapshot.nodes.map((currentNode): WorkflowCanvasNode => {
             if (currentNode.id === generationTargetNode.id && currentNode.data.kind === "image") {
@@ -5723,7 +5716,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
               },
             };
           }),
-          ...additionalNodes,
         ];
         const historyBeforeNodes = currentSnapshot.nodes.map((currentNode) => {
           if (currentNode.id !== generationTargetNode.id || !originalTargetNode) {
@@ -5750,7 +5742,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         );
         showNotice(
           generatedResults.length > 1
-            ? `图片生成完成，已在画布展开 ${generatedResults.length} 张结果。`
+            ? `图片生成完成，已收纳为 ${generatedResults.length} 张结果。`
             : "图片生成完成，结果已回填到 Image 节点并写入历史。"
         );
         return {

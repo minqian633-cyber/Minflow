@@ -152,6 +152,25 @@ function resolveUsableImage(node: WorkflowCanvasNode): ResolvedUsableImage | und
   const imageArtifacts = (node.data.artifacts ?? []).filter((artifact) => artifact.kind === "image");
   const artifactById = new Map(imageArtifacts.map((artifact) => [artifact.id, artifact]));
 
+  if (params.sourceImageArtifactId) {
+    const artifact = artifactById.get(params.sourceImageArtifactId);
+    if (artifact?.url && isUsableImageUrl(artifact.url)) {
+      return {
+        source: "param_artifact",
+        imageUrl: artifact.url,
+        artifactId: artifact.id,
+      };
+    }
+  }
+
+  if (isUsableImageUrl(params.sourceImageUrl)) {
+    return {
+      source: "param_url",
+      imageUrl: params.sourceImageUrl,
+      artifactId: params.sourceImageArtifactId || undefined,
+    };
+  }
+
   for (const historyEntry of [...(node.data.history ?? [])].reverse()) {
     if (historyEntry.status !== "success") continue;
     for (const artifactId of [...historyEntry.outputArtifactIds].reverse()) {
@@ -194,25 +213,6 @@ function resolveUsableImage(node: WorkflowCanvasNode): ResolvedUsableImage | und
       imageUrl: nodeImageUrl,
       artifactId: params.sourceImageArtifactId || undefined,
     };
-  }
-
-  if (isUsableImageUrl(params.sourceImageUrl)) {
-    return {
-      source: "param_url",
-      imageUrl: params.sourceImageUrl,
-      artifactId: params.sourceImageArtifactId || undefined,
-    };
-  }
-
-  if (params.sourceImageArtifactId) {
-    const artifact = artifactById.get(params.sourceImageArtifactId);
-    if (artifact?.url && isUsableImageUrl(artifact.url)) {
-      return {
-        source: "param_artifact",
-        imageUrl: artifact.url,
-        artifactId: artifact.id,
-      };
-    }
   }
 
   return undefined;

@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { NodeProps } from "@xyflow/react";
 import { Handle, Position, useReactFlow } from "@xyflow/react";
-import { Brush, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, Plus, Scissors, Sparkles } from "lucide-react";
+import { Brush, ChevronDown, ChevronRight, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, Plus, Scissors, Sparkles } from "lucide-react";
 import { DETAIL_PAGE_STITCH_WORKFLOW_ROLE } from "./workflow-detail-page-template";
-import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams, WorkflowTextParams } from "./workflow-types";
+import type { WorkflowArtifact, WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams, WorkflowTextParams } from "./workflow-types";
 
 const handleClassName =
   "mf-node-handle !z-[12] !flex !h-6 !w-6 !items-center !justify-center !rounded-full !border !border-[var(--mf-node-handle-border)] !bg-[var(--mf-node-handle-bg)] !text-[var(--mf-node-handle-text)] !transition hover:!border-[#52ffd5] hover:!text-[#52ffd5] shadow-[0_0_0_1px_rgba(255,255,255,0.05)]";
@@ -13,6 +13,7 @@ const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
 const NODE_RESIZE_HISTORY_EVENT = "minflow:workflow-node-resize-history";
 const NODE_IMAGE_DOWNLOAD_EVENT = "minflow:workflow-node-image-download";
 const NODE_IMAGE_PREVIEW_EVENT = "minflow:workflow-node-image-preview";
+const NODE_IMAGE_SET_PRIMARY_EVENT = "minflow:workflow-node-image-set-primary";
 
 const imageToolbarActions: Array<{
   label: string;
@@ -82,6 +83,33 @@ function constrainImageFrameWidth(width: number, ratio: number) {
   };
 }
 
+function getLatestImageBatchArtifacts(data: WorkflowCanvasNode["data"]) {
+  const imageArtifacts = (data.artifacts ?? []).filter(
+    (artifact): artifact is WorkflowArtifact & { url: string } => artifact.kind === "image" && typeof artifact.url === "string" && artifact.url.trim().length > 0
+  );
+  const artifactById = new Map(imageArtifacts.map((artifact) => [artifact.id, artifact]));
+
+  for (const historyEntry of [...(data.history ?? [])].reverse()) {
+    if (historyEntry.status !== "success") continue;
+    const artifacts = historyEntry.outputArtifactIds.flatMap((artifactId) => {
+      const artifact = artifactById.get(artifactId);
+      return artifact ? [artifact] : [];
+    });
+    if (artifacts.length > 1) return artifacts;
+  }
+
+  for (const output of data.outputs ?? []) {
+    if (output.kind !== "image") continue;
+    const artifacts = output.artifactIds.flatMap((artifactId) => {
+      const artifact = artifactById.get(artifactId);
+      return artifact ? [artifact] : [];
+    });
+    if (artifacts.length > 1) return artifacts;
+  }
+
+  return [];
+}
+
 function ImageToolbar({ onDownload, onPreview }: { onDownload: (event: ReactMouseEvent<HTMLButtonElement>) => void; onPreview: (event: ReactMouseEvent<HTMLButtonElement>) => void }) {
   const toolActions: Array<{
     label: string;
@@ -146,9 +174,15 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
   const textBoxHeight = textParams?.textBoxHeight ?? 300;
   const [measuredImageSize, setMeasuredImageSize] = useState<{ url: string; width: number; height: number } | null>(null);
   const [measuredTextBoxSize, setMeasuredTextBoxSize] = useState<{ width: number; height: number } | null>(null);
+  const [isImageBatchExpanded, setIsImageBatchExpanded] = useState(false);
   const measuredSourceImageSize = measuredImageSize?.url === sourceImageUrl ? measuredImageSize : null;
   const sourceImageWidth = imageParams?.sourceImageWidth || measuredSourceImageSize?.width;
   const sourceImageHeight = imageParams?.sourceImageHeight || measuredSourceImageSize?.height;
+  const imageBatchArtifacts = useMemo(
+    () => (data.kind === "image" && !isLongImageStitchNode ? getLatestImageBatchArtifacts(data) : []),
+    [data, isLongImageStitchNode]
+  );
+  const hasImageBatch = imageBatchArtifacts.length > 1;
   const imageFrameSize = useMemo(
     () => {
       if (!imageParams) return null;
@@ -181,6 +215,16 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
     isLongImageStitchNode && imageFrameSize && sourceImageWidth && sourceImageHeight
       ? Math.max(imageFrameSize.height, Math.round((imageFrameSize.width * sourceImageHeight) / sourceImageWidth))
       : imageFrameSize?.height;
+  const batchGridGap = 24;
+  const batchGridColumns = hasImageBatch ? 2 : 1;
+  const batchGridRows = hasImageBatch ? Math.ceil(imageBatchArtifacts.length / batchGridColumns) : 1;
+  const batchFrameSize =
+    imageFrameSize && hasImageBatch && isImageBatchExpanded
+      ? {
+          width: imageFrameSize.width * batchGridColumns + batchGridGap * (batchGridColumns - 1),
+          height: imageFrameSize.height * batchGridRows + batchGridGap * (batchGridRows - 1),
+        }
+      : imageFrameSize;
   const [progressNow, setProgressNow] = useState<number | null>(null);
   const displayProgress = useMemo(() => {
     if (!isNodeRunning) return 0;
@@ -429,6 +473,15 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
     [id]
   );
 
+  const requestBatchImageDownload = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>, artifactId: string) => {
+      event.preventDefault();
+      event.stopPropagation();
+      window.dispatchEvent(new CustomEvent(NODE_IMAGE_DOWNLOAD_EVENT, { detail: { nodeId: id, artifactId } }));
+    },
+    [id]
+  );
+
   const requestImagePreview = useCallback(
     (event: ReactMouseEvent<HTMLButtonElement>) => {
       event.preventDefault();
@@ -438,14 +491,30 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
     [id]
   );
 
+  const requestPrimaryImage = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>, artifactId: string) => {
+      event.preventDefault();
+      event.stopPropagation();
+      window.dispatchEvent(new CustomEvent(NODE_IMAGE_SET_PRIMARY_EVENT, { detail: { nodeId: id, artifactId } }));
+      setIsImageBatchExpanded(false);
+    },
+    [id]
+  );
+
+  const toggleImageBatchExpanded = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsImageBatchExpanded((current) => !current);
+  }, []);
+
   return (
-    <div className="group relative select-none" style={imageFrameSize ? { width: imageFrameSize.width } : data.kind === "text" ? { width: textFrameWidth } : undefined}>
+    <div className="group relative select-none" style={batchFrameSize ? { width: batchFrameSize.width } : data.kind === "text" ? { width: textFrameWidth } : undefined}>
       <div className={`${data.kind === "image" && !isLongImageStitchNode ? "hidden " : ""}mb-2 flex items-center gap-2 px-2 text-[15px] font-semibold text-zinc-300`}>
         <TitleIcon className="h-4 w-4 text-zinc-400" />
         <span>{displayTitle}</span>
         {data.kind === "image" && !isLongImageStitchNode ? <span className="ml-auto pr-2 text-xs text-zinc-400">上传</span> : null}
       </div>
-      {data.kind === "image" && sourceImageUrl && selected && !isImageGenerating && !isLongImageStitchNode ? (
+      {data.kind === "image" && sourceImageUrl && selected && !isImageGenerating && !isLongImageStitchNode && !hasImageBatch ? (
         <ImageToolbar onDownload={requestImageDownload} onPreview={requestImagePreview} />
       ) : null}
 
@@ -463,7 +532,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
             : "",
           data.kind !== "text" && selected ? "border-[#00f0bd] shadow-[0_0_0_1px_rgba(0,240,189,0.75)]" : data.kind !== "text" ? "border-white/8" : "",
         ].join(" ")}
-        style={imageFrameSize ? { height: imageFrameSize.height } : data.kind === "text" ? { width: textFrameWidth, height: textFrameHeight } : undefined}
+        style={batchFrameSize ? { height: batchFrameSize.height } : data.kind === "text" ? { width: textFrameWidth, height: textFrameHeight } : undefined}
       >
         {data.kind === "text" && textParams ? (
           <textarea
@@ -503,16 +572,93 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
                   上下滚动查看长图
                 </div>
               </>
+            ) : hasImageBatch && imageFrameSize ? (
+              <>
+                {isImageBatchExpanded ? (
+                  <div
+                    className="grid h-full w-full"
+                    style={{
+                      gridTemplateColumns: `repeat(${batchGridColumns}, ${imageFrameSize.width}px)`,
+                      gridAutoRows: `${imageFrameSize.height}px`,
+                      gap: batchGridGap,
+                    }}
+                  >
+                    {imageBatchArtifacts.map((artifact) => {
+                      const isPrimaryArtifact = artifact.id === imageParams?.sourceImageArtifactId || artifact.url === sourceImageUrl;
+                      const batchActionTopClass = isPrimaryArtifact ? "top-[68px]" : "top-4";
+
+                      return (
+                        <div
+                          key={artifact.id}
+                          className={[
+                            "group/image relative overflow-hidden rounded-[17px] bg-zinc-950/70 bg-cover bg-center bg-no-repeat",
+                            isPrimaryArtifact ? "ring-2 ring-[#52ffd5]/80" : "",
+                          ].join(" ")}
+                          style={{ backgroundImage: `url(${artifact.url})` }}
+                        >
+                          {isPrimaryArtifact ? (
+                            <button
+                              type="button"
+                              onClick={toggleImageBatchExpanded}
+                              className="nodrag nopan absolute right-4 top-4 z-20 inline-flex items-center gap-1 rounded-[18px] bg-black/62 px-5 py-3 text-[26px] font-semibold text-white shadow-[0_12px_26px_rgba(0,0,0,0.3)] backdrop-blur transition hover:bg-black/76"
+                              aria-label="收起多图结果"
+                            >
+                              {imageBatchArtifacts.length}张
+                              <ChevronDown className="h-5 w-5" />
+                            </button>
+                          ) : null}
+                          <div className={`nodrag nopan absolute right-4 ${batchActionTopClass} flex items-center gap-2 opacity-0 transition group-hover/image:opacity-100`}>
+                            <button
+                              type="button"
+                              disabled={isPrimaryArtifact}
+                              onClick={(event) => requestPrimaryImage(event, artifact.id)}
+                              className="rounded-full bg-black/68 px-4 py-2 text-[13px] font-semibold text-white shadow-[0_10px_24px_rgba(0,0,0,0.32)] backdrop-blur transition hover:bg-black/80 disabled:cursor-default disabled:text-[#52ffd5]"
+                            >
+                              {isPrimaryArtifact ? "主图" : "设为主图"}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="下载图片"
+                              onClick={(event) => requestBatchImageDownload(event, artifact.id)}
+                              className="flex h-10 w-10 items-center justify-center rounded-full bg-black/68 text-white shadow-[0_10px_24px_rgba(0,0,0,0.32)] backdrop-blur transition hover:bg-black/80"
+                            >
+                              <Download className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div
+                    className="h-full w-full overflow-hidden rounded-[17px] bg-zinc-950/70 bg-cover bg-center bg-no-repeat"
+                    style={{ backgroundImage: `url(${sourceImageUrl})` }}
+                  />
+                )}
+                {!isImageBatchExpanded ? (
+                  <button
+                    type="button"
+                    onClick={toggleImageBatchExpanded}
+                    className="nodrag nopan absolute right-4 top-4 z-20 inline-flex items-center gap-1 rounded-[18px] bg-black/62 px-5 py-3 text-[26px] font-semibold text-white shadow-[0_12px_26px_rgba(0,0,0,0.3)] backdrop-blur transition hover:bg-black/76"
+                    aria-label="展开多图结果"
+                  >
+                    {imageBatchArtifacts.length}张
+                    <ChevronRight className="h-5 w-5" />
+                  </button>
+                ) : null}
+              </>
             ) : (
               <div
                 className="h-full w-full overflow-hidden rounded-[17px] bg-zinc-950/70 bg-cover bg-center bg-no-repeat"
                 style={{ backgroundImage: `url(${sourceImageUrl})` }}
               />
             )}
+            {!hasImageBatch ? (
             <div className="absolute bottom-5 left-5 right-5 flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/45 px-2.5 py-1.5 text-[11px] text-zinc-200 backdrop-blur">
               <ImageIcon className="h-3.5 w-3.5 shrink-0 text-[#52ffd5]" />
               <span className="min-w-0 truncate">{sourceImageName || "已加载图片"}</span>
             </div>
+            ) : null}
             {imageFrameSize ? (
               <>
                 <button
