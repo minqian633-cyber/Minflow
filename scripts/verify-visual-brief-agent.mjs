@@ -427,6 +427,32 @@ const noTextPrompt = compileFinalImagePromptFromVisualTaskIR({
 });
 assertIncludes(noTextPrompt.toLowerCase(), "no text", "explicit no-text request should allow no-text prompt wording");
 
+const backendPromptTerms = [
+  "VisualTaskGateway",
+  "VisualTaskPlanner",
+  "VisualBrief",
+  "VisualIntent",
+  "VisualTaskIR",
+  "run_image_generation",
+  "toolCall",
+  "patch",
+  "schema",
+  "Zod",
+  "executionMode",
+  "orchestrator",
+  "Gateway",
+  "Planner",
+  "validator",
+  "route contract",
+  "fallbackRoute",
+  "diagnostic",
+];
+for (const prompt of [styleReferencePrompt, currentImagePrompt, noTextPrompt]) {
+  for (const term of backendPromptTerms) {
+    assertNotIncludes(prompt, term, `finalImagePrompt should not include backend term ${term}`);
+  }
+}
+
 assertNotIncludes(visualIntentBriefBody, "GPT-5.5 Visual Intent Router", "visual intent planner message should not include router prose");
 assertNotIncludes(visualIntentBriefBody, "run_image_generation", "visual intent planner message should not include tool names");
 assertNotIncludes(visualIntentBriefBody, "执行方式约束", "visual intent planner message should not include execution policy prose");
@@ -548,10 +574,13 @@ assertIncludes(orchestrator, "plan.confidence < 0.65", "gated execution confiden
 assertIncludes(orchestrator, "finalImagePromptOverride: plan.finalImagePrompt", "gated execution uses validated GPT final prompt");
 assertIncludes(orchestrator, "decideVisualTaskRoute", "orchestrator computes visual task gateway dry-run route");
 assertIncludes(orchestrator, "visual_task_gateway_decision", "orchestrator logs visual task gateway diagnostics");
-assertIncludes(orchestrator, "visualTaskGatewayDecision.route === \"text_to_image\"", "gateway only takes over isolated text-to-image route");
-assertIncludes(orchestrator, "visualBriefReferenceImages.length === 0", "text-to-image gate requires no reference images");
-assertIncludes(orchestrator, "!hasVisualTaskContextImages", "text-to-image gate requires no visual task context images");
-assertIncludes(orchestrator, "getSelectedImageSummaries(input.canvasContext).length === 0", "text-to-image gate requires no selected image");
+assertIncludes(orchestrator, "canRunGatewayTextToImage", "orchestrator has consolidated text-to-image route guard");
+assertIncludes(orchestrator, "input.decision.route === \"text_to_image\"", "gateway only takes over isolated text-to-image route");
+assertIncludes(orchestrator, "canRunGatewayCorrection", "orchestrator has consolidated correction route guard");
+assertIncludes(orchestrator, "buildGatewayClarificationPlan", "orchestrator has gateway clarification boundary");
+assertIncludes(orchestrator, "input.referenceImages.length === 0", "text-to-image gate requires no reference images");
+assertIncludes(orchestrator, "!input.hasVisualTaskContextImages", "text-to-image gate requires no visual task context images");
+assertIncludes(orchestrator, "input.selectedImageCount === 0", "text-to-image gate requires no selected image");
 assertIncludes(orchestrator, "buildTextToImageGeneratePlan", "orchestrator creates isolated text-to-image image node plan");
 assertIncludes(orchestrator, "planTextToImage", "orchestrator calls isolated text-to-image planner");
 assertIncludes(orchestrator, "validateTextToImagePlan", "orchestrator validates isolated text-to-image prompt");
@@ -586,6 +615,16 @@ assertIncludes(currentDeltaRouteBody, "buildGatedVisualTaskPlannerPlan", "curren
 assertNotIncludes(currentDeltaRouteBody, "planTextToImage", "current image delta route must not use text-to-image planner");
 assertNotIncludes(currentDeltaRouteBody, "buildGatewayReferenceImageGenerationPlan", "current image delta route must not call reference route execution");
 assertNotIncludes(currentDeltaRouteBody, "buildVisualIntentRoutedPlan", "current image delta route must not fall through to reference VisualIntentRouter chain");
+const textToImageGuardStart = orchestrator.indexOf("function canRunGatewayTextToImage");
+const textToImageGuardEnd = orchestrator.indexOf("function canRunGatewayCorrection", textToImageGuardStart);
+if (textToImageGuardStart === -1 || textToImageGuardEnd === -1) {
+  throw new Error("Missing gateway text-to-image guard function region");
+}
+const textToImageGuardBody = orchestrator.slice(textToImageGuardStart, textToImageGuardEnd);
+assertIncludes(textToImageGuardBody, "input.decision.route === \"text_to_image\"", "text-to-image guard checks gateway route");
+assertIncludes(textToImageGuardBody, "input.referenceImages.length === 0", "text-to-image guard rejects reference images");
+assertIncludes(textToImageGuardBody, "!input.hasVisualTaskContextImages", "text-to-image guard rejects visual task context images");
+assertIncludes(textToImageGuardBody, "input.selectedImageCount === 0", "text-to-image guard rejects selected image context");
 const referenceRouteStart = orchestrator.indexOf("async function buildGatewayReferenceImageGenerationPlan");
 const referenceRouteEnd = orchestrator.indexOf("function buildVisualBriefSummary", referenceRouteStart);
 if (referenceRouteStart === -1 || referenceRouteEnd === -1) {
@@ -596,9 +635,17 @@ assertIncludes(referenceRouteBody, "buildVisualIntentRoutedPlan", "reference rou
 assertIncludes(referenceRouteBody, "planVisualBrief", "reference route has same-route VisualBrief fallback");
 assertIncludes(referenceRouteBody, "buildVisualBriefGeneratePlan", "reference route reuses VisualBrief image generation builder");
 assertIncludes(referenceRouteBody, "compileFinalImagePromptFromVisualTaskIR", "reference route still compiles prompt through VisualTaskIR fallback");
+assertIncludes(referenceRouteBody, "visualTaskContextPack: undefined", "reference route does not pass current-image context into VisualIntent chain");
 assertNotIncludes(referenceRouteBody, "planTextToImage", "reference route must not use text-to-image planner");
 assertNotIncludes(referenceRouteBody, "validateTextToImagePlan", "reference route must not use text-to-image validator");
 assertNotIncludes(referenceRouteBody, "looksLikeVisualModificationRequest", "reference route must not depend on keyword visual modification fallback");
+const runBody = extractFunctionBody(orchestrator, "runWorkflowAgentOrchestrator");
+if (runBody.indexOf("if (canRunGatewayCorrection") > runBody.indexOf("if (visualTaskGatewayDecision.route === \"clarification_needed\")")) {
+  throw new Error("Correction route must be handled before gateway clarification fallback");
+}
+if (runBody.indexOf("if (visualTaskGatewayDecision.route === \"clarification_needed\")") > runBody.indexOf("canRunGatewayCurrentImageDelta")) {
+  throw new Error("Gateway clarification fallback should stop before current/reference route execution");
+}
 
 const { decideVisualTaskRoute } = loadTsRuntime("src/lib/workflow-agent/visual-task-gateway.ts");
 const { parseTextToImagePlan, validateTextToImagePlan } = loadTsRuntime("src/lib/workflow-agent/visual-text-to-image-schemas.ts", {
@@ -847,6 +894,35 @@ if (!correctionRoute.shouldRunImageGeneration || !correctionRoute.requiresImages
   throw new Error("correction route should keep using correction reference images");
 }
 assertGatewayDiagnosticSafe(correctionRoute, "correction gateway route");
+
+const correctionWithCurrentCandidateRoute = decideVisualTaskRoute({
+  userMessage: "刚才那张太夸张了，风小一点，其他保持。",
+  hasVisualBriefCorrection: true,
+  visualTaskContextPack: {
+    messageImages: [],
+    selectedImages: [],
+    currentImageCandidates: [
+      {
+        imageId: "node:current",
+        nodeId: "current",
+        label: "Selected 1",
+        imageUrl: "https://example.com/current.png",
+        source: "selected_node",
+        priority: 100,
+        reason: "selected current image",
+      },
+    ],
+  },
+});
+assertGatewayRoute(correctionWithCurrentCandidateRoute, "correction", "correction should beat current image delta");
+if (
+  !correctionWithCurrentCandidateRoute.shouldRunImageGeneration ||
+  !correctionWithCurrentCandidateRoute.requiresImages ||
+  !correctionWithCurrentCandidateRoute.shouldUseReferenceImages ||
+  correctionWithCurrentCandidateRoute.shouldUseSelectedOrCurrentImage
+) {
+  throw new Error("correction with current image candidate should stay in correction route");
+}
 
 const normalChatRoute = decideVisualTaskRoute({
   userMessage: "这个功能现在支持什么？",

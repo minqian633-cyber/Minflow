@@ -1432,6 +1432,53 @@ async function buildVisualIntentRoutedPlan(input: {
   });
 }
 
+function canRunGatewayTextToImage(input: {
+  decision: VisualTaskGatewayDecision;
+  referenceImages: VisualBriefReferenceImage[];
+  visualBriefCorrection?: unknown;
+  hasVisualTaskContextImages: boolean;
+  selectedImageCount: number;
+}) {
+  return (
+    input.decision.route === "text_to_image" &&
+    input.decision.confidence >= 0.75 &&
+    input.decision.shouldRunImageGeneration &&
+    input.decision.allowsNoReferenceImages &&
+    !input.decision.requiresImages &&
+    !input.decision.shouldUseReferenceImages &&
+    !input.decision.shouldUseSelectedOrCurrentImage &&
+    input.referenceImages.length === 0 &&
+    !input.visualBriefCorrection &&
+    !input.hasVisualTaskContextImages &&
+    input.selectedImageCount === 0
+  );
+}
+
+function canRunGatewayCorrection(input: {
+  decision: VisualTaskGatewayDecision;
+  visualBriefCorrection?: unknown;
+}) {
+  return Boolean(input.visualBriefCorrection) || input.decision.route === "correction";
+}
+
+function buildGatewayClarificationPlan(decision: VisualTaskGatewayDecision): WorkflowAgentPlan {
+  if (decision.fallbackRoute === "current_image_delta" || decision.shouldUseSelectedOrCurrentImage) {
+    return buildFallbackPlan(
+      "需要选择当前图。",
+      "这个请求需要基于当前图片继续修改。请先选中目标图片节点，或重新引用要作为当前图的图片。"
+    );
+  }
+
+  if (decision.fallbackRoute === "reference_image_generation" || decision.shouldUseReferenceImages) {
+    return buildFallbackPlan(
+      "需要确认参考图。",
+      "你提到的图号和当前引用图片数量不一致。请重新引用对应图片，或说明图1、图2分别是哪张。"
+    );
+  }
+
+  return buildFallbackPlan("需要确认需求。", "我需要你再补充一下目标图片或参考图关系后再执行。");
+}
+
 function canRunGatewayCurrentImageDelta(input: {
   decision: VisualTaskGatewayDecision;
   visualTaskContextPack?: VisualTaskContextPack;
@@ -1566,7 +1613,7 @@ async function buildGatewayReferenceImageGenerationPlan(input: {
       referenceImages: input.referenceImages,
       imageGenerationSettings: input.imageGenerationSettings,
       visualBriefTask: input.visualBriefTask,
-      visualTaskContextPack: input.visualTaskContextPack,
+      visualTaskContextPack: undefined,
     });
     if (routedPlan && routedPlan.intent !== "reject_request") {
       logPlannerEvent("visual_reference_image_generation_planner_succeeded", {
@@ -2444,18 +2491,14 @@ export async function runWorkflowAgentOrchestrator(
     (visualTaskContextPack?.messageImages.length ?? 0) > 0 ||
     (visualTaskContextPack?.selectedImages.length ?? 0) > 0 ||
     (visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0;
-  const canRunIsolatedTextToImage =
-    visualTaskGatewayDecision.route === "text_to_image" &&
-    visualTaskGatewayDecision.confidence >= 0.75 &&
-    visualTaskGatewayDecision.shouldRunImageGeneration &&
-    visualTaskGatewayDecision.allowsNoReferenceImages &&
-    !visualTaskGatewayDecision.requiresImages &&
-    !visualTaskGatewayDecision.shouldUseReferenceImages &&
-    !visualTaskGatewayDecision.shouldUseSelectedOrCurrentImage &&
-    visualBriefReferenceImages.length === 0 &&
-    !visualBriefCorrection &&
-    !hasVisualTaskContextImages &&
-    getSelectedImageSummaries(input.canvasContext).length === 0;
+  const selectedImageCount = getSelectedImageSummaries(input.canvasContext).length;
+  const canRunIsolatedTextToImage = canRunGatewayTextToImage({
+    decision: visualTaskGatewayDecision,
+    referenceImages: visualBriefReferenceImages,
+    visualBriefCorrection,
+    hasVisualTaskContextImages,
+    selectedImageCount,
+  });
 
   if (canRunIsolatedTextToImage) {
     try {
@@ -2499,7 +2542,14 @@ export async function runWorkflowAgentOrchestrator(
     }
   }
 
-  if (visualBriefCorrection) {
+  if (canRunGatewayCorrection({ decision: visualTaskGatewayDecision, visualBriefCorrection })) {
+    if (!visualBriefCorrection) {
+      return buildResponse(
+        input.message,
+        buildFallbackPlan("需要确认修正目标。", "这个请求看起来是上一轮图片修正，但缺少可执行的修正目标。请选中要修正的生成图后再试。")
+      );
+    }
+
     const targetNode = getVisualBriefCorrectionTarget(input.canvasContext, visualBriefCorrection.targetNodeId);
     const correctionReferenceImages = targetNode?.visualBrief
       ? getVisualBriefCorrectionReferenceImages({
@@ -2529,6 +2579,18 @@ export async function runWorkflowAgentOrchestrator(
         })
       );
     }
+
+    return buildResponse(
+      input.message,
+      buildFallbackPlan(
+        "需要确认修正目标。",
+        "我已经识别到这是上一轮图片修正，但找不到可用的 VisualBrief 目标图。请选中要修正的生成图后再试。"
+      )
+    );
+  }
+
+  if (visualTaskGatewayDecision.route === "clarification_needed") {
+    return buildResponse(input.message, buildGatewayClarificationPlan(visualTaskGatewayDecision));
   }
 
   if (
