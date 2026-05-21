@@ -97,6 +97,7 @@ export const visualBriefPlanSchema = z
   }));
 
 export const workflowVisualBriefMetadataSchema = z.object({
+  route: z.literal("text_to_image").optional(),
   taskId: z.string().trim().min(1).max(200).optional(),
   parentTaskId: z.string().trim().min(1).max(200).optional(),
   originalUserMessage: z.string().trim().min(1).max(2000),

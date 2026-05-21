@@ -126,6 +126,8 @@ const visualTaskPlanSchemas = read("src/lib/workflow-agent/visual-task-plan-sche
 const visualTaskPlanner = read("src/lib/workflow-agent/visual-task-planner.ts");
 const finalImagePromptValidator = read("src/lib/workflow-agent/final-image-prompt-validator.ts");
 const visualTaskGateway = read("src/lib/workflow-agent/visual-task-gateway.ts");
+const visualTextToImageSchemas = read("src/lib/workflow-agent/visual-text-to-image-schemas.ts");
+const visualTextToImagePlanner = read("src/lib/workflow-agent/visual-text-to-image-planner.ts");
 const workflowAgentRunRoute = read("src/app/api/workflow-agent/run/route.ts");
 const composer = read("src/components/workflow/agent/agent-composer.tsx");
 const settingsPopover = read("src/components/workflow/agent/agent-image-settings-popover.tsx");
@@ -527,6 +529,17 @@ assertIncludes(visualTaskGateway, "decideVisualTaskRoute", "visual task gateway 
 assertIncludes(visualTaskGateway, "\"text_to_image\"", "visual task gateway text-to-image route");
 assertIncludes(visualTaskGateway, "\"reference_image_generation\"", "visual task gateway reference image route");
 assertIncludes(visualTaskGateway, "\"current_image_delta\"", "visual task gateway current image delta route");
+assertIncludes(visualTextToImageSchemas, "TextToImagePlan", "isolated text-to-image plan type");
+assertIncludes(visualTextToImageSchemas, "route: \"text_to_image\"", "isolated text-to-image route literal");
+assertIncludes(visualTextToImageSchemas, "forbiddenPlanKeys", "text-to-image schema forbids execution/image fields");
+assertIncludes(visualTextToImageSchemas, "validateTextToImagePlan", "text-to-image validator");
+assertIncludes(visualTextToImageSchemas, "Use Image 1", "text-to-image prompt validator forbids Image 1");
+assertIncludes(visualTextToImageSchemas, "reference image", "text-to-image prompt validator forbids references");
+assertIncludes(visualTextToImageSchemas, "current image", "text-to-image prompt validator forbids current image semantics");
+assertIncludes(visualTextToImagePlanner, "planTextToImage", "isolated text-to-image planner");
+assertIncludes(visualTextToImagePlanner, "There are no reference images", "text-to-image planner receives no images");
+assertIncludes(visualTextToImagePlanner, "Do not output patches, toolCalls, steps", "text-to-image planner cannot execute");
+assertIncludes(visualTextToImagePlanner, "no images are available in this route", "text-to-image planner blocks image context");
 assertIncludes(orchestrator, "planVisualTaskWithGPT", "orchestrator calls GPT visual task planner");
 assertIncludes(orchestrator, "validateFinalImagePromptForImageGeneration", "orchestrator validates GPT final prompt");
 assertIncludes(orchestrator, "plan.taskType !== \"current_image_delta\"", "gated execution only for current image delta");
@@ -534,12 +547,24 @@ assertIncludes(orchestrator, "plan.confidence < 0.65", "gated execution confiden
 assertIncludes(orchestrator, "finalImagePromptOverride: plan.finalImagePrompt", "gated execution uses validated GPT final prompt");
 assertIncludes(orchestrator, "decideVisualTaskRoute", "orchestrator computes visual task gateway dry-run route");
 assertIncludes(orchestrator, "visual_task_gateway_decision", "orchestrator logs visual task gateway diagnostics");
-assertNotIncludes(orchestrator, "if (visualTaskGatewayDecision.route", "visual task gateway must not take over execution yet");
+assertIncludes(orchestrator, "visualTaskGatewayDecision.route === \"text_to_image\"", "gateway only takes over isolated text-to-image route");
+assertIncludes(orchestrator, "visualBriefReferenceImages.length === 0", "text-to-image gate requires no reference images");
+assertIncludes(orchestrator, "!hasVisualTaskContextImages", "text-to-image gate requires no visual task context images");
+assertIncludes(orchestrator, "getSelectedImageSummaries(input.canvasContext).length === 0", "text-to-image gate requires no selected image");
+assertIncludes(orchestrator, "buildTextToImageGeneratePlan", "orchestrator creates isolated text-to-image image node plan");
+assertIncludes(orchestrator, "planTextToImage", "orchestrator calls isolated text-to-image planner");
+assertIncludes(orchestrator, "validateTextToImagePlan", "orchestrator validates isolated text-to-image prompt");
+assertIncludes(orchestrator, "visual_text_to_image_planner_failed", "text-to-image planner has private failure log");
+assertIncludes(orchestrator, "GPT 没能稳定整理出可执行的文生图提示词", "text-to-image failure uses friendly user message");
+assertNotIncludes(orchestrator, "switch (visualTaskGatewayDecision.route", "visual task gateway must not take over every route yet");
 if (orchestrator.indexOf("const gatedVisualTaskPlan = await buildGatedVisualTaskPlannerPlan") > orchestrator.indexOf("const decision = await routeVisualIntent")) {
   throw new Error("GPT VisualTaskPlanner gated execution should run before Visual Intent Router can fallback to source references");
 }
 
 const { decideVisualTaskRoute } = loadTsRuntime("src/lib/workflow-agent/visual-task-gateway.ts");
+const { parseTextToImagePlan, validateTextToImagePlan } = loadTsRuntime("src/lib/workflow-agent/visual-text-to-image-schemas.ts", {
+  zod: require("zod"),
+});
 const { parseVisualTaskPlan } = loadTsRuntime("src/lib/workflow-agent/visual-task-plan-schemas.ts", {
   zod: require("zod"),
 });
@@ -574,6 +599,67 @@ if (
   throw new Error("text-to-image route should allow generation without reference images");
 }
 assertGatewayDiagnosticSafe(textToImageRoute, "text-to-image gateway route");
+const validTextToImagePlan = parseTextToImagePlan({
+  route: "text_to_image",
+  userIntentSummary: "Create a purple handheld fan image outdoors.",
+  finalImagePrompt:
+    "Create a premium lifestyle product image of a purple handheld fan outdoors, held by a woman in natural daylight, with a clean modern ecommerce photography style.",
+  negativeConstraints: ["avoid blurry product details", "avoid fake brand logos"],
+  userVisibleSummary: "Create a purple fan lifestyle image.",
+  confidence: 0.9,
+});
+if (validTextToImagePlan.route !== "text_to_image") {
+  throw new Error("valid text-to-image plan should keep text_to_image route");
+}
+if (!validateTextToImagePlan(validTextToImagePlan).ok) {
+  throw new Error("valid text-to-image plan should pass isolated validator");
+}
+[
+  {
+    label: "text-to-image schema rejects execution steps",
+    value: {
+      route: "text_to_image",
+      userIntentSummary: "Create an image.",
+      finalImagePrompt: "Create a purple fan product image.",
+      negativeConstraints: [],
+      userVisibleSummary: "Create image.",
+      confidence: 0.9,
+      steps: [],
+    },
+  },
+  {
+    label: "text-to-image schema rejects image references",
+    value: {
+      route: "text_to_image",
+      userIntentSummary: "Create an image.",
+      finalImagePrompt: "Use Image 1 as the base image and preserve current image layout.",
+      negativeConstraints: [],
+      userVisibleSummary: "Create image.",
+      confidence: 0.9,
+    },
+  },
+  {
+    label: "text-to-image schema rejects refusal wording",
+    value: {
+      route: "text_to_image",
+      userIntentSummary: "Create an image.",
+      finalImagePrompt: "I cannot generate images. Please provide a reference image.",
+      negativeConstraints: [],
+      userVisibleSummary: "Create image.",
+      confidence: 0.9,
+    },
+  },
+].forEach((caseItem) => {
+  let rejected = false;
+  try {
+    parseTextToImagePlan(caseItem.value);
+  } catch {
+    rejected = true;
+  }
+  if (!rejected) {
+    throw new Error(caseItem.label);
+  }
+});
 
 const referenceImageRoute = decideVisualTaskRoute({
   userMessage: "让图2的女人拿着图1的产品",

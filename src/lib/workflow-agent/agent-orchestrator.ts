@@ -15,6 +15,8 @@ import { routeVisualIntent } from "./visual-intent-router";
 import { planVisualTaskWithGPT } from "./visual-task-planner";
 import { validateFinalImagePromptForImageGeneration } from "./final-image-prompt-validator";
 import { decideVisualTaskRoute } from "./visual-task-gateway";
+import { planTextToImage } from "./visual-text-to-image-planner";
+import { validateTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
 import type {
   AgentCanvasContext,
   AgentCanvasNodeSummary,
@@ -1520,6 +1522,69 @@ function buildVisualBriefGeneratePlan(input: {
   };
 }
 
+function buildTextToImageGeneratePlan(input: {
+  message: string;
+  context: AgentCanvasContext;
+  textToImagePlan: TextToImagePlan;
+  imageGenerationSettings?: AgentImageGenerationSettings;
+}): WorkflowAgentPlan {
+  const imageNodeId = createId("agent_image");
+  const nodePosition = buildNodePosition(input.context, 420, 40);
+  const metadataCreatedAt = nowIso();
+  const finalImagePrompt = input.textToImagePlan.finalImagePrompt;
+  const createNodePatch: AgentPatch = {
+    op: "create_node",
+    nodeId: imageNodeId,
+    nodeKind: "image",
+    position: nodePosition,
+    node: {
+      title: "Text to Image",
+      eyebrow: "Image",
+      prompt: finalImagePrompt,
+      model: input.imageGenerationSettings?.model ?? "gpt-image-2",
+      mode: "generate",
+      status: "ready",
+      imageGenerationSettings: input.imageGenerationSettings,
+      visualBrief: {
+        route: "text_to_image",
+        originalUserMessage: input.message,
+        finalImagePrompt,
+        referenceRoles: [],
+        mustPreserve: [],
+        mustChange: [input.textToImagePlan.userIntentSummary],
+        negativeConstraints: input.textToImagePlan.negativeConstraints,
+        sourceReferenceNodeIds: [],
+        createdAt: metadataCreatedAt,
+      },
+    },
+  };
+
+  return {
+    source: LLM_PLAN_SOURCE,
+    intent: "create_image_node",
+    summary: input.textToImagePlan.userVisibleSummary,
+    steps: [
+      makePlanStep("analysis", "理解文生图需求", "将用户自然语言整理为纯文生图任务，不读取任何参考图。"),
+      makePlanStep("planning", "生成文生图提示词", "调用独立 Text-to-Image Planner，并校验提示词不包含图片引用或后台话术。"),
+      makePlanStep("patch", "创建图片节点", "写入文生图 finalImagePrompt，不绑定 reference。"),
+      makePlanStep("tool_call", "执行图片生成", "调用现有 run_image_generation，把结果回写到新 image 节点。"),
+    ],
+    actions: [],
+    patches: [
+      createNodePatch,
+      { op: "show_notice", message: "已根据文字需求创建生图节点，开始生成图片。" },
+    ],
+    toolCalls: [
+      {
+        id: createId("agent_tool"),
+        name: "run_image_generation",
+        arguments: { nodeId: imageNodeId },
+      },
+    ],
+    requiresConfirmation: false,
+  };
+}
+
 function getVisualBriefCorrectionTarget(
   context: AgentCanvasContext,
   targetNodeId: string
@@ -2162,6 +2227,66 @@ export async function runWorkflowAgentOrchestrator(
     shouldRunImageGeneration: visualTaskGatewayDecision.shouldRunImageGeneration,
     diagnostic: visualTaskGatewayDecision.diagnostic,
   });
+
+  const visualTaskContextPack = input.options?.visualTaskContextPack;
+  const hasVisualTaskContextImages =
+    (visualTaskContextPack?.messageImages.length ?? 0) > 0 ||
+    (visualTaskContextPack?.selectedImages.length ?? 0) > 0 ||
+    (visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0;
+  const canRunIsolatedTextToImage =
+    visualTaskGatewayDecision.route === "text_to_image" &&
+    visualTaskGatewayDecision.confidence >= 0.75 &&
+    visualTaskGatewayDecision.shouldRunImageGeneration &&
+    visualTaskGatewayDecision.allowsNoReferenceImages &&
+    !visualTaskGatewayDecision.requiresImages &&
+    !visualTaskGatewayDecision.shouldUseReferenceImages &&
+    !visualTaskGatewayDecision.shouldUseSelectedOrCurrentImage &&
+    visualBriefReferenceImages.length === 0 &&
+    !visualBriefCorrection &&
+    !hasVisualTaskContextImages &&
+    getSelectedImageSummaries(input.canvasContext).length === 0;
+
+  if (canRunIsolatedTextToImage) {
+    try {
+      logPlannerEvent("visual_text_to_image_planner_started", {
+        route: visualTaskGatewayDecision.route,
+        confidence: visualTaskGatewayDecision.confidence,
+      });
+      const textToImagePlan = await planTextToImage({
+        userMessage: input.message,
+        imageGenerationSettings: input.options?.imageGenerationSettings,
+      });
+      const validation = validateTextToImagePlan(textToImagePlan);
+      if (!validation.ok || textToImagePlan.confidence < 0.55) {
+        throw new Error("Text-to-image planner returned an unsafe or low-confidence plan.");
+      }
+      logPlannerEvent("visual_text_to_image_planner_succeeded", {
+        route: textToImagePlan.route,
+        confidence: textToImagePlan.confidence,
+      });
+      return buildResponse(
+        input.message,
+        buildTextToImageGeneratePlan({
+          message: input.message,
+          context: input.canvasContext,
+          textToImagePlan,
+          imageGenerationSettings: input.options?.imageGenerationSettings,
+        })
+      );
+    } catch (error) {
+      logPlannerEvent("visual_text_to_image_planner_failed", {
+        route: "text_to_image",
+        rejectedReason: summarizeWorkflowAgentSchemaError(error),
+      });
+      return buildResponse(
+        input.message,
+        buildFallbackPlan(
+          "这次没有创建生图节点。",
+          "GPT 没能稳定整理出可执行的文生图提示词，请重试或补充主体、场景、风格。"
+        )
+      );
+    }
+  }
 
   if (visualBriefCorrection) {
     const targetNode = getVisualBriefCorrectionTarget(input.canvasContext, visualBriefCorrection.targetNodeId);

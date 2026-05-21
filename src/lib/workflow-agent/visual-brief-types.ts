@@ -54,6 +54,7 @@ export type VisualBriefCorrectionMetadata = {
 };
 
 export type WorkflowVisualBriefMetadata = {
+  route?: "text_to_image";
   taskId?: string;
   parentTaskId?: string;
   originalUserMessage: string;
