@@ -14,7 +14,7 @@ import { compileFinalImagePromptFromVisualTaskIR } from "./visual-task-ir";
 import { routeVisualIntent } from "./visual-intent-router";
 import { planVisualTaskWithGPT } from "./visual-task-planner";
 import { validateFinalImagePromptForImageGeneration } from "./final-image-prompt-validator";
-import { decideVisualTaskRoute } from "./visual-task-gateway";
+import { decideVisualTaskRoute, type VisualTaskGatewayDecision } from "./visual-task-gateway";
 import { planTextToImage } from "./visual-text-to-image-planner";
 import { validateTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
 import type {
@@ -1432,6 +1432,134 @@ async function buildVisualIntentRoutedPlan(input: {
   });
 }
 
+function canRunGatewayReferenceImageGeneration(input: {
+  decision: VisualTaskGatewayDecision;
+  referenceImages: VisualBriefReferenceImage[];
+  visualBriefCorrection?: unknown;
+}) {
+  return (
+    input.decision.route === "reference_image_generation" &&
+    input.decision.confidence >= 0.7 &&
+    input.decision.shouldRunImageGeneration &&
+    input.decision.requiresImages &&
+    !input.decision.allowsNoReferenceImages &&
+    input.decision.shouldUseReferenceImages &&
+    !input.decision.shouldUseSelectedOrCurrentImage &&
+    input.referenceImages.length > 0 &&
+    !input.visualBriefCorrection
+  );
+}
+
+async function buildGatewayReferenceImageGenerationPlan(input: {
+  message: string;
+  context: AgentCanvasContext;
+  conversation?: AgentMessage[];
+  referenceImages: VisualBriefReferenceImage[];
+  imageGenerationSettings?: AgentImageGenerationSettings;
+  visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
+  visualTaskContextPack?: VisualTaskContextPack;
+  gatewayDecision: VisualTaskGatewayDecision;
+}): Promise<WorkflowAgentPlan> {
+  const referenceNodeIds = input.referenceImages.map((image) => image.nodeId).filter(Boolean);
+  logPlannerEvent("visual_reference_image_generation_route_selected", {
+    route: input.gatewayDecision.route,
+    confidence: input.gatewayDecision.confidence,
+    imageCount: input.referenceImages.length,
+    nodeIds: referenceNodeIds,
+    reason: input.gatewayDecision.reason,
+  });
+
+  try {
+    logPlannerEvent("visual_reference_image_generation_planner_started", {
+      route: input.gatewayDecision.route,
+      plannerUsed: "visual_intent_router",
+      imageCount: input.referenceImages.length,
+      nodeIds: referenceNodeIds,
+    });
+    const routedPlan = await buildVisualIntentRoutedPlan({
+      message: input.message,
+      context: input.context,
+      conversation: input.conversation,
+      referenceImages: input.referenceImages,
+      imageGenerationSettings: input.imageGenerationSettings,
+      visualBriefTask: input.visualBriefTask,
+      visualTaskContextPack: input.visualTaskContextPack,
+    });
+    if (routedPlan && routedPlan.intent !== "reject_request") {
+      logPlannerEvent("visual_reference_image_generation_planner_succeeded", {
+        route: input.gatewayDecision.route,
+        plannerUsed: "visual_intent_router",
+        imageCount: input.referenceImages.length,
+        nodeIds: referenceNodeIds,
+      });
+      return routedPlan;
+    }
+    logPlannerEvent("visual_reference_image_generation_planner_failed", {
+      route: input.gatewayDecision.route,
+      plannerUsed: "visual_intent_router",
+      imageCount: input.referenceImages.length,
+      nodeIds: referenceNodeIds,
+      rejectedReason: routedPlan?.summary ?? "visual intent route returned no executable reference image plan",
+    });
+  } catch (error) {
+    logPlannerEvent("visual_reference_image_generation_planner_failed", {
+      route: input.gatewayDecision.route,
+      plannerUsed: "visual_intent_router",
+      imageCount: input.referenceImages.length,
+      nodeIds: referenceNodeIds,
+      rejectedReason: summarizeWorkflowAgentSchemaError(error),
+    });
+  }
+
+  try {
+    logPlannerEvent("visual_reference_image_generation_planner_started", {
+      route: input.gatewayDecision.route,
+      plannerUsed: "visual_brief_fallback",
+      imageCount: input.referenceImages.length,
+      nodeIds: referenceNodeIds,
+    });
+    const brief = await planVisualBrief({
+      userMessage: buildVisualIntentRouterFallbackBriefMessage(input.message),
+      referenceImages: input.referenceImages,
+    });
+    const visualTaskIR = buildVisualTaskIRFromVisualIntent({
+      userMessage: input.message,
+      decision: buildFallbackVisualIntentDecision(input.message),
+      referenceImages: input.referenceImages,
+      brief,
+    });
+    const fallbackPlan = buildVisualBriefGeneratePlan({
+      message: input.message,
+      context: input.context,
+      brief,
+      referenceImages: input.referenceImages,
+      imageGenerationSettings: input.imageGenerationSettings,
+      visualBriefTask: input.visualBriefTask,
+      finalImagePromptOverride: compileFinalImagePromptFromVisualTaskIR(visualTaskIR),
+    });
+    logPlannerEvent("visual_reference_image_generation_planner_succeeded", {
+      route: input.gatewayDecision.route,
+      plannerUsed: "visual_brief_fallback",
+      imageCount: input.referenceImages.length,
+      nodeIds: referenceNodeIds,
+    });
+    return fallbackPlan;
+  } catch (error) {
+    logPlannerEvent("visual_reference_image_generation_planner_failed", {
+      route: input.gatewayDecision.route,
+      plannerUsed: "visual_brief_fallback",
+      imageCount: input.referenceImages.length,
+      nodeIds: referenceNodeIds,
+      rejectedReason: summarizeWorkflowAgentSchemaError(error),
+    });
+  }
+
+  return buildFallbackPlan(
+    "需要确认参考图角色。",
+    "我已经识别到这是参考图生成任务，但还不能稳定判断图1和图2分别承担什么角色。请说明哪张是产品、哪张是人物/场景/风格。"
+  );
+}
+
 function buildVisualBriefSummary(brief: VisualBriefPlan) {
   const roleSummary = brief.referenceRoles
     .map((role) => `${role.imageId}:${role.role.replace("_reference", "")}`)
@@ -2318,6 +2446,28 @@ export async function runWorkflowAgentOrchestrator(
         })
       );
     }
+  }
+
+  if (
+    canRunGatewayReferenceImageGeneration({
+      decision: visualTaskGatewayDecision,
+      referenceImages: visualBriefReferenceImages,
+      visualBriefCorrection,
+    })
+  ) {
+    return buildResponse(
+      input.message,
+      await buildGatewayReferenceImageGenerationPlan({
+        message: input.message,
+        context: input.canvasContext,
+        conversation: input.conversation,
+        referenceImages: visualBriefReferenceImages,
+        imageGenerationSettings: input.options?.imageGenerationSettings,
+        visualBriefTask: input.options?.visualBriefTask,
+        visualTaskContextPack: input.options?.visualTaskContextPack,
+        gatewayDecision: visualTaskGatewayDecision,
+      })
+    );
   }
 
   const visualIntentPlan = await buildVisualIntentRoutedPlan({

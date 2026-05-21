@@ -556,10 +556,29 @@ assertIncludes(orchestrator, "planTextToImage", "orchestrator calls isolated tex
 assertIncludes(orchestrator, "validateTextToImagePlan", "orchestrator validates isolated text-to-image prompt");
 assertIncludes(orchestrator, "visual_text_to_image_planner_failed", "text-to-image planner has private failure log");
 assertIncludes(orchestrator, "GPT 没能稳定整理出可执行的文生图提示词", "text-to-image failure uses friendly user message");
+assertIncludes(orchestrator, "canRunGatewayReferenceImageGeneration", "orchestrator has narrow gateway guard for reference image generation");
+assertIncludes(orchestrator, "buildGatewayReferenceImageGenerationPlan", "orchestrator has gateway reference image generation wrapper");
+assertIncludes(orchestrator, "visual_reference_image_generation_route_selected", "reference image route has private route diagnostic");
+assertIncludes(orchestrator, "visual_reference_image_generation_planner_started", "reference image route has private planner start diagnostic");
+assertIncludes(orchestrator, "visual_reference_image_generation_planner_succeeded", "reference image route has private planner success diagnostic");
+assertIncludes(orchestrator, "visual_reference_image_generation_planner_failed", "reference image route has private planner failure diagnostic");
 assertNotIncludes(orchestrator, "switch (visualTaskGatewayDecision.route", "visual task gateway must not take over every route yet");
 if (orchestrator.indexOf("const gatedVisualTaskPlan = await buildGatedVisualTaskPlannerPlan") > orchestrator.indexOf("const decision = await routeVisualIntent")) {
   throw new Error("GPT VisualTaskPlanner gated execution should run before Visual Intent Router can fallback to source references");
 }
+const referenceRouteStart = orchestrator.indexOf("async function buildGatewayReferenceImageGenerationPlan");
+const referenceRouteEnd = orchestrator.indexOf("function buildVisualBriefSummary", referenceRouteStart);
+if (referenceRouteStart === -1 || referenceRouteEnd === -1) {
+  throw new Error("Missing gateway reference image generation function region");
+}
+const referenceRouteBody = orchestrator.slice(referenceRouteStart, referenceRouteEnd);
+assertIncludes(referenceRouteBody, "buildVisualIntentRoutedPlan", "reference route reuses VisualIntentRouter chain");
+assertIncludes(referenceRouteBody, "planVisualBrief", "reference route has same-route VisualBrief fallback");
+assertIncludes(referenceRouteBody, "buildVisualBriefGeneratePlan", "reference route reuses VisualBrief image generation builder");
+assertIncludes(referenceRouteBody, "compileFinalImagePromptFromVisualTaskIR", "reference route still compiles prompt through VisualTaskIR fallback");
+assertNotIncludes(referenceRouteBody, "planTextToImage", "reference route must not use text-to-image planner");
+assertNotIncludes(referenceRouteBody, "validateTextToImagePlan", "reference route must not use text-to-image validator");
+assertNotIncludes(referenceRouteBody, "looksLikeVisualModificationRequest", "reference route must not depend on keyword visual modification fallback");
 
 const { decideVisualTaskRoute } = loadTsRuntime("src/lib/workflow-agent/visual-task-gateway.ts");
 const { parseTextToImagePlan, validateTextToImagePlan } = loadTsRuntime("src/lib/workflow-agent/visual-text-to-image-schemas.ts", {
@@ -679,6 +698,42 @@ if (
   throw new Error("reference image route should require and use reference images only");
 }
 assertGatewayDiagnosticSafe(referenceImageRoute, "reference image gateway route");
+
+const referenceProductStyleRoute = decideVisualTaskRoute({
+  userMessage: "Use image1 product and image2 style to create a premium ecommerce poster",
+  visualBriefReferenceImages: [
+    { nodeId: "product", order: 1, label: "Image 1", imageUrl: "https://example.com/product.png" },
+    { nodeId: "style", order: 2, label: "Image 2", imageUrl: "https://example.com/style.png" },
+  ],
+});
+assertGatewayRoute(referenceProductStyleRoute, "reference_image_generation", "reference image product and style route");
+if (
+  !referenceProductStyleRoute.shouldRunImageGeneration ||
+  !referenceProductStyleRoute.requiresImages ||
+  !referenceProductStyleRoute.shouldUseReferenceImages ||
+  referenceProductStyleRoute.allowsNoReferenceImages ||
+  referenceProductStyleRoute.shouldUseSelectedOrCurrentImage
+) {
+  throw new Error("reference product and style route should use reference images without current image anchoring");
+}
+
+const referenceProductSceneRoute = decideVisualTaskRoute({
+  userMessage: "Put image1 product into image2 scene",
+  visualBriefReferenceImages: [
+    { nodeId: "product", order: 1, label: "Image 1", imageUrl: "https://example.com/product.png" },
+    { nodeId: "scene", order: 2, label: "Image 2", imageUrl: "https://example.com/scene.png" },
+  ],
+});
+assertGatewayRoute(referenceProductSceneRoute, "reference_image_generation", "reference image product into scene route");
+if (
+  !referenceProductSceneRoute.shouldRunImageGeneration ||
+  !referenceProductSceneRoute.requiresImages ||
+  !referenceProductSceneRoute.shouldUseReferenceImages ||
+  referenceProductSceneRoute.allowsNoReferenceImages ||
+  referenceProductSceneRoute.shouldUseSelectedOrCurrentImage
+) {
+  throw new Error("reference product into scene route should not fall through to text-to-image or current image delta");
+}
 
 const currentImageDeltaRoute = decideVisualTaskRoute({
   userMessage: "就在这版上加一点风吹到脸上的效果，别的都别动。",
