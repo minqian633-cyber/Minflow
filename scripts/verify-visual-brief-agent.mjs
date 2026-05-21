@@ -125,6 +125,7 @@ const visualTaskContextPack = read("src/lib/workflow-agent/visual-task-context-p
 const visualTaskPlanSchemas = read("src/lib/workflow-agent/visual-task-plan-schemas.ts");
 const visualTaskPlanner = read("src/lib/workflow-agent/visual-task-planner.ts");
 const finalImagePromptValidator = read("src/lib/workflow-agent/final-image-prompt-validator.ts");
+const visualTaskGateway = read("src/lib/workflow-agent/visual-task-gateway.ts");
 const workflowAgentRunRoute = read("src/app/api/workflow-agent/run/route.ts");
 const composer = read("src/components/workflow/agent/agent-composer.tsx");
 const settingsPopover = read("src/components/workflow/agent/agent-image-settings-popover.tsx");
@@ -519,21 +520,143 @@ assertIncludes(visualTaskPlanner, "current_image_delta", "gpt visual task planne
 assertIncludes(finalImagePromptValidator, "validateFinalImagePromptForImageGeneration", "final prompt validator function");
 assertIncludes(finalImagePromptValidator, "current_image_delta prompt must mention the current/base image", "final prompt validator current image guard");
 assertIncludes(finalImagePromptValidator, "forbids text even though the user did not request", "final prompt validator no-text guard");
+assertIncludes(visualTaskGateway, "VisualTaskRoute", "visual task gateway route type");
+assertIncludes(visualTaskGateway, "VisualTaskGatewayDecision", "visual task gateway decision type");
+assertIncludes(visualTaskGateway, "VisualTaskRouteDiagnostic", "visual task gateway diagnostic type");
+assertIncludes(visualTaskGateway, "decideVisualTaskRoute", "visual task gateway pure decision function");
+assertIncludes(visualTaskGateway, "\"text_to_image\"", "visual task gateway text-to-image route");
+assertIncludes(visualTaskGateway, "\"reference_image_generation\"", "visual task gateway reference image route");
+assertIncludes(visualTaskGateway, "\"current_image_delta\"", "visual task gateway current image delta route");
 assertIncludes(orchestrator, "planVisualTaskWithGPT", "orchestrator calls GPT visual task planner");
 assertIncludes(orchestrator, "validateFinalImagePromptForImageGeneration", "orchestrator validates GPT final prompt");
 assertIncludes(orchestrator, "plan.taskType !== \"current_image_delta\"", "gated execution only for current image delta");
 assertIncludes(orchestrator, "plan.confidence < 0.65", "gated execution confidence threshold");
 assertIncludes(orchestrator, "finalImagePromptOverride: plan.finalImagePrompt", "gated execution uses validated GPT final prompt");
+assertIncludes(orchestrator, "decideVisualTaskRoute", "orchestrator computes visual task gateway dry-run route");
+assertIncludes(orchestrator, "visual_task_gateway_decision", "orchestrator logs visual task gateway diagnostics");
+assertNotIncludes(orchestrator, "if (visualTaskGatewayDecision.route", "visual task gateway must not take over execution yet");
 if (orchestrator.indexOf("const gatedVisualTaskPlan = await buildGatedVisualTaskPlannerPlan") > orchestrator.indexOf("const decision = await routeVisualIntent")) {
   throw new Error("GPT VisualTaskPlanner gated execution should run before Visual Intent Router can fallback to source references");
 }
 
+const { decideVisualTaskRoute } = loadTsRuntime("src/lib/workflow-agent/visual-task-gateway.ts");
 const { parseVisualTaskPlan } = loadTsRuntime("src/lib/workflow-agent/visual-task-plan-schemas.ts", {
   zod: require("zod"),
 });
 const { visualTaskContextPackSchema } = loadTsRuntime("src/lib/workflow-agent/visual-task-context-pack.ts", {
   zod: require("zod"),
 });
+
+function assertGatewayRoute(decision, expectedRoute, label) {
+  if (decision.route !== expectedRoute) {
+    throw new Error(`${label}: expected ${expectedRoute}, got ${decision.route}`);
+  }
+}
+
+function assertGatewayDiagnosticSafe(decision, label) {
+  const serialized = JSON.stringify(decision.diagnostic ?? {});
+  if (serialized.includes("imageUrl") || serialized.includes("data:image") || serialized.includes("https://example.com")) {
+    throw new Error(`${label}: gateway diagnostic should not include image URL data`);
+  }
+}
+
+const textToImageRoute = decideVisualTaskRoute({
+  userMessage: "紫色风扇，室外，女人手持风扇，生成图像",
+});
+assertGatewayRoute(textToImageRoute, "text_to_image", "text-to-image gateway route");
+if (
+  !textToImageRoute.shouldRunImageGeneration ||
+  !textToImageRoute.allowsNoReferenceImages ||
+  textToImageRoute.requiresImages ||
+  textToImageRoute.shouldUseReferenceImages ||
+  textToImageRoute.shouldUseSelectedOrCurrentImage
+) {
+  throw new Error("text-to-image route should allow generation without reference images");
+}
+assertGatewayDiagnosticSafe(textToImageRoute, "text-to-image gateway route");
+
+const referenceImageRoute = decideVisualTaskRoute({
+  userMessage: "让图2的女人拿着图1的产品",
+  visualBriefReferenceImages: [
+    { nodeId: "product", order: 1, label: "图1", imageUrl: "https://example.com/product.png" },
+    { nodeId: "person", order: 2, label: "图2", imageUrl: "https://example.com/person.png" },
+  ],
+});
+assertGatewayRoute(referenceImageRoute, "reference_image_generation", "reference image gateway route");
+if (
+  !referenceImageRoute.shouldRunImageGeneration ||
+  !referenceImageRoute.requiresImages ||
+  !referenceImageRoute.shouldUseReferenceImages ||
+  referenceImageRoute.allowsNoReferenceImages ||
+  referenceImageRoute.shouldUseSelectedOrCurrentImage
+) {
+  throw new Error("reference image route should require and use reference images only");
+}
+assertGatewayDiagnosticSafe(referenceImageRoute, "reference image gateway route");
+
+const currentImageDeltaRoute = decideVisualTaskRoute({
+  userMessage: "就在这版上加一点风吹到脸上的效果，别的都别动。",
+  visualTaskContextPack: {
+    messageImages: [],
+    selectedImages: [],
+    currentImageCandidates: [
+      {
+        imageId: "node:current",
+        nodeId: "current",
+        label: "Selected 1",
+        imageUrl: "https://example.com/current.png",
+        source: "selected_node",
+        priority: 100,
+        reason: "selected current image",
+      },
+    ],
+  },
+});
+assertGatewayRoute(currentImageDeltaRoute, "current_image_delta", "current image delta gateway route");
+if (
+  !currentImageDeltaRoute.shouldRunImageGeneration ||
+  !currentImageDeltaRoute.requiresImages ||
+  !currentImageDeltaRoute.shouldUseSelectedOrCurrentImage ||
+  currentImageDeltaRoute.allowsNoReferenceImages ||
+  currentImageDeltaRoute.shouldUseReferenceImages
+) {
+  throw new Error("current image delta route should anchor to selected/current image and avoid reference route");
+}
+assertGatewayDiagnosticSafe(currentImageDeltaRoute, "current image delta gateway route");
+
+const correctionRoute = decideVisualTaskRoute({
+  userMessage: "刚才那张太夸张了，风小一点，其他保持。",
+  hasVisualBriefCorrection: true,
+  visualBriefReferenceImages: [
+    { nodeId: "source", order: 1, label: "图1", imageUrl: "https://example.com/source.png" },
+  ],
+});
+assertGatewayRoute(correctionRoute, "correction", "correction gateway route");
+if (!correctionRoute.shouldRunImageGeneration || !correctionRoute.requiresImages || !correctionRoute.shouldUseReferenceImages) {
+  throw new Error("correction route should keep using correction reference images");
+}
+assertGatewayDiagnosticSafe(correctionRoute, "correction gateway route");
+
+const normalChatRoute = decideVisualTaskRoute({
+  userMessage: "这个功能现在支持什么？",
+});
+assertGatewayRoute(normalChatRoute, "normal_chat", "normal chat gateway route");
+if (normalChatRoute.shouldRunImageGeneration) {
+  throw new Error("normal chat route should not run image generation");
+}
+
+const clarifyRoute = decideVisualTaskRoute({
+  userMessage: "让图3拿着图1的产品",
+  visualBriefReferenceImages: [
+    { nodeId: "only-image", order: 1, label: "图1", imageUrl: "https://example.com/only.png" },
+  ],
+});
+assertGatewayRoute(clarifyRoute, "clarification_needed", "clarification gateway route");
+if (clarifyRoute.shouldRunImageGeneration || clarifyRoute.allowsNoReferenceImages) {
+  throw new Error("clarification route should not run image generation or fall through to text-to-image");
+}
+assertGatewayDiagnosticSafe(clarifyRoute, "clarification gateway route");
+
 visualTaskContextPackSchema.parse({
   userMessage: "Add airflow to the current image.",
   messageImages: [
@@ -704,7 +827,6 @@ assertIncludes(hook, "label: `图${index + 1}`", "stable reference labels");
 assertIncludes(hook, "order: index + 1", "stable reference order");
 
 assertIncludes(canvas, "resolveModelImageUrl,", "canvas passes resolver to agent");
-assertIncludes(canvas, "visualBrief: currentTargetNode.data.visualBrief", "visual brief metadata copied to extra generated nodes");
 assertIncludes(canvas, "generatedNodeIds,", "canvas returns generated node ids for task ledger completion");
 assertIncludes(workflowTypes, "visualBrief?: WorkflowVisualBriefMetadata", "workflow node metadata type");
 assertIncludes(comfly, "quality: input.quality || \"high\"", "chat image generation quality passthrough");

@@ -14,6 +14,7 @@ import { compileFinalImagePromptFromVisualTaskIR } from "./visual-task-ir";
 import { routeVisualIntent } from "./visual-intent-router";
 import { planVisualTaskWithGPT } from "./visual-task-planner";
 import { validateFinalImagePromptForImageGeneration } from "./final-image-prompt-validator";
+import { decideVisualTaskRoute } from "./visual-task-gateway";
 import type {
   AgentCanvasContext,
   AgentCanvasNodeSummary,
@@ -2148,6 +2149,20 @@ export async function runWorkflowAgentOrchestrator(
 
   const visualBriefReferenceImages = input.options?.visualBriefReferenceImages ?? [];
   const visualBriefCorrection = input.options?.visualBriefCorrection;
+  const visualTaskGatewayDecision = decideVisualTaskRoute({
+    userMessage: input.message,
+    visualBriefReferenceImages,
+    hasVisualBriefCorrection: Boolean(visualBriefCorrection),
+    visualTaskContextPack: input.options?.visualTaskContextPack,
+  });
+  logPlannerEvent("visual_task_gateway_decision", {
+    route: visualTaskGatewayDecision.route,
+    confidence: visualTaskGatewayDecision.confidence,
+    reason: visualTaskGatewayDecision.reason,
+    shouldRunImageGeneration: visualTaskGatewayDecision.shouldRunImageGeneration,
+    diagnostic: visualTaskGatewayDecision.diagnostic,
+  });
+
   if (visualBriefCorrection) {
     const targetNode = getVisualBriefCorrectionTarget(input.canvasContext, visualBriefCorrection.targetNodeId);
     const correctionReferenceImages = targetNode?.visualBrief

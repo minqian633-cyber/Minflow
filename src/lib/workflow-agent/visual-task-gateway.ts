@@ -1,0 +1,363 @@
+import type { VisualBriefReferenceImage } from "./visual-brief-types";
+import type { VisualTaskContextPack } from "./visual-task-context-pack";
+
+export type VisualTaskRoute =
+  | "normal_chat"
+  | "text_to_image"
+  | "reference_image_generation"
+  | "current_image_delta"
+  | "correction"
+  | "clarification_needed"
+  | "unsupported";
+
+export type VisualTaskRouteDiagnostic = {
+  route: VisualTaskRoute;
+  reason: string;
+  inputSummary: {
+    messageLength: number;
+    requestedImageLabels: number[];
+    hasGenerationIntent: boolean;
+    hasCurrentImageDeltaIntent: boolean;
+    hasReferenceImageIntent: boolean;
+    hasNormalChatIntent: boolean;
+  };
+  imageContextSummary: {
+    visualBriefReferenceImageCount: number;
+    visualBriefReferenceNodeIds: string[];
+    messageImageCount: number;
+    selectedImageCount: number;
+    currentImageCandidateCount: number;
+    currentImageCandidateNodeIds: string[];
+    hasVisualBriefCorrection: boolean;
+  };
+  schemaStatus: "not_run" | "passed" | "failed";
+  validatorStatus: "not_run" | "passed" | "failed";
+  plannerUsed?: string;
+  fallbackRoute?: VisualTaskRoute;
+};
+
+export type VisualTaskGatewayDecision = {
+  route: VisualTaskRoute;
+  confidence: number;
+  reason: string;
+  shouldRunImageGeneration: boolean;
+  requiresImages: boolean;
+  allowsNoReferenceImages: boolean;
+  shouldUseSelectedOrCurrentImage: boolean;
+  shouldUseReferenceImages: boolean;
+  fallbackRoute?: VisualTaskRoute;
+  diagnostic?: VisualTaskRouteDiagnostic;
+};
+
+export type DecideVisualTaskRouteInput = {
+  userMessage: string;
+  visualBriefReferenceImages?: VisualBriefReferenceImage[];
+  hasVisualBriefCorrection?: boolean;
+  visualTaskContextPack?: Pick<VisualTaskContextPack, "messageImages" | "selectedImages" | "currentImageCandidates">;
+};
+
+function normalizeSignal(value: string) {
+  return value.toLowerCase().replace(/\s+/g, "");
+}
+
+function includesAny(value: string, keywords: string[]) {
+  return keywords.some((keyword) => value.includes(keyword));
+}
+
+function getRequestedImageLabels(normalizedMessage: string) {
+  const labels = new Set<number>();
+  const patterns = [/图(\d+)/g, /image(\d+)/g];
+
+  for (const pattern of patterns) {
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(normalizedMessage))) {
+      const index = Number(match[1]);
+      if (Number.isInteger(index) && index > 0 && index <= 99) {
+        labels.add(index);
+      }
+    }
+  }
+
+  return [...labels].sort((left, right) => left - right);
+}
+
+function hasGenerationIntent(normalizedMessage: string) {
+  return includesAny(normalizedMessage, [
+    "生成",
+    "出图",
+    "生图",
+    "做一张",
+    "画一张",
+    "创建",
+    "generate",
+    "create",
+    "makeanimage",
+    "draw",
+  ]);
+}
+
+function hasVisualOutputIntent(normalizedMessage: string) {
+  return includesAny(normalizedMessage, ["图像", "图片", "画面", "海报", "视觉", "image", "picture", "poster"]);
+}
+
+function hasReferenceImageIntent(normalizedMessage: string, requestedLabels: number[]) {
+  return (
+    requestedLabels.length > 0 ||
+    includesAny(normalizedMessage, [
+      "参考",
+      "拿着",
+      "手持",
+      "放入",
+      "放到",
+      "合成",
+      "结合",
+      "融合",
+      "替换",
+      "换成",
+      "让图",
+      "用图",
+      "reference",
+      "combine",
+      "holding",
+      "replace",
+    ])
+  );
+}
+
+function hasCurrentImageDeltaIntent(normalizedMessage: string) {
+  const hasCurrentAnchor = includesAny(normalizedMessage, [
+    "基于这张",
+    "基于这版",
+    "当前图",
+    "这张图",
+    "这版",
+    "就在这版",
+    "在当前图",
+    "在这张",
+    "currentimage",
+    "thisimage",
+    "thisversion",
+  ]);
+  const hasDelta = includesAny(normalizedMessage, [
+    "只新增",
+    "只增加",
+    "只加",
+    "加一点",
+    "新增",
+    "增加",
+    "补一个",
+    "只改",
+    "只修",
+    "其他保持不变",
+    "别的都别动",
+    "其他都别动",
+    "其他不变",
+    "keep everything else",
+    "onlyadd",
+    "onlychange",
+  ]);
+
+  return hasCurrentAnchor && hasDelta;
+}
+
+function hasNormalChatIntent(normalizedMessage: string) {
+  return includesAny(normalizedMessage, [
+    "支持什么",
+    "怎么用",
+    "为什么",
+    "解释",
+    "说明",
+    "什么意思",
+    "help",
+    "howto",
+    "whatcan",
+    "explain",
+  ]);
+}
+
+function createDecision(input: {
+  route: VisualTaskRoute;
+  confidence: number;
+  reason: string;
+  shouldRunImageGeneration: boolean;
+  requiresImages: boolean;
+  allowsNoReferenceImages: boolean;
+  shouldUseSelectedOrCurrentImage: boolean;
+  shouldUseReferenceImages: boolean;
+  fallbackRoute?: VisualTaskRoute;
+  diagnostic: VisualTaskRouteDiagnostic;
+}): VisualTaskGatewayDecision {
+  return {
+    route: input.route,
+    confidence: input.confidence,
+    reason: input.reason,
+    shouldRunImageGeneration: input.shouldRunImageGeneration,
+    requiresImages: input.requiresImages,
+    allowsNoReferenceImages: input.allowsNoReferenceImages,
+    shouldUseSelectedOrCurrentImage: input.shouldUseSelectedOrCurrentImage,
+    shouldUseReferenceImages: input.shouldUseReferenceImages,
+    fallbackRoute: input.fallbackRoute,
+    diagnostic: {
+      ...input.diagnostic,
+      route: input.route,
+      reason: input.reason,
+      fallbackRoute: input.fallbackRoute,
+    },
+  };
+}
+
+export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): VisualTaskGatewayDecision {
+  const normalizedMessage = normalizeSignal(input.userMessage);
+  const visualBriefReferenceImages = input.visualBriefReferenceImages ?? [];
+  const visualTaskContextPack = input.visualTaskContextPack;
+  const messageImageCount = visualTaskContextPack?.messageImages.length ?? 0;
+  const selectedImageCount = visualTaskContextPack?.selectedImages.length ?? 0;
+  const currentImageCandidateCount = visualTaskContextPack?.currentImageCandidates.length ?? 0;
+  const referenceImageCount = visualBriefReferenceImages.length;
+  const availableNamedImageCount = Math.max(referenceImageCount, messageImageCount);
+  const requestedImageLabels = getRequestedImageLabels(normalizedMessage);
+  const generationIntent = hasGenerationIntent(normalizedMessage);
+  const visualOutputIntent = hasVisualOutputIntent(normalizedMessage);
+  const referenceIntent = hasReferenceImageIntent(normalizedMessage, requestedImageLabels);
+  const currentImageDeltaIntent = hasCurrentImageDeltaIntent(normalizedMessage);
+  const normalChatIntent = hasNormalChatIntent(normalizedMessage);
+  const hasAnyImageContext = referenceImageCount > 0 || messageImageCount > 0 || selectedImageCount > 0 || currentImageCandidateCount > 0;
+  const diagnosticBase: VisualTaskRouteDiagnostic = {
+    route: "unsupported",
+    reason: "No route selected yet.",
+    inputSummary: {
+      messageLength: input.userMessage.length,
+      requestedImageLabels,
+      hasGenerationIntent: generationIntent || visualOutputIntent,
+      hasCurrentImageDeltaIntent: currentImageDeltaIntent,
+      hasReferenceImageIntent: referenceIntent,
+      hasNormalChatIntent: normalChatIntent,
+    },
+    imageContextSummary: {
+      visualBriefReferenceImageCount: referenceImageCount,
+      visualBriefReferenceNodeIds: visualBriefReferenceImages.map((image) => image.nodeId).filter(Boolean),
+      messageImageCount,
+      selectedImageCount,
+      currentImageCandidateCount,
+      currentImageCandidateNodeIds:
+        visualTaskContextPack?.currentImageCandidates.map((image) => image.nodeId).filter((id): id is string => Boolean(id)) ?? [],
+      hasVisualBriefCorrection: input.hasVisualBriefCorrection === true,
+    },
+    schemaStatus: "not_run",
+    validatorStatus: "not_run",
+  };
+
+  if (input.hasVisualBriefCorrection) {
+    return createDecision({
+      route: "correction",
+      confidence: 0.98,
+      reason: "VisualBrief correction metadata is present, so the request belongs to the correction route.",
+      shouldRunImageGeneration: true,
+      requiresImages: true,
+      allowsNoReferenceImages: false,
+      shouldUseSelectedOrCurrentImage: false,
+      shouldUseReferenceImages: true,
+      diagnostic: diagnosticBase,
+    });
+  }
+
+  if (currentImageDeltaIntent && currentImageCandidateCount > 0) {
+    return createDecision({
+      route: "current_image_delta",
+      confidence: 0.94,
+      reason: "The message asks to change the current image while keeping the rest stable, and current image candidates exist.",
+      shouldRunImageGeneration: true,
+      requiresImages: true,
+      allowsNoReferenceImages: false,
+      shouldUseSelectedOrCurrentImage: true,
+      shouldUseReferenceImages: false,
+      diagnostic: diagnosticBase,
+    });
+  }
+
+  if (requestedImageLabels.length > 0) {
+    const largestRequestedLabel = Math.max(...requestedImageLabels);
+    if (availableNamedImageCount === 0 || largestRequestedLabel > availableNamedImageCount) {
+      return createDecision({
+        route: "clarification_needed",
+        confidence: 0.88,
+        reason: "The message references image labels that are not available in the current message image context.",
+        shouldRunImageGeneration: false,
+        requiresImages: true,
+        allowsNoReferenceImages: false,
+        shouldUseSelectedOrCurrentImage: false,
+        shouldUseReferenceImages: true,
+        fallbackRoute: "reference_image_generation",
+        diagnostic: diagnosticBase,
+      });
+    }
+  }
+
+  if ((referenceImageCount > 0 || messageImageCount > 0) && (referenceIntent || generationIntent || visualOutputIntent)) {
+    return createDecision({
+      route: "reference_image_generation",
+      confidence: referenceIntent ? 0.9 : 0.78,
+      reason: "The message has reference image context and asks for a visual generation or reference-based composition.",
+      shouldRunImageGeneration: true,
+      requiresImages: true,
+      allowsNoReferenceImages: false,
+      shouldUseSelectedOrCurrentImage: false,
+      shouldUseReferenceImages: true,
+      diagnostic: diagnosticBase,
+    });
+  }
+
+  if (!hasAnyImageContext && requestedImageLabels.length === 0 && (generationIntent || visualOutputIntent)) {
+    return createDecision({
+      route: "text_to_image",
+      confidence: 0.82,
+      reason: "The message requests image generation without reference images or current image anchors.",
+      shouldRunImageGeneration: true,
+      requiresImages: false,
+      allowsNoReferenceImages: true,
+      shouldUseSelectedOrCurrentImage: false,
+      shouldUseReferenceImages: false,
+      diagnostic: diagnosticBase,
+    });
+  }
+
+  if (normalChatIntent && !generationIntent && !referenceIntent && !currentImageDeltaIntent) {
+    return createDecision({
+      route: "normal_chat",
+      confidence: 0.84,
+      reason: "The message is an informational or explanatory chat request without image generation intent.",
+      shouldRunImageGeneration: false,
+      requiresImages: false,
+      allowsNoReferenceImages: true,
+      shouldUseSelectedOrCurrentImage: false,
+      shouldUseReferenceImages: false,
+      diagnostic: diagnosticBase,
+    });
+  }
+
+  if (hasAnyImageContext && (referenceIntent || currentImageDeltaIntent || visualOutputIntent)) {
+    return createDecision({
+      route: "clarification_needed",
+      confidence: 0.62,
+      reason: "The message appears visual, but the available image context is not enough to choose a safe route.",
+      shouldRunImageGeneration: false,
+      requiresImages: true,
+      allowsNoReferenceImages: false,
+      shouldUseSelectedOrCurrentImage: currentImageCandidateCount > 0,
+      shouldUseReferenceImages: referenceImageCount > 0 || messageImageCount > 0,
+      diagnostic: diagnosticBase,
+    });
+  }
+
+  return createDecision({
+    route: "normal_chat",
+    confidence: 0.58,
+    reason: "No reliable visual generation route was detected, so the request stays in normal chat.",
+    shouldRunImageGeneration: false,
+    requiresImages: false,
+    allowsNoReferenceImages: true,
+    shouldUseSelectedOrCurrentImage: false,
+    shouldUseReferenceImages: false,
+    diagnostic: diagnosticBase,
+  });
+}
