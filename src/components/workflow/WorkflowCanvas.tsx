@@ -246,6 +246,8 @@ const NODE_IMAGE_PREVIEW_EVENT = "minflow:workflow-node-image-preview";
 const NODE_IMAGE_SET_PRIMARY_EVENT = "minflow:workflow-node-image-set-primary";
 const CANVAS_GROUP_PADDING = 28;
 const CANVAS_GROUP_TOOLBAR_OFFSET = 18;
+const CANVAS_FLOATING_TOOLBAR_MIN_VISUAL_ZOOM = 0.88;
+const CANVAS_FLOATING_TOOLBAR_MAX_COUNTER_SCALE = 3.5;
 const CANVAS_LAYOUT_GAP = 72;
 const MODEL_REFERENCE_IMAGE_MAX_DIMENSION = 2048;
 const MODEL_REFERENCE_IMAGE_TARGET_BYTES = 2 * 1024 * 1024;
@@ -291,6 +293,15 @@ type SelectionDragContext = {
   start: { x: number; y: number };
   current: { x: number; y: number };
   active: boolean;
+};
+
+type GroupDragContext = {
+  pointerId: number;
+  groupId: string;
+  start: { x: number; y: number };
+  beforeSnapshot: CanvasSnapshot;
+  nodeIds: string[];
+  moved: boolean;
 };
 
 type AssetListCacheEntry = {
@@ -1383,8 +1394,9 @@ const layoutModeOptions: Array<{ mode: CanvasLayoutMode; label: string }> = [
   { mode: "vertical", label: "垂直布局" },
 ];
 
-function CanvasLayoutMenuButton({ onLayout }: { onLayout: (mode: CanvasLayoutMode) => void }) {
+function CanvasLayoutMenuButton({ onLayout, size = "default" }: { onLayout: (mode: CanvasLayoutMode) => void; size?: "default" | "large" }) {
   const [open, setOpen] = useState(false);
+  const isLarge = size === "large";
 
   return (
     <div className="relative">
@@ -1395,11 +1407,11 @@ function CanvasLayoutMenuButton({ onLayout }: { onLayout: (mode: CanvasLayoutMod
           event.stopPropagation();
           setOpen((current) => !current);
         }}
-        className="flex h-8 items-center gap-2 rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white"
+        className={`${isLarge ? "h-10 px-4 text-sm" : "h-8 px-3"} flex items-center gap-2 rounded-full text-zinc-200 transition hover:bg-white/10 hover:text-white`}
       >
-        <Grid3X3 className="h-4 w-4" />
+        <Grid3X3 className={isLarge ? "h-[18px] w-[18px]" : "h-4 w-4"} />
         <span>布局</span>
-        <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
+        <ChevronDown className={`${isLarge ? "h-4 w-4" : "h-3.5 w-3.5"} text-zinc-500`} />
       </button>
       {open ? (
         <div className="absolute left-0 top-[calc(100%+8px)] z-50 w-36 overflow-hidden rounded-xl border border-white/10 bg-[#242426]/98 p-1.5 text-xs text-zinc-200 shadow-[0_18px_48px_rgba(0,0,0,0.45)] backdrop-blur-xl">
@@ -1427,15 +1439,27 @@ function CanvasLayoutMenuButton({ onLayout }: { onLayout: (mode: CanvasLayoutMod
 function CanvasFloatingToolbar({
   bounds,
   children,
+  size = "default",
 }: {
   bounds: Pick<CanvasGroupBounds, "centerX" | "top">;
   children: ReactNode;
+  size?: "default" | "large";
 }) {
+  const viewport = useViewport();
+  const counterScale = Math.min(
+    CANVAS_FLOATING_TOOLBAR_MAX_COUNTER_SCALE,
+    Math.max(1, CANVAS_FLOATING_TOOLBAR_MIN_VISUAL_ZOOM / Math.max(viewport.zoom, 0.001))
+  );
+
   return (
     <div
-      className="nodrag nopan pointer-events-auto absolute z-[1200] flex w-max items-center gap-1 rounded-[18px] border border-white/12 bg-[#202123]/96 px-3 py-2 text-[13px] font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl"
+      className={[
+        "nodrag nopan pointer-events-auto absolute z-[1200] flex w-max items-center border border-white/12 bg-[#202123]/96 font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl",
+        size === "large" ? "gap-2 rounded-[22px] px-4 py-2.5 text-sm" : "gap-1 rounded-[18px] px-3 py-2 text-[13px]",
+      ].join(" ")}
       style={{
-        transform: `translate(${bounds.centerX}px, ${bounds.top - CANVAS_GROUP_TOOLBAR_OFFSET}px) translate(-50%, -100%)`,
+        transform: `translate(${bounds.centerX}px, ${bounds.top - CANVAS_GROUP_TOOLBAR_OFFSET}px) translate(-50%, -100%) scale(${counterScale})`,
+        transformOrigin: "center bottom",
       }}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
@@ -1484,12 +1508,21 @@ function CanvasGroupFrame({
   bounds,
   selected,
   onSelect,
+  onMovePointerDown,
 }: {
   group: WorkflowCanvasGroup;
   bounds: CanvasGroupBounds;
   selected: boolean;
   onSelect: () => void;
+  onMovePointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
 }) {
+  const dragHandleClassName = "nodrag nopan nokey pointer-events-auto absolute cursor-move";
+  const viewport = useViewport();
+  const labelCounterScale = Math.min(
+    CANVAS_FLOATING_TOOLBAR_MAX_COUNTER_SCALE,
+    Math.max(1, CANVAS_FLOATING_TOOLBAR_MIN_VISUAL_ZOOM / Math.max(viewport.zoom, 0.001))
+  );
+
   return (
     <div
       className={[
@@ -1502,14 +1535,54 @@ function CanvasGroupFrame({
         height: bounds.height,
       }}
     >
-      <button
-        type="button"
-        onPointerDown={(event) => event.stopPropagation()}
+      <div
+        aria-hidden="true"
+        className={`${dragHandleClassName} left-0 right-0 top-0 h-5 rounded-t-2xl`}
+        onPointerDown={onMovePointerDown}
         onClick={(event) => {
           event.stopPropagation();
           onSelect();
         }}
-        className="nodrag nopan pointer-events-auto absolute left-1/2 top-0 max-w-[220px] -translate-x-1/2 -translate-y-1/2 truncate rounded-full border border-white/10 bg-[#202123]/92 px-3 py-1 text-xs font-semibold text-zinc-300 shadow-[0_10px_30px_rgba(0,0,0,0.32)] backdrop-blur-xl transition hover:border-[#6fffe0]/45 hover:text-white"
+      />
+      <div
+        aria-hidden="true"
+        className={`${dragHandleClassName} bottom-0 left-0 right-0 h-5 rounded-b-2xl`}
+        onPointerDown={onMovePointerDown}
+        onClick={(event) => {
+          event.stopPropagation();
+          onSelect();
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className={`${dragHandleClassName} bottom-0 left-0 top-0 w-5 rounded-l-2xl`}
+        onPointerDown={onMovePointerDown}
+        onClick={(event) => {
+          event.stopPropagation();
+          onSelect();
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className={`${dragHandleClassName} bottom-0 right-0 top-0 w-5 rounded-r-2xl`}
+        onPointerDown={onMovePointerDown}
+        onClick={(event) => {
+          event.stopPropagation();
+          onSelect();
+        }}
+      />
+      <button
+        type="button"
+        onPointerDown={onMovePointerDown}
+        onClick={(event) => {
+          event.stopPropagation();
+          onSelect();
+        }}
+        className="nodrag nopan nokey pointer-events-auto absolute left-1/2 top-0 max-w-[260px] -translate-x-1/2 -translate-y-1/2 cursor-move truncate rounded-full border border-white/12 bg-[#202123]/94 px-4 py-1.5 text-sm font-semibold text-zinc-200 shadow-[0_10px_30px_rgba(0,0,0,0.32)] backdrop-blur-xl transition hover:border-[#6fffe0]/45 hover:text-white"
+        style={{
+          transform: `translate(-50%, -50%) scale(${labelCounterScale})`,
+          transformOrigin: "center center",
+        }}
         title={group.name}
       >
         {group.name}
@@ -1540,16 +1613,16 @@ function CanvasGroupToolbar({
   }, [draftName, onRename]);
 
   return (
-    <CanvasFloatingToolbar bounds={bounds}>
-      <span className="mx-1 h-4 w-4 rounded-full border border-white/25 bg-white/10 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]" />
-      <div className="mx-1 h-7 w-px bg-white/10" />
-      <CanvasLayoutMenuButton onLayout={onLayout} />
-      <div className="mx-1 h-7 w-px bg-white/10" />
-      <button type="button" onClick={onRunGroup} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-[#67ffd8] transition hover:bg-[#67ffd8]/10 hover:text-[#a7ffe9]">
-        <Play className="h-4 w-4" />
+    <CanvasFloatingToolbar bounds={bounds} size="large">
+      <span className="mx-1 h-5 w-5 rounded-full border border-white/25 bg-white/10 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]" />
+      <div className="mx-1 h-8 w-px bg-white/10" />
+      <CanvasLayoutMenuButton onLayout={onLayout} size="large" />
+      <div className="mx-1 h-8 w-px bg-white/10" />
+      <button type="button" onClick={onRunGroup} className="flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm text-[#67ffd8] transition hover:bg-[#67ffd8]/10 hover:text-[#a7ffe9]">
+        <Play className="h-[18px] w-[18px]" />
         <span>整组执行</span>
       </button>
-      <div className="mx-1 h-7 w-px bg-white/10" />
+      <div className="mx-1 h-8 w-px bg-white/10" />
       <input
         value={draftName}
         onChange={(event) => setDraftName(event.target.value)}
@@ -1560,12 +1633,12 @@ function CanvasGroupToolbar({
           }
         }}
         onPointerDown={(event) => event.stopPropagation()}
-        className="h-8 w-40 rounded-full border border-transparent bg-white/[0.03] px-3 text-center text-xs font-semibold text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/10 focus:border-[#6fffe0]/50 focus:bg-black/20"
+        className="h-10 w-52 rounded-full border border-transparent bg-white/[0.03] px-4 text-center text-sm font-semibold text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/10 focus:border-[#6fffe0]/50 focus:bg-black/20"
         aria-label="组名"
       />
-      <div className="mx-1 h-7 w-px bg-white/10" />
-      <button type="button" onClick={onUngroup} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white">
-        <Ungroup className="h-4 w-4" />
+      <div className="mx-1 h-8 w-px bg-white/10" />
+      <button type="button" onClick={onUngroup} className="flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm text-zinc-200 transition hover:bg-white/10 hover:text-white">
+        <Ungroup className="h-[18px] w-[18px]" />
         <span>解组</span>
       </button>
     </CanvasFloatingToolbar>
@@ -2074,6 +2147,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const nodeDragSnapshotRef = useRef<CanvasSnapshot | null>(null);
   const nodeSnapDragRef = useRef<NodeSnapDragContext | null>(null);
   const selectionDragRef = useRef<SelectionDragContext | null>(null);
+  const groupDragRef = useRef<GroupDragContext | null>(null);
   const lastCanvasPointerRef = useRef<{ x: number; y: number } | null>(null);
   const pasteSerialRef = useRef(0);
   const skipNextPaneClickRef = useRef(false);
@@ -2360,6 +2434,126 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const selectedGroupBounds = useMemo(
     () => (selectedGroup ? getGroupBounds(selectedGroup, nodes) : null),
     [nodes, selectedGroup]
+  );
+
+  const getBlankCanvasGroupIdAtClientPoint = useCallback(
+    (clientX: number, clientY: number) => {
+      const flowPoint = reactFlow.screenToFlowPosition({ x: clientX, y: clientY });
+      const currentNodes = nodesRef.current;
+
+      for (const group of [...canvasGroupsRef.current].reverse()) {
+        const bounds = getGroupBounds(group, currentNodes);
+        if (!bounds) continue;
+        const insideGroup =
+          flowPoint.x >= bounds.left &&
+          flowPoint.x <= bounds.right &&
+          flowPoint.y >= bounds.top &&
+          flowPoint.y <= bounds.bottom;
+        if (!insideGroup) continue;
+
+        const groupNodeIds = new Set(group.nodeIds);
+        const insideNode = currentNodes.some((node) => {
+          if (!groupNodeIds.has(node.id)) return false;
+          const item = getWorkflowNodeLayoutItem(node);
+          return (
+            flowPoint.x >= item.x &&
+            flowPoint.x <= item.x + item.width &&
+            flowPoint.y >= item.y &&
+            flowPoint.y <= item.y + item.height
+          );
+        });
+        if (!insideNode) return group.id;
+      }
+
+      return null;
+    },
+    [reactFlow]
+  );
+
+  const startCanvasGroupDrag = useCallback(
+    (groupId: string, pointerId: number, clientX: number, clientY: number) => {
+      const before = getCurrentCanvasSnapshot();
+      const group = before.canvasGroups.find((currentGroup) => currentGroup.id === groupId);
+      if (!group) return;
+
+      const nodeIds = group.nodeIds.filter((nodeId) => before.nodes.some((node) => node.id === nodeId));
+      if (nodeIds.length === 0) return;
+
+      setSelectedGroupId(groupId);
+      skipNextPaneClickRef.current = true;
+      setAddMenuPosition(null);
+      setReferenceMenu(null);
+      setImageContextMenu(null);
+
+      const dragContext: GroupDragContext = {
+        pointerId,
+        groupId,
+        start: { x: clientX, y: clientY },
+        beforeSnapshot: before,
+        nodeIds,
+        moved: false,
+      };
+      groupDragRef.current = dragContext;
+
+      const nodeIdSet = new Set(nodeIds);
+      const zoom = Math.max(0.001, viewport.zoom);
+
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        const drag = groupDragRef.current;
+        if (!drag || drag.pointerId !== moveEvent.pointerId || drag.groupId !== groupId) return;
+
+        moveEvent.preventDefault();
+        moveEvent.stopPropagation();
+
+        const screenDelta = {
+          x: moveEvent.clientX - drag.start.x,
+          y: moveEvent.clientY - drag.start.y,
+        };
+        const flowDelta = {
+          x: screenDelta.x / zoom,
+          y: screenDelta.y / zoom,
+        };
+        drag.moved = drag.moved || Math.hypot(screenDelta.x, screenDelta.y) > 2;
+
+        const nextNodes = drag.beforeSnapshot.nodes.map((node) =>
+          nodeIdSet.has(node.id)
+            ? {
+                ...node,
+                position: {
+                  x: node.position.x + flowDelta.x,
+                  y: node.position.y + flowDelta.y,
+                },
+              }
+            : node
+        );
+        nodesRef.current = nextNodes;
+        setNodes(nextNodes);
+      };
+
+      const stopGroupDrag = (stopEvent: PointerEvent) => {
+        const drag = groupDragRef.current;
+        if (!drag || drag.pointerId !== stopEvent.pointerId || drag.groupId !== groupId) return;
+
+        stopEvent.preventDefault();
+        stopEvent.stopPropagation();
+        groupDragRef.current = null;
+        window.removeEventListener("pointermove", handlePointerMove);
+        window.removeEventListener("pointerup", stopGroupDrag);
+        window.removeEventListener("pointercancel", stopGroupDrag);
+
+        if (!drag.moved) {
+          nodesRef.current = drag.beforeSnapshot.nodes;
+          setNodes(drag.beforeSnapshot.nodes);
+          return;
+        }
+        commitCanvasHistory("移动分组", drag.beforeSnapshot, getCurrentCanvasSnapshot());
+      };
+
+      window.addEventListener("pointermove", handlePointerMove, { passive: false });
+      window.addEventListener("pointerup", stopGroupDrag);
+      window.addEventListener("pointercancel", stopGroupDrag);
+    },
+    [commitCanvasHistory, getCurrentCanvasSnapshot, setNodes, viewport.zoom]
   );
 
   const createGroupFromSelection = useCallback(() => {
@@ -4229,6 +4423,19 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   }, []);
 
   const handleSelectionPointerDownCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button === 0 && event.isPrimary && !event.ctrlKey) {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target?.closest(".nodrag, .nopan, .nokey, .react-flow__node")) {
+        const groupId = getBlankCanvasGroupIdAtClientPoint(event.clientX, event.clientY);
+        if (groupId) {
+          event.preventDefault();
+          event.stopPropagation();
+          startCanvasGroupDrag(groupId, event.pointerId, event.clientX, event.clientY);
+          return;
+        }
+      }
+    }
+
     if (event.button !== 0 || !event.ctrlKey || !event.isPrimary) return;
     if (event.target instanceof Element && event.target.closest(".nokey")) return;
 
@@ -4239,7 +4446,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       current: point,
       active: false,
     };
-  }, []);
+  }, [getBlankCanvasGroupIdAtClientPoint, startCanvasGroupDrag]);
 
   const handleSelectionPointerMoveCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const selectionDrag = selectionDragRef.current;
@@ -6237,6 +6444,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
                   setAddMenuPosition(null);
                   setReferenceMenu(null);
                   setImageContextMenu(null);
+                }}
+                onMovePointerDown={(event) => {
+                  if (event.button !== 0 || !event.isPrimary) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  startCanvasGroupDrag(group.id, event.pointerId, event.clientX, event.clientY);
                 }}
               />
             ))}
