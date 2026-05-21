@@ -551,6 +551,8 @@ assertIncludes(finalImagePromptValidator, "forbids text even though the user did
 assertIncludes(visualTaskGateway, "VisualTaskRoute", "visual task gateway route type");
 assertIncludes(visualTaskGateway, "VisualTaskGatewayDecision", "visual task gateway decision type");
 assertIncludes(visualTaskGateway, "VisualTaskRouteDiagnostic", "visual task gateway diagnostic type");
+assertIncludes(visualTaskGateway, "VisualTaskRuntimeDiagnostic", "visual task runtime diagnostic type");
+assertIncludes(visualTaskGateway, "promptCleanlinessStatus", "visual task runtime diagnostic prompt cleanliness field");
 assertIncludes(visualTaskGateway, "decideVisualTaskRoute", "visual task gateway pure decision function");
 assertIncludes(visualTaskGateway, "\"text_to_image\"", "visual task gateway text-to-image route");
 assertIncludes(visualTaskGateway, "\"reference_image_generation\"", "visual task gateway reference image route");
@@ -598,7 +600,38 @@ assertIncludes(orchestrator, "visual_current_image_delta_route_selected", "curre
 assertIncludes(orchestrator, "visual_current_image_delta_planner_started", "current image delta route has private planner start diagnostic");
 assertIncludes(orchestrator, "visual_current_image_delta_planner_succeeded", "current image delta route has private planner success diagnostic");
 assertIncludes(orchestrator, "visual_current_image_delta_planner_failed", "current image delta route has private planner failure diagnostic");
+assertIncludes(orchestrator, "ROUTE_PROMPT_INTERNAL_TERMS", "orchestrator has shared route prompt cleanliness terms");
+assertIncludes(orchestrator, "logVisualTaskRuntimeDiagnostic", "orchestrator logs visual task runtime diagnostics");
+assertIncludes(orchestrator, "visual_task_route_runtime_diagnostic", "orchestrator runtime diagnostic event");
+assertIncludes(orchestrator, "planCreatesImageNode", "runtime diagnostic records image node creation");
+assertIncludes(orchestrator, "planCallsRunImageGeneration", "runtime diagnostic records run_image_generation usage");
+assertIncludes(orchestrator, "getPlanPromptCleanlinessStatus", "runtime diagnostic checks prompt cleanliness");
+assertIncludes(orchestrator, "executedRoute: \"text_to_image\"", "text-to-image runtime diagnostic records executed route");
+assertIncludes(orchestrator, "executedRoute: \"reference_image_generation\"", "reference image runtime diagnostic records executed route");
+assertIncludes(orchestrator, "executedRoute: \"current_image_delta\"", "current image delta runtime diagnostic records executed route");
+assertIncludes(orchestrator, "executedRoute: \"correction\"", "correction runtime diagnostic records executed route");
+assertIncludes(orchestrator, "executedRoute: \"clarification_needed\"", "clarification runtime diagnostic records executed route");
+assertIncludes(orchestrator, "executedRoute: \"normal_chat\"", "normal chat runtime diagnostic records executed route");
+assertIncludes(orchestrator, "plannerUsed: \"text_to_image_planner\"", "text-to-image runtime diagnostic records planner");
+assertIncludes(orchestrator, "plannerUsed: \"visual_intent_router\"", "reference runtime diagnostic records visual intent planner");
+assertIncludes(orchestrator, "plannerUsed: \"gated_visual_task_planner\"", "current delta runtime diagnostic records gated planner");
+assertIncludes(orchestrator, "plannerUsed: \"visual_correction_interpreter\"", "correction runtime diagnostic records interpreter");
+assertIncludes(orchestrator, "plannerUsed: \"gateway_clarification\"", "clarification runtime diagnostic records planner");
+assertIncludes(orchestrator, "plannerUsed: \"workflow_agent_planner\"", "normal chat runtime diagnostic records planner");
 assertNotIncludes(orchestrator, "switch (visualTaskGatewayDecision.route", "visual task gateway must not take over every route yet");
+const runtimeDiagnosticStart = visualTaskGateway.indexOf("export type VisualTaskRuntimeDiagnostic");
+const runtimeDiagnosticEnd = visualTaskGateway.indexOf("export type VisualTaskGatewayDecision", runtimeDiagnosticStart);
+if (runtimeDiagnosticStart === -1 || runtimeDiagnosticEnd === -1) {
+  throw new Error("Missing VisualTaskRuntimeDiagnostic type region");
+}
+const runtimeDiagnosticBody = visualTaskGateway.slice(runtimeDiagnosticStart, runtimeDiagnosticEnd);
+["imageUrl?:", "imageUrl:", "dataUrl", "finalImagePrompt", "rawSchema", "rawZod", "apiKey"].forEach((forbidden) => {
+  assertNotIncludes(runtimeDiagnosticBody, forbidden, `runtime diagnostic type must not store ${forbidden}`);
+});
+const runtimeDiagnosticLoggerBody = extractFunctionBody(orchestrator, "logVisualTaskRuntimeDiagnostic");
+assertIncludes(runtimeDiagnosticLoggerBody, "logPlannerEvent", "runtime diagnostic should use private planner log");
+assertNotIncludes(runtimeDiagnosticLoggerBody, "buildResponse", "runtime diagnostic must not build user visible messages");
+assertNotIncludes(runtimeDiagnosticLoggerBody, "finalImagePrompt", "runtime diagnostic logger must not touch final image prompt");
 if (orchestrator.indexOf("const gatedVisualTaskPlan = await buildGatedVisualTaskPlannerPlan") > orchestrator.indexOf("const decision = await routeVisualIntent")) {
   throw new Error("GPT VisualTaskPlanner gated execution should run before Visual Intent Router can fallback to source references");
 }

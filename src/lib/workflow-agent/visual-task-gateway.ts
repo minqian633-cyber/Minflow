@@ -36,6 +36,22 @@ export type VisualTaskRouteDiagnostic = {
   fallbackRoute?: VisualTaskRoute;
 };
 
+export type VisualTaskRuntimeDiagnostic = {
+  gatewayRoute: VisualTaskRoute;
+  executedRoute?: VisualTaskRoute;
+  plannerUsed?: string;
+  createdImageNode: boolean;
+  calledRunImageGeneration: boolean;
+  imageUrlCount: number;
+  hasReferenceImages: boolean;
+  hasCurrentImageCandidate: boolean;
+  hasCorrectionContext: boolean;
+  promptCleanlinessStatus: "not_checked" | "passed" | "failed";
+  fallbackOccurred: boolean;
+  fallbackRoute?: VisualTaskRoute;
+  failureCategory?: string;
+};
+
 export type VisualTaskGatewayDecision = {
   route: VisualTaskRoute;
   confidence: number;
