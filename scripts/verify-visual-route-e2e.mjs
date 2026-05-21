@@ -1,0 +1,523 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import ts from "typescript";
+import { createRequire } from "node:module";
+
+const repoRoot = process.cwd();
+const require = createRequire(import.meta.url);
+
+function read(relativePath) {
+  const filePath = path.join(repoRoot, relativePath);
+  if (!existsSync(filePath)) {
+    throw new Error(`Missing required file: ${relativePath}`);
+  }
+  return readFileSync(filePath, "utf8");
+}
+
+function loadTsModule(relativePath, requireMap = {}, extraSandbox = {}) {
+  const source = read(relativePath);
+  const output = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const cjsModule = { exports: {} };
+  const sandbox = {
+    module: cjsModule,
+    exports: cjsModule.exports,
+    require: (id) => {
+      if (id in requireMap) return requireMap[id];
+      return require(id);
+    },
+    process: { env: { NODE_ENV: "development" } },
+    console,
+    ...extraSandbox,
+  };
+  vm.runInNewContext(output, sandbox, { filename: relativePath });
+  return cjsModule.exports;
+}
+
+function assert(condition, message) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+function assertNotIncludes(source, needle, label) {
+  assert(!String(source).includes(needle), `${label} should not include ${needle}`);
+}
+
+const backendPromptTerms = [
+  "VisualTaskGateway",
+  "VisualTaskPlanner",
+  "VisualBrief",
+  "VisualIntent",
+  "VisualTaskIR",
+  "run_image_generation",
+  "toolCall",
+  "patch",
+  "schema",
+  "Zod",
+  "executionMode",
+  "orchestrator",
+  "Gateway",
+  "Planner",
+  "validator",
+  "route contract",
+  "fallbackRoute",
+  "diagnostic",
+];
+
+function assertPromptClean(prompt, label, extraForbidden = []) {
+  for (const term of [...backendPromptTerms, ...extraForbidden]) {
+    assertNotIncludes(prompt, term, label);
+  }
+}
+
+function assertDiagnosticSafe(diagnostic, label) {
+  const serialized = JSON.stringify(diagnostic);
+  for (const forbidden of ["https://", "http://", "data:image", "finalImagePrompt", "raw schema", "raw Zod", "apiKey", "sk-"]) {
+    assertNotIncludes(serialized, forbidden, `${label} diagnostic`);
+  }
+}
+
+function assertUserVisibleDiagnosticSafe(message, label) {
+  for (const forbidden of ["VisualTaskGateway", "schema", "Zod", "toolCall", "patch", "executionMode", "fallbackRoute", "diagnostic"]) {
+    assertNotIncludes(message, forbidden, label);
+  }
+}
+
+function createImageNode(id, overrides = {}) {
+  return {
+    id,
+    kind: "image",
+    title: id,
+    position: { x: 100, y: 100 },
+    imageSummary: { usableImage: { imageUrl: `https://mock.local/${id}.png` } },
+    ...overrides,
+  };
+}
+
+function createCanvasContext({ nodes = [], selectedNodeIds = [], focusedNodeId = null } = {}) {
+  return {
+    selectedNodeIds,
+    selectedEdgeIds: [],
+    focusedNodeId,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    nodes,
+    edges: [],
+  };
+}
+
+function createReference(nodeId, order, label = `Image ${order}`) {
+  return {
+    nodeId,
+    order,
+    label,
+    imageUrl: `https://mock.local/${nodeId}.png`,
+  };
+}
+
+function getCreatedImagePatch(response) {
+  return response.patches.find((patch) => patch.op === "create_node" && patch.nodeKind === "image") ?? null;
+}
+
+function getPrompt(response) {
+  return getCreatedImagePatch(response)?.node?.prompt ?? "";
+}
+
+function getReferenceSourceIds(response) {
+  return response.patches
+    .filter((patch) => patch.op === "add_node_reference")
+    .map((patch) => patch.sourceNodeId);
+}
+
+function hasRunImageGeneration(response) {
+  return response.toolCalls.some((toolCall) => toolCall.name === "run_image_generation");
+}
+
+function makePlanStep(kind, title) {
+  return { kind, title, status: "completed" };
+}
+
+function createHarness(scenario) {
+  const events = [];
+  const gatewayModule = loadTsModule("src/lib/workflow-agent/visual-task-gateway.ts");
+  const requireMap = {
+    "node:crypto": require("node:crypto"),
+    "./agent-schemas": {
+      createAgentRunStep: (step) => step,
+      parseWorkflowAgentPlan: (plan) => plan,
+      summarizeWorkflowAgentSchemaError: (error) => (error instanceof Error ? error.message : String(error)),
+    },
+    "./agent-planner": {
+      planWorkflowAgentWithLlm: async () => {
+        if (scenario !== "normal_chat") {
+          throw new Error(`Unexpected generic planner call in ${scenario}`);
+        }
+        return {
+          intent: "explain_workflow",
+          summary: "This feature supports visual routes and normal chat.",
+          steps: [makePlanStep("message", "Answer question")],
+          actions: [],
+          requiresConfirmation: false,
+        };
+      },
+    },
+    "./agent-templates": {
+      buildWorkflowAgentTemplatePlan: () => null,
+      getWorkflowAgentTemplate: () => null,
+      matchWorkflowAgentTemplate: () => null,
+    },
+    "./visual-brief-planner": {
+      planVisualBrief: async ({ referenceImages }) => ({
+        intent: "generate_image",
+        referenceRoles: referenceImages.map((image, index) => ({
+          imageId: image.label,
+          nodeId: image.nodeId,
+          order: image.order,
+          role: index === 0 ? "product_reference" : "style_reference",
+          roleDescription: index === 0 ? "Product identity reference." : "Human, scene, or style reference.",
+          mustPreserve: [],
+          mustNotCopy: [],
+        })),
+        mustPreserve: ["Keep the intended product identity and visual composition."],
+        mustChange: ["Create the requested new visual."],
+        compositionRequirements: [],
+        sceneRequirements: [],
+        styleRequirements: [],
+        negativeConstraints: ["Avoid fake brand marks."],
+        finalImagePrompt: "Legacy brief prompt that should be overridden by the compiler.",
+      }),
+    },
+    "./visual-brief-correction": {
+      buildVisualBriefCorrectionPrompt: async () => ({
+        strengthenedPrompt:
+          "Only reduce the airflow effect while keeping the product, people, composition, text layout, lighting, and background stable.",
+        internalExecutionNotes: ["Use original source references only."],
+      }),
+    },
+    "./visual-brief-schemas": {
+      isBlobVisualBriefImageUrl: (value) => typeof value === "string" && value.startsWith("blob:"),
+    },
+    "./visual-task-ir-builder": {
+      buildVisualTaskIRFromVisualIntent: (input) => input,
+    },
+    "./visual-task-ir": {
+      compileFinalImagePromptFromVisualTaskIR: (input) => {
+        const message = input.userMessage ?? "";
+        if (message.includes("style") || message.includes("poster")) {
+          return "Use the first reference image as the product identity source and the second reference image as the style and poster atmosphere reference. Generate a premium ecommerce poster while preserving the product appearance. Clean ecommerce headline or selling-point copy is allowed when it supports the design. Do not copy real brand logos.";
+        }
+        return "Use the first reference image as the product reference and the second reference image as the woman and scene reference. Generate a new image where the woman naturally holds the product. Do not copy real brand logos.";
+      },
+    },
+    "./visual-intent-router": {
+      routeVisualIntent: async () => {
+        if (!scenario.startsWith("reference")) {
+          throw new Error(`Unexpected VisualIntentRouter call in ${scenario}`);
+        }
+        return {
+          domain: "visual",
+          intent: "visual_controlled_regenerate",
+          executionMode: "visual_brief_controlled_regenerate",
+          targetRefs: [
+            { label: "Image 1", role: "product_reference", reason: "Product identity." },
+            { label: "Image 2", role: "style_reference", reason: "Human, scene, or style." },
+          ],
+          changeInstructions: ["Generate the requested reference-based composition."],
+          preserveInstructions: ["Keep the product appearance from Image 1."],
+          materialInstructions: [],
+          negativeInstructions: ["Do not copy real brand marks."],
+          confidence: 0.9,
+          reason: "Reference image generation.",
+        };
+      },
+    },
+    "./visual-task-planner": {
+      planVisualTaskWithGPT: async ({ contextPack }) => {
+        if (scenario !== "current_image_delta") {
+          throw new Error(`Unexpected VisualTaskPlanner call in ${scenario}`);
+        }
+        const base = contextPack.currentImageCandidates[0];
+        return {
+          taskType: "current_image_delta",
+          baseImage: {
+            imageId: base.imageId,
+            nodeId: base.nodeId,
+            label: base.label,
+            reason: "Selected/current generated image is the base image.",
+          },
+          references: [
+            {
+              imageId: base.imageId,
+              nodeId: base.nodeId,
+              label: base.label,
+              role: "base_image",
+              reason: "Use the current image as the base.",
+            },
+          ],
+          userIntentSummary: "Add a visible airflow effect only.",
+          changeInstructions: ["Only add a subtle airflow effect from the fan toward the face."],
+          preserveInstructions: ["Keep everything else unchanged, including existing text content and typography layout."],
+          textPolicy: {
+            preserveExistingText: true,
+            allowPosterText: false,
+            doNotCopyReferenceText: true,
+            avoidGarbledText: true,
+            userRequestedNoText: false,
+          },
+          finalImagePrompt:
+            "Use the current image as the base image. Only add a subtle translucent airflow effect from the fan toward the face. Keep everything else stable, including the people, product position, background, lighting, existing text content, and typography layout.",
+          userVisibleSummary: "Add only the airflow effect to the current image.",
+          confidence: 0.92,
+        };
+      },
+    },
+    "./final-image-prompt-validator": {
+      validateFinalImagePromptForImageGeneration: ({ prompt }) => {
+        const issues = backendPromptTerms.filter((term) => prompt.includes(term));
+        return { ok: issues.length === 0, issues };
+      },
+    },
+    "./visual-task-gateway": gatewayModule,
+    "./visual-text-to-image-planner": {
+      planTextToImage: async ({ userMessage }) => {
+        if (scenario !== "text_to_image") {
+          throw new Error(`Unexpected text-to-image planner call in ${scenario}`);
+        }
+        return {
+          route: "text_to_image",
+          userIntentSummary: userMessage,
+          finalImagePrompt:
+            "Create a premium lifestyle image of a purple handheld fan outdoors, held by a woman in natural daylight, clean product photography style.",
+          negativeConstraints: ["Avoid fake brand logos.", "Avoid blurry product details."],
+          userVisibleSummary: "Create a purple handheld fan lifestyle image.",
+          confidence: 0.91,
+        };
+      },
+    },
+    "./visual-text-to-image-schemas": {
+      validateTextToImagePlan: (plan) => {
+        const prompt = plan.finalImagePrompt ?? "";
+        const forbidden = ["Image 1", "Image 2", "reference image", "selected image", "current image", "base image"];
+        const issues = forbidden.filter((term) => prompt.includes(term));
+        return { ok: issues.length === 0, issues };
+      },
+    },
+  };
+
+  const orchestrator = loadTsModule("src/lib/workflow-agent/agent-orchestrator.ts", requireMap, {
+    console: {
+      info: (_prefix, detail) => {
+        events.push(detail);
+      },
+      warn: () => {},
+      error: () => {},
+      log: () => {},
+    },
+  });
+
+  return { orchestrator, events };
+}
+
+function runtimeDiagnostics(events) {
+  return events.filter((event) => event?.event === "visual_task_route_runtime_diagnostic");
+}
+
+async function runScenario(scenario, input) {
+  const harness = createHarness(scenario);
+  const response = await harness.orchestrator.runWorkflowAgentOrchestrator(input);
+  const diagnostics = runtimeDiagnostics(harness.events);
+  assert(diagnostics.length > 0, `${scenario}: expected runtime diagnostic`);
+  const diagnostic = diagnostics.at(-1);
+  assertDiagnosticSafe(diagnostic, scenario);
+  assertUserVisibleDiagnosticSafe(response.assistantMessage.content, `${scenario} user visible message`);
+  return { response, diagnostic, events: harness.events };
+}
+
+function baseInput(message, options = {}, nodes = []) {
+  return {
+    message,
+    canvasContext: createCanvasContext({ nodes, selectedNodeIds: [] }),
+    conversation: [],
+    options,
+  };
+}
+
+const productNode = createImageNode("product", { position: { x: 0, y: 0 } });
+const personNode = createImageNode("person", { position: { x: 0, y: 320 } });
+const currentNode = createImageNode("current", { position: { x: 420, y: 120 } });
+const sourceNode = createImageNode("source", { position: { x: 0, y: 0 } });
+const generatedNode = createImageNode("generated", {
+  position: { x: 420, y: 0 },
+  visualBrief: {
+    originalUserMessage: "Create a fan poster.",
+    finalImagePrompt: "Clean previous prompt.",
+    referenceRoles: [],
+    mustPreserve: ["Product identity."],
+    mustChange: ["Airflow."],
+    negativeConstraints: [],
+    sourceReferenceNodeIds: ["source"],
+    createdAt: "2026-05-21T00:00:00.000Z",
+  },
+});
+
+const textResult = await runScenario(
+  "text_to_image",
+  baseInput("Generate an image of a purple fan outdoors, with a woman holding the fan.")
+);
+assert(textResult.diagnostic.gatewayRoute === "text_to_image", "text_to_image gateway route");
+assert(textResult.diagnostic.executedRoute === "text_to_image", "text_to_image executed route");
+assert(textResult.diagnostic.plannerUsed === "text_to_image_planner", "text_to_image planner marker");
+assert(textResult.diagnostic.createdImageNode, "text_to_image should create image node");
+assert(textResult.diagnostic.calledRunImageGeneration, "text_to_image should call run_image_generation");
+assert(textResult.diagnostic.imageUrlCount === 0, "text_to_image should not use image urls");
+assert(hasRunImageGeneration(textResult.response), "text_to_image tool call");
+assert(getReferenceSourceIds(textResult.response).length === 0, "text_to_image should not bind references");
+assertPromptClean(getPrompt(textResult.response), "text_to_image prompt", [
+  "Image 1",
+  "Image 2",
+  "reference image",
+  "selected image",
+  "current image",
+  "base image",
+  "preserve current image",
+  "keep existing text/layout",
+]);
+
+const referenceResult = await runScenario(
+  "reference_person_product",
+  baseInput(
+    "Make image2 woman holding image1 product.",
+    { visualBriefReferenceImages: [createReference("product", 1), createReference("person", 2)] },
+    [productNode, personNode]
+  )
+);
+assert(referenceResult.diagnostic.gatewayRoute === "reference_image_generation", "reference gateway route");
+assert(referenceResult.diagnostic.executedRoute === "reference_image_generation", "reference executed route");
+assert(referenceResult.diagnostic.plannerUsed === "visual_intent_router", "reference planner marker");
+assert(referenceResult.diagnostic.createdImageNode, "reference should create image node");
+assert(referenceResult.diagnostic.calledRunImageGeneration, "reference should call run_image_generation");
+assert(referenceResult.diagnostic.imageUrlCount >= 2, "reference should count reference images");
+assert(getReferenceSourceIds(referenceResult.response).includes("product"), "reference should bind product image");
+assert(getReferenceSourceIds(referenceResult.response).includes("person"), "reference should bind person image");
+assertPromptClean(getPrompt(referenceResult.response), "reference prompt");
+
+const referenceStyleResult = await runScenario(
+  "reference_product_style",
+  baseInput(
+    "Use image1 product and image2 style to create a premium ecommerce poster.",
+    { visualBriefReferenceImages: [createReference("product", 1), createReference("person", 2)] },
+    [productNode, personNode]
+  )
+);
+assert(referenceStyleResult.diagnostic.gatewayRoute === "reference_image_generation", "reference style gateway route");
+assert(referenceStyleResult.diagnostic.executedRoute === "reference_image_generation", "reference style executed route");
+assert(referenceStyleResult.diagnostic.imageUrlCount >= 2, "reference style should count image urls");
+assert(!getPrompt(referenceStyleResult.response).includes("preserve current image"), "reference style should not use current-image validator wording");
+assertPromptClean(getPrompt(referenceStyleResult.response), "reference style prompt");
+
+const currentContextPack = {
+  userMessage: "this version only add airflow toward the face, keep everything else",
+  messageImages: [],
+  selectedImages: [],
+  currentImageCandidates: [
+    {
+      imageId: "node:current",
+      nodeId: "current",
+      label: "Current image",
+      imageUrl: "https://mock.local/current.png",
+      title: "Current generated image",
+      source: "selected_node",
+      priority: 100,
+      reason: "Selected current image.",
+      isGenerated: true,
+    },
+  ],
+  recentVisualBriefTasks: [
+    {
+      taskId: "task_previous",
+      primaryGeneratedNodeId: "current",
+      generatedNodeIds: ["current"],
+      sourceReferenceNodeIds: ["product", "person"],
+      originalUserMessage: "Create the poster.",
+    },
+  ],
+  capabilities: {
+    canUseMaskEdit: false,
+    canUseInPlaceEdit: false,
+    overwritesExistingImage: false,
+    executionMode: "controlled_regenerate_new_node",
+  },
+};
+const currentResult = await runScenario(
+  "current_image_delta",
+  baseInput(
+    "this version only add airflow toward the face, keep everything else",
+    {
+      visualTaskContextPack: currentContextPack,
+      visualBriefReferenceImages: [createReference("product", 1), createReference("person", 2)],
+    },
+    [productNode, personNode, currentNode]
+  )
+);
+assert(currentResult.diagnostic.gatewayRoute === "current_image_delta", "current delta gateway route");
+assert(currentResult.diagnostic.executedRoute === "current_image_delta", "current delta executed route");
+assert(currentResult.diagnostic.plannerUsed === "gated_visual_task_planner", "current delta planner marker");
+assert(currentResult.diagnostic.imageUrlCount >= 1, "current delta should count current image");
+assert(getReferenceSourceIds(currentResult.response).includes("current"), "current delta should bind current image as base");
+assert(!getReferenceSourceIds(currentResult.response).includes("product"), "sourceReferenceNodeIds must not replace current base image");
+assert(getPrompt(currentResult.response).includes("Only add"), "current delta prompt should emphasize only requested change");
+assert(getPrompt(currentResult.response).includes("existing text content"), "current delta prompt should preserve text layout");
+assertNotIncludes(getPrompt(currentResult.response), "Clean ecommerce headline", "current delta prompt");
+assertPromptClean(getPrompt(currentResult.response), "current delta prompt");
+
+const correctionResult = await runScenario(
+  "correction",
+  baseInput(
+    "The previous one is too strong; make the airflow smaller and keep everything else.",
+    {
+      visualBriefCorrection: { targetNodeId: "generated", userFeedback: "Make the airflow smaller." },
+      visualBriefReferenceImages: [createReference("source", 1)],
+      visualTaskContextPack: currentContextPack,
+    },
+    [sourceNode, generatedNode, currentNode]
+  )
+);
+assert(correctionResult.diagnostic.gatewayRoute === "correction", "correction gateway route");
+assert(correctionResult.diagnostic.executedRoute === "correction", "correction executed route");
+assert(correctionResult.diagnostic.plannerUsed === "visual_correction_interpreter", "correction planner marker");
+assert(correctionResult.diagnostic.calledRunImageGeneration, "correction should call image generation");
+assert(getReferenceSourceIds(correctionResult.response).includes("source"), "correction should use original source reference");
+assert(!getReferenceSourceIds(correctionResult.response).includes("current"), "correction should not be stolen by current delta");
+assertPromptClean(getPrompt(correctionResult.response), "correction prompt", ["based on the previous VisualBrief", "failed output"]);
+
+const clarifyResult = await runScenario(
+  "clarification_needed",
+  baseInput(
+    "Make image3 hold image1 product.",
+    { visualBriefReferenceImages: [createReference("product", 1)] },
+    [productNode]
+  )
+);
+assert(clarifyResult.diagnostic.gatewayRoute === "clarification_needed", "clarification gateway route");
+assert(clarifyResult.diagnostic.executedRoute === "clarification_needed", "clarification executed route");
+assert(!clarifyResult.diagnostic.createdImageNode, "clarification should not create image node");
+assert(!clarifyResult.diagnostic.calledRunImageGeneration, "clarification should not call run_image_generation");
+assert(clarifyResult.response.patches.every((patch) => patch.op !== "create_node"), "clarification should not create nodes");
+assert(!hasRunImageGeneration(clarifyResult.response), "clarification should not call tool");
+assertUserVisibleDiagnosticSafe(clarifyResult.response.assistantMessage.content, "clarification user message");
+
+const normalChatResult = await runScenario("normal_chat", baseInput("Help explain what this feature supports."));
+assert(normalChatResult.diagnostic.gatewayRoute === "normal_chat", "normal chat gateway route");
+assert(normalChatResult.diagnostic.executedRoute === "normal_chat", "normal chat executed route");
+assert(!normalChatResult.diagnostic.createdImageNode, "normal chat should not create image node");
+assert(!normalChatResult.diagnostic.calledRunImageGeneration, "normal chat should not call run_image_generation");
+assert(!hasRunImageGeneration(normalChatResult.response), "normal chat should not call tool");
+assert(normalChatResult.response.patches.every((patch) => patch.op !== "create_node"), "normal chat should not create nodes");
+
+console.log("Visual route e2e smoke verification passed.");
