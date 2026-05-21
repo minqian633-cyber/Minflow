@@ -1432,6 +1432,89 @@ async function buildVisualIntentRoutedPlan(input: {
   });
 }
 
+function canRunGatewayCurrentImageDelta(input: {
+  decision: VisualTaskGatewayDecision;
+  visualTaskContextPack?: VisualTaskContextPack;
+  visualBriefCorrection?: unknown;
+}) {
+  return (
+    input.decision.route === "current_image_delta" &&
+    input.decision.confidence >= 0.7 &&
+    input.decision.shouldRunImageGeneration &&
+    input.decision.requiresImages &&
+    !input.decision.allowsNoReferenceImages &&
+    input.decision.shouldUseSelectedOrCurrentImage &&
+    !input.decision.shouldUseReferenceImages &&
+    (input.visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0 &&
+    !input.visualBriefCorrection
+  );
+}
+
+async function buildGatewayCurrentImageDeltaPlan(input: {
+  message: string;
+  context: AgentCanvasContext;
+  imageGenerationSettings?: AgentImageGenerationSettings;
+  visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
+  visualTaskContextPack: VisualTaskContextPack;
+  gatewayDecision: VisualTaskGatewayDecision;
+}): Promise<WorkflowAgentPlan> {
+  const currentNodeIds = input.visualTaskContextPack.currentImageCandidates
+    .map((image) => image.nodeId)
+    .filter(Boolean);
+  logPlannerEvent("visual_current_image_delta_route_selected", {
+    route: input.gatewayDecision.route,
+    confidence: input.gatewayDecision.confidence,
+    currentImageCandidateCount: input.visualTaskContextPack.currentImageCandidates.length,
+    nodeIds: currentNodeIds,
+    reason: input.gatewayDecision.reason,
+  });
+
+  try {
+    logPlannerEvent("visual_current_image_delta_planner_started", {
+      route: input.gatewayDecision.route,
+      plannerUsed: "gated_visual_task_planner",
+      currentImageCandidateCount: input.visualTaskContextPack.currentImageCandidates.length,
+      nodeIds: currentNodeIds,
+    });
+    const plan = await buildGatedVisualTaskPlannerPlan({
+      message: input.message,
+      context: input.context,
+      contextPack: input.visualTaskContextPack,
+      imageGenerationSettings: input.imageGenerationSettings,
+      visualBriefTask: input.visualBriefTask,
+    });
+    if (plan) {
+      logPlannerEvent("visual_current_image_delta_planner_succeeded", {
+        route: input.gatewayDecision.route,
+        plannerUsed: "gated_visual_task_planner",
+        currentImageCandidateCount: input.visualTaskContextPack.currentImageCandidates.length,
+        nodeIds: currentNodeIds,
+      });
+      return plan;
+    }
+    logPlannerEvent("visual_current_image_delta_planner_failed", {
+      route: input.gatewayDecision.route,
+      plannerUsed: "gated_visual_task_planner",
+      currentImageCandidateCount: input.visualTaskContextPack.currentImageCandidates.length,
+      nodeIds: currentNodeIds,
+      rejectedReason: "gated visual task planner returned no executable current image delta plan",
+    });
+  } catch (error) {
+    logPlannerEvent("visual_current_image_delta_planner_failed", {
+      route: input.gatewayDecision.route,
+      plannerUsed: "gated_visual_task_planner",
+      currentImageCandidateCount: input.visualTaskContextPack.currentImageCandidates.length,
+      nodeIds: currentNodeIds,
+      rejectedReason: summarizeWorkflowAgentSchemaError(error),
+    });
+  }
+
+  return buildFallbackPlan(
+    "需要确认当前图。",
+    "我已经识别到这是基于当前图的局部修改，但没能稳定生成可执行方案。请重新选中目标图，或明确说明要在当前哪张图上修改。"
+  );
+}
+
 function canRunGatewayReferenceImageGeneration(input: {
   decision: VisualTaskGatewayDecision;
   referenceImages: VisualBriefReferenceImage[];
@@ -2446,6 +2529,27 @@ export async function runWorkflowAgentOrchestrator(
         })
       );
     }
+  }
+
+  if (
+    canRunGatewayCurrentImageDelta({
+      decision: visualTaskGatewayDecision,
+      visualTaskContextPack,
+      visualBriefCorrection,
+    }) &&
+    visualTaskContextPack
+  ) {
+    return buildResponse(
+      input.message,
+      await buildGatewayCurrentImageDeltaPlan({
+        message: input.message,
+        context: input.canvasContext,
+        imageGenerationSettings: input.options?.imageGenerationSettings,
+        visualBriefTask: input.options?.visualBriefTask,
+        visualTaskContextPack,
+        gatewayDecision: visualTaskGatewayDecision,
+      })
+    );
   }
 
   if (

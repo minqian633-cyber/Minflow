@@ -529,6 +529,7 @@ assertIncludes(visualTaskGateway, "decideVisualTaskRoute", "visual task gateway 
 assertIncludes(visualTaskGateway, "\"text_to_image\"", "visual task gateway text-to-image route");
 assertIncludes(visualTaskGateway, "\"reference_image_generation\"", "visual task gateway reference image route");
 assertIncludes(visualTaskGateway, "\"current_image_delta\"", "visual task gateway current image delta route");
+assertIncludes(visualTaskGateway, "The message asks to edit the current image, but no current image candidate is available.", "visual task gateway clarifies missing current image delta anchor");
 assertIncludes(visualTextToImageSchemas, "TextToImagePlan", "isolated text-to-image plan type");
 assertIncludes(visualTextToImageSchemas, "route: \"text_to_image\"", "isolated text-to-image route literal");
 assertIncludes(visualTextToImageSchemas, "forbiddenPlanKeys", "text-to-image schema forbids execution/image fields");
@@ -562,10 +563,29 @@ assertIncludes(orchestrator, "visual_reference_image_generation_route_selected",
 assertIncludes(orchestrator, "visual_reference_image_generation_planner_started", "reference image route has private planner start diagnostic");
 assertIncludes(orchestrator, "visual_reference_image_generation_planner_succeeded", "reference image route has private planner success diagnostic");
 assertIncludes(orchestrator, "visual_reference_image_generation_planner_failed", "reference image route has private planner failure diagnostic");
+assertIncludes(orchestrator, "canRunGatewayCurrentImageDelta", "orchestrator has narrow gateway guard for current image delta");
+assertIncludes(orchestrator, "buildGatewayCurrentImageDeltaPlan", "orchestrator has gateway current image delta wrapper");
+assertIncludes(orchestrator, "visual_current_image_delta_route_selected", "current image delta route has private route diagnostic");
+assertIncludes(orchestrator, "visual_current_image_delta_planner_started", "current image delta route has private planner start diagnostic");
+assertIncludes(orchestrator, "visual_current_image_delta_planner_succeeded", "current image delta route has private planner success diagnostic");
+assertIncludes(orchestrator, "visual_current_image_delta_planner_failed", "current image delta route has private planner failure diagnostic");
 assertNotIncludes(orchestrator, "switch (visualTaskGatewayDecision.route", "visual task gateway must not take over every route yet");
 if (orchestrator.indexOf("const gatedVisualTaskPlan = await buildGatedVisualTaskPlannerPlan") > orchestrator.indexOf("const decision = await routeVisualIntent")) {
   throw new Error("GPT VisualTaskPlanner gated execution should run before Visual Intent Router can fallback to source references");
 }
+if (orchestrator.indexOf("await buildGatewayCurrentImageDeltaPlan") > orchestrator.indexOf("await buildGatewayReferenceImageGenerationPlan")) {
+  throw new Error("Gateway current image delta execution should run before reference image route execution");
+}
+const currentDeltaRouteStart = orchestrator.indexOf("async function buildGatewayCurrentImageDeltaPlan");
+const currentDeltaRouteEnd = orchestrator.indexOf("function canRunGatewayReferenceImageGeneration", currentDeltaRouteStart);
+if (currentDeltaRouteStart === -1 || currentDeltaRouteEnd === -1) {
+  throw new Error("Missing gateway current image delta function region");
+}
+const currentDeltaRouteBody = orchestrator.slice(currentDeltaRouteStart, currentDeltaRouteEnd);
+assertIncludes(currentDeltaRouteBody, "buildGatedVisualTaskPlannerPlan", "current image delta route reuses gated VisualTaskPlanner path");
+assertNotIncludes(currentDeltaRouteBody, "planTextToImage", "current image delta route must not use text-to-image planner");
+assertNotIncludes(currentDeltaRouteBody, "buildGatewayReferenceImageGenerationPlan", "current image delta route must not call reference route execution");
+assertNotIncludes(currentDeltaRouteBody, "buildVisualIntentRoutedPlan", "current image delta route must not fall through to reference VisualIntentRouter chain");
 const referenceRouteStart = orchestrator.indexOf("async function buildGatewayReferenceImageGenerationPlan");
 const referenceRouteEnd = orchestrator.indexOf("function buildVisualBriefSummary", referenceRouteStart);
 if (referenceRouteStart === -1 || referenceRouteEnd === -1) {
@@ -764,6 +784,56 @@ if (
   throw new Error("current image delta route should anchor to selected/current image and avoid reference route");
 }
 assertGatewayDiagnosticSafe(currentImageDeltaRoute, "current image delta gateway route");
+
+const currentImageDeltaWithSourceRefsRoute = decideVisualTaskRoute({
+  userMessage: "就在这版上只加一点光效，其他都别动。",
+  visualBriefReferenceImages: [
+    { nodeId: "source-product", order: 1, label: "Image 1", imageUrl: "https://example.com/source-product.png" },
+    { nodeId: "source-style", order: 2, label: "Image 2", imageUrl: "https://example.com/source-style.png" },
+  ],
+  visualTaskContextPack: {
+    messageImages: [],
+    selectedImages: [],
+    currentImageCandidates: [
+      {
+        imageId: "node:current",
+        nodeId: "current",
+        label: "Selected 1",
+        imageUrl: "https://example.com/current.png",
+        source: "selected_node",
+        priority: 100,
+        reason: "selected current image",
+      },
+    ],
+  },
+});
+assertGatewayRoute(
+  currentImageDeltaWithSourceRefsRoute,
+  "current_image_delta",
+  "current image delta should beat source reference images"
+);
+if (
+  !currentImageDeltaWithSourceRefsRoute.shouldRunImageGeneration ||
+  !currentImageDeltaWithSourceRefsRoute.requiresImages ||
+  !currentImageDeltaWithSourceRefsRoute.shouldUseSelectedOrCurrentImage ||
+  currentImageDeltaWithSourceRefsRoute.shouldUseReferenceImages ||
+  currentImageDeltaWithSourceRefsRoute.allowsNoReferenceImages
+) {
+  throw new Error("current image delta with source refs should keep current image as the base anchor");
+}
+
+const missingCurrentImageDeltaRoute = decideVisualTaskRoute({
+  userMessage: "基于这张图，只新增一点光效，其他保持不变。",
+});
+assertGatewayRoute(missingCurrentImageDeltaRoute, "clarification_needed", "missing current image delta should clarify");
+if (
+  missingCurrentImageDeltaRoute.shouldRunImageGeneration ||
+  missingCurrentImageDeltaRoute.allowsNoReferenceImages ||
+  !missingCurrentImageDeltaRoute.requiresImages ||
+  !missingCurrentImageDeltaRoute.shouldUseSelectedOrCurrentImage
+) {
+  throw new Error("missing current image delta should not fall through to text-to-image or reference generation");
+}
 
 const correctionRoute = decideVisualTaskRoute({
   userMessage: "刚才那张太夸张了，风小一点，其他保持。",

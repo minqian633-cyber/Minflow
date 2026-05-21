@@ -275,6 +275,21 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
     });
   }
 
+  if (currentImageDeltaIntent && currentImageCandidateCount === 0) {
+    return createDecision({
+      route: "clarification_needed",
+      confidence: 0.86,
+      reason: "The message asks to edit the current image, but no current image candidate is available.",
+      shouldRunImageGeneration: false,
+      requiresImages: true,
+      allowsNoReferenceImages: false,
+      shouldUseSelectedOrCurrentImage: true,
+      shouldUseReferenceImages: false,
+      fallbackRoute: "current_image_delta",
+      diagnostic: diagnosticBase,
+    });
+  }
+
   if (requestedImageLabels.length > 0) {
     const largestRequestedLabel = Math.max(...requestedImageLabels);
     if (availableNamedImageCount === 0 || largestRequestedLabel > availableNamedImageCount) {
