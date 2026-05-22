@@ -179,6 +179,7 @@ export type WorkflowAgentController = {
   chooseSkillSessionOption: (value: string) => Promise<void>;
   createChatSession: () => void;
   switchChatSession: (sessionId: string) => void;
+  deleteChatSession: (sessionId: string) => void;
   refreshChatSessions: () => Promise<void>;
   sendMessage: (
     message: string,
@@ -3568,6 +3569,62 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     ]
   );
 
+  const deleteChatSession = useCallback(
+    (sessionId: string) => {
+      if (!projectId || loadedAgentChatProjectId !== projectId) {
+        addNotice("Agent 会话还在加载，请稍后再删除。");
+        return;
+      }
+      if (isSending) {
+        addNotice("Agent 正在回复，完成后再删除会话。");
+        return;
+      }
+      if (pendingPatches.length > 0) {
+        addNotice("请先确认或放弃待应用的 Agent 修改，再删除会话。");
+        return;
+      }
+
+      const targetSession = chatSessions.find((session) => session.id === sessionId);
+      if (!targetSession) return;
+
+      const syncedSessions = chatSessions.map((session) =>
+        session.id === activeChatSessionId
+          ? {
+              ...session,
+              title: deriveAgentChatSessionTitle(messages, session.title || "新会话"),
+              updatedAt: new Date().toISOString(),
+              messages,
+            }
+          : session
+      );
+      const remainingSessions = syncedSessions.filter((session) => session.id !== sessionId);
+      const nextActiveSession =
+        sessionId === activeChatSessionId
+          ? remainingSessions[0] ?? createEmptyAgentChatSession()
+          : syncedSessions.find((session) => session.id === activeChatSessionId) ?? remainingSessions[0] ?? createEmptyAgentChatSession();
+      const nextSessions = remainingSessions.length > 0 ? remainingSessions : [nextActiveSession];
+
+      setChatSessions(nextSessions);
+      setActiveChatSessionId(nextActiveSession.id);
+      if (nextActiveSession.id !== activeChatSessionId) {
+        setMessages(nextActiveSession.messages);
+        clearCurrentAgentRuntimeState();
+      }
+      addNotice("Agent 历史会话已删除。");
+    },
+    [
+      activeChatSessionId,
+      addNotice,
+      chatSessions,
+      clearCurrentAgentRuntimeState,
+      isSending,
+      loadedAgentChatProjectId,
+      messages,
+      pendingPatches.length,
+      projectId,
+    ]
+  );
+
   const refreshChatSessions = useCallback(async () => {
     if (!projectId) {
       addNotice("当前项目还没有可刷新的 Agent 历史。");
@@ -3620,6 +3677,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     chooseSkillSessionOption,
     createChatSession,
     switchChatSession,
+    deleteChatSession,
     refreshChatSessions,
     sendMessage,
     retryRun,

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Bot, Clock3, RefreshCcw, Sparkles, X } from "lucide-react";
+import { AlertCircle, Bot, Clock3, RefreshCcw, Sparkles, Trash2, X } from "lucide-react";
 import AgentComposer, { type AgentComposerImageReference } from "./agent/agent-composer";
 import AgentErrorBoundary from "./agent/agent-error-boundary";
 import AgentMessageList from "./agent/agent-message-list";
@@ -68,6 +68,7 @@ function AgentSessionHistoryDrawer({
   isSending,
   onRefresh,
   onSelect,
+  onDelete,
   onClose,
 }: {
   open: boolean;
@@ -76,6 +77,7 @@ function AgentSessionHistoryDrawer({
   isSending: boolean;
   onRefresh: () => Promise<void>;
   onSelect: (sessionId: string) => void;
+  onDelete: (sessionId: string) => void;
   onClose: () => void;
 }) {
   const sortedSessions = useMemo(
@@ -122,19 +124,38 @@ function AgentSessionHistoryDrawer({
             {sortedSessions.map((session) => {
               const isActive = session.id === activeSessionId;
               return (
-                <button
+                <div
                   key={session.id}
-                  type="button"
-                  onClick={() => onSelect(session.id)}
-                  className={`w-full rounded-lg px-3 py-2 text-left transition ${
+                  className={`group/session flex items-center gap-2 rounded-lg transition ${
                     isActive
                       ? "bg-white/10 text-white"
                       : "text-zinc-300 hover:bg-white/[0.06] hover:text-white"
                   }`}
                 >
-                  <div className="truncate text-sm font-semibold">{session.title || "新会话"}</div>
-                  <div className="mt-0.5 text-xs text-zinc-500">{formatAgentSessionTime(session.updatedAt)}</div>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelect(session.id)}
+                    className="min-w-0 flex-1 px-3 py-2 text-left"
+                  >
+                    <div className="truncate text-sm font-semibold">{session.title || "新会话"}</div>
+                    <div className="mt-0.5 text-xs text-zinc-500">{formatAgentSessionTime(session.updatedAt)}</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (!window.confirm("确定删除这条历史会话吗？")) return;
+                      onDelete(session.id);
+                    }}
+                    disabled={isSending}
+                    className="mr-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-500 opacity-70 transition hover:bg-red-500/12 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-30 group-hover/session:opacity-100"
+                    aria-label="删除历史会话"
+                    title="删除历史会话"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -350,6 +371,7 @@ export default function AssistantPanel({
         isSending={agent.isSending}
         onRefresh={agent.refreshChatSessions}
         onSelect={handleSelectHistorySession}
+        onDelete={agent.deleteChatSession}
         onClose={() => setHistoryOpen(false)}
       />
 
