@@ -505,6 +505,10 @@ assertIncludes(visualIntentRouter, "不能输出自由步骤，不能输出 patc
 assertIncludes(visualIntentRouter, "局部修改不是 unsupported，应该转换为 visual_brief_controlled_regenerate", "local edit conversion rule");
 assertIncludes(visualIntentRouter, "normal_chat", "ordinary chat can avoid VisualBrief");
 assertIncludes(visualIntentRouter, "parseVisualIntentDecision", "router schema validation");
+assertIncludes(visualTaskGateway, "支持什么", "normal chat gateway support phrase");
+assertIncludes(visualTaskGateway, "支持哪些功能", "normal chat gateway function support phrase");
+assertIncludes(visualTaskGateway, "怎么使用", "normal chat gateway usage phrase");
+assertIncludes(visualTaskGateway, "这个功能", "normal chat gateway feature inquiry phrase");
 assertIncludes(orchestrator, "looksLikeVisualModificationRequest", "router validation failure visual fallback guard");
 assertIncludes(orchestrator, "buildVisualIntentRouterFallbackBriefMessage", "router validation failure controlled regenerate prompt");
 assertIncludes(orchestrator, "buildVisualTaskIRFromVisualIntent", "visual intent routed path builds visual task ir");
@@ -515,6 +519,12 @@ assertIncludes(orchestrator, "visual_intent_router_fallback_rejected", "router f
 assertIncludes(orchestrator, "我没能稳定识别这次图片修改需求", "router user-facing validation fallback");
 assertIncludes(orchestrator, "Analyze this visual request from the available reference images", "router fallback planner message is visual-only");
 assertIncludes(orchestrator, "fallbackReferenceImages.length > 0 && looksLikeVisualModificationRequest", "router fallback only with image context and visual intent");
+assertIncludes(orchestrator, "buildGatewayNormalChatPlan", "normal chat uses dedicated ordinary planner helper");
+assertIncludes(
+  orchestrator,
+  "return await buildGatewayNormalChatPlan(input, visualBriefReferenceImages, visualTaskContextPack)",
+  "normal chat should short-circuit before visual fallback"
+);
 assertIncludes(orchestrator, "const clarificationQuestion = decision.requiresClarification?.question?.trim()", "dispatcher only reads meaningful clarification question");
 assertIncludes(orchestrator, "!clarificationQuestion && routedReferenceImages.length > 0 && looksLikeVisualModificationRequest", "ask clarify no-op can fall back to controlled regenerate");
 assertNotIncludes(orchestrator, "decision.executionMode === \"ask_clarify\" || decision.requiresClarification", "requiresClarification alone must not force ask clarify");
@@ -673,12 +683,17 @@ assertNotIncludes(referenceRouteBody, "planTextToImage", "reference route must n
 assertNotIncludes(referenceRouteBody, "validateTextToImagePlan", "reference route must not use text-to-image validator");
 assertNotIncludes(referenceRouteBody, "looksLikeVisualModificationRequest", "reference route must not depend on keyword visual modification fallback");
 const runBody = extractFunctionBody(orchestrator, "runWorkflowAgentOrchestrator");
+const normalChatHelperBody = extractFunctionBody(orchestrator, "buildGatewayNormalChatPlan");
 if (runBody.indexOf("if (canRunGatewayCorrection") > runBody.indexOf("if (visualTaskGatewayDecision.route === \"clarification_needed\")")) {
   throw new Error("Correction route must be handled before gateway clarification fallback");
 }
 if (runBody.indexOf("if (visualTaskGatewayDecision.route === \"clarification_needed\")") > runBody.indexOf("canRunGatewayCurrentImageDelta")) {
   throw new Error("Gateway clarification fallback should stop before current/reference route execution");
 }
+assertIncludes(normalChatHelperBody, "planWorkflowAgentWithLlm", "normal chat helper reuses generic planner");
+assertIncludes(normalChatHelperBody, "普通聊天暂时无法稳定生成回答", "normal chat helper has friendly fallback");
+assertNotIncludes(normalChatHelperBody, "这属于图片相关请求，但这次没有被安全转换成 VisualBrief 出图链路", "normal chat helper must not use visual fallback copy");
+assertNotIncludes(normalChatHelperBody, "VisualBrief", "normal chat helper must not expose visual fallback phrasing");
 
 const { decideVisualTaskRoute } = loadTsRuntime("src/lib/workflow-agent/visual-task-gateway.ts");
 const { parseTextToImagePlan, validateTextToImagePlan } = loadTsRuntime("src/lib/workflow-agent/visual-text-to-image-schemas.ts", {
@@ -963,6 +978,39 @@ const normalChatRoute = decideVisualTaskRoute({
 assertGatewayRoute(normalChatRoute, "normal_chat", "normal chat gateway route");
 if (normalChatRoute.shouldRunImageGeneration) {
   throw new Error("normal chat route should not run image generation");
+}
+
+const normalChatWithImageContextRoute = decideVisualTaskRoute({
+  userMessage: "这个功能现在支持什么？",
+  visualTaskContextPack: {
+    messageImages: [],
+    selectedImages: [
+      {
+        imageId: "node:current",
+        nodeId: "current",
+        label: "Image 1",
+        imageUrl: "https://example.com/current.png",
+        source: "selected_node",
+        priority: 100,
+        reason: "Selected current image.",
+      },
+    ],
+    currentImageCandidates: [
+      {
+        imageId: "node:current",
+        nodeId: "current",
+        label: "Image 1",
+        imageUrl: "https://example.com/current.png",
+        source: "selected_node",
+        priority: 100,
+        reason: "Selected current image.",
+      },
+    ],
+  },
+});
+assertGatewayRoute(normalChatWithImageContextRoute, "normal_chat", "normal chat with image context gateway route");
+if (normalChatWithImageContextRoute.shouldRunImageGeneration || normalChatWithImageContextRoute.shouldUseReferenceImages) {
+  throw new Error("normal chat with image context should not trigger visual execution");
 }
 
 const clarifyRoute = decideVisualTaskRoute({

@@ -512,12 +512,62 @@ assert(clarifyResult.response.patches.every((patch) => patch.op !== "create_node
 assert(!hasRunImageGeneration(clarifyResult.response), "clarification should not call tool");
 assertUserVisibleDiagnosticSafe(clarifyResult.response.assistantMessage.content, "clarification user message");
 
-const normalChatResult = await runScenario("normal_chat", baseInput("Help explain what this feature supports."));
+const normalChatResult = await runScenario("normal_chat", baseInput("这个功能现在支持什么？"));
 assert(normalChatResult.diagnostic.gatewayRoute === "normal_chat", "normal chat gateway route");
 assert(normalChatResult.diagnostic.executedRoute === "normal_chat", "normal chat executed route");
 assert(!normalChatResult.diagnostic.createdImageNode, "normal chat should not create image node");
 assert(!normalChatResult.diagnostic.calledRunImageGeneration, "normal chat should not call run_image_generation");
 assert(!hasRunImageGeneration(normalChatResult.response), "normal chat should not call tool");
 assert(normalChatResult.response.patches.every((patch) => patch.op !== "create_node"), "normal chat should not create nodes");
+
+const normalChatWithImageContextResult = await runScenario(
+  "normal_chat",
+  {
+    message: "这个功能现在支持什么？",
+    canvasContext: createCanvasContext({
+      nodes: [currentNode],
+      selectedNodeIds: ["current"],
+      focusedNodeId: "current",
+    }),
+    conversation: [],
+    options: {
+      visualTaskContextPack: {
+        ...currentContextPack,
+        userMessage: "这个功能现在支持什么？",
+        selectedImages: [
+          {
+            imageId: "node:current",
+            nodeId: "current",
+            label: "Image 1",
+            imageUrl: "https://mock.local/current.png",
+            title: "Current generated image",
+            source: "selected_node",
+            isGenerated: true,
+            visualBriefTaskId: "task_previous",
+          },
+        ],
+      },
+    },
+  }
+);
+assert(normalChatWithImageContextResult.diagnostic.gatewayRoute === "normal_chat", "normal chat with image context gateway route");
+assert(normalChatWithImageContextResult.diagnostic.executedRoute === "normal_chat", "normal chat with image context executed route");
+assert(!normalChatWithImageContextResult.diagnostic.createdImageNode, "normal chat with image context should not create image node");
+assert(!normalChatWithImageContextResult.diagnostic.calledRunImageGeneration, "normal chat with image context should not call run_image_generation");
+assert(!hasRunImageGeneration(normalChatWithImageContextResult.response), "normal chat with image context should not call tool");
+assert(
+  normalChatWithImageContextResult.response.patches.every((patch) => patch.op !== "create_node"),
+  "normal chat with image context should not create nodes"
+);
+assertNotIncludes(
+  normalChatWithImageContextResult.response.assistantMessage.content,
+  "图片相关请求",
+  "normal chat with image context should not use visual fallback copy"
+);
+assertNotIncludes(
+  normalChatWithImageContextResult.response.assistantMessage.content,
+  "VisualBrief",
+  "normal chat with image context should not expose visual fallback"
+);
 
 console.log("Visual route e2e smoke verification passed.");

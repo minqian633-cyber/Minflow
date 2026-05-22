@@ -2582,6 +2582,98 @@ function resolveTemplatePlanFromPlannerDraft(
   return plan;
 }
 
+async function buildGatewayNormalChatPlan(
+  input: RunWorkflowAgentOrchestratorInput,
+  visualBriefReferenceImages: VisualBriefReferenceImage[],
+  visualTaskContextPack?: VisualTaskContextPack
+): Promise<WorkflowAgentRunResponse> {
+  const visualTaskContextImageCount = countVisualTaskContextImages(visualTaskContextPack);
+  const hasReferenceImages =
+    visualBriefReferenceImages.length > 0 ||
+    (visualTaskContextPack?.messageImages.length ?? 0) > 0 ||
+    (visualTaskContextPack?.selectedImages.length ?? 0) > 0;
+  const hasCurrentImageCandidate = (visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0;
+
+  try {
+    const draft = await planWorkflowAgentWithLlm({
+      message: input.message,
+      canvasContext: input.canvasContext,
+      conversation: input.conversation,
+      plannerModel: input.options?.plannerModel,
+    });
+
+    const plannerTemplatePlan = resolveTemplatePlanFromPlannerDraft(input.canvasContext, draft);
+    if (plannerTemplatePlan) {
+      logVisualTaskRuntimeDiagnostic({
+        gatewayRoute: "normal_chat",
+        executedRoute: "normal_chat",
+        plannerUsed: "workflow_agent_planner",
+        createdImageNode: planCreatesImageNode(plannerTemplatePlan),
+        calledRunImageGeneration: planCallsRunImageGeneration(plannerTemplatePlan),
+        imageUrlCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
+        hasReferenceImages,
+        hasCurrentImageCandidate,
+        hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
+        promptCleanlinessStatus: getPlanPromptCleanlinessStatus(plannerTemplatePlan),
+        fallbackOccurred: false,
+      });
+      return buildResponse(input.message, plannerTemplatePlan);
+    }
+
+    const plan = compilePlannerDraft(
+      input.message,
+      input.canvasContext,
+      draft,
+      input.options?.imageGenerationSettings
+    );
+    logVisualTaskRuntimeDiagnostic({
+      gatewayRoute: "normal_chat",
+      executedRoute: "normal_chat",
+      plannerUsed: "workflow_agent_planner",
+      createdImageNode: planCreatesImageNode(plan),
+      calledRunImageGeneration: planCallsRunImageGeneration(plan),
+      imageUrlCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
+      hasReferenceImages,
+      hasCurrentImageCandidate,
+      hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
+      promptCleanlinessStatus: getPlanPromptCleanlinessStatus(plan),
+      fallbackOccurred: false,
+    });
+    return buildResponse(input.message, plan);
+  } catch (error) {
+    const rejectedReason = summarizeWorkflowAgentSchemaError(error);
+    logPlannerEvent("plan_rejected", {
+      planSource: FALLBACK_PLAN_SOURCE,
+      intent: "reject_request",
+      actionCount: 0,
+      rejectedReason,
+    });
+    logVisualTaskRuntimeDiagnostic({
+      gatewayRoute: "normal_chat",
+      executedRoute: "normal_chat",
+      plannerUsed: "workflow_agent_planner",
+      createdImageNode: false,
+      calledRunImageGeneration: false,
+      imageUrlCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
+      hasReferenceImages,
+      hasCurrentImageCandidate,
+      hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
+      promptCleanlinessStatus: "not_checked",
+      fallbackOccurred: true,
+      fallbackRoute: "normal_chat",
+      failureCategory: "normal_chat_planner_failed",
+    });
+    const detail =
+      error instanceof Error
+        ? `普通聊天暂时无法稳定生成回答：${clampText(rejectedReason || error.message, 180)}`
+        : "普通聊天暂时无法稳定生成回答。";
+    return buildResponse(
+      input.message,
+      buildFallbackPlan("普通聊天暂时无法稳定生成回答。", detail)
+    );
+  }
+}
+
 export async function runWorkflowAgentOrchestrator(
   input: RunWorkflowAgentOrchestratorInput
 ): Promise<WorkflowAgentRunResponse> {
@@ -2804,6 +2896,10 @@ export async function runWorkflowAgentOrchestrator(
     );
   }
 
+  if (visualTaskGatewayDecision.route === "normal_chat") {
+    return await buildGatewayNormalChatPlan(input, visualBriefReferenceImages, visualTaskContextPack);
+  }
+
   if (visualTaskGatewayDecision.route === "clarification_needed") {
     logVisualTaskRuntimeDiagnostic({
       gatewayRoute: visualTaskGatewayDecision.route,
@@ -2985,21 +3081,6 @@ export async function runWorkflowAgentOrchestrator(
 
     const plannerTemplatePlan = resolveTemplatePlanFromPlannerDraft(input.canvasContext, draft);
     if (plannerTemplatePlan) {
-      if (visualTaskGatewayDecision.route === "normal_chat") {
-        logVisualTaskRuntimeDiagnostic({
-          gatewayRoute: visualTaskGatewayDecision.route,
-          executedRoute: "normal_chat",
-          plannerUsed: "workflow_agent_planner",
-          createdImageNode: planCreatesImageNode(plannerTemplatePlan),
-          calledRunImageGeneration: planCallsRunImageGeneration(plannerTemplatePlan),
-          imageUrlCount: 0,
-          hasReferenceImages: false,
-          hasCurrentImageCandidate: false,
-          hasCorrectionContext: false,
-          promptCleanlinessStatus: getPlanPromptCleanlinessStatus(plannerTemplatePlan),
-          fallbackOccurred: false,
-        });
-      }
       return buildResponse(input.message, plannerTemplatePlan);
     }
 
@@ -3009,21 +3090,6 @@ export async function runWorkflowAgentOrchestrator(
       draft,
       input.options?.imageGenerationSettings
     );
-    if (visualTaskGatewayDecision.route === "normal_chat") {
-      logVisualTaskRuntimeDiagnostic({
-        gatewayRoute: visualTaskGatewayDecision.route,
-        executedRoute: "normal_chat",
-        plannerUsed: "workflow_agent_planner",
-        createdImageNode: planCreatesImageNode(plan),
-        calledRunImageGeneration: planCallsRunImageGeneration(plan),
-        imageUrlCount: 0,
-        hasReferenceImages: false,
-        hasCurrentImageCandidate: false,
-        hasCorrectionContext: false,
-        promptCleanlinessStatus: getPlanPromptCleanlinessStatus(plan),
-        fallbackOccurred: false,
-      });
-    }
     return buildResponse(input.message, plan);
   } catch (error) {
     const rejectedReason = summarizeWorkflowAgentSchemaError(error);
@@ -3035,23 +3101,6 @@ export async function runWorkflowAgentOrchestrator(
       actionCount: 0,
       rejectedReason,
     });
-    if (visualTaskGatewayDecision.route === "normal_chat") {
-      logVisualTaskRuntimeDiagnostic({
-        gatewayRoute: visualTaskGatewayDecision.route,
-        executedRoute: "normal_chat",
-        plannerUsed: "workflow_agent_planner",
-        createdImageNode: false,
-        calledRunImageGeneration: false,
-        imageUrlCount: 0,
-        hasReferenceImages: false,
-        hasCurrentImageCandidate: false,
-        hasCorrectionContext: false,
-        promptCleanlinessStatus: "not_checked",
-        fallbackOccurred: true,
-        fallbackRoute: "normal_chat",
-        failureCategory: "normal_chat_planner_failed",
-      });
-    }
     const detail = hasVisualContext
       ? "这属于图片相关请求，但这次没有被安全转换成 VisualBrief 出图链路。请明确引用目标图和参考图后再试。"
       : error instanceof Error
