@@ -22,6 +22,7 @@ import {
 import { planTextToImage } from "./visual-text-to-image-planner";
 import { validateTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
 import { planImageQuestion } from "./image-question-planner";
+import { planNormalChatAnswer } from "./normal-chat-planner";
 import type {
   AgentCanvasContext,
   AgentCanvasNodeSummary,
@@ -2780,43 +2781,41 @@ async function buildGatewayNormalChatPlan(
   const hasCurrentImageCandidate = (visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0;
 
   try {
-    const draft = await planWorkflowAgentWithLlm({
-      message: input.message,
-      canvasContext: input.canvasContext,
-      conversation: input.conversation,
-      plannerModel: input.options?.plannerModel,
+    logPlannerEvent("visual_normal_chat_planner_started", {
+      route: "normal_chat",
+      contextImageCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
     });
 
-    const plannerTemplatePlan = resolveTemplatePlanFromPlannerDraft(input.canvasContext, draft);
-    if (plannerTemplatePlan) {
-      logVisualTaskRuntimeDiagnostic({
-        gatewayRoute: "normal_chat",
-        executedRoute: "normal_chat",
-        plannerUsed: "workflow_agent_planner",
-        createdImageNode: planCreatesImageNode(plannerTemplatePlan),
-        calledRunImageGeneration: planCallsRunImageGeneration(plannerTemplatePlan),
-        imageUrlCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
-        hasReferenceImages,
-        hasCurrentImageCandidate,
-        hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
-        promptCleanlinessStatus: getPlanPromptCleanlinessStatus(plannerTemplatePlan),
-        fallbackOccurred: false,
-      });
-      return buildResponse(input.message, plannerTemplatePlan);
-    }
+    const normalChatAnswer = await planNormalChatAnswer({
+      userMessage: input.message,
+      conversation: input.conversation,
+      canvasContext: input.canvasContext,
+      model: input.options?.plannerModel,
+    });
 
-    const plan = compilePlannerDraft(
-      input.message,
-      input.canvasContext,
-      draft,
-      input.options?.imageGenerationSettings
-    );
+    const plan: WorkflowAgentPlan = {
+      source: LLM_PLAN_SOURCE,
+      intent: "explain_workflow",
+      summary: clampText(normalChatAnswer.answer, 1200),
+      steps: [
+        makePlanStep("analysis", "识别为普通聊天", "直接生成文字回答，不执行画布操作。"),
+        makePlanStep("message", "返回普通回答", "只返回 assistant 文本。"),
+      ],
+      actions: [],
+      patches: [],
+      toolCalls: [],
+      requiresConfirmation: false,
+    };
+    logPlannerEvent("visual_normal_chat_planner_succeeded", {
+      route: "normal_chat",
+      answerLength: plan.summary.length,
+    });
     logVisualTaskRuntimeDiagnostic({
       gatewayRoute: "normal_chat",
       executedRoute: "normal_chat",
-      plannerUsed: "workflow_agent_planner",
-      createdImageNode: planCreatesImageNode(plan),
-      calledRunImageGeneration: planCallsRunImageGeneration(plan),
+      plannerUsed: "normal_chat_answer",
+      createdImageNode: false,
+      calledRunImageGeneration: false,
       imageUrlCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
       hasReferenceImages,
       hasCurrentImageCandidate,
@@ -2833,10 +2832,14 @@ async function buildGatewayNormalChatPlan(
       actionCount: 0,
       rejectedReason,
     });
+    logPlannerEvent("visual_normal_chat_planner_failed", {
+      route: "normal_chat",
+      reason: clampText(rejectedReason || "unknown normal chat answer failure", 180),
+    });
     logVisualTaskRuntimeDiagnostic({
       gatewayRoute: "normal_chat",
       executedRoute: "normal_chat",
-      plannerUsed: "workflow_agent_planner",
+      plannerUsed: "normal_chat_answer",
       createdImageNode: false,
       calledRunImageGeneration: false,
       imageUrlCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
@@ -2846,15 +2849,14 @@ async function buildGatewayNormalChatPlan(
       promptCleanlinessStatus: "not_checked",
       fallbackOccurred: true,
       fallbackRoute: "normal_chat",
-      failureCategory: "normal_chat_planner_failed",
+      failureCategory: "normal_chat_answer_failed",
     });
-    const detail =
-      error instanceof Error
-        ? `普通聊天暂时无法稳定生成回答：${clampText(rejectedReason || error.message, 180)}`
-        : "普通聊天暂时无法稳定生成回答。";
     return buildResponse(
       input.message,
-      buildFallbackPlan("普通聊天暂时无法稳定生成回答。", detail)
+      buildFallbackPlan(
+        "普通聊天暂时无法生成回答。",
+        "这次普通回答没有稳定返回，请再试一次或换个问法。"
+      )
     );
   }
 }

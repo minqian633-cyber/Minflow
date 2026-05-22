@@ -139,10 +139,6 @@ function hasRunImageGeneration(response) {
   return response.toolCalls.some((toolCall) => toolCall.name === "run_image_generation");
 }
 
-function makePlanStep(kind, title) {
-  return { kind, title, status: "completed" };
-}
-
 function createHarness(scenario) {
   const events = [];
   const gatewayModule = loadTsModule("src/lib/workflow-agent/visual-task-gateway.ts");
@@ -155,15 +151,19 @@ function createHarness(scenario) {
     },
     "./agent-planner": {
       planWorkflowAgentWithLlm: async () => {
+        throw new Error(`Unexpected executable workflow planner call in ${scenario}`);
+      },
+    },
+    "./normal-chat-planner": {
+      planNormalChatAnswer: async ({ userMessage }) => {
         if (scenario !== "normal_chat") {
-          throw new Error(`Unexpected generic planner call in ${scenario}`);
+          throw new Error(`Unexpected normal chat planner call in ${scenario}`);
         }
         return {
-          intent: "explain_workflow",
-          summary: "This feature supports visual routes and normal chat.",
-          steps: [makePlanStep("message", "Answer question")],
-          actions: [],
-          requiresConfirmation: false,
+          route: "normal_chat",
+          answer: userMessage.includes("能做什么")
+            ? "我可以帮你普通聊天、看图分析、生成新图片、参考图片出图、基于当前图局部修改，也可以继续修正上一轮结果。"
+            : "我可以帮你做几类事情：普通对话、分析选中的图片、生成新图片、根据参考图生成新图、在当前图基础上做局部修改，以及根据上一轮结果继续调整。",
         };
       },
     },
@@ -814,10 +814,22 @@ assertUserVisibleDiagnosticSafe(missingImageQuestionResult.response.assistantMes
 const normalChatResult = await runScenario("normal_chat", baseInput("这个功能现在支持什么？"));
 assert(normalChatResult.diagnostic.gatewayRoute === "normal_chat", "normal chat gateway route");
 assert(normalChatResult.diagnostic.executedRoute === "normal_chat", "normal chat executed route");
+assert(normalChatResult.diagnostic.plannerUsed === "normal_chat_answer", "normal chat uses direct answer planner");
 assert(!normalChatResult.diagnostic.createdImageNode, "normal chat should not create image node");
 assert(!normalChatResult.diagnostic.calledRunImageGeneration, "normal chat should not call run_image_generation");
 assert(!hasRunImageGeneration(normalChatResult.response), "normal chat should not call tool");
 assert(normalChatResult.response.patches.every((patch) => patch.op !== "create_node"), "normal chat should not create nodes");
+assertNotIncludes(
+  normalChatResult.response.assistantMessage.content,
+  "Executable intents must include",
+  "normal chat should not expose executable action schema errors"
+);
+assertNotIncludes(
+  normalChatResult.response.assistantMessage.content,
+  "executable action",
+  "normal chat should not expose executable action internals"
+);
+assertUserVisibleDiagnosticSafe(normalChatResult.response.assistantMessage.content, "normal chat user message");
 
 const normalChatWithImageContextResult = await runScenario(
   "normal_chat",
@@ -851,6 +863,10 @@ const normalChatWithImageContextResult = await runScenario(
 );
 assert(normalChatWithImageContextResult.diagnostic.gatewayRoute === "normal_chat", "normal chat with image context gateway route");
 assert(normalChatWithImageContextResult.diagnostic.executedRoute === "normal_chat", "normal chat with image context executed route");
+assert(
+  normalChatWithImageContextResult.diagnostic.plannerUsed === "normal_chat_answer",
+  "normal chat with image context uses direct answer planner"
+);
 assert(!normalChatWithImageContextResult.diagnostic.createdImageNode, "normal chat with image context should not create image node");
 assert(!normalChatWithImageContextResult.diagnostic.calledRunImageGeneration, "normal chat with image context should not call run_image_generation");
 assert(!hasRunImageGeneration(normalChatWithImageContextResult.response), "normal chat with image context should not call tool");
@@ -867,6 +883,35 @@ assertNotIncludes(
   normalChatWithImageContextResult.response.assistantMessage.content,
   "VisualBrief",
   "normal chat with image context should not expose visual fallback"
+);
+assertNotIncludes(
+  normalChatWithImageContextResult.response.assistantMessage.content,
+  "Executable intents must include",
+  "normal chat with image context should not expose executable action schema errors"
+);
+assertUserVisibleDiagnosticSafe(
+  normalChatWithImageContextResult.response.assistantMessage.content,
+  "normal chat with image context user message"
+);
+
+const normalChatCapabilitiesResult = await runScenario("normal_chat", baseInput("你能做什么？"));
+assert(normalChatCapabilitiesResult.diagnostic.gatewayRoute === "normal_chat", "normal chat capability gateway route");
+assert(normalChatCapabilitiesResult.diagnostic.executedRoute === "normal_chat", "normal chat capability executed route");
+assert(
+  normalChatCapabilitiesResult.diagnostic.plannerUsed === "normal_chat_answer",
+  "normal chat capability uses direct answer planner"
+);
+assert(!normalChatCapabilitiesResult.diagnostic.createdImageNode, "normal chat capability should not create image node");
+assert(!normalChatCapabilitiesResult.diagnostic.calledRunImageGeneration, "normal chat capability should not call run_image_generation");
+assert(!hasRunImageGeneration(normalChatCapabilitiesResult.response), "normal chat capability should not call tool");
+assertNotIncludes(
+  normalChatCapabilitiesResult.response.assistantMessage.content,
+  "Executable intents must include",
+  "normal chat capability should not expose executable action schema errors"
+);
+assertUserVisibleDiagnosticSafe(
+  normalChatCapabilitiesResult.response.assistantMessage.content,
+  "normal chat capability user message"
 );
 
 console.log("Visual route e2e smoke verification passed.");

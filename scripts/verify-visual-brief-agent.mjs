@@ -129,6 +129,7 @@ const visualTaskGateway = read("src/lib/workflow-agent/visual-task-gateway.ts");
 const visualTextToImageSchemas = read("src/lib/workflow-agent/visual-text-to-image-schemas.ts");
 const visualTextToImagePlanner = read("src/lib/workflow-agent/visual-text-to-image-planner.ts");
 const imageQuestionPlanner = read("src/lib/workflow-agent/image-question-planner.ts");
+const normalChatPlanner = read("src/lib/workflow-agent/normal-chat-planner.ts");
 const workflowAgentRunRoute = read("src/app/api/workflow-agent/run/route.ts");
 const composer = read("src/components/workflow/agent/agent-composer.tsx");
 const settingsPopover = read("src/components/workflow/agent/agent-image-settings-popover.tsx");
@@ -641,7 +642,7 @@ assertIncludes(orchestrator, "plannerUsed: \"visual_intent_router\"", "reference
 assertIncludes(orchestrator, "plannerUsed: \"gated_visual_task_planner\"", "current delta runtime diagnostic records gated planner");
 assertIncludes(orchestrator, "plannerUsed: \"visual_correction_interpreter\"", "correction runtime diagnostic records interpreter");
 assertIncludes(orchestrator, "plannerUsed: \"gateway_clarification\"", "clarification runtime diagnostic records planner");
-assertIncludes(orchestrator, "plannerUsed: \"workflow_agent_planner\"", "normal chat runtime diagnostic records planner");
+assertIncludes(orchestrator, "plannerUsed: \"normal_chat_answer\"", "normal chat runtime diagnostic records direct answer planner");
 assertNotIncludes(orchestrator, "switch (visualTaskGatewayDecision.route", "visual task gateway must not take over every route yet");
 const runtimeDiagnosticStart = visualTaskGateway.indexOf("export type VisualTaskRuntimeDiagnostic");
 const runtimeDiagnosticEnd = visualTaskGateway.indexOf("export type VisualTaskGatewayDecision", runtimeDiagnosticStart);
@@ -733,10 +734,27 @@ if (runBody.indexOf("if (canRunGatewayCorrection") > runBody.indexOf("if (visual
 if (runBody.indexOf("if (visualTaskGatewayDecision.route === \"clarification_needed\")") > runBody.indexOf("canRunGatewayCurrentImageDelta")) {
   throw new Error("Gateway clarification fallback should stop before current/reference route execution");
 }
-assertIncludes(normalChatHelperBody, "planWorkflowAgentWithLlm", "normal chat helper reuses generic planner");
-assertIncludes(normalChatHelperBody, "普通聊天暂时无法稳定生成回答", "normal chat helper has friendly fallback");
+assertIncludes(normalChatHelperBody, "planNormalChatAnswer", "normal chat helper uses direct answer planner");
+assertIncludes(normalChatHelperBody, "plannerUsed: \"normal_chat_answer\"", "normal chat runtime diagnostic records direct answer planner");
+assertIncludes(normalChatHelperBody, "createdImageNode: false", "normal chat helper must not create image nodes");
+assertIncludes(normalChatHelperBody, "calledRunImageGeneration: false", "normal chat helper must not call run_image_generation");
+assertIncludes(normalChatHelperBody, "actions: []", "normal chat plan must not require executable actions");
+assertIncludes(normalChatHelperBody, "toolCalls: []", "normal chat plan must not call tools");
+assertIncludes(normalChatHelperBody, "普通聊天暂时无法生成回答", "normal chat helper has friendly fallback");
+assertNotIncludes(normalChatHelperBody, "planWorkflowAgentWithLlm", "normal chat helper must not use executable workflow planner");
+assertNotIncludes(normalChatHelperBody, "compilePlannerDraft", "normal chat helper must not compile executable planner drafts");
+assertNotIncludes(normalChatHelperBody, "resolveTemplatePlanFromPlannerDraft", "normal chat helper must not compile template action plans");
+assertNotIncludes(normalChatHelperBody, "Executable intents must include", "normal chat helper must not expose executable-action schema failures");
 assertNotIncludes(normalChatHelperBody, "这属于图片相关请求，但这次没有被安全转换成 VisualBrief 出图链路", "normal chat helper must not use visual fallback copy");
 assertNotIncludes(normalChatHelperBody, "VisualBrief", "normal chat helper must not expose visual fallback phrasing");
+
+assertIncludes(normalChatPlanner, "planNormalChatAnswer", "normal chat planner exports direct answer helper");
+assertIncludes(normalChatPlanner, "runReasoning", "normal chat planner reuses reasoning model");
+assertIncludes(normalChatPlanner, "actions", "normal chat planner forbids executable actions in prompt");
+assertIncludes(normalChatPlanner, "fallbackNormalChatAnswer", "normal chat planner has deterministic fallback");
+assertNotIncludes(normalChatPlanner, "image_url", "normal chat planner must not send image URLs");
+assertIncludes(normalChatPlanner, "finalImagePrompt", "normal chat planner explicitly forbids image prompts");
+assertIncludes(normalChatPlanner, "run_image_generation", "normal chat planner explicitly forbids image generation internals");
 
 assertIncludes(imageQuestionHelperBody, "planImageQuestion", "image question helper uses image question planner");
 assertIncludes(imageQuestionHelperBody, "createdImageNode: false", "image question helper must not create image nodes");
