@@ -80,6 +80,7 @@ import {
   type VisualTaskContextImage,
   type VisualTaskContextPack,
 } from "@/lib/workflow-agent/visual-task-context-pack";
+import { decideVisualTaskRoute } from "@/lib/workflow-agent/visual-task-gateway";
 import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 
 const MAX_AGENT_RUN_HISTORY = 20;
@@ -972,6 +973,22 @@ async function buildVisualBriefReferenceImages(input: {
     },
     visualBriefTaskMode: "new_visual_brief",
   };
+}
+
+type VisualBriefReferenceImageBuildResult = Awaited<ReturnType<typeof buildVisualBriefReferenceImages>>;
+
+function shouldSkipVisualBriefReferenceResolutionForRoute(decision: ReturnType<typeof decideVisualTaskRoute>) {
+  if (decision.route === "image_question") return true;
+  return (
+    decision.route === "normal_chat" &&
+    decision.diagnostic?.inputSummary.hasNormalChatIntent === true &&
+    !decision.shouldRunImageGeneration &&
+    !decision.requiresImages
+  );
+}
+
+function shouldSendVisualExecutionOptionsForRoute(decision: ReturnType<typeof decideVisualTaskRoute>) {
+  return decision.route !== "normal_chat" && decision.route !== "image_question";
 }
 
 function clampUniversalDetailImageCount(value: unknown) {
@@ -3110,16 +3127,6 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           focusedNodeId: focusedNodeIdForRun,
           viewport: config.viewport,
         });
-        const visualBriefInput = await buildVisualBriefReferenceImages({
-          userMessage: requestMessage,
-          userMessageId: userMessage.id,
-          attachments: args.attachments,
-          selectedNodeIds: selectedNodeIdsForRun,
-          focusedNodeId: focusedNodeIdForRun,
-          nodes: config.nodes,
-          messages,
-          resolveModelImageUrl: config.resolveModelImageUrl,
-        });
         const visualTaskContextPack = await buildVisualTaskContextPack({
           userMessage: requestMessage,
           attachments: args.attachments,
@@ -3129,23 +3136,46 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           messages,
           resolveModelImageUrl: config.resolveModelImageUrl,
         });
+        const visualTaskGatewayPreview = decideVisualTaskRoute({
+          userMessage: requestMessage,
+          visualBriefReferenceImages: [],
+          visualTaskContextPack,
+        });
+        const visualBriefInput: VisualBriefReferenceImageBuildResult =
+          shouldSkipVisualBriefReferenceResolutionForRoute(visualTaskGatewayPreview)
+            ? { referenceImages: [] }
+            : await buildVisualBriefReferenceImages({
+                userMessage: requestMessage,
+                userMessageId: userMessage.id,
+                attachments: args.attachments,
+                selectedNodeIds: selectedNodeIdsForRun,
+                focusedNodeId: focusedNodeIdForRun,
+                nodes: config.nodes,
+                messages,
+                resolveModelImageUrl: config.resolveModelImageUrl,
+              });
         if (visualBriefInput.clarifyingQuestion) {
           setMessages([...nextConversation, createAssistantMessage(visualBriefInput.clarifyingQuestion)]);
           return;
         }
+        const shouldSendVisualExecutionOptions = shouldSendVisualExecutionOptionsForRoute(visualTaskGatewayPreview);
         const visualBriefTaskForRequest =
-          visualBriefInput.visualBriefTask ??
-          (visualTaskContextPack.currentImageCandidates.length > 0
-            ? {
-                taskId: `visual_brief_task_${Date.now()}_${crypto.randomUUID()}`,
-                intent: "visual_brief_continuation" as const,
-              }
-            : undefined);
+          shouldSendVisualExecutionOptions
+            ? visualBriefInput.visualBriefTask ??
+              (visualTaskContextPack.currentImageCandidates.length > 0
+                ? {
+                    taskId: `visual_brief_task_${Date.now()}_${crypto.randomUUID()}`,
+                    intent: "visual_brief_continuation" as const,
+                  }
+                : undefined)
+            : undefined;
         const visualBriefTaskBaseId =
-          visualBriefInput.visualBriefTaskBaseId ??
-          visualTaskContextPack.currentImageCandidates.find((candidate) => candidate.visualBriefTaskId)?.visualBriefTaskId;
+          shouldSendVisualExecutionOptions
+            ? visualBriefInput.visualBriefTaskBaseId ??
+              visualTaskContextPack.currentImageCandidates.find((candidate) => candidate.visualBriefTaskId)?.visualBriefTaskId
+            : undefined;
         const imageGenerationSettings =
-          args.imageGenerationSettings || visualBriefInput.imageGenerationSettings
+          shouldSendVisualExecutionOptions && (args.imageGenerationSettings || visualBriefInput.imageGenerationSettings)
             ? {
                 ...args.imageGenerationSettings,
                 ...visualBriefInput.imageGenerationSettings,

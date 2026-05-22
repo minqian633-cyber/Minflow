@@ -20,7 +20,7 @@ export type AgentNodeCapability =
   | "can_explain";
 
 export type AgentUsableImage = {
-  source: "history" | "artifact" | "output" | "param_url" | "param_artifact";
+  source: "history" | "artifact" | "output" | "node" | "param_url" | "param_artifact";
   imageUrl?: string;
   artifactId?: string;
 };
@@ -75,10 +75,58 @@ export function isAgentUsableImageUrl(value: unknown) {
   return false;
 }
 
+function getRecord(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  return value as Record<string, unknown>;
+}
+
+function readNestedString(root: unknown, path: string[]) {
+  let current: unknown = root;
+
+  for (const key of path) {
+    const record = getRecord(current);
+    if (!record) return undefined;
+    current = record[key];
+  }
+
+  return typeof current === "string" && current.trim().length > 0 ? current.trim() : undefined;
+}
+
+function getImageUrlFromNodeData(node: WorkflowCanvasNode) {
+  const data = node.data as Record<string, unknown>;
+  const candidates = [
+    readNestedString(data, ["imageUrl"]),
+    readNestedString(data, ["resultUrl"]),
+    readNestedString(data, ["outputUrl"]),
+    readNestedString(data, ["generatedImageUrl"]),
+    readNestedString(data, ["mediaUrl"]),
+    readNestedString(data, ["artifactUrl"]),
+    readNestedString(data, ["historyUrl"]),
+    readNestedString(data, ["url"]),
+    readNestedString(data, ["src"]),
+    readNestedString(data, ["image", "url"]),
+    readNestedString(data, ["image", "src"]),
+    readNestedString(data, ["image", "resultUrl"]),
+    readNestedString(data, ["asset", "url"]),
+    readNestedString(data, ["artifact", "url"]),
+    readNestedString(data, ["output", "imageUrl"]),
+    readNestedString(data, ["output", "url"]),
+    readNestedString(data, ["outputs", "imageUrl"]),
+    readNestedString(data, ["generatedImage", "url"]),
+    readNestedString(data, ["uploadedImage", "url"]),
+    readNestedString(data, ["visualBrief", "resultImageUrl"]),
+    readNestedString(data, ["images", "0", "url"]),
+    readNestedString(data, ["imageUrls", "0"]),
+    readNestedString(data, ["params", "sourceImageUrl"]),
+  ];
+
+  return candidates.find(isAgentUsableImageUrl);
+}
+
 export function resolveAgentUsableImage(node: WorkflowCanvasNode): AgentUsableImage | undefined {
   if (node.data.kind !== "image") return undefined;
 
-  const params = node.data.params as WorkflowImageParams;
+  const params = (node.data.params ?? {}) as Partial<WorkflowImageParams>;
   const imageArtifacts = (node.data.artifacts ?? []).filter((artifact) => artifact.kind === "image");
   const artifactById = new Map(imageArtifacts.map((artifact) => [artifact.id, artifact]));
 
@@ -134,6 +182,15 @@ export function resolveAgentUsableImage(node: WorkflowCanvasNode): AgentUsableIm
         artifactId: artifact.id,
       };
     }
+  }
+
+  const nodeImageUrl = getImageUrlFromNodeData(node);
+  if (nodeImageUrl) {
+    return {
+      source: "node",
+      imageUrl: nodeImageUrl,
+      artifactId: params.sourceImageArtifactId || undefined,
+    };
   }
 
   return undefined;

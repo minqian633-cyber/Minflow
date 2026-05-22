@@ -555,6 +555,44 @@ assert(
 );
 assertUserVisibleDiagnosticSafe(imageQuestionResult.response.assistantMessage.content, "image question user message");
 
+const emptyImageQuestionContextPack = {
+  ...currentContextPack,
+  userMessage: "这张图哪里不好？",
+  selectedImages: [
+    {
+      imageId: "node:current",
+      nodeId: "current",
+      label: "Image 1",
+      title: "Current generated image",
+      source: "selected_node",
+      isGenerated: true,
+    },
+  ],
+  currentImageCandidates: [],
+};
+const emptyImageQuestionResult = await runScenario(
+  "image_question_empty_url",
+  {
+    message: "这张图哪里不好？",
+    canvasContext: createCanvasContext({
+      nodes: [currentNode],
+      selectedNodeIds: ["current"],
+      focusedNodeId: "current",
+    }),
+    conversation: [],
+    options: {
+      visualTaskContextPack: emptyImageQuestionContextPack,
+    },
+  }
+);
+assert(emptyImageQuestionResult.diagnostic.gatewayRoute === "image_question", "empty-url image question gateway route");
+assert(emptyImageQuestionResult.diagnostic.executedRoute === "image_question", "empty-url image question executed route");
+assert(emptyImageQuestionResult.diagnostic.failureCategory === "empty_image_url", "empty-url image question failure category");
+assert(!emptyImageQuestionResult.diagnostic.createdImageNode, "empty-url image question should not create image node");
+assert(!emptyImageQuestionResult.diagnostic.calledRunImageGeneration, "empty-url image question should not call run_image_generation");
+assert(!hasRunImageGeneration(emptyImageQuestionResult.response), "empty-url image question should not call image generation tool");
+assertUserVisibleDiagnosticSafe(emptyImageQuestionResult.response.assistantMessage.content, "empty-url image question user message");
+
 const posterQuestionResult = await runScenario(
   "image_question",
   {
@@ -897,6 +935,74 @@ assertNotIncludes(
 assertUserVisibleDiagnosticSafe(
   normalChatWithImageContextResult.response.assistantMessage.content,
   "normal chat with image context user message"
+);
+
+const unreadableSelectedImageContextPack = {
+  ...currentContextPack,
+  userMessage: "你现在能做什么？",
+  selectedImages: [
+    {
+      imageId: "node:current",
+      nodeId: "current",
+      label: "Image 1",
+      title: "Current generated image",
+      source: "selected_node",
+      isGenerated: true,
+      visualBriefTaskId: "task_previous",
+    },
+  ],
+  currentImageCandidates: [
+    {
+      imageId: "node:current",
+      nodeId: "current",
+      label: "Image 1",
+      title: "Current generated image",
+      source: "selected_node",
+      priority: 100,
+      reason: "Selected image exists but has no readable URL.",
+      isGenerated: true,
+      visualBriefTaskId: "task_previous",
+    },
+  ],
+};
+const normalChatUnreadableSelectedResult = await runScenario("normal_chat", {
+  message: "你现在能做什么？",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: ["current"],
+    focusedNodeId: "current",
+  }),
+  conversation: [],
+  options: {
+    visualTaskContextPack: unreadableSelectedImageContextPack,
+    imageGenerationSettings: {
+      aspectRatio: "1:1",
+      quality: "high",
+      resolution: "1k",
+      multiplier: "1x",
+    },
+  },
+});
+assert(normalChatUnreadableSelectedResult.diagnostic.gatewayRoute === "normal_chat", "unreadable selected normal chat gateway route");
+assert(normalChatUnreadableSelectedResult.diagnostic.executedRoute === "normal_chat", "unreadable selected normal chat executed route");
+assert(
+  normalChatUnreadableSelectedResult.diagnostic.plannerUsed === "normal_chat_answer",
+  "unreadable selected normal chat uses direct answer planner"
+);
+assert(!normalChatUnreadableSelectedResult.diagnostic.createdImageNode, "unreadable selected normal chat should not create image node");
+assert(
+  !normalChatUnreadableSelectedResult.diagnostic.calledRunImageGeneration,
+  "unreadable selected normal chat should not call run_image_generation"
+);
+assert(!hasRunImageGeneration(normalChatUnreadableSelectedResult.response), "unreadable selected normal chat should not call tool");
+assertNotIncludes(
+  normalChatUnreadableSelectedResult.response.assistantMessage.content,
+  "\u53c2\u8003\u56fe 1 \u6ca1\u6709\u53ef\u8bfb\u53d6\u7684\u56fe\u7247\u7ed3\u679c",
+  "unreadable selected normal chat should not trigger reference-image validation"
+);
+assertUserVisibleDiagnosticSafe(
+  normalChatUnreadableSelectedResult.response.assistantMessage.content,
+  "unreadable selected normal chat user message"
 );
 
 const normalChatWithGenerationSettingsResult = await runScenario("normal_chat", {

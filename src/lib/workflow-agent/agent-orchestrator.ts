@@ -1681,6 +1681,27 @@ function countVisualTaskContextImages(visualTaskContextPack?: VisualTaskContextP
   );
 }
 
+function getImageQuestionFailureCategory(input: {
+  visualTaskContextPack?: VisualTaskContextPack;
+  referenceImages: VisualBriefReferenceImage[];
+}) {
+  const contextPack = input.visualTaskContextPack;
+  const images = [
+    ...(contextPack?.messageImages ?? []),
+    ...(contextPack?.selectedImages ?? []),
+    ...(contextPack?.currentImageCandidates ?? []),
+  ];
+  const imageUrls = [
+    ...images.map((image) => image.imageUrl?.trim()).filter((url): url is string => Boolean(url)),
+    ...input.referenceImages.map((image) => image.imageUrl.trim()).filter(Boolean),
+  ];
+  if (images.length === 0 && input.referenceImages.length === 0) return "missing_base_image";
+  if (imageUrls.length === 0) return "empty_image_url";
+  if (imageUrls.some((url) => url.length > CURRENT_IMAGE_DELTA_MAX_IMAGE_URL_LENGTH)) return "oversized_data_url";
+  if (imageUrls.every((url) => url.toLowerCase().startsWith("blob:"))) return "unsupported_image_url";
+  return "image_question_planner_failed";
+}
+
 function logVisualTaskRuntimeDiagnostic(diagnostic: VisualTaskRuntimeDiagnostic) {
   logPlannerEvent("visual_task_route_runtime_diagnostic", diagnostic);
 }
@@ -2936,7 +2957,10 @@ async function buildGatewayImageQuestionPlan(
       promptCleanlinessStatus: "not_checked",
       fallbackOccurred: true,
       fallbackRoute: "image_question",
-      failureCategory: "image_question_planner_failed",
+      failureCategory: getImageQuestionFailureCategory({
+        visualTaskContextPack,
+        referenceImages: visualBriefReferenceImages,
+      }),
     });
     return buildResponse(
       input.message,

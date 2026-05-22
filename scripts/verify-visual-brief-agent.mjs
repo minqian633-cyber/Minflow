@@ -110,6 +110,7 @@ const planner = read("src/lib/workflow-agent/visual-brief-planner.ts");
 const correction = read("src/lib/workflow-agent/visual-brief-correction.ts");
 const agentTypes = read("src/lib/workflow-agent/agent-types.ts");
 const agentSchemas = read("src/lib/workflow-agent/agent-schemas.ts");
+const agentNodeAdapters = read("src/lib/workflow-agent/agent-node-adapters.ts");
 const orchestrator = read("src/lib/workflow-agent/agent-orchestrator.ts");
 const patches = read("src/components/workflow/agent/apply-agent-patches.ts");
 const hook = read("src/components/workflow/agent/use-workflow-agent.ts");
@@ -543,12 +544,48 @@ assertIncludes(agentSchemas, "visualTaskContextPackSchema", "agent schema valida
 assertIncludes(workflowAgentRunRoute, "error instanceof ZodError", "workflow agent route sanitizes schema validation errors");
 assertIncludes(workflowAgentRunRoute, "Agent 请求参数校验失败", "workflow agent route returns user-friendly schema validation errors");
 assertIncludes(hook, "buildVisualTaskContextPack", "frontend builds visual task context pack");
+assertIncludes(hook, "decideVisualTaskRoute", "frontend previews gateway route before reference validation");
+assertIncludes(
+  hook,
+  "shouldSkipVisualBriefReferenceResolutionForRoute",
+  "frontend skips reference validation for routes that do not need VisualBrief references"
+);
+assertIncludes(
+  hook,
+  "shouldSendVisualExecutionOptionsForRoute",
+  "frontend withholds generation-only options from normal chat and image questions"
+);
 assertIncludes(hook, "isCurrentImageDeltaRequest", "frontend detects current image delta requests before source reference fallback");
 assertIncludes(hook, "currentImageDeltaReferenceNodes", "current image delta keeps current image references");
 assertIncludes(hook, "resolveNodeModelReadableImageUrl", "frontend resolves model-readable image URLs for context candidates");
 assertIncludes(hook, "source: \"selected_node\"", "selected images enter visual task context");
 assertIncludes(hook, "source: \"recent_generated\"", "recent generated images enter visual task context");
 assertIncludes(hook, "currentImageCandidates", "current image candidates are sent to the orchestrator");
+assertIncludes(agentNodeAdapters, "getImageUrlFromNodeData", "agent node adapter resolves readable URLs from node data");
+assertIncludes(agentNodeAdapters, "source: \"node\"", "agent node adapter marks node-level image URL fallback");
+assertIncludes(agentNodeAdapters, "[\"visualBrief\", \"resultImageUrl\"]", "agent node adapter checks visual brief result URL fallback");
+const frontendRequestAssembly = hook.slice(
+  hook.indexOf("const canvasContext = collectAgentCanvasContext"),
+  hook.indexOf("const response = await fetch")
+);
+if (
+  frontendRequestAssembly.indexOf("const visualTaskContextPack = await buildVisualTaskContextPack") >
+  frontendRequestAssembly.indexOf("const visualTaskGatewayPreview = decideVisualTaskRoute")
+) {
+  throw new Error("frontend should build visual task context before previewing the gateway route");
+}
+if (
+  frontendRequestAssembly.indexOf("const visualTaskGatewayPreview = decideVisualTaskRoute") >
+  frontendRequestAssembly.indexOf("const visualBriefInput")
+) {
+  throw new Error("frontend should preview gateway route before resolving VisualBrief reference images");
+}
+if (
+  frontendRequestAssembly.indexOf("shouldSkipVisualBriefReferenceResolutionForRoute(visualTaskGatewayPreview)") >
+  frontendRequestAssembly.indexOf("await buildVisualBriefReferenceImages")
+) {
+  throw new Error("frontend should skip VisualBrief reference resolution before it can throw for normal chat/image questions");
+}
 assertIncludes(visualTaskPlanSchemas, "current_image_delta", "visual task plan supports current image delta");
 assertIncludes(visualTaskPlanSchemas, "forbiddenExecutionKeys", "visual task plan forbids execution fields");
 assertIncludes(visualTaskPlanSchemas, "current_image_delta requires a baseImage", "current image delta requires base image");
@@ -816,6 +853,23 @@ const { parseVisualTaskPlan } = loadTsRuntime("src/lib/workflow-agent/visual-tas
 const { visualTaskContextPackSchema } = loadTsRuntime("src/lib/workflow-agent/visual-task-context-pack.ts", {
   zod: require("zod"),
 });
+const { resolveAgentUsableImage } = loadTsRuntime("src/lib/workflow-agent/agent-node-adapters.ts");
+
+const nodeDataImageUrlResult = resolveAgentUsableImage({
+  id: "node-data-image",
+  data: {
+    kind: "image",
+    title: "Node data image",
+    params: {},
+    outputs: [],
+    artifacts: [],
+    history: [],
+    imageUrl: "https://example.com/node-data-image.png",
+  },
+});
+if (nodeDataImageUrlResult?.source !== "node" || nodeDataImageUrlResult.imageUrl !== "https://example.com/node-data-image.png") {
+  throw new Error("Agent node adapter should resolve readable selected image URL from node.data.imageUrl");
+}
 
 function assertGatewayRoute(decision, expectedRoute, label) {
   if (decision.route !== expectedRoute) {
