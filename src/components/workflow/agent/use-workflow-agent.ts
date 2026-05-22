@@ -81,6 +81,11 @@ import {
   type VisualTaskContextPack,
 } from "@/lib/workflow-agent/visual-task-context-pack";
 import { decideVisualTaskRoute } from "@/lib/workflow-agent/visual-task-gateway";
+import {
+  decideTaskContextPolicy,
+  isExplicitNewTextToImageDecision,
+  type VisualTaskSwitchingDecision,
+} from "@/lib/workflow-agent/visual-task-switching-policy";
 import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 
 const MAX_AGENT_RUN_HISTORY = 20;
@@ -978,7 +983,79 @@ async function buildVisualBriefReferenceImages(input: {
 
 type VisualBriefReferenceImageBuildResult = Awaited<ReturnType<typeof buildVisualBriefReferenceImages>>;
 
-function shouldSkipVisualBriefReferenceResolutionForRoute(decision: ReturnType<typeof decideVisualTaskRoute>) {
+function hasVisualTaskContextPackImages(contextPack: VisualTaskContextPack) {
+  return (
+    contextPack.currentImageCandidates.length > 0 ||
+    contextPack.messageImages.length > 0 ||
+    contextPack.selectedImages.length > 0
+  );
+}
+
+function hasVisualTaskContextPackSourceReferences(contextPack: VisualTaskContextPack) {
+  return (
+    contextPack.recentVisualBriefTasks.some((task) => task.sourceReferenceNodeIds.length > 0) ||
+    contextPack.currentImageCandidates.some(
+      (candidate) => (candidate.visualBriefSummary?.sourceReferenceNodeIds?.length ?? 0) > 0
+    ) ||
+    contextPack.selectedImages.some((candidate) => (candidate.visualBriefSummary?.sourceReferenceNodeIds?.length ?? 0) > 0)
+  );
+}
+
+function pruneVisualTaskContextPackForSwitching(
+  contextPack: VisualTaskContextPack,
+  decision: VisualTaskSwitchingDecision
+): VisualTaskContextPack {
+  if (isExplicitNewTextToImageDecision(decision) || decision.explicitIntent === "normal_chat") {
+    return {
+      ...contextPack,
+      messageImages: [],
+      selectedImages: [],
+      currentImageCandidates: [],
+      recentVisualBriefTasks: [],
+    };
+  }
+
+  if (decision.explicitIntent === "image_question") {
+    return {
+      ...contextPack,
+      currentImageCandidates: contextPack.currentImageCandidates.filter(
+        (candidate) => candidate.source === "message_chip" || candidate.source === "selected_node"
+      ),
+      recentVisualBriefTasks: [],
+    };
+  }
+
+  if (decision.explicitIntent === "current_image_delta" || decision.explicitIntent === "clarification_needed") {
+    return {
+      ...contextPack,
+      currentImageCandidates: contextPack.currentImageCandidates.filter(
+        (candidate) => candidate.source === "message_chip" || candidate.source === "selected_node"
+      ),
+      recentVisualBriefTasks: decision.shouldUseHistoricalVisualContext ? contextPack.recentVisualBriefTasks : [],
+    };
+  }
+
+  if (decision.shouldIgnoreHistoricalVisualContext) {
+    return {
+      ...contextPack,
+      currentImageCandidates: contextPack.currentImageCandidates.filter(
+        (candidate) => candidate.source === "message_chip" || candidate.source === "selected_node"
+      ),
+      recentVisualBriefTasks: [],
+    };
+  }
+
+  return contextPack;
+}
+
+function shouldSkipVisualBriefReferenceResolutionForRoute(
+  decision: ReturnType<typeof decideVisualTaskRoute>,
+  taskSwitchingDecision: VisualTaskSwitchingDecision
+) {
+  if (isExplicitNewTextToImageDecision(taskSwitchingDecision)) return true;
+  if (taskSwitchingDecision.explicitIntent === "normal_chat" || taskSwitchingDecision.explicitIntent === "image_question") {
+    return true;
+  }
   if (decision.route === "image_question") return true;
   return (
     decision.route === "normal_chat" &&
@@ -988,7 +1065,13 @@ function shouldSkipVisualBriefReferenceResolutionForRoute(decision: ReturnType<t
   );
 }
 
-function shouldSendVisualExecutionOptionsForRoute(decision: ReturnType<typeof decideVisualTaskRoute>) {
+function shouldSendVisualExecutionOptionsForRoute(
+  decision: ReturnType<typeof decideVisualTaskRoute>,
+  taskSwitchingDecision: VisualTaskSwitchingDecision
+) {
+  if (taskSwitchingDecision.explicitIntent === "normal_chat" || taskSwitchingDecision.explicitIntent === "image_question") {
+    return false;
+  }
   return decision.route !== "normal_chat" && decision.route !== "image_question";
 }
 
@@ -3128,7 +3211,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           focusedNodeId: focusedNodeIdForRun,
           viewport: config.viewport,
         });
-        const visualTaskContextPack = await buildVisualTaskContextPack({
+        const rawVisualTaskContextPack = await buildVisualTaskContextPack({
           userMessage: requestMessage,
           attachments: args.attachments,
           selectedNodeIds: selectedNodeIdsForRun,
@@ -3137,13 +3220,26 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           messages,
           resolveModelImageUrl: config.resolveModelImageUrl,
         });
+        const taskSwitchingDecision = decideTaskContextPolicy({
+          userMessage: requestMessage,
+          messageImageCount: rawVisualTaskContextPack.messageImages.length,
+          selectedImageCount: rawVisualTaskContextPack.selectedImages.length,
+          currentImageCandidateCount: rawVisualTaskContextPack.currentImageCandidates.length,
+          recentVisualBriefTaskCount: rawVisualTaskContextPack.recentVisualBriefTasks.length,
+          hasSourceReferenceNodeIds: hasVisualTaskContextPackSourceReferences(rawVisualTaskContextPack),
+          hasImageGenerationSettings: Boolean(args.imageGenerationSettings),
+        });
+        const visualTaskContextPack = pruneVisualTaskContextPackForSwitching(
+          rawVisualTaskContextPack,
+          taskSwitchingDecision
+        );
         const visualTaskGatewayPreview = decideVisualTaskRoute({
           userMessage: requestMessage,
           visualBriefReferenceImages: [],
           visualTaskContextPack,
         });
         const visualBriefInput: VisualBriefReferenceImageBuildResult =
-          shouldSkipVisualBriefReferenceResolutionForRoute(visualTaskGatewayPreview)
+          shouldSkipVisualBriefReferenceResolutionForRoute(visualTaskGatewayPreview, taskSwitchingDecision)
             ? { referenceImages: [] }
             : await buildVisualBriefReferenceImages({
                 userMessage: requestMessage,
@@ -3159,7 +3255,10 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           setMessages([...nextConversation, createAssistantMessage(visualBriefInput.clarifyingQuestion)]);
           return;
         }
-        const shouldSendVisualExecutionOptions = shouldSendVisualExecutionOptionsForRoute(visualTaskGatewayPreview);
+        const shouldSendVisualExecutionOptions = shouldSendVisualExecutionOptionsForRoute(
+          visualTaskGatewayPreview,
+          taskSwitchingDecision
+        );
         const visualBriefTaskForRequest =
           shouldSendVisualExecutionOptions
             ? visualBriefInput.visualBriefTask ??
@@ -3192,9 +3291,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
             : {}),
           ...(visualBriefTaskForRequest ? { visualBriefTask: visualBriefTaskForRequest } : {}),
           ...(imageGenerationSettings ? { imageGenerationSettings } : {}),
-          ...(visualTaskContextPack.currentImageCandidates.length > 0 ||
-          visualTaskContextPack.messageImages.length > 0 ||
-          visualTaskContextPack.selectedImages.length > 0
+          ...(hasVisualTaskContextPackImages(visualTaskContextPack)
             ? { visualTaskContextPack }
             : {}),
         };

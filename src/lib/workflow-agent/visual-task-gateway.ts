@@ -1,5 +1,10 @@
 import type { VisualBriefReferenceImage } from "./visual-brief-types";
 import type { VisualTaskContextPack } from "./visual-task-context-pack";
+import {
+  decideTaskContextPolicy,
+  isExplicitNewTextToImageDecision,
+  type VisualTaskSwitchingDecision,
+} from "./visual-task-switching-policy";
 
 export type VisualTaskRoute =
   | "normal_chat"
@@ -36,6 +41,13 @@ export type VisualTaskRouteDiagnostic = {
   validatorStatus: "not_run" | "passed" | "failed";
   plannerUsed?: string;
   fallbackRoute?: VisualTaskRoute;
+  taskSwitchingExplicitIntent?: VisualTaskSwitchingDecision["explicitIntent"];
+  isNewTask?: boolean;
+  hasInheritanceIntent?: boolean;
+  ignoredHistoricalVisualContext?: boolean;
+  usedSelectedImage?: boolean;
+  usedHistoricalVisualContext?: boolean;
+  taskSwitchingReason?: string;
 };
 
 export type VisualTaskRuntimeDiagnostic = {
@@ -52,6 +64,13 @@ export type VisualTaskRuntimeDiagnostic = {
   fallbackOccurred: boolean;
   fallbackRoute?: VisualTaskRoute;
   failureCategory?: string;
+  taskSwitchingExplicitIntent?: VisualTaskSwitchingDecision["explicitIntent"];
+  isNewTask?: boolean;
+  hasInheritanceIntent?: boolean;
+  ignoredHistoricalVisualContext?: boolean;
+  usedSelectedImage?: boolean;
+  usedHistoricalVisualContext?: boolean;
+  taskSwitchingReason?: string;
 };
 
 export type VisualTaskGatewayDecision = {
@@ -65,13 +84,17 @@ export type VisualTaskGatewayDecision = {
   shouldUseReferenceImages: boolean;
   fallbackRoute?: VisualTaskRoute;
   diagnostic?: VisualTaskRouteDiagnostic;
+  taskSwitchingDecision?: VisualTaskSwitchingDecision;
 };
 
 export type DecideVisualTaskRouteInput = {
   userMessage: string;
   visualBriefReferenceImages?: VisualBriefReferenceImage[];
   hasVisualBriefCorrection?: boolean;
-  visualTaskContextPack?: Pick<VisualTaskContextPack, "messageImages" | "selectedImages" | "currentImageCandidates">;
+  visualTaskContextPack?: Pick<
+    VisualTaskContextPack,
+    "messageImages" | "selectedImages" | "currentImageCandidates" | "recentVisualBriefTasks"
+  >;
 };
 
 function normalizeSignal(value: string) {
@@ -123,21 +146,18 @@ function hasReferenceImageIntent(normalizedMessage: string, requestedLabels: num
     requestedLabels.length > 0 ||
     includesAny(normalizedMessage, [
       "参考",
-      "拿着",
-      "手持",
       "放入",
       "放到",
       "合成",
       "结合",
       "融合",
-      "替换",
-      "换成",
       "让图",
       "用图",
       "reference",
       "combine",
-      "holding",
-      "replace",
+      "useimage",
+      "image1",
+      "image2",
     ])
   );
 }
@@ -264,6 +284,7 @@ function createDecision(input: {
   shouldUseReferenceImages: boolean;
   fallbackRoute?: VisualTaskRoute;
   diagnostic: VisualTaskRouteDiagnostic;
+  taskSwitchingDecision?: VisualTaskSwitchingDecision;
 }): VisualTaskGatewayDecision {
   return {
     route: input.route,
@@ -275,6 +296,7 @@ function createDecision(input: {
     shouldUseSelectedOrCurrentImage: input.shouldUseSelectedOrCurrentImage,
     shouldUseReferenceImages: input.shouldUseReferenceImages,
     fallbackRoute: input.fallbackRoute,
+    taskSwitchingDecision: input.taskSwitchingDecision,
     diagnostic: {
       ...input.diagnostic,
       route: input.route,
@@ -291,6 +313,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
   const messageImageCount = visualTaskContextPack?.messageImages.length ?? 0;
   const selectedImageCount = visualTaskContextPack?.selectedImages.length ?? 0;
   const currentImageCandidateCount = visualTaskContextPack?.currentImageCandidates.length ?? 0;
+  const recentVisualBriefTaskCount = visualTaskContextPack?.recentVisualBriefTasks?.length ?? 0;
   const referenceImageCount = visualBriefReferenceImages.length;
   const availableNamedImageCount = Math.max(referenceImageCount, messageImageCount);
   const requestedImageLabels = getRequestedImageLabels(normalizedMessage);
@@ -304,6 +327,22 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
   const currentImageDeltaIntent = hasCurrentImageDeltaIntent(normalizedMessage);
   const imageQuestionIntent = hasImageQuestionIntent(normalizedMessage);
   const normalChatIntent = hasNormalChatIntent(normalizedMessage);
+  const hasSourceReferenceNodeIds =
+    visualBriefReferenceImages.some((image) => Boolean(image.nodeId)) ||
+    (visualTaskContextPack?.recentVisualBriefTasks ?? []).some((task) => task.sourceReferenceNodeIds.length > 0) ||
+    (visualTaskContextPack?.currentImageCandidates ?? []).some(
+      (candidate) => (candidate.visualBriefSummary?.sourceReferenceNodeIds?.length ?? 0) > 0
+    );
+  const taskSwitchingDecision = decideTaskContextPolicy({
+    userMessage: input.userMessage,
+    messageImageCount,
+    selectedImageCount,
+    currentImageCandidateCount,
+    recentVisualBriefTaskCount,
+    visualBriefReferenceImageCount: referenceImageCount,
+    hasVisualBriefCorrection: input.hasVisualBriefCorrection,
+    hasSourceReferenceNodeIds,
+  });
   const effectiveCurrentImageCandidateCount =
     currentImageCandidateCount > 0 ? currentImageCandidateCount : selectedImageCount + messageImageCount;
   const hasAnyImageContext = referenceImageCount > 0 || messageImageCount > 0 || selectedImageCount > 0 || currentImageCandidateCount > 0;
@@ -331,7 +370,106 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
     },
     schemaStatus: "not_run",
     validatorStatus: "not_run",
+    taskSwitchingExplicitIntent: taskSwitchingDecision.explicitIntent,
+    isNewTask: taskSwitchingDecision.isNewTask,
+    hasInheritanceIntent: taskSwitchingDecision.hasInheritanceIntent,
+    ignoredHistoricalVisualContext: taskSwitchingDecision.shouldIgnoreHistoricalVisualContext,
+    usedSelectedImage: taskSwitchingDecision.shouldUseSelectedImage,
+    usedHistoricalVisualContext: taskSwitchingDecision.shouldUseHistoricalVisualContext,
+    taskSwitchingReason: taskSwitchingDecision.reason,
   };
+
+  if (normalChatIntent && taskSwitchingDecision.explicitIntent === "normal_chat") {
+    return createDecision({
+      route: "normal_chat",
+      confidence: 0.9,
+      reason: "The message is an informational or explanatory chat request, so visual history is ignored.",
+      shouldRunImageGeneration: false,
+      requiresImages: false,
+      allowsNoReferenceImages: true,
+      shouldUseSelectedOrCurrentImage: false,
+      shouldUseReferenceImages: false,
+      diagnostic: diagnosticBase,
+      taskSwitchingDecision,
+    });
+  }
+
+  if (isExplicitNewTextToImageDecision(taskSwitchingDecision)) {
+    return createDecision({
+      route: "text_to_image",
+      confidence: 0.9,
+      reason: "The current message explicitly starts a new text-to-image task, so ambient image context is ignored.",
+      shouldRunImageGeneration: true,
+      requiresImages: false,
+      allowsNoReferenceImages: true,
+      shouldUseSelectedOrCurrentImage: false,
+      shouldUseReferenceImages: false,
+      diagnostic: diagnosticBase,
+      taskSwitchingDecision,
+    });
+  }
+
+  if (imageQuestionIntent && taskSwitchingDecision.explicitIntent === "image_question" && hasAnyImageContext) {
+    return createDecision({
+      route: "image_question",
+      confidence: 0.9,
+      reason: "The message asks for analysis or feedback about the current/provided image without requesting generation.",
+      shouldRunImageGeneration: false,
+      requiresImages: true,
+      allowsNoReferenceImages: false,
+      shouldUseSelectedOrCurrentImage: selectedImageCount > 0 || currentImageCandidateCount > 0,
+      shouldUseReferenceImages: referenceImageCount > 0 || messageImageCount > 0,
+      diagnostic: diagnosticBase,
+      taskSwitchingDecision,
+    });
+  }
+
+  if (imageQuestionIntent && taskSwitchingDecision.explicitIntent === "image_question" && !hasAnyImageContext) {
+    return createDecision({
+      route: "clarification_needed",
+      confidence: 0.86,
+      reason: "The message asks a question about an image, but no image context is available.",
+      shouldRunImageGeneration: false,
+      requiresImages: true,
+      allowsNoReferenceImages: false,
+      shouldUseSelectedOrCurrentImage: true,
+      shouldUseReferenceImages: false,
+      fallbackRoute: "image_question",
+      diagnostic: diagnosticBase,
+      taskSwitchingDecision,
+    });
+  }
+
+  if (taskSwitchingDecision.explicitIntent === "current_image_delta" && effectiveCurrentImageCandidateCount > 0) {
+    return createDecision({
+      route: "current_image_delta",
+      confidence: 0.94,
+      reason: "The message explicitly anchors on the current image and asks for a bounded change.",
+      shouldRunImageGeneration: true,
+      requiresImages: true,
+      allowsNoReferenceImages: false,
+      shouldUseSelectedOrCurrentImage: true,
+      shouldUseReferenceImages: false,
+      diagnostic: diagnosticBase,
+      taskSwitchingDecision,
+    });
+  }
+
+  if (taskSwitchingDecision.explicitIntent === "clarification_needed") {
+    return createDecision({
+      route: "clarification_needed",
+      confidence: 0.86,
+      reason: "The message asks to edit the current image, but no current image candidate is available.",
+      shouldRunImageGeneration: false,
+      requiresImages: true,
+      allowsNoReferenceImages: false,
+      shouldUseSelectedOrCurrentImage: true,
+      shouldUseReferenceImages: false,
+      fallbackRoute: "current_image_delta",
+      diagnostic: diagnosticBase,
+      taskSwitchingDecision,
+    });
+  }
 
   if (input.hasVisualBriefCorrection) {
     return createDecision({
@@ -344,6 +482,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
       shouldUseSelectedOrCurrentImage: false,
       shouldUseReferenceImages: true,
       diagnostic: diagnosticBase,
+      taskSwitchingDecision,
     });
   }
 
@@ -358,6 +497,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
       shouldUseSelectedOrCurrentImage: true,
       shouldUseReferenceImages: false,
       diagnostic: diagnosticBase,
+      taskSwitchingDecision,
     });
   }
 
@@ -373,6 +513,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
       shouldUseReferenceImages: false,
       fallbackRoute: "current_image_delta",
       diagnostic: diagnosticBase,
+      taskSwitchingDecision,
     });
   }
 
@@ -388,6 +529,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
       shouldUseReferenceImages: true,
       fallbackRoute: "image_question",
       diagnostic: diagnosticBase,
+      taskSwitchingDecision,
     });
   }
 
@@ -402,6 +544,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
       shouldUseSelectedOrCurrentImage: selectedImageCount > 0 || currentImageCandidateCount > 0,
       shouldUseReferenceImages: referenceImageCount > 0 || messageImageCount > 0,
       diagnostic: diagnosticBase,
+      taskSwitchingDecision,
     });
   }
 
@@ -417,6 +560,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
       shouldUseReferenceImages: false,
       fallbackRoute: "image_question",
       diagnostic: diagnosticBase,
+      taskSwitchingDecision,
     });
   }
 
@@ -433,6 +577,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
         shouldUseReferenceImages: true,
         fallbackRoute: "reference_image_generation",
         diagnostic: diagnosticBase,
+        taskSwitchingDecision,
       });
     }
   }
@@ -448,6 +593,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
       shouldUseSelectedOrCurrentImage: false,
       shouldUseReferenceImages: true,
       diagnostic: diagnosticBase,
+      taskSwitchingDecision,
     });
   }
 
@@ -462,6 +608,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
       shouldUseSelectedOrCurrentImage: false,
       shouldUseReferenceImages: false,
       diagnostic: diagnosticBase,
+      taskSwitchingDecision,
     });
   }
 
@@ -476,6 +623,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
       shouldUseSelectedOrCurrentImage: false,
       shouldUseReferenceImages: false,
       diagnostic: diagnosticBase,
+      taskSwitchingDecision,
     });
   }
 
@@ -490,6 +638,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
       shouldUseSelectedOrCurrentImage: currentImageCandidateCount > 0,
       shouldUseReferenceImages: referenceImageCount > 0 || messageImageCount > 0,
       diagnostic: diagnosticBase,
+      taskSwitchingDecision,
     });
   }
 
@@ -503,5 +652,6 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
     shouldUseSelectedOrCurrentImage: false,
     shouldUseReferenceImages: false,
     diagnostic: diagnosticBase,
+    taskSwitchingDecision,
   });
 }

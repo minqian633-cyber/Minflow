@@ -139,9 +139,36 @@ function hasRunImageGeneration(response) {
   return response.toolCalls.some((toolCall) => toolCall.name === "run_image_generation");
 }
 
+function assertTextToImageCleanResult(result, label) {
+  assert(result.diagnostic.gatewayRoute === "text_to_image", `${label}: gateway route`);
+  assert(result.diagnostic.executedRoute === "text_to_image", `${label}: executed route`);
+  assert(result.diagnostic.plannerUsed === "text_to_image_planner", `${label}: planner marker`);
+  assert(result.diagnostic.createdImageNode, `${label}: should create image node`);
+  assert(result.diagnostic.calledRunImageGeneration, `${label}: should call run_image_generation`);
+  assert(result.diagnostic.imageUrlCount === 0, `${label}: should not use image urls`);
+  assert(result.diagnostic.taskSwitchingExplicitIntent === "text_to_image", `${label}: task switching intent`);
+  assert(result.diagnostic.isNewTask === true, `${label}: should be new task`);
+  assert(result.diagnostic.ignoredHistoricalVisualContext === true, `${label}: should ignore visual history`);
+  assert(hasRunImageGeneration(result.response), `${label}: tool call`);
+  assert(getReferenceSourceIds(result.response).length === 0, `${label}: should not bind references`);
+  assertPromptClean(getPrompt(result.response), `${label}: prompt`, [
+    "Image 1",
+    "Image 2",
+    "reference image",
+    "selected image",
+    "current image",
+    "base image",
+    "preserve current image",
+    "keep existing text/layout",
+  ]);
+}
+
 function createHarness(scenario) {
   const events = [];
-  const gatewayModule = loadTsModule("src/lib/workflow-agent/visual-task-gateway.ts");
+  const switchingPolicyModule = loadTsModule("src/lib/workflow-agent/visual-task-switching-policy.ts");
+  const gatewayModule = loadTsModule("src/lib/workflow-agent/visual-task-gateway.ts", {
+    "./visual-task-switching-policy": switchingPolicyModule,
+  });
   const requireMap = {
     "node:crypto": require("node:crypto"),
     "./agent-schemas": {
@@ -398,6 +425,7 @@ function createHarness(scenario) {
         return { ok: issues.length === 0, issues };
       },
     },
+    "./visual-task-switching-policy": switchingPolicyModule,
   };
 
   const orchestrator = loadTsModule("src/lib/workflow-agent/agent-orchestrator.ts", requireMap, {
@@ -490,6 +518,7 @@ const referenceResult = await runScenario(
 assert(referenceResult.diagnostic.gatewayRoute === "reference_image_generation", "reference gateway route");
 assert(referenceResult.diagnostic.executedRoute === "reference_image_generation", "reference executed route");
 assert(referenceResult.diagnostic.plannerUsed === "visual_intent_router", "reference planner marker");
+assert(referenceResult.diagnostic.taskSwitchingExplicitIntent === "reference_image_generation", "reference task switching intent");
 assert(referenceResult.diagnostic.createdImageNode, "reference should create image node");
 assert(referenceResult.diagnostic.calledRunImageGeneration, "reference should call run_image_generation");
 assert(referenceResult.diagnostic.imageUrlCount >= 2, "reference should count reference images");
@@ -544,6 +573,107 @@ const currentContextPack = {
     executionMode: "controlled_regenerate_new_node",
   },
 };
+
+const selectedCurrentContextPack = {
+  ...currentContextPack,
+  selectedImages: [
+    {
+      imageId: "node:current",
+      nodeId: "current",
+      label: "Selected current image",
+      imageUrl: "https://mock.local/current.png",
+      title: "Generated current image",
+      source: "selected_node",
+      isGenerated: true,
+      visualBriefTaskId: "task_previous",
+    },
+  ],
+  currentImageCandidates: [
+    {
+      imageId: "node:current",
+      nodeId: "current",
+      label: "Selected current image",
+      imageUrl: "https://mock.local/current.png",
+      title: "Generated current image",
+      source: "selected_node",
+      priority: 120,
+      reason: "Selected generated image in the real UI.",
+      isGenerated: true,
+      visualBriefTaskId: "task_previous",
+    },
+  ],
+};
+
+const recentGeneratedOnlyContextPack = {
+  ...currentContextPack,
+  selectedImages: [],
+  currentImageCandidates: [
+    {
+      imageId: "node:generated",
+      nodeId: "generated",
+      label: "Recent generated image",
+      imageUrl: "https://mock.local/generated.png",
+      title: "Previous generated image",
+      source: "recent_generated",
+      priority: 60,
+      reason: "Recent VisualBrief generated result.",
+      isGenerated: true,
+      visualBriefTaskId: "task_previous",
+      visualBriefSummary: {
+        sourceReferenceNodeIds: ["source"],
+        generatedNodeIds: ["generated"],
+        primaryGeneratedNodeId: "generated",
+      },
+    },
+  ],
+};
+
+const selectedImageNewTextResult = await runScenario("text_to_image", {
+  message: "生成一个手上拿着扇子的女人。",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: ["current"],
+    focusedNodeId: "current",
+  }),
+  conversation: [],
+  options: {
+    visualTaskContextPack: selectedCurrentContextPack,
+  },
+});
+assertTextToImageCleanResult(selectedImageNewTextResult, "selected image exists -> new text_to_image");
+
+const recentTaskNewTextResult = await runScenario("text_to_image", {
+  message: "生成一个拿着风扇的女人。",
+  canvasContext: createCanvasContext({ nodes: [generatedNode], selectedNodeIds: [] }),
+  conversation: [
+    {
+      id: "assistant_previous",
+      role: "assistant",
+      content: "Previous VisualBrief result.",
+      createdAt: "2026-05-21T00:00:00.000Z",
+      visualBriefTaskRefs: [
+        {
+          taskId: "task_previous",
+          runId: "run_previous",
+          userMessageId: "user_previous",
+          assistantMessageId: "assistant_previous",
+          intent: "visual_brief_generate",
+          status: "completed",
+          originalUserMessage: "Generate previous fan image.",
+          finalImagePrompt: "Previous prompt.",
+          sourceReferenceNodeIds: ["source"],
+          generatedNodeIds: ["generated"],
+          primaryGeneratedNodeId: "generated",
+          createdAt: "2026-05-21T00:00:00.000Z",
+        },
+      ],
+    },
+  ],
+  options: {
+    visualTaskContextPack: recentGeneratedOnlyContextPack,
+  },
+});
+assertTextToImageCleanResult(recentTaskNewTextResult, "recentVisualBriefTasks exists -> new text_to_image");
 
 const imageQuestionResult = await runScenario(
   "image_question",
@@ -629,6 +759,23 @@ assert(!emptyImageQuestionResult.diagnostic.createdImageNode, "empty-url image q
 assert(!emptyImageQuestionResult.diagnostic.calledRunImageGeneration, "empty-url image question should not call run_image_generation");
 assert(!hasRunImageGeneration(emptyImageQuestionResult.response), "empty-url image question should not call image generation tool");
 assertUserVisibleDiagnosticSafe(emptyImageQuestionResult.response.assistantMessage.content, "empty-url image question user message");
+
+const textAfterUnreadableImageQuestionResult = await runScenario("text_to_image", {
+  message: "生成一个穿白裙子的女人。",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: ["current"],
+    focusedNodeId: "current",
+  }),
+  conversation: [],
+  options: {
+    visualTaskContextPack: emptyImageQuestionContextPack,
+  },
+});
+assertTextToImageCleanResult(
+  textAfterUnreadableImageQuestionResult,
+  "text_to_image -> image_question unreadable -> text_to_image"
+);
 
 const posterQuestionResult = await runScenario(
   "image_question",
@@ -767,6 +914,35 @@ assert(selectedOnlyCurrentResult.diagnostic.calledRunImageGeneration, "selected 
 assert(getReferenceSourceIds(selectedOnlyCurrentResult.response).includes("current"), "selected image should become current/base image");
 assert(!getReferenceSourceIds(selectedOnlyCurrentResult.response).includes("product"), "selected image current delta must not use source refs as base");
 
+const chineseCurrentDeltaResult = await runScenario(
+  "current_image_delta_selected_only",
+  baseInput(
+    "这张图别改其他，只把背景换成夜晚。",
+    {
+      visualTaskContextPack: selectedOnlyCurrentContextPack,
+    },
+    [currentNode]
+  )
+);
+assert(chineseCurrentDeltaResult.diagnostic.gatewayRoute === "current_image_delta", "Chinese current delta route");
+assert(chineseCurrentDeltaResult.diagnostic.executedRoute === "current_image_delta", "Chinese current delta execution");
+assert(chineseCurrentDeltaResult.diagnostic.usedSelectedImage === true, "Chinese current delta keeps selected image base");
+assert(getReferenceSourceIds(chineseCurrentDeltaResult.response).includes("current"), "Chinese current delta uses selected base");
+
+const textAfterCurrentDeltaResult = await runScenario("text_to_image", {
+  message: "生成一个手上拿着扇子的女人。",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: ["current"],
+    focusedNodeId: "current",
+  }),
+  conversation: [],
+  options: {
+    visualTaskContextPack: selectedCurrentContextPack,
+  },
+});
+assertTextToImageCleanResult(textAfterCurrentDeltaResult, "current_image_delta -> new text_to_image");
+
 const idMismatchCurrentResult = await runScenario(
   "current_image_delta_id_mismatch",
   baseInput(
@@ -896,6 +1072,20 @@ const schemaFailedResult = await runScenario(
 assert(schemaFailedResult.diagnostic.failureCategory === "planner_schema_failed", "planner schema failure category");
 assert(!schemaFailedResult.diagnostic.createdImageNode, "planner schema failure should not create image node");
 
+const textAfterFailedCurrentDeltaResult = await runScenario("text_to_image", {
+  message: "生成一个穿白裙子的女人。",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: ["current"],
+    focusedNodeId: "current",
+  }),
+  conversation: [],
+  options: {
+    visualTaskContextPack: selectedCurrentContextPack,
+  },
+});
+assertTextToImageCleanResult(textAfterFailedCurrentDeltaResult, "failed current delta -> new text_to_image");
+
 const validatorRejectedResult = await runScenario(
   "current_image_delta_validator_rejected",
   baseInput("this version only add airflow toward the face, keep everything else", {
@@ -920,6 +1110,8 @@ const correctionResult = await runScenario(
 assert(correctionResult.diagnostic.gatewayRoute === "correction", "correction gateway route");
 assert(correctionResult.diagnostic.executedRoute === "correction", "correction executed route");
 assert(correctionResult.diagnostic.plannerUsed === "visual_correction_interpreter", "correction planner marker");
+assert(correctionResult.diagnostic.hasInheritanceIntent === true, "correction should keep inheritance intent");
+assert(correctionResult.diagnostic.usedHistoricalVisualContext === true, "correction should use historical visual context");
 assert(correctionResult.diagnostic.calledRunImageGeneration, "correction should call image generation");
 assert(getReferenceSourceIds(correctionResult.response).includes("source"), "correction should use original source reference");
 assert(!getReferenceSourceIds(correctionResult.response).includes("current"), "correction should not be stolen by current delta");
@@ -1009,6 +1201,10 @@ const normalChatWithImageContextResult = await runScenario(
 );
 assert(normalChatWithImageContextResult.diagnostic.gatewayRoute === "normal_chat", "normal chat with image context gateway route");
 assert(normalChatWithImageContextResult.diagnostic.executedRoute === "normal_chat", "normal chat with image context executed route");
+assert(
+  normalChatWithImageContextResult.diagnostic.ignoredHistoricalVisualContext === true,
+  "normal chat with image context should ignore visual history"
+);
 assert(
   normalChatWithImageContextResult.diagnostic.plannerUsed === "normal_chat_answer",
   "normal chat with image context uses direct answer planner"

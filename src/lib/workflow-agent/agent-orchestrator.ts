@@ -23,6 +23,10 @@ import { planTextToImage } from "./visual-text-to-image-planner";
 import { validateTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
 import { planImageQuestion } from "./image-question-planner";
 import { planNormalChatAnswer } from "./normal-chat-planner";
+import {
+  isExplicitNewTextToImageDecision,
+  type VisualTaskSwitchingDecision,
+} from "./visual-task-switching-policy";
 import type {
   AgentCanvasContext,
   AgentCanvasNodeSummary,
@@ -1832,6 +1836,10 @@ function canRunGatewayTextToImage(input: {
   hasVisualTaskContextImages: boolean;
   selectedImageCount: number;
 }) {
+  const allowsAmbientContextOverride = input.decision.taskSwitchingDecision
+    ? isExplicitNewTextToImageDecision(input.decision.taskSwitchingDecision)
+    : false;
+
   return (
     input.decision.route === "text_to_image" &&
     input.decision.confidence >= 0.75 &&
@@ -1841,10 +1849,35 @@ function canRunGatewayTextToImage(input: {
     !input.decision.shouldUseReferenceImages &&
     !input.decision.shouldUseSelectedOrCurrentImage &&
     input.referenceImages.length === 0 &&
-    !input.visualBriefCorrection &&
-    !input.hasVisualTaskContextImages &&
-    input.selectedImageCount === 0
+    (!input.visualBriefCorrection || allowsAmbientContextOverride) &&
+    (!input.hasVisualTaskContextImages || allowsAmbientContextOverride) &&
+    (input.selectedImageCount === 0 || allowsAmbientContextOverride)
   );
+}
+
+function getTaskSwitchingRuntimeDiagnosticFields(
+  decision?: VisualTaskSwitchingDecision
+): Pick<
+  VisualTaskRuntimeDiagnostic,
+  | "taskSwitchingExplicitIntent"
+  | "isNewTask"
+  | "hasInheritanceIntent"
+  | "ignoredHistoricalVisualContext"
+  | "usedSelectedImage"
+  | "usedHistoricalVisualContext"
+  | "taskSwitchingReason"
+> {
+  if (!decision) return {};
+
+  return {
+    taskSwitchingExplicitIntent: decision.explicitIntent,
+    isNewTask: decision.isNewTask,
+    hasInheritanceIntent: decision.hasInheritanceIntent,
+    ignoredHistoricalVisualContext: decision.shouldIgnoreHistoricalVisualContext,
+    usedSelectedImage: decision.shouldUseSelectedImage,
+    usedHistoricalVisualContext: decision.shouldUseHistoricalVisualContext,
+    taskSwitchingReason: decision.reason,
+  };
 }
 
 const ROUTE_PROMPT_INTERNAL_TERMS = [
@@ -1931,7 +1964,11 @@ function canRunGatewayCorrection(input: {
   decision: VisualTaskGatewayDecision;
   visualBriefCorrection?: unknown;
 }) {
-  return Boolean(input.visualBriefCorrection) || input.decision.route === "correction";
+  return (
+    input.decision.route === "correction" ||
+    (Boolean(input.visualBriefCorrection) &&
+      input.decision.taskSwitchingDecision?.shouldUseHistoricalVisualContext === true)
+  );
 }
 
 function buildGatewayClarificationPlan(decision: VisualTaskGatewayDecision): WorkflowAgentPlan {
@@ -1973,7 +2010,7 @@ function canRunGatewayCurrentImageDelta(input: {
     input.decision.shouldUseSelectedOrCurrentImage &&
     !input.decision.shouldUseReferenceImages &&
     (input.visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0 &&
-    !input.visualBriefCorrection
+    (!input.visualBriefCorrection || input.decision.taskSwitchingDecision?.shouldIgnoreHistoricalVisualContext === true)
   );
 }
 
@@ -2042,6 +2079,7 @@ async function buildGatewayCurrentImageDeltaPlan(input: {
       hasCorrectionContext: false,
       promptCleanlinessStatus: getPlanPromptCleanlinessStatus(result.plan),
       fallbackOccurred: false,
+      ...getTaskSwitchingRuntimeDiagnosticFields(input.gatewayDecision.taskSwitchingDecision),
     });
     logPlannerEvent("visual_current_image_delta_planner_succeeded", {
       route: input.gatewayDecision.route,
@@ -2076,6 +2114,7 @@ async function buildGatewayCurrentImageDeltaPlan(input: {
     fallbackOccurred: true,
     fallbackRoute: "current_image_delta",
     failureCategory,
+    ...getTaskSwitchingRuntimeDiagnosticFields(input.gatewayDecision.taskSwitchingDecision),
   });
   const fallbackCopy = getCurrentImageDeltaFailureCopy(failureCategory);
   return buildFallbackPlan(fallbackCopy.summary, fallbackCopy.detail);
@@ -2147,6 +2186,7 @@ async function buildGatewayReferenceImageGenerationPlan(input: {
         hasCorrectionContext: false,
         promptCleanlinessStatus: getPlanPromptCleanlinessStatus(routedPlan),
         fallbackOccurred: false,
+        ...getTaskSwitchingRuntimeDiagnosticFields(input.gatewayDecision.taskSwitchingDecision),
       });
       logPlannerEvent("visual_reference_image_generation_planner_succeeded", {
         route: input.gatewayDecision.route,
@@ -2218,6 +2258,7 @@ async function buildGatewayReferenceImageGenerationPlan(input: {
       promptCleanlinessStatus: getPlanPromptCleanlinessStatus(fallbackPlan),
       fallbackOccurred: true,
       fallbackRoute: "reference_image_generation",
+      ...getTaskSwitchingRuntimeDiagnosticFields(input.gatewayDecision.taskSwitchingDecision),
     });
     return fallbackPlan;
   } catch (error) {
@@ -2244,6 +2285,7 @@ async function buildGatewayReferenceImageGenerationPlan(input: {
     fallbackOccurred: true,
     fallbackRoute: "reference_image_generation",
     failureCategory: "reference_image_generation_planner_failed",
+    ...getTaskSwitchingRuntimeDiagnosticFields(input.gatewayDecision.taskSwitchingDecision),
   });
   return buildFallbackPlan(
     "需要确认参考图角色。",
@@ -3013,7 +3055,8 @@ function resolveTemplatePlanFromPlannerDraft(
 async function buildGatewayNormalChatPlan(
   input: RunWorkflowAgentOrchestratorInput,
   visualBriefReferenceImages: VisualBriefReferenceImage[],
-  visualTaskContextPack?: VisualTaskContextPack
+  visualTaskContextPack?: VisualTaskContextPack,
+  gatewayDecision?: VisualTaskGatewayDecision
 ): Promise<WorkflowAgentRunResponse> {
   const visualTaskContextImageCount = countVisualTaskContextImages(visualTaskContextPack);
   const hasReferenceImages =
@@ -3053,7 +3096,7 @@ async function buildGatewayNormalChatPlan(
       answerLength: plan.summary.length,
     });
     logVisualTaskRuntimeDiagnostic({
-      gatewayRoute: "normal_chat",
+      gatewayRoute: gatewayDecision?.route ?? "normal_chat",
       executedRoute: "normal_chat",
       plannerUsed: "normal_chat_answer",
       createdImageNode: false,
@@ -3064,6 +3107,7 @@ async function buildGatewayNormalChatPlan(
       hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
       promptCleanlinessStatus: getPlanPromptCleanlinessStatus(plan),
       fallbackOccurred: false,
+      ...getTaskSwitchingRuntimeDiagnosticFields(gatewayDecision?.taskSwitchingDecision),
     });
     return buildResponse(input.message, plan);
   } catch (error) {
@@ -3079,7 +3123,7 @@ async function buildGatewayNormalChatPlan(
       reason: clampText(rejectedReason || "unknown normal chat answer failure", 180),
     });
     logVisualTaskRuntimeDiagnostic({
-      gatewayRoute: "normal_chat",
+      gatewayRoute: gatewayDecision?.route ?? "normal_chat",
       executedRoute: "normal_chat",
       plannerUsed: "normal_chat_answer",
       createdImageNode: false,
@@ -3092,6 +3136,7 @@ async function buildGatewayNormalChatPlan(
       fallbackOccurred: true,
       fallbackRoute: "normal_chat",
       failureCategory: "normal_chat_answer_failed",
+      ...getTaskSwitchingRuntimeDiagnosticFields(gatewayDecision?.taskSwitchingDecision),
     });
     return buildResponse(
       input.message,
@@ -3157,6 +3202,7 @@ async function buildGatewayImageQuestionPlan(
       hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
       promptCleanlinessStatus: "not_checked",
       fallbackOccurred: false,
+      ...getTaskSwitchingRuntimeDiagnosticFields(gatewayDecision.taskSwitchingDecision),
     });
     return buildResponse(input.message, plan);
   } catch (error) {
@@ -3182,6 +3228,7 @@ async function buildGatewayImageQuestionPlan(
         visualTaskContextPack,
         referenceImages: visualBriefReferenceImages,
       }),
+      ...getTaskSwitchingRuntimeDiagnosticFields(gatewayDecision.taskSwitchingDecision),
     });
     return buildResponse(
       input.message,
@@ -3236,6 +3283,9 @@ export async function runWorkflowAgentOrchestrator(
     (visualTaskContextPack?.selectedImages.length ?? 0) > 0 ||
     (visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0;
   const selectedImageCount = getSelectedImageSummaries(input.canvasContext).length;
+  const taskSwitchingRuntimeDiagnostic = getTaskSwitchingRuntimeDiagnosticFields(
+    visualTaskGatewayDecision.taskSwitchingDecision
+  );
   const canRunIsolatedTextToImage = canRunGatewayTextToImage({
     decision: visualTaskGatewayDecision,
     referenceImages: visualBriefReferenceImages,
@@ -3280,6 +3330,7 @@ export async function runWorkflowAgentOrchestrator(
         hasCorrectionContext: false,
         promptCleanlinessStatus: getPlanPromptCleanlinessStatus(textToImageResponsePlan),
         fallbackOccurred: false,
+        ...taskSwitchingRuntimeDiagnostic,
       });
       return buildResponse(input.message, textToImageResponsePlan);
     } catch (error) {
@@ -3301,6 +3352,7 @@ export async function runWorkflowAgentOrchestrator(
         fallbackOccurred: true,
         fallbackRoute: "text_to_image",
         failureCategory: "text_to_image_planner_failed",
+        ...taskSwitchingRuntimeDiagnostic,
       });
       return buildResponse(
         input.message,
@@ -3328,6 +3380,7 @@ export async function runWorkflowAgentOrchestrator(
         fallbackOccurred: true,
         fallbackRoute: "correction",
         failureCategory: "correction_context_missing",
+        ...taskSwitchingRuntimeDiagnostic,
       });
       return buildResponse(
         input.message,
@@ -3360,6 +3413,7 @@ export async function runWorkflowAgentOrchestrator(
           fallbackOccurred: true,
           fallbackRoute: "correction",
           failureCategory: "correction_reference_unreadable",
+          ...taskSwitchingRuntimeDiagnostic,
         });
         return buildResponse(
           input.message,
@@ -3387,6 +3441,7 @@ export async function runWorkflowAgentOrchestrator(
         hasCorrectionContext: true,
         promptCleanlinessStatus: getPlanPromptCleanlinessStatus(correctionPlan),
         fallbackOccurred: false,
+        ...taskSwitchingRuntimeDiagnostic,
       });
       return buildResponse(input.message, correctionPlan);
     }
@@ -3405,6 +3460,7 @@ export async function runWorkflowAgentOrchestrator(
       fallbackOccurred: true,
       fallbackRoute: "correction",
       failureCategory: "correction_target_missing",
+      ...taskSwitchingRuntimeDiagnostic,
     });
     return buildResponse(
       input.message,
@@ -3416,7 +3472,7 @@ export async function runWorkflowAgentOrchestrator(
   }
 
   if (visualTaskGatewayDecision.route === "normal_chat") {
-    return await buildGatewayNormalChatPlan(input, visualBriefReferenceImages, visualTaskContextPack);
+    return await buildGatewayNormalChatPlan(input, visualBriefReferenceImages, visualTaskContextPack, visualTaskGatewayDecision);
   }
 
   if (visualTaskGatewayDecision.route === "image_question") {
@@ -3446,6 +3502,7 @@ export async function runWorkflowAgentOrchestrator(
         visualTaskGatewayDecision.shouldUseSelectedOrCurrentImage
           ? "missing_base_image"
           : undefined,
+      ...taskSwitchingRuntimeDiagnostic,
     });
     return buildResponse(input.message, buildGatewayClarificationPlan(visualTaskGatewayDecision));
   }

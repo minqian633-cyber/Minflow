@@ -127,6 +127,7 @@ const visualTaskPlanSchemas = read("src/lib/workflow-agent/visual-task-plan-sche
 const visualTaskPlanner = read("src/lib/workflow-agent/visual-task-planner.ts");
 const finalImagePromptValidator = read("src/lib/workflow-agent/final-image-prompt-validator.ts");
 const visualTaskGateway = read("src/lib/workflow-agent/visual-task-gateway.ts");
+const visualTaskSwitchingPolicy = read("src/lib/workflow-agent/visual-task-switching-policy.ts");
 const visualTextToImageSchemas = read("src/lib/workflow-agent/visual-text-to-image-schemas.ts");
 const visualTextToImagePlanner = read("src/lib/workflow-agent/visual-text-to-image-planner.ts");
 const imageQuestionPlanner = read("src/lib/workflow-agent/image-question-planner.ts");
@@ -525,7 +526,7 @@ assertIncludes(orchestrator, "fallbackReferenceImages.length > 0 && looksLikeVis
 assertIncludes(orchestrator, "buildGatewayNormalChatPlan", "normal chat uses dedicated ordinary planner helper");
 assertIncludes(
   orchestrator,
-  "return await buildGatewayNormalChatPlan(input, visualBriefReferenceImages, visualTaskContextPack)",
+  "return await buildGatewayNormalChatPlan(input, visualBriefReferenceImages, visualTaskContextPack, visualTaskGatewayDecision)",
   "normal chat should short-circuit before visual fallback"
 );
 assertIncludes(orchestrator, "const clarificationQuestion = decision.requiresClarification?.question?.trim()", "dispatcher only reads meaningful clarification question");
@@ -545,6 +546,9 @@ assertIncludes(agentSchemas, "\"node\"", "agent schema accepts node-level readab
 assertIncludes(workflowAgentRunRoute, "error instanceof ZodError", "workflow agent route sanitizes schema validation errors");
 assertIncludes(workflowAgentRunRoute, "Agent 请求参数校验失败", "workflow agent route returns user-friendly schema validation errors");
 assertIncludes(hook, "buildVisualTaskContextPack", "frontend builds visual task context pack");
+assertIncludes(hook, "decideTaskContextPolicy", "frontend computes task switching context policy");
+assertIncludes(hook, "pruneVisualTaskContextPackForSwitching", "frontend prunes sticky visual context before routing");
+assertIncludes(hook, "hasVisualTaskContextPackSourceReferences", "frontend detects historical source reference context");
 assertIncludes(hook, "decideVisualTaskRoute", "frontend previews gateway route before reference validation");
 assertIncludes(
   hook,
@@ -570,10 +574,22 @@ const frontendRequestAssembly = hook.slice(
   hook.indexOf("const response = await fetch")
 );
 if (
-  frontendRequestAssembly.indexOf("const visualTaskContextPack = await buildVisualTaskContextPack") >
+  frontendRequestAssembly.indexOf("const rawVisualTaskContextPack = await buildVisualTaskContextPack") >
+  frontendRequestAssembly.indexOf("const taskSwitchingDecision = decideTaskContextPolicy")
+) {
+  throw new Error("frontend should build raw visual task context before deciding task switching policy");
+}
+if (
+  frontendRequestAssembly.indexOf("const taskSwitchingDecision = decideTaskContextPolicy") >
+  frontendRequestAssembly.indexOf("const visualTaskContextPack = pruneVisualTaskContextPackForSwitching")
+) {
+  throw new Error("frontend should decide task switching policy before pruning visual task context");
+}
+if (
+  frontendRequestAssembly.indexOf("const visualTaskContextPack = pruneVisualTaskContextPackForSwitching") >
   frontendRequestAssembly.indexOf("const visualTaskGatewayPreview = decideVisualTaskRoute")
 ) {
-  throw new Error("frontend should build visual task context before previewing the gateway route");
+  throw new Error("frontend should prune visual task context before previewing the gateway route");
 }
 if (
   frontendRequestAssembly.indexOf("const visualTaskGatewayPreview = decideVisualTaskRoute") >
@@ -582,7 +598,7 @@ if (
   throw new Error("frontend should preview gateway route before resolving VisualBrief reference images");
 }
 if (
-  frontendRequestAssembly.indexOf("shouldSkipVisualBriefReferenceResolutionForRoute(visualTaskGatewayPreview)") >
+  frontendRequestAssembly.indexOf("shouldSkipVisualBriefReferenceResolutionForRoute(visualTaskGatewayPreview, taskSwitchingDecision)") >
   frontendRequestAssembly.indexOf("await buildVisualBriefReferenceImages")
 ) {
   throw new Error("frontend should skip VisualBrief reference resolution before it can throw for normal chat/image questions");
@@ -606,6 +622,14 @@ assertIncludes(visualTaskGateway, "VisualTaskRouteDiagnostic", "visual task gate
 assertIncludes(visualTaskGateway, "VisualTaskRuntimeDiagnostic", "visual task runtime diagnostic type");
 assertIncludes(visualTaskGateway, "promptCleanlinessStatus", "visual task runtime diagnostic prompt cleanliness field");
 assertIncludes(visualTaskGateway, "decideVisualTaskRoute", "visual task gateway pure decision function");
+assertIncludes(visualTaskGateway, "decideTaskContextPolicy", "visual task gateway uses task switching policy");
+assertIncludes(visualTaskGateway, "isExplicitNewTextToImageDecision", "visual task gateway can override ambient context for new text-to-image");
+assertIncludes(visualTaskGateway, "taskSwitchingExplicitIntent", "visual task gateway diagnostic records task switching intent");
+assertIncludes(visualTaskGateway, "ignoredHistoricalVisualContext", "visual task gateway diagnostic records ignored historical context");
+assertIncludes(visualTaskSwitchingPolicy, "VisualTaskSwitchingDecision", "task switching policy decision type");
+assertIncludes(visualTaskSwitchingPolicy, "shouldIgnoreHistoricalVisualContext", "task switching policy can ignore visual history");
+assertIncludes(visualTaskSwitchingPolicy, "isExplicitNewTextToImageDecision", "task switching policy exposes new text-to-image guard");
+assertNotIncludes(visualTaskGateway, "\"拿着\"", "gateway reference intent should not treat holding as an implicit reference image relation");
 assertIncludes(visualTaskGateway, "\"image_question\"", "visual task gateway image question route");
 assertIncludes(visualTaskGateway, "hasImageQuestionIntent", "visual task gateway detects image question intent");
 assertIncludes(visualTaskGateway, "\"text_to_image\"", "visual task gateway text-to-image route");
@@ -637,11 +661,12 @@ assertIncludes(orchestrator, "decideVisualTaskRoute", "orchestrator computes vis
 assertIncludes(orchestrator, "visual_task_gateway_decision", "orchestrator logs visual task gateway diagnostics");
 assertIncludes(orchestrator, "canRunGatewayTextToImage", "orchestrator has consolidated text-to-image route guard");
 assertIncludes(orchestrator, "input.decision.route === \"text_to_image\"", "gateway only takes over isolated text-to-image route");
+assertIncludes(orchestrator, "allowsAmbientContextOverride", "text-to-image guard can ignore ambient visual context for explicit new tasks");
 assertIncludes(orchestrator, "canRunGatewayCorrection", "orchestrator has consolidated correction route guard");
 assertIncludes(orchestrator, "buildGatewayClarificationPlan", "orchestrator has gateway clarification boundary");
 assertIncludes(orchestrator, "input.referenceImages.length === 0", "text-to-image gate requires no reference images");
-assertIncludes(orchestrator, "!input.hasVisualTaskContextImages", "text-to-image gate requires no visual task context images");
-assertIncludes(orchestrator, "input.selectedImageCount === 0", "text-to-image gate requires no selected image");
+assertIncludes(orchestrator, "(!input.hasVisualTaskContextImages || allowsAmbientContextOverride)", "text-to-image gate can ignore ambient visual task context images");
+assertIncludes(orchestrator, "(input.selectedImageCount === 0 || allowsAmbientContextOverride)", "text-to-image gate can ignore selected image context");
 assertIncludes(orchestrator, "buildTextToImageGeneratePlan", "orchestrator creates isolated text-to-image image node plan");
 assertIncludes(orchestrator, "planTextToImage", "orchestrator calls isolated text-to-image planner");
 assertIncludes(orchestrator, "validateTextToImagePlan", "orchestrator validates isolated text-to-image prompt");
@@ -754,8 +779,9 @@ if (textToImageGuardStart === -1 || textToImageGuardEnd === -1) {
 const textToImageGuardBody = orchestrator.slice(textToImageGuardStart, textToImageGuardEnd);
 assertIncludes(textToImageGuardBody, "input.decision.route === \"text_to_image\"", "text-to-image guard checks gateway route");
 assertIncludes(textToImageGuardBody, "input.referenceImages.length === 0", "text-to-image guard rejects reference images");
-assertIncludes(textToImageGuardBody, "!input.hasVisualTaskContextImages", "text-to-image guard rejects visual task context images");
-assertIncludes(textToImageGuardBody, "input.selectedImageCount === 0", "text-to-image guard rejects selected image context");
+assertIncludes(textToImageGuardBody, "allowsAmbientContextOverride", "text-to-image guard supports explicit new task override");
+assertIncludes(textToImageGuardBody, "(!input.hasVisualTaskContextImages || allowsAmbientContextOverride)", "text-to-image guard ignores ambient visual context only for explicit new tasks");
+assertIncludes(textToImageGuardBody, "(input.selectedImageCount === 0 || allowsAmbientContextOverride)", "text-to-image guard ignores selected image only for explicit new tasks");
 const referenceRouteStart = orchestrator.indexOf("async function buildGatewayReferenceImageGenerationPlan");
 const referenceRouteEnd = orchestrator.indexOf("function buildVisualBriefSummary", referenceRouteStart);
 if (referenceRouteStart === -1 || referenceRouteEnd === -1) {
@@ -851,7 +877,10 @@ assertNotIncludes(imageQuestionHelperBody, "buildGatewayReferenceImageGeneration
 assertNotIncludes(imageQuestionHelperBody, "buildGatewayCurrentImageDeltaPlan", "image question helper must not call current delta execution");
 assertNotIncludes(imageQuestionHelperBody, "buildVisualIntentRoutedPlan", "image question helper must not enter VisualIntent execution");
 
-const { decideVisualTaskRoute } = loadTsRuntime("src/lib/workflow-agent/visual-task-gateway.ts");
+const visualTaskSwitchingPolicyRuntime = loadTsRuntime("src/lib/workflow-agent/visual-task-switching-policy.ts");
+const { decideVisualTaskRoute } = loadTsRuntime("src/lib/workflow-agent/visual-task-gateway.ts", {
+  "./visual-task-switching-policy": visualTaskSwitchingPolicyRuntime,
+});
 const { parseTextToImagePlan, validateTextToImagePlan } = loadTsRuntime("src/lib/workflow-agent/visual-text-to-image-schemas.ts", {
   zod: require("zod"),
 });
@@ -906,6 +935,53 @@ if (
   throw new Error("text-to-image route should allow generation without reference images");
 }
 assertGatewayDiagnosticSafe(textToImageRoute, "text-to-image gateway route");
+
+const textToImageWithSelectedRoute = decideVisualTaskRoute({
+  userMessage: "生成一个手上拿着扇子的女人。",
+  visualTaskContextPack: {
+    messageImages: [],
+    selectedImages: [
+      {
+        imageId: "node:current",
+        nodeId: "current",
+        label: "Image 1",
+        imageUrl: "https://example.com/current.png",
+        source: "selected_node",
+      },
+    ],
+    currentImageCandidates: [
+      {
+        imageId: "node:current",
+        nodeId: "current",
+        label: "Image 1",
+        imageUrl: "https://example.com/current.png",
+        source: "selected_node",
+        priority: 100,
+        reason: "Selected current image.",
+      },
+    ],
+    recentVisualBriefTasks: [
+      {
+        taskId: "task_previous",
+        primaryGeneratedNodeId: "current",
+        generatedNodeIds: ["current"],
+        sourceReferenceNodeIds: ["source"],
+      },
+    ],
+  },
+});
+assertGatewayRoute(textToImageWithSelectedRoute, "text_to_image", "new text-to-image overrides selected context");
+if (
+  textToImageWithSelectedRoute.shouldUseSelectedOrCurrentImage ||
+  textToImageWithSelectedRoute.shouldUseReferenceImages ||
+  textToImageWithSelectedRoute.requiresImages ||
+  textToImageWithSelectedRoute.diagnostic?.ignoredHistoricalVisualContext !== true ||
+  textToImageWithSelectedRoute.diagnostic?.isNewTask !== true
+) {
+  throw new Error("new text-to-image should ignore selected/current/recent image context");
+}
+assertGatewayDiagnosticSafe(textToImageWithSelectedRoute, "new text-to-image with selected image route");
+
 const validTextToImagePlan = parseTextToImagePlan({
   route: "text_to_image",
   userIntentSummary: "Create a purple handheld fan image outdoors.",
@@ -1052,6 +1128,31 @@ if (
   throw new Error("current image delta route should anchor to selected/current image and avoid reference route");
 }
 assertGatewayDiagnosticSafe(currentImageDeltaRoute, "current image delta gateway route");
+
+const chineseCurrentImageDeltaRoute = decideVisualTaskRoute({
+  userMessage: "这张图别改其他，只把背景换成夜晚。",
+  visualTaskContextPack: {
+    messageImages: [],
+    selectedImages: [
+      {
+        imageId: "node:current",
+        nodeId: "current",
+        label: "Selected 1",
+        imageUrl: "https://example.com/current.png",
+        source: "selected_node",
+      },
+    ],
+    currentImageCandidates: [],
+  },
+});
+assertGatewayRoute(chineseCurrentImageDeltaRoute, "current_image_delta", "Chinese current image delta route");
+if (
+  !chineseCurrentImageDeltaRoute.shouldUseSelectedOrCurrentImage ||
+  chineseCurrentImageDeltaRoute.shouldUseReferenceImages ||
+  chineseCurrentImageDeltaRoute.diagnostic?.usedSelectedImage !== true
+) {
+  throw new Error("Chinese current image delta should preserve selected image base behavior");
+}
 
 const currentImageDeltaWithSourceRefsRoute = decideVisualTaskRoute({
   userMessage: "就在这版上只加一点光效，其他都别动。",
