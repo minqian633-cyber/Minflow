@@ -192,7 +192,7 @@ export type AgentCanvasNodeSummary = {
     sourceKind?: string;
     sourceLabel?: string;
     usableImage?: {
-      source: "history" | "artifact" | "output" | "param_url" | "param_artifact";
+      source: "history" | "artifact" | "output" | "node" | "param_url" | "param_artifact";
       imageUrl?: string;
       artifactId?: string;
     };

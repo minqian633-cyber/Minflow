@@ -304,6 +304,8 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
   const currentImageDeltaIntent = hasCurrentImageDeltaIntent(normalizedMessage);
   const imageQuestionIntent = hasImageQuestionIntent(normalizedMessage);
   const normalChatIntent = hasNormalChatIntent(normalizedMessage);
+  const effectiveCurrentImageCandidateCount =
+    currentImageCandidateCount > 0 ? currentImageCandidateCount : selectedImageCount + messageImageCount;
   const hasAnyImageContext = referenceImageCount > 0 || messageImageCount > 0 || selectedImageCount > 0 || currentImageCandidateCount > 0;
   const diagnosticBase: VisualTaskRouteDiagnostic = {
     route: "unsupported",
@@ -345,11 +347,11 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
     });
   }
 
-  if (currentImageDeltaIntent && currentImageCandidateCount > 0) {
+  if (currentImageDeltaIntent && effectiveCurrentImageCandidateCount > 0) {
     return createDecision({
       route: "current_image_delta",
       confidence: 0.94,
-      reason: "The message asks to change the current image while keeping the rest stable, and current image candidates exist.",
+      reason: "The message asks to change the current image while keeping the rest stable, and current/selected image context exists.",
       shouldRunImageGeneration: true,
       requiresImages: true,
       allowsNoReferenceImages: false,
@@ -359,7 +361,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
     });
   }
 
-  if (currentImageDeltaIntent && currentImageCandidateCount === 0) {
+  if (currentImageDeltaIntent && effectiveCurrentImageCandidateCount === 0) {
     return createDecision({
       route: "clarification_needed",
       confidence: 0.86,

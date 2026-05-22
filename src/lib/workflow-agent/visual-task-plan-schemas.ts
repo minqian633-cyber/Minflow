@@ -96,6 +96,65 @@ function normalizeTextSignal(value: string | undefined) {
   return (value ?? "").replace(/\s+/g, "").toLowerCase();
 }
 
+function getRecord(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+function normalizeOptionalString(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function normalizeVisualTaskPlanImage(value: unknown) {
+  const record = getRecord(value);
+  if (!record) return undefined;
+  const imageId =
+    normalizeOptionalString(record.imageId) ??
+    normalizeOptionalString(record.id) ??
+    normalizeOptionalString(record.nodeId) ??
+    normalizeOptionalString(record.label);
+  if (!imageId) return undefined;
+
+  return {
+    imageId,
+    ...(normalizeOptionalString(record.nodeId) ? { nodeId: normalizeOptionalString(record.nodeId) } : {}),
+    ...(normalizeOptionalString(record.label) ? { label: normalizeOptionalString(record.label) } : {}),
+    reason: normalizeOptionalString(record.reason) ?? "Referenced by the visual task plan.",
+  };
+}
+
+function normalizeVisualTaskPlanReferenceRole(value: unknown): VisualTaskPlanReferenceRole {
+  const normalized = normalizeOptionalString(value)?.toLowerCase().replace(/[\s-]+/g, "_");
+  if (
+    normalized === "base_image" ||
+    normalized === "product_identity" ||
+    normalized === "style_reference" ||
+    normalized === "layout_reference" ||
+    normalized === "material_reference" ||
+    normalized === "background_reference" ||
+    normalized === "ignore"
+  ) {
+    return normalized;
+  }
+  if (normalized === "base" || normalized === "current_image" || normalized === "edit_target") return "base_image";
+  if (normalized === "product" || normalized === "product_reference") return "product_identity";
+  if (normalized === "style") return "style_reference";
+  if (normalized === "layout") return "layout_reference";
+  if (normalized === "material") return "material_reference";
+  if (normalized === "background" || normalized === "scene_reference") return "background_reference";
+  return "style_reference";
+}
+
+function normalizeVisualTaskPlanReference(value: unknown) {
+  const image = normalizeVisualTaskPlanImage(value);
+  const record = getRecord(value);
+  if (!image || !record) return undefined;
+  return {
+    ...image,
+    role: normalizeVisualTaskPlanReferenceRole(record.role),
+  };
+}
+
 function userExplicitlyRequestsTextChange(message: string | undefined) {
   const normalized = normalizeTextSignal(message);
   if (!normalized) return false;
@@ -132,14 +191,37 @@ function hasForbiddenExecutionKeys(value: unknown): boolean {
 function normalizeVisualTaskPlanInput(value: unknown): unknown {
   const raw = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const taskType = typeof raw.taskType === "string" ? raw.taskType : "clarification_needed";
+  const references = Array.isArray(raw.references)
+    ? raw.references
+        .map(normalizeVisualTaskPlanReference)
+        .filter(
+          (ref): ref is Exclude<ReturnType<typeof normalizeVisualTaskPlanReference>, undefined> => Boolean(ref)
+        )
+    : [];
+  const baseReference = references.find((ref) => ref.role === "base_image");
+  const baseImage =
+    normalizeVisualTaskPlanImage(raw.baseImage) ??
+    normalizeVisualTaskPlanImage(raw.base_image) ??
+    normalizeVisualTaskPlanImage(raw.base) ??
+    normalizeVisualTaskPlanImage(raw.currentImage) ??
+    normalizeVisualTaskPlanImage(raw.targetImage) ??
+    (baseReference
+      ? {
+          imageId: baseReference.imageId,
+          ...(baseReference.nodeId ? { nodeId: baseReference.nodeId } : {}),
+          ...(baseReference.label ? { label: baseReference.label } : {}),
+          reason: baseReference.reason,
+        }
+      : undefined);
   const textPolicy = raw.textPolicy && typeof raw.textPolicy === "object"
     ? (raw.textPolicy as Record<string, unknown>)
     : {};
 
   return {
-    ...raw,
     taskType,
-    references: Array.isArray(raw.references) ? raw.references : [],
+    ...(baseImage ? { baseImage } : {}),
+    references,
+    userIntentSummary: raw.userIntentSummary,
     changeInstructions: normalizeStringArray(raw.changeInstructions),
     preserveInstructions: normalizeStringArray(raw.preserveInstructions),
     textPolicy: {
@@ -149,7 +231,10 @@ function normalizeVisualTaskPlanInput(value: unknown): unknown {
       avoidGarbledText: textPolicy.avoidGarbledText !== false,
       userRequestedNoText: textPolicy.userRequestedNoText === true,
     },
+    finalImagePrompt: raw.finalImagePrompt,
+    userVisibleSummary: raw.userVisibleSummary,
     confidence: normalizeConfidence(raw.confidence),
+    clarificationQuestion: raw.clarificationQuestion,
   };
 }
 

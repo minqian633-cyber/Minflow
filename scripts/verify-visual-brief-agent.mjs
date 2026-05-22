@@ -541,6 +541,7 @@ assertNotIncludes(visualTaskContextPack, "max(20000)", "visual task context imag
 assertNotIncludes(visualTaskContextPack, "finalImagePrompt: string", "visual task context must not carry full prompt as required field");
 assertIncludes(agentTypes, "visualTaskContextPack?: VisualTaskContextPack", "agent request carries visual task context pack");
 assertIncludes(agentSchemas, "visualTaskContextPackSchema", "agent schema validates visual task context pack");
+assertIncludes(agentSchemas, "\"node\"", "agent schema accepts node-level readable image URLs");
 assertIncludes(workflowAgentRunRoute, "error instanceof ZodError", "workflow agent route sanitizes schema validation errors");
 assertIncludes(workflowAgentRunRoute, "Agent 请求参数校验失败", "workflow agent route returns user-friendly schema validation errors");
 assertIncludes(hook, "buildVisualTaskContextPack", "frontend builds visual task context pack");
@@ -590,6 +591,8 @@ assertIncludes(visualTaskPlanSchemas, "current_image_delta", "visual task plan s
 assertIncludes(visualTaskPlanSchemas, "forbiddenExecutionKeys", "visual task plan forbids execution fields");
 assertIncludes(visualTaskPlanSchemas, "current_image_delta requires a baseImage", "current image delta requires base image");
 assertIncludes(visualTaskPlanSchemas, "userRequestedNoText", "visual task plan text policy");
+assertIncludes(visualTaskPlanSchemas, "normalizeVisualTaskPlanReference", "visual task plan normalizes planner reference objects");
+assertIncludes(visualTaskPlanSchemas, "raw.base_image", "visual task plan accepts equivalent base image fields");
 assertIncludes(visualTaskPlanner, "planVisualTaskWithGPT", "gpt visual task planner function");
 assertIncludes(visualTaskPlanner, "image_url", "gpt visual task planner sends image_url blocks");
 assertIncludes(visualTaskPlanner, "Do not output patches, toolCalls, steps", "gpt visual task planner execution restriction");
@@ -608,6 +611,7 @@ assertIncludes(visualTaskGateway, "hasImageQuestionIntent", "visual task gateway
 assertIncludes(visualTaskGateway, "\"text_to_image\"", "visual task gateway text-to-image route");
 assertIncludes(visualTaskGateway, "\"reference_image_generation\"", "visual task gateway reference image route");
 assertIncludes(visualTaskGateway, "\"current_image_delta\"", "visual task gateway current image delta route");
+assertIncludes(visualTaskGateway, "effectiveCurrentImageCandidateCount", "visual task gateway can route selected images as current-image candidates");
 assertIncludes(visualTaskGateway, "The message asks to edit the current image, but no current image candidate is available.", "visual task gateway clarifies missing current image delta anchor");
 assertIncludes(visualTextToImageSchemas, "TextToImagePlan", "isolated text-to-image plan type");
 assertIncludes(visualTextToImageSchemas, "route: \"text_to_image\"", "isolated text-to-image route literal");
@@ -656,6 +660,9 @@ assertIncludes(orchestrator, "visual_reference_image_generation_planner_succeede
 assertIncludes(orchestrator, "visual_reference_image_generation_planner_failed", "reference image route has private planner failure diagnostic");
 assertIncludes(orchestrator, "canRunGatewayCurrentImageDelta", "orchestrator has narrow gateway guard for current image delta");
 assertIncludes(orchestrator, "buildGatewayCurrentImageDeltaPlan", "orchestrator has gateway current image delta wrapper");
+assertIncludes(orchestrator, "normalizeCurrentImageDeltaContextPack", "orchestrator promotes selected images into current delta candidates");
+assertIncludes(orchestrator, "forceCurrentImageDeltaPlanBase", "orchestrator forces selected/current image as current delta base");
+assertIncludes(orchestrator, "buildDeterministicCurrentImageDeltaPlan", "orchestrator can recover current delta planner parse failures");
 assertIncludes(orchestrator, "visual_current_image_delta_route_selected", "current image delta route has private route diagnostic");
 assertIncludes(orchestrator, "visual_current_image_delta_planner_started", "current image delta route has private planner start diagnostic");
 assertIncludes(orchestrator, "visual_current_image_delta_planner_succeeded", "current image delta route has private planner success diagnostic");
@@ -738,6 +745,7 @@ assertNotIncludes(currentDeltaRouteBody, "buildVisualIntentRoutedPlan", "current
 });
 assertIncludes(orchestrator, "selectCurrentImageDeltaBaseCandidate", "current delta selects a usable base candidate before planning");
 assertIncludes(orchestrator, "ensureCurrentImageDeltaBaseReferenceImage", "current delta forces current image into generation references");
+assertIncludes(orchestrator, "buildEffectiveCurrentImageDeltaCandidates", "current delta builds effective selected/current candidates");
 const textToImageGuardStart = orchestrator.indexOf("function canRunGatewayTextToImage");
 const textToImageGuardEnd = orchestrator.indexOf("function canRunGatewayCorrection", textToImageGuardStart);
 if (textToImageGuardStart === -1 || textToImageGuardEnd === -1) {
@@ -1298,6 +1306,36 @@ const invalidCurrentDelta = parseVisualTaskPlan({
 });
 if (invalidCurrentDelta.taskType === "current_image_delta") {
   throw new Error("VisualTaskPlan schema should reject current_image_delta without baseImage");
+}
+const normalizedCurrentDeltaFromReference = parseVisualTaskPlan({
+  value: {
+    taskType: "current_image_delta",
+    references: [
+      {
+        id: "node:current",
+        nodeId: "current",
+        label: "Selected 1",
+        role: "edit_target",
+        reason: "Planner used an equivalent base role.",
+        extraPlannerNote: "This extra field should be ignored.",
+      },
+    ],
+    userIntentSummary: "Add airflow.",
+    changeInstructions: ["Only add airflow."],
+    preserveInstructions: ["Keep everything else."],
+    textPolicy: { userRequestedNoText: false },
+    finalImagePrompt:
+      "Use the current image as the base image. Only add airflow and keep everything else unchanged. Preserve existing text layout and do not add, delete, rewrite, or change existing text.",
+    userVisibleSummary: "Add airflow.",
+    confidence: 0.9,
+    harmlessExtraField: "ignored",
+  },
+});
+if (
+  normalizedCurrentDeltaFromReference.taskType !== "current_image_delta" ||
+  normalizedCurrentDeltaFromReference.baseImage?.nodeId !== "current"
+) {
+  throw new Error("VisualTaskPlan schema should derive current_image_delta baseImage from normalized base references");
 }
 const forbiddenPlan = parseVisualTaskPlan({
   value: {

@@ -1219,6 +1219,78 @@ function getCurrentImageUrlFailureCategory(
   return null;
 }
 
+function getCurrentImageDeltaCandidateKey(image: Pick<VisualTaskContextImage, "imageId" | "nodeId">) {
+  return image.nodeId ? `node:${image.nodeId}` : image.imageId;
+}
+
+function toCurrentImageDeltaCandidate(
+  image: VisualTaskContextImage,
+  fallbackPriority: number,
+  fallbackReason: string
+): CurrentImageDeltaBaseCandidate {
+  return {
+    ...image,
+    priority: typeof image.priority === "number" && Number.isFinite(image.priority) ? image.priority : fallbackPriority,
+    reason: image.reason?.trim() || fallbackReason,
+  };
+}
+
+function shouldPreferCurrentImageDeltaCandidate(
+  candidate: CurrentImageDeltaBaseCandidate,
+  existing: CurrentImageDeltaBaseCandidate
+) {
+  const candidateFailure = getCurrentImageUrlFailureCategory(candidate);
+  const existingFailure = getCurrentImageUrlFailureCategory(existing);
+  if (existingFailure && !candidateFailure) return true;
+  if (!existingFailure && candidateFailure) return false;
+  return candidate.priority > existing.priority;
+}
+
+function buildEffectiveCurrentImageDeltaCandidates(contextPack: VisualTaskContextPack) {
+  const candidates = [
+    ...contextPack.currentImageCandidates.map((image) =>
+      toCurrentImageDeltaCandidate(image, image.priority, image.reason)
+    ),
+    ...contextPack.selectedImages.map((image, index) =>
+      toCurrentImageDeltaCandidate(
+        image,
+        110 - index,
+        "Selected image node should be treated as the current/base image for a current-image edit."
+      )
+    ),
+    ...contextPack.messageImages.map((image, index) =>
+      toCurrentImageDeltaCandidate(
+        image,
+        90 - index,
+        "Image attached to the current message should be treated as the current/base image for a current-image edit."
+      )
+    ),
+  ];
+  const candidateByKey = new Map<string, CurrentImageDeltaBaseCandidate>();
+
+  for (const candidate of candidates) {
+    const key = getCurrentImageDeltaCandidateKey(candidate);
+    const existing = candidateByKey.get(key);
+    if (!existing || shouldPreferCurrentImageDeltaCandidate(candidate, existing)) {
+      candidateByKey.set(key, candidate);
+    }
+  }
+
+  return Array.from(candidateByKey.values())
+    .sort((left, right) => right.priority - left.priority)
+    .slice(0, 8);
+}
+
+function normalizeCurrentImageDeltaContextPack(
+  contextPack: VisualTaskContextPack | undefined
+): VisualTaskContextPack | undefined {
+  if (!contextPack) return undefined;
+  return {
+    ...contextPack,
+    currentImageCandidates: buildEffectiveCurrentImageDeltaCandidates(contextPack),
+  };
+}
+
 function selectCurrentImageDeltaBaseCandidate(contextPack?: VisualTaskContextPack): {
   candidate?: CurrentImageDeltaBaseCandidate;
   failureCategory?: CurrentImageDeltaFailureCategory;
@@ -1394,6 +1466,142 @@ function buildVisualBriefPlanFromVisualTaskPlan(input: {
   };
 }
 
+function buildCurrentImageDeltaBasePlanImage(baseCandidate: CurrentImageDeltaBaseCandidate) {
+  return {
+    imageId: baseCandidate.imageId,
+    ...(baseCandidate.nodeId ? { nodeId: baseCandidate.nodeId } : {}),
+    ...(baseCandidate.label ? { label: baseCandidate.label } : {}),
+    reason: baseCandidate.reason || "Selected/current image is the base image.",
+  };
+}
+
+function isSameVisualTaskPlanImageRef(
+  ref: { imageId?: string; nodeId?: string; label?: string },
+  baseCandidate: CurrentImageDeltaBaseCandidate
+) {
+  return (
+    (baseCandidate.nodeId && ref.nodeId === baseCandidate.nodeId) ||
+    ref.imageId === baseCandidate.imageId ||
+    (baseCandidate.label && ref.label === baseCandidate.label)
+  );
+}
+
+function ensureCurrentImageDeltaFinalPrompt(input: {
+  prompt: string;
+  message: string;
+  plan: VisualTaskPlan;
+}) {
+  const requestedChange = clampText(input.message.replace(/\s+/g, " ").trim(), 700);
+  const prompt = input.prompt.trim();
+  const basePrompt =
+    prompt ||
+    `Use the current/base image as the base image. Only add or change the requested local detail: ${requestedChange}.`;
+  const textChangeSuffix = input.plan.textPolicy.userRequestedNoText
+    ? "Follow the user's explicit text removal/no-text instruction."
+    : "Preserve existing text content and typography layout. Do not add, delete, rewrite, or change existing text unless the user explicitly requested a text change.";
+
+  return [
+    basePrompt,
+    "Use the current/base image as the base image.",
+    `Only add or change the requested local detail: ${requestedChange}.`,
+    "Keep everything else unchanged, including people, product, composition, background, lighting, existing text content, and typography layout.",
+    textChangeSuffix,
+  ].join("\n\n");
+}
+
+function forceCurrentImageDeltaPlanBase(input: {
+  plan: VisualTaskPlan;
+  baseCandidate: CurrentImageDeltaBaseCandidate;
+  message: string;
+}): VisualTaskPlan {
+  const baseImage = buildCurrentImageDeltaBasePlanImage(input.baseCandidate);
+  const baseReference = {
+    ...baseImage,
+    role: "base_image" as const,
+    reason: baseImage.reason,
+  };
+  const references = [
+    baseReference,
+    ...input.plan.references.filter((ref) => !isSameVisualTaskPlanImageRef(ref, input.baseCandidate)),
+  ].slice(0, 12);
+
+  return {
+    ...input.plan,
+    baseImage,
+    references,
+    changeInstructions: input.plan.changeInstructions.length
+      ? input.plan.changeInstructions
+      : [`Only add or change the requested local detail: ${input.message}`],
+    preserveInstructions: [
+      ...input.plan.preserveInstructions,
+      "Keep everything else unchanged, including existing text content and typography layout.",
+      "Do not add, delete, rewrite, or change existing text unless the user explicitly requested a text change.",
+    ],
+    textPolicy: {
+      ...input.plan.textPolicy,
+      preserveExistingText: true,
+      allowPosterText: input.plan.textPolicy.userRequestedNoText ? input.plan.textPolicy.allowPosterText : false,
+      doNotCopyReferenceText: true,
+      avoidGarbledText: true,
+    },
+    finalImagePrompt: ensureCurrentImageDeltaFinalPrompt({
+      prompt: input.plan.finalImagePrompt,
+      message: input.message,
+      plan: input.plan,
+    }),
+  };
+}
+
+function isRecoverableCurrentImageDeltaPlannerFailure(plan: VisualTaskPlan) {
+  return (
+    plan.taskType === "clarification_needed" &&
+    /VisualTaskPlanner (failed|returned an invalid response)/i.test(plan.userIntentSummary)
+  );
+}
+
+function buildDeterministicCurrentImageDeltaPlan(input: {
+  message: string;
+  baseCandidate: CurrentImageDeltaBaseCandidate;
+}): VisualTaskPlan {
+  const baseImage = buildCurrentImageDeltaBasePlanImage(input.baseCandidate);
+  const plan: VisualTaskPlan = {
+    taskType: "current_image_delta",
+    baseImage,
+    references: [
+      {
+        ...baseImage,
+        role: "base_image",
+        reason: "Use the selected/current image as the base image.",
+      },
+    ],
+    userIntentSummary: "Apply a local change to the selected/current image.",
+    changeInstructions: [`Only add or change the requested local detail: ${input.message}`],
+    preserveInstructions: [
+      "Keep everything else unchanged, including existing text content and typography layout.",
+      "Do not add, delete, rewrite, or change existing text unless the user explicitly requested a text change.",
+    ],
+    textPolicy: {
+      preserveExistingText: true,
+      allowPosterText: false,
+      doNotCopyReferenceText: true,
+      avoidGarbledText: true,
+      userRequestedNoText: false,
+    },
+    finalImagePrompt: "",
+    userVisibleSummary: "Apply the requested local change to the current image while keeping the rest unchanged.",
+    confidence: 0.82,
+  };
+
+  return {
+    ...plan,
+    finalImagePrompt: ensureCurrentImageDeltaFinalPrompt({
+      prompt: plan.finalImagePrompt,
+      message: input.message,
+      plan,
+    }),
+  };
+}
+
 async function buildGatedVisualTaskPlannerPlan(input: {
   message: string;
   context: AgentCanvasContext;
@@ -1421,7 +1629,20 @@ async function buildGatedVisualTaskPlannerPlanWithDiagnostics(input: {
 
   const plannerContextPack = prioritizeCurrentImageDeltaBaseCandidate(input.contextPack, baseSelection.candidate);
 
-  const plan = await planVisualTaskWithGPT({ contextPack: plannerContextPack });
+  let plan = await planVisualTaskWithGPT({ contextPack: plannerContextPack });
+  if (isRecoverableCurrentImageDeltaPlannerFailure(plan)) {
+    plan = buildDeterministicCurrentImageDeltaPlan({
+      message: input.message,
+      baseCandidate: baseSelection.candidate,
+    });
+  }
+  if (plan.taskType === "current_image_delta") {
+    plan = forceCurrentImageDeltaPlanBase({
+      plan,
+      baseCandidate: baseSelection.candidate,
+      message: input.message,
+    });
+  }
   if (plan.taskType !== "current_image_delta" || plan.confidence < 0.65 || !plan.baseImage) {
     return { plan: null, failureCategory: "planner_schema_failed" };
   }
@@ -2995,11 +3216,12 @@ export async function runWorkflowAgentOrchestrator(
 
   const visualBriefReferenceImages = input.options?.visualBriefReferenceImages ?? [];
   const visualBriefCorrection = input.options?.visualBriefCorrection;
+  const visualTaskContextPack = normalizeCurrentImageDeltaContextPack(input.options?.visualTaskContextPack);
   const visualTaskGatewayDecision = decideVisualTaskRoute({
     userMessage: input.message,
     visualBriefReferenceImages,
     hasVisualBriefCorrection: Boolean(visualBriefCorrection),
-    visualTaskContextPack: input.options?.visualTaskContextPack,
+    visualTaskContextPack,
   });
   logPlannerEvent("visual_task_gateway_decision", {
     route: visualTaskGatewayDecision.route,
@@ -3009,7 +3231,6 @@ export async function runWorkflowAgentOrchestrator(
     diagnostic: visualTaskGatewayDecision.diagnostic,
   });
 
-  const visualTaskContextPack = input.options?.visualTaskContextPack;
   const hasVisualTaskContextImages =
     (visualTaskContextPack?.messageImages.length ?? 0) > 0 ||
     (visualTaskContextPack?.selectedImages.length ?? 0) > 0 ||
@@ -3266,7 +3487,7 @@ export async function runWorkflowAgentOrchestrator(
         referenceImages: visualBriefReferenceImages,
         imageGenerationSettings: input.options?.imageGenerationSettings,
         visualBriefTask: input.options?.visualBriefTask,
-        visualTaskContextPack: input.options?.visualTaskContextPack,
+        visualTaskContextPack,
         gatewayDecision: visualTaskGatewayDecision,
       })
     );
@@ -3279,7 +3500,7 @@ export async function runWorkflowAgentOrchestrator(
     referenceImages: visualBriefReferenceImages,
     imageGenerationSettings: input.options?.imageGenerationSettings,
     visualBriefTask: input.options?.visualBriefTask,
-    visualTaskContextPack: input.options?.visualTaskContextPack,
+    visualTaskContextPack,
   }).catch(async (error) => {
     logPlannerEvent("plan_rejected", {
       planSource: FALLBACK_PLAN_SOURCE,

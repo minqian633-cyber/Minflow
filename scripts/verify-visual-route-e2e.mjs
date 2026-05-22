@@ -243,6 +243,9 @@ function createHarness(scenario) {
           ![
             "current_image_delta",
             "current_image_delta_real_ui",
+            "current_image_delta_selected_only",
+            "current_image_delta_id_mismatch",
+            "current_image_delta_planner_parse_recovered",
             "current_image_delta_source_refs",
             "current_image_delta_no_node_id",
             "current_image_delta_planner_schema_failed",
@@ -272,25 +275,59 @@ function createHarness(scenario) {
             clarificationQuestion: "Which image should be edited?",
           };
         }
+        if (scenario === "current_image_delta_planner_parse_recovered") {
+          return {
+            taskType: "clarification_needed",
+            references: [],
+            userIntentSummary: "VisualTaskPlanner failed.",
+            changeInstructions: [],
+            preserveInstructions: [],
+            textPolicy: {
+              preserveExistingText: false,
+              allowPosterText: true,
+              doNotCopyReferenceText: false,
+              avoidGarbledText: true,
+              userRequestedNoText: false,
+            },
+            finalImagePrompt: "",
+            userVisibleSummary: "Unable to plan.",
+            confidence: 0,
+            clarificationQuestion: "Please confirm the target image.",
+          };
+        }
         const finalImagePrompt =
           scenario === "current_image_delta_validator_rejected"
             ? "Use the current image as the base image. Clean ecommerce headline allowed."
             : "Use the current image as the base image. Only add a subtle translucent airflow effect from the fan toward the face. Keep everything else stable, including the people, product position, background, lighting, existing text content, and typography layout.";
+        const baseRef =
+          scenario === "current_image_delta_id_mismatch"
+            ? {
+                imageId: "node:missing-planner-id",
+                nodeId: "missing-planner-node",
+                label: "Planner mismatch",
+                reason: "Planner returned a mismatched base image.",
+              }
+            : {
+                imageId: base.imageId,
+                nodeId: base.nodeId,
+                label: base.label,
+                reason: "Selected/current generated image is the base image.",
+              };
         return {
           taskType: "current_image_delta",
           baseImage: {
-            imageId: base.imageId,
-            nodeId: base.nodeId,
-            label: base.label,
-            reason: "Selected/current generated image is the base image.",
+            imageId: baseRef.imageId,
+            nodeId: baseRef.nodeId,
+            label: baseRef.label,
+            reason: baseRef.reason,
           },
           references: [
             {
-              imageId: base.imageId,
-              nodeId: base.nodeId,
-              label: base.label,
+              imageId: baseRef.imageId,
+              nodeId: baseRef.nodeId,
+              label: baseRef.label,
               role: "base_image",
-              reason: "Use the current image as the base.",
+              reason: baseRef.reason,
             },
           ],
           userIntentSummary: "Add a visible airflow effect only.",
@@ -696,6 +733,72 @@ assert(realUiCurrentResult.diagnostic.createdImageNode, "real UI-like current de
 assert(realUiCurrentResult.diagnostic.calledRunImageGeneration, "real UI-like current delta should call run_image_generation");
 assert(getReferenceSourceIds(realUiCurrentResult.response).includes("current"), "real UI-like current delta should use current base");
 assert(!getReferenceSourceIds(realUiCurrentResult.response).includes("product"), "real UI-like source refs must not replace base");
+
+const selectedOnlyCurrentContextPack = {
+  ...currentContextPack,
+  selectedImages: [
+    {
+      imageId: "node:current",
+      nodeId: "current",
+      label: "Selected current image",
+      imageUrl: "https://mock.local/current.png",
+      title: "Generated current image",
+      source: "selected_node",
+      isGenerated: true,
+    },
+  ],
+  currentImageCandidates: [],
+};
+const selectedOnlyCurrentResult = await runScenario(
+  "current_image_delta_selected_only",
+  baseInput(
+    "this version only add airflow toward the face, keep everything else unchanged",
+    {
+      visualTaskContextPack: selectedOnlyCurrentContextPack,
+      visualBriefReferenceImages: [createReference("product", 1), createReference("person", 2)],
+    },
+    [productNode, personNode, currentNode]
+  )
+);
+assert(selectedOnlyCurrentResult.diagnostic.gatewayRoute === "current_image_delta", "selected image current delta route");
+assert(selectedOnlyCurrentResult.diagnostic.executedRoute === "current_image_delta", "selected image current delta execution");
+assert(selectedOnlyCurrentResult.diagnostic.createdImageNode, "selected image current delta should create image node");
+assert(selectedOnlyCurrentResult.diagnostic.calledRunImageGeneration, "selected image current delta should call run_image_generation");
+assert(getReferenceSourceIds(selectedOnlyCurrentResult.response).includes("current"), "selected image should become current/base image");
+assert(!getReferenceSourceIds(selectedOnlyCurrentResult.response).includes("product"), "selected image current delta must not use source refs as base");
+
+const idMismatchCurrentResult = await runScenario(
+  "current_image_delta_id_mismatch",
+  baseInput(
+    "this version only add a small airflow effect, keep everything else unchanged",
+    {
+      visualTaskContextPack: realUiCurrentContextPack,
+      visualBriefReferenceImages: [createReference("product", 1), createReference("person", 2)],
+    },
+    [productNode, personNode, currentNode]
+  )
+);
+assert(idMismatchCurrentResult.diagnostic.gatewayRoute === "current_image_delta", "id mismatch current delta route");
+assert(idMismatchCurrentResult.diagnostic.executedRoute === "current_image_delta", "id mismatch current delta execution");
+assert(idMismatchCurrentResult.diagnostic.createdImageNode, "id mismatch current delta should create image node");
+assert(idMismatchCurrentResult.diagnostic.calledRunImageGeneration, "id mismatch current delta should call run_image_generation");
+assert(getReferenceSourceIds(idMismatchCurrentResult.response).includes("current"), "planner id mismatch should still keep current base");
+assert(!getReferenceSourceIds(idMismatchCurrentResult.response).includes("missing-planner-node"), "planner mismatch id must not become payload base");
+
+const recoveredPlannerResult = await runScenario(
+  "current_image_delta_planner_parse_recovered",
+  baseInput("this version only add airflow toward the face, keep everything else", {
+    visualTaskContextPack: currentContextPack,
+  }, [currentNode])
+);
+assert(recoveredPlannerResult.diagnostic.gatewayRoute === "current_image_delta", "recoverable planner failure route");
+assert(recoveredPlannerResult.diagnostic.executedRoute === "current_image_delta", "recoverable planner failure execution");
+assert(!recoveredPlannerResult.diagnostic.failureCategory, "recoverable planner parse failure should execute without failure category");
+assert(recoveredPlannerResult.diagnostic.createdImageNode, "recoverable planner failure should create image node");
+assert(recoveredPlannerResult.diagnostic.calledRunImageGeneration, "recoverable planner failure should call run_image_generation");
+assert(getReferenceSourceIds(recoveredPlannerResult.response).includes("current"), "recoverable planner failure should keep current base");
+assert(getPrompt(recoveredPlannerResult.response).includes("Only add"), "recoverable planner prompt should keep local-change guard");
+assert(getPrompt(recoveredPlannerResult.response).includes("existing text content"), "recoverable planner prompt should preserve text");
 
 const missingBaseResult = await runScenario(
   "clarification_needed",

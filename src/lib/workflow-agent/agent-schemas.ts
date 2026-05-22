@@ -163,7 +163,7 @@ const canvasNodeSummarySchema = z.object({
       sourceLabel: z.string().min(1).optional(),
       usableImage: z
         .object({
-          source: z.enum(["history", "artifact", "output", "param_url", "param_artifact"]),
+          source: z.enum(["history", "artifact", "output", "node", "param_url", "param_artifact"]),
           imageUrl: z.string().min(1).optional(),
           artifactId: z.string().min(1).optional(),
         })
