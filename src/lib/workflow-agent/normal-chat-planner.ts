@@ -34,7 +34,25 @@ const INTERNAL_USER_VISIBLE_TERMS = [
   "finalImagePrompt",
   "executable action",
   "Executable intents",
+  "route",
 ];
+
+function tryParseJsonAnswer(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  const candidate = fencedMatch?.[1]?.trim() || trimmed;
+  if (!candidate.startsWith("{")) return null;
+
+  try {
+    const parsed = JSON.parse(candidate) as { answer?: unknown; message?: unknown; content?: unknown };
+    const answer = parsed.answer ?? parsed.message ?? parsed.content;
+    return typeof answer === "string" ? answer : null;
+  } catch {
+    return null;
+  }
+}
 
 function getNormalChatModel(model?: string) {
   return model?.trim() || process.env.COMFLY_NORMAL_CHAT_MODEL?.trim() || getComflyConfig().reasoningModel;
@@ -81,7 +99,7 @@ function fallbackNormalChatAnswer(userMessage: string) {
 }
 
 function sanitizeNormalChatAnswer(answer: string, userMessage: string) {
-  const normalized = answer.replace(/\s+/g, " ").trim();
+  const normalized = (tryParseJsonAnswer(answer) ?? answer).replace(/\s+/g, " ").trim();
   if (!normalized) return fallbackNormalChatAnswer(userMessage);
   if (INTERNAL_USER_VISIBLE_TERMS.some((term) => normalized.includes(term))) {
     return fallbackNormalChatAnswer(userMessage);

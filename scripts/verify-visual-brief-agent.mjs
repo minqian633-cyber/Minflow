@@ -740,11 +740,13 @@ assertIncludes(normalChatHelperBody, "createdImageNode: false", "normal chat hel
 assertIncludes(normalChatHelperBody, "calledRunImageGeneration: false", "normal chat helper must not call run_image_generation");
 assertIncludes(normalChatHelperBody, "actions: []", "normal chat plan must not require executable actions");
 assertIncludes(normalChatHelperBody, "toolCalls: []", "normal chat plan must not call tools");
+assertIncludes(normalChatHelperBody, "summary: clampText(normalChatAnswer.answer, 400)", "normal chat summary must fit WorkflowAgentPlan schema");
 assertIncludes(normalChatHelperBody, "普通聊天暂时无法生成回答", "normal chat helper has friendly fallback");
 assertNotIncludes(normalChatHelperBody, "planWorkflowAgentWithLlm", "normal chat helper must not use executable workflow planner");
 assertNotIncludes(normalChatHelperBody, "compilePlannerDraft", "normal chat helper must not compile executable planner drafts");
 assertNotIncludes(normalChatHelperBody, "resolveTemplatePlanFromPlannerDraft", "normal chat helper must not compile template action plans");
 assertNotIncludes(normalChatHelperBody, "Executable intents must include", "normal chat helper must not expose executable-action schema failures");
+assertNotIncludes(normalChatHelperBody, "imageGenerationSettings", "normal chat helper must ignore image generation settings");
 assertNotIncludes(normalChatHelperBody, "这属于图片相关请求，但这次没有被安全转换成 VisualBrief 出图链路", "normal chat helper must not use visual fallback copy");
 assertNotIncludes(normalChatHelperBody, "VisualBrief", "normal chat helper must not expose visual fallback phrasing");
 
@@ -752,9 +754,49 @@ assertIncludes(normalChatPlanner, "planNormalChatAnswer", "normal chat planner e
 assertIncludes(normalChatPlanner, "runReasoning", "normal chat planner reuses reasoning model");
 assertIncludes(normalChatPlanner, "actions", "normal chat planner forbids executable actions in prompt");
 assertIncludes(normalChatPlanner, "fallbackNormalChatAnswer", "normal chat planner has deterministic fallback");
+assertIncludes(normalChatPlanner, "tryParseJsonAnswer", "normal chat planner accepts JSON model output");
 assertNotIncludes(normalChatPlanner, "image_url", "normal chat planner must not send image URLs");
+assertNotIncludes(normalChatPlanner, "imageGenerationSettings", "normal chat planner must not include generation settings");
+assertNotIncludes(normalChatPlanner, "aspectRatio", "normal chat planner must not include ratio settings");
 assertIncludes(normalChatPlanner, "finalImagePrompt", "normal chat planner explicitly forbids image prompts");
 assertIncludes(normalChatPlanner, "run_image_generation", "normal chat planner explicitly forbids image generation internals");
+
+let mockNormalChatContent = "";
+const { planNormalChatAnswer } = loadTsRuntime("src/lib/workflow-agent/normal-chat-planner.ts", {
+  "@/lib/comfly": {
+    getComflyConfig: () => ({ reasoningModel: "mock-reasoning" }),
+    runReasoning: async () => ({ content: mockNormalChatContent }),
+  },
+});
+mockNormalChatContent = "我可以帮你普通聊天、看图分析、生成图片、根据参考图生成新图，也可以基于当前图做局部调整。";
+const plainNormalChatAnswer = await planNormalChatAnswer({
+  userMessage: "这个功能现在支持什么？",
+  model: "mock-reasoning",
+});
+if (plainNormalChatAnswer.route !== "normal_chat" || !plainNormalChatAnswer.answer.includes("普通聊天")) {
+  throw new Error("Normal chat planner should accept plain text model output");
+}
+mockNormalChatContent = JSON.stringify({ answer: "我可以帮你普通聊天、看图分析和生成图片。" });
+const jsonNormalChatAnswer = await planNormalChatAnswer({
+  userMessage: "你能做什么？",
+  model: "mock-reasoning",
+});
+if (jsonNormalChatAnswer.route !== "normal_chat" || !jsonNormalChatAnswer.answer.includes("看图分析")) {
+  throw new Error("Normal chat planner should parse JSON answer output");
+}
+mockNormalChatContent = "";
+const emptyNormalChatAnswer = await planNormalChatAnswer({
+  userMessage: "你能做什么？",
+  model: "mock-reasoning",
+});
+if (emptyNormalChatAnswer.route !== "normal_chat" || emptyNormalChatAnswer.answer.trim().length === 0) {
+  throw new Error("Normal chat planner should return deterministic fallback for empty output");
+}
+assertNotIncludes(
+  emptyNormalChatAnswer.answer,
+  "这次普通回答没有稳定返回",
+  "empty normal chat fallback should still be a useful answer"
+);
 
 assertIncludes(imageQuestionHelperBody, "planImageQuestion", "image question helper uses image question planner");
 assertIncludes(imageQuestionHelperBody, "createdImageNode: false", "image question helper must not create image nodes");

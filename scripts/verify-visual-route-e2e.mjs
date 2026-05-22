@@ -826,6 +826,11 @@ assertNotIncludes(
 );
 assertNotIncludes(
   normalChatResult.response.assistantMessage.content,
+  "这次普通回答没有稳定返回",
+  "normal chat should not return direct-answer failure fallback"
+);
+assertNotIncludes(
+  normalChatResult.response.assistantMessage.content,
   "executable action",
   "normal chat should not expose executable action internals"
 );
@@ -894,6 +899,48 @@ assertUserVisibleDiagnosticSafe(
   "normal chat with image context user message"
 );
 
+const normalChatWithGenerationSettingsResult = await runScenario("normal_chat", {
+  ...baseInput("这个功能现在支持什么？"),
+  options: {
+    imageGenerationSettings: {
+      aspectRatio: "1:1",
+      quality: "high",
+      resolution: "1k",
+      multiplier: "1x",
+    },
+  },
+});
+assert(
+  normalChatWithGenerationSettingsResult.diagnostic.gatewayRoute === "normal_chat",
+  "normal chat with generation settings gateway route"
+);
+assert(
+  normalChatWithGenerationSettingsResult.diagnostic.executedRoute === "normal_chat",
+  "normal chat with generation settings executed route"
+);
+assert(
+  normalChatWithGenerationSettingsResult.diagnostic.plannerUsed === "normal_chat_answer",
+  "normal chat with generation settings uses direct answer planner"
+);
+assert(
+  !normalChatWithGenerationSettingsResult.diagnostic.createdImageNode,
+  "normal chat with generation settings should not create image node"
+);
+assert(
+  !normalChatWithGenerationSettingsResult.diagnostic.calledRunImageGeneration,
+  "normal chat with generation settings should not call run_image_generation"
+);
+assert(!hasRunImageGeneration(normalChatWithGenerationSettingsResult.response), "normal chat with generation settings should not call tool");
+assertNotIncludes(
+  normalChatWithGenerationSettingsResult.response.assistantMessage.content,
+  "这次普通回答没有稳定返回",
+  "normal chat with generation settings should not return direct-answer failure fallback"
+);
+assertUserVisibleDiagnosticSafe(
+  normalChatWithGenerationSettingsResult.response.assistantMessage.content,
+  "normal chat with generation settings user message"
+);
+
 const normalChatCapabilitiesResult = await runScenario("normal_chat", baseInput("你能做什么？"));
 assert(normalChatCapabilitiesResult.diagnostic.gatewayRoute === "normal_chat", "normal chat capability gateway route");
 assert(normalChatCapabilitiesResult.diagnostic.executedRoute === "normal_chat", "normal chat capability executed route");
@@ -912,6 +959,73 @@ assertNotIncludes(
 assertUserVisibleDiagnosticSafe(
   normalChatCapabilitiesResult.response.assistantMessage.content,
   "normal chat capability user message"
+);
+
+const normalChatImageAndGenerationSettingsResult = await runScenario("normal_chat", {
+  message: "你能做什么？",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: ["current"],
+    focusedNodeId: "current",
+  }),
+  conversation: [],
+  options: {
+    visualTaskContextPack: {
+      ...currentContextPack,
+      userMessage: "你能做什么？",
+      selectedImages: [
+        {
+          imageId: "node:current",
+          nodeId: "current",
+          label: "Image 1",
+          imageUrl: "https://mock.local/current.png",
+          title: "Current generated image",
+          source: "selected_node",
+          isGenerated: true,
+          visualBriefTaskId: "task_previous",
+        },
+      ],
+    },
+    imageGenerationSettings: {
+      aspectRatio: "1:1",
+      quality: "high",
+      resolution: "1k",
+      multiplier: "1x",
+    },
+  },
+});
+assert(
+  normalChatImageAndGenerationSettingsResult.diagnostic.gatewayRoute === "normal_chat",
+  "normal chat with image and generation settings gateway route"
+);
+assert(
+  normalChatImageAndGenerationSettingsResult.diagnostic.executedRoute === "normal_chat",
+  "normal chat with image and generation settings executed route"
+);
+assert(
+  normalChatImageAndGenerationSettingsResult.diagnostic.plannerUsed === "normal_chat_answer",
+  "normal chat with image and generation settings uses direct answer planner"
+);
+assert(
+  !normalChatImageAndGenerationSettingsResult.diagnostic.createdImageNode,
+  "normal chat with image and generation settings should not create image node"
+);
+assert(
+  !normalChatImageAndGenerationSettingsResult.diagnostic.calledRunImageGeneration,
+  "normal chat with image and generation settings should not call run_image_generation"
+);
+assert(
+  !hasRunImageGeneration(normalChatImageAndGenerationSettingsResult.response),
+  "normal chat with image and generation settings should not call tool"
+);
+assertNotIncludes(
+  normalChatImageAndGenerationSettingsResult.response.assistantMessage.content,
+  "这次普通回答没有稳定返回",
+  "normal chat with image and generation settings should not return direct-answer failure fallback"
+);
+assertUserVisibleDiagnosticSafe(
+  normalChatImageAndGenerationSettingsResult.response.assistantMessage.content,
+  "normal chat with image and generation settings user message"
 );
 
 console.log("Visual route e2e smoke verification passed.");

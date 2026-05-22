@@ -2796,7 +2796,7 @@ async function buildGatewayNormalChatPlan(
     const plan: WorkflowAgentPlan = {
       source: LLM_PLAN_SOURCE,
       intent: "explain_workflow",
-      summary: clampText(normalChatAnswer.answer, 1200),
+      summary: clampText(normalChatAnswer.answer, 400),
       steps: [
         makePlanStep("analysis", "识别为普通聊天", "直接生成文字回答，不执行画布操作。"),
         makePlanStep("message", "返回普通回答", "只返回 assistant 文本。"),
