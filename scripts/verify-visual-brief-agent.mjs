@@ -681,9 +681,25 @@ if (currentDeltaRouteStart === -1 || currentDeltaRouteEnd === -1) {
 }
 const currentDeltaRouteBody = orchestrator.slice(currentDeltaRouteStart, currentDeltaRouteEnd);
 assertIncludes(currentDeltaRouteBody, "buildGatedVisualTaskPlannerPlan", "current image delta route reuses gated VisualTaskPlanner path");
+assertIncludes(currentDeltaRouteBody, "buildGatedVisualTaskPlannerPlanWithDiagnostics", "current image delta route uses diagnostic planner result");
+assertIncludes(currentDeltaRouteBody, "failureCategory", "current image delta route records categorized failures");
 assertNotIncludes(currentDeltaRouteBody, "planTextToImage", "current image delta route must not use text-to-image planner");
 assertNotIncludes(currentDeltaRouteBody, "buildGatewayReferenceImageGenerationPlan", "current image delta route must not call reference route execution");
 assertNotIncludes(currentDeltaRouteBody, "buildVisualIntentRoutedPlan", "current image delta route must not fall through to reference VisualIntentRouter chain");
+[
+  "missing_base_image",
+  "empty_image_url",
+  "unsupported_image_url",
+  "oversized_data_url",
+  "planner_schema_failed",
+  "prompt_validator_rejected",
+  "image_payload_missing_base",
+  "unknown_current_delta_failure",
+].forEach((category) => {
+  assertIncludes(orchestrator, category, `current image delta categorizes ${category}`);
+});
+assertIncludes(orchestrator, "selectCurrentImageDeltaBaseCandidate", "current delta selects a usable base candidate before planning");
+assertIncludes(orchestrator, "ensureCurrentImageDeltaBaseReferenceImage", "current delta forces current image into generation references");
 const textToImageGuardStart = orchestrator.indexOf("function canRunGatewayTextToImage");
 const textToImageGuardEnd = orchestrator.indexOf("function canRunGatewayCorrection", textToImageGuardStart);
 if (textToImageGuardStart === -1 || textToImageGuardEnd === -1) {

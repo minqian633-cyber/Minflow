@@ -239,10 +239,43 @@ function createHarness(scenario) {
     },
     "./visual-task-planner": {
       planVisualTaskWithGPT: async ({ contextPack }) => {
-        if (scenario !== "current_image_delta") {
+        if (
+          ![
+            "current_image_delta",
+            "current_image_delta_real_ui",
+            "current_image_delta_source_refs",
+            "current_image_delta_no_node_id",
+            "current_image_delta_planner_schema_failed",
+            "current_image_delta_validator_rejected",
+          ].includes(scenario)
+        ) {
           throw new Error(`Unexpected VisualTaskPlanner call in ${scenario}`);
         }
         const base = contextPack.currentImageCandidates[0];
+        if (scenario === "current_image_delta_planner_schema_failed") {
+          return {
+            taskType: "clarification_needed",
+            references: [],
+            userIntentSummary: "Unable to plan.",
+            changeInstructions: [],
+            preserveInstructions: [],
+            textPolicy: {
+              preserveExistingText: false,
+              allowPosterText: true,
+              doNotCopyReferenceText: false,
+              avoidGarbledText: true,
+              userRequestedNoText: false,
+            },
+            finalImagePrompt: "",
+            userVisibleSummary: "Unable to plan.",
+            confidence: 0.2,
+            clarificationQuestion: "Which image should be edited?",
+          };
+        }
+        const finalImagePrompt =
+          scenario === "current_image_delta_validator_rejected"
+            ? "Use the current image as the base image. Clean ecommerce headline allowed."
+            : "Use the current image as the base image. Only add a subtle translucent airflow effect from the fan toward the face. Keep everything else stable, including the people, product position, background, lighting, existing text content, and typography layout.";
         return {
           taskType: "current_image_delta",
           baseImage: {
@@ -270,8 +303,7 @@ function createHarness(scenario) {
             avoidGarbledText: true,
             userRequestedNoText: false,
           },
-          finalImagePrompt:
-            "Use the current image as the base image. Only add a subtle translucent airflow effect from the fan toward the face. Keep everything else stable, including the people, product position, background, lighting, existing text content, and typography layout.",
+          finalImagePrompt,
           userVisibleSummary: "Add only the airflow effect to the current image.",
           confidence: 0.92,
         };
@@ -280,6 +312,9 @@ function createHarness(scenario) {
     "./final-image-prompt-validator": {
       validateFinalImagePromptForImageGeneration: ({ prompt }) => {
         const issues = backendPromptTerms.filter((term) => prompt.includes(term));
+        if (prompt.includes("Clean ecommerce headline")) {
+          issues.push("current_image_delta prompt must not allow new poster copy");
+        }
         return { ok: issues.length === 0, issues };
       },
     },
@@ -575,6 +610,159 @@ assert(getPrompt(currentResult.response).includes("Only add"), "current delta pr
 assert(getPrompt(currentResult.response).includes("existing text content"), "current delta prompt should preserve text layout");
 assertNotIncludes(getPrompt(currentResult.response), "Clean ecommerce headline", "current delta prompt");
 assertPromptClean(getPrompt(currentResult.response), "current delta prompt");
+
+const realUiCurrentContextPack = {
+  ...currentContextPack,
+  selectedImages: [
+    {
+      imageId: "node:current",
+      nodeId: "current",
+      label: "Selected current image",
+      imageUrl: "https://mock.local/current.png",
+      title: "Generated current image",
+      source: "selected_node",
+      isGenerated: true,
+      visualBriefTaskId: "task_previous",
+    },
+  ],
+  currentImageCandidates: [
+    {
+      imageId: "node:current",
+      nodeId: "current",
+      label: "Selected current image",
+      imageUrl: "https://mock.local/current.png",
+      title: "Generated current image",
+      source: "selected_node",
+      priority: 120,
+      reason: "Selected generated image in the real UI.",
+      isGenerated: true,
+      visualBriefTaskId: "task_previous",
+    },
+  ],
+};
+const realUiCurrentResult = await runScenario(
+  "current_image_delta_real_ui",
+  baseInput(
+    "this image only add airflow toward the face, keep everything else unchanged",
+    {
+      visualTaskContextPack: realUiCurrentContextPack,
+      visualBriefReferenceImages: [createReference("product", 1), createReference("person", 2)],
+    },
+    [productNode, personNode, currentNode]
+  )
+);
+assert(realUiCurrentResult.diagnostic.gatewayRoute === "current_image_delta", "real UI-like current delta route");
+assert(realUiCurrentResult.diagnostic.executedRoute === "current_image_delta", "real UI-like current delta execution");
+assert(!realUiCurrentResult.diagnostic.failureCategory, "real UI-like current delta should not fail");
+assert(realUiCurrentResult.diagnostic.createdImageNode, "real UI-like current delta should create image node");
+assert(realUiCurrentResult.diagnostic.calledRunImageGeneration, "real UI-like current delta should call run_image_generation");
+assert(getReferenceSourceIds(realUiCurrentResult.response).includes("current"), "real UI-like current delta should use current base");
+assert(!getReferenceSourceIds(realUiCurrentResult.response).includes("product"), "real UI-like source refs must not replace base");
+
+const missingBaseResult = await runScenario(
+  "clarification_needed",
+  baseInput("this image only add a small lighting effect and keep everything else unchanged")
+);
+assert(missingBaseResult.diagnostic.gatewayRoute === "clarification_needed", "missing base should clarify");
+assert(missingBaseResult.diagnostic.failureCategory === "missing_base_image", "missing base failure category");
+assert(!missingBaseResult.diagnostic.createdImageNode, "missing base should not create image node");
+assert(!missingBaseResult.diagnostic.calledRunImageGeneration, "missing base should not call run_image_generation");
+
+const emptyUrlContextPack = {
+  ...currentContextPack,
+  currentImageCandidates: [
+    {
+      imageId: "node:current",
+      nodeId: "current",
+      label: "Current image",
+      title: "Current generated image",
+      source: "selected_node",
+      priority: 100,
+      reason: "Selected current image with missing url.",
+      isGenerated: true,
+    },
+  ],
+};
+const emptyUrlResult = await runScenario(
+  "current_image_delta_empty_url",
+  baseInput("this version only add a small lighting effect, keep everything else unchanged", {
+    visualTaskContextPack: emptyUrlContextPack,
+  }, [currentNode])
+);
+assert(emptyUrlResult.diagnostic.gatewayRoute === "current_image_delta", "empty image url current delta route");
+assert(emptyUrlResult.diagnostic.failureCategory === "empty_image_url", "empty image url failure category");
+assert(!emptyUrlResult.diagnostic.createdImageNode, "empty image url should not create image node");
+assert(!hasRunImageGeneration(emptyUrlResult.response), "empty image url should not call tool");
+
+const blobUrlContextPack = {
+  ...currentContextPack,
+  currentImageCandidates: [
+    {
+      imageId: "node:current",
+      nodeId: "current",
+      label: "Current image",
+      imageUrl: "blob:http://127.0.0.1/mock-current",
+      title: "Current generated image",
+      source: "selected_node",
+      priority: 100,
+      reason: "Selected current image with blob url.",
+      isGenerated: true,
+    },
+  ],
+};
+const blobUrlResult = await runScenario(
+  "current_image_delta_blob_url",
+  baseInput("this version only add a small lighting effect, keep everything else unchanged", {
+    visualTaskContextPack: blobUrlContextPack,
+  }, [currentNode])
+);
+assert(blobUrlResult.diagnostic.gatewayRoute === "current_image_delta", "blob current delta route");
+assert(blobUrlResult.diagnostic.failureCategory === "unsupported_image_url", "blob failure category");
+assert(!blobUrlResult.diagnostic.createdImageNode, "blob url should not create image node");
+assert(!hasRunImageGeneration(blobUrlResult.response), "blob url should not call tool");
+
+const noNodeContextPack = {
+  ...currentContextPack,
+  currentImageCandidates: [
+    {
+      imageId: "attached-current",
+      label: "Current image",
+      imageUrl: "https://mock.local/current.png",
+      title: "Current image without node id",
+      source: "message_chip",
+      priority: 100,
+      reason: "Current image candidate without node id.",
+      isGenerated: true,
+    },
+  ],
+};
+const noNodeResult = await runScenario(
+  "current_image_delta_no_node_id",
+  baseInput("this version only add a small lighting effect, keep everything else unchanged", {
+    visualTaskContextPack: noNodeContextPack,
+  }, [currentNode])
+);
+assert(noNodeResult.diagnostic.failureCategory === "image_payload_missing_base", "missing node id payload category");
+assert(!noNodeResult.diagnostic.createdImageNode, "missing node id should not create image node");
+assert(!hasRunImageGeneration(noNodeResult.response), "missing node id should not call tool");
+
+const schemaFailedResult = await runScenario(
+  "current_image_delta_planner_schema_failed",
+  baseInput("this version only add airflow toward the face, keep everything else", {
+    visualTaskContextPack: currentContextPack,
+  }, [currentNode])
+);
+assert(schemaFailedResult.diagnostic.failureCategory === "planner_schema_failed", "planner schema failure category");
+assert(!schemaFailedResult.diagnostic.createdImageNode, "planner schema failure should not create image node");
+
+const validatorRejectedResult = await runScenario(
+  "current_image_delta_validator_rejected",
+  baseInput("this version only add airflow toward the face, keep everything else", {
+    visualTaskContextPack: currentContextPack,
+  }, [currentNode])
+);
+assert(validatorRejectedResult.diagnostic.failureCategory === "prompt_validator_rejected", "prompt validator failure category");
+assert(!validatorRejectedResult.diagnostic.createdImageNode, "validator rejection should not create image node");
 
 const correctionResult = await runScenario(
   "correction",

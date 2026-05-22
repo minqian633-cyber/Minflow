@@ -1179,6 +1179,143 @@ function findVisualTaskContextImage(
   return undefined;
 }
 
+type CurrentImageDeltaBaseCandidate = VisualTaskContextImage & { priority: number; reason: string };
+
+type CurrentImageDeltaFailureCategory =
+  | "missing_base_image"
+  | "empty_image_url"
+  | "unsupported_image_url"
+  | "oversized_data_url"
+  | "planner_schema_failed"
+  | "prompt_validator_rejected"
+  | "image_payload_missing_base"
+  | "unknown_current_delta_failure";
+
+type GatedVisualTaskPlannerResult = {
+  plan: WorkflowAgentPlan | null;
+  failureCategory?: CurrentImageDeltaFailureCategory;
+  issues?: string[];
+};
+
+const CURRENT_IMAGE_DELTA_MAX_IMAGE_URL_LENGTH = 8 * 1024 * 1024;
+
+function getCurrentImageUrlFailureCategory(
+  image: CurrentImageDeltaBaseCandidate
+): CurrentImageDeltaFailureCategory | null {
+  const imageUrl = image.imageUrl?.trim();
+  if (!imageUrl) return "empty_image_url";
+  if (imageUrl.length > CURRENT_IMAGE_DELTA_MAX_IMAGE_URL_LENGTH) return "oversized_data_url";
+  const normalized = imageUrl.toLowerCase();
+  if (normalized.startsWith("blob:")) return "unsupported_image_url";
+  if (
+    !normalized.startsWith("http://") &&
+    !normalized.startsWith("https://") &&
+    !normalized.startsWith("data:image/") &&
+    !imageUrl.startsWith("/")
+  ) {
+    return "unsupported_image_url";
+  }
+  return null;
+}
+
+function selectCurrentImageDeltaBaseCandidate(contextPack?: VisualTaskContextPack): {
+  candidate?: CurrentImageDeltaBaseCandidate;
+  failureCategory?: CurrentImageDeltaFailureCategory;
+} {
+  const candidates = contextPack?.currentImageCandidates ?? [];
+  if (!contextPack || candidates.length === 0) {
+    return { failureCategory: "missing_base_image" };
+  }
+
+  const usableCandidate = candidates.find((image) => !getCurrentImageUrlFailureCategory(image));
+  if (usableCandidate) {
+    return { candidate: usableCandidate };
+  }
+
+  const failures = candidates.map((image) => getCurrentImageUrlFailureCategory(image)).filter(Boolean);
+  if (failures.includes("oversized_data_url")) return { failureCategory: "oversized_data_url" };
+  if (failures.includes("unsupported_image_url")) return { failureCategory: "unsupported_image_url" };
+  return { failureCategory: failures[0] ?? "empty_image_url" };
+}
+
+function prioritizeCurrentImageDeltaBaseCandidate(
+  contextPack: VisualTaskContextPack,
+  baseCandidate: CurrentImageDeltaBaseCandidate
+): VisualTaskContextPack {
+  const isSameCandidate = (image: CurrentImageDeltaBaseCandidate) =>
+    (baseCandidate.nodeId && image.nodeId === baseCandidate.nodeId) || image.imageId === baseCandidate.imageId;
+  return {
+    ...contextPack,
+    currentImageCandidates: [
+      baseCandidate,
+      ...contextPack.currentImageCandidates.filter((image) => !isSameCandidate(image)),
+    ],
+  };
+}
+
+function ensureCurrentImageDeltaBaseReferenceImage(input: {
+  referenceImages: VisualBriefReferenceImage[];
+  baseCandidate: CurrentImageDeltaBaseCandidate;
+}) {
+  if (!input.baseCandidate.nodeId || !input.baseCandidate.imageUrl) {
+    return input.referenceImages;
+  }
+
+  const withoutBase = input.referenceImages.filter((image) => image.nodeId !== input.baseCandidate.nodeId);
+  const ordered = [
+    {
+      nodeId: input.baseCandidate.nodeId,
+      order: 1,
+      label: "Image 1",
+      imageUrl: input.baseCandidate.imageUrl,
+    },
+    ...withoutBase,
+  ].slice(0, 8);
+
+  return ordered.map((image, index) => ({
+    ...image,
+    order: index + 1,
+    label: `Image ${index + 1}`,
+  }));
+}
+
+function getCurrentImageDeltaFailureCopy(category: CurrentImageDeltaFailureCategory) {
+  if (category === "missing_base_image") {
+    return {
+      summary: "需要选择当前图。",
+      detail: "这个请求需要基于当前图片继续修改。请先选中目标图片节点，或重新引用要作为当前图的图片。",
+    };
+  }
+  if (category === "empty_image_url") {
+    return {
+      summary: "当前图缺少可用图片。",
+      detail: "我识别到当前图局部修改，但当前图片节点没有可用于生成的图片地址。请重新选择已生成完成的图片节点后再试。",
+    };
+  }
+  if (category === "unsupported_image_url") {
+    return {
+      summary: "当前图地址暂不可用。",
+      detail: "我识别到当前图局部修改，但当前图片地址还不能被后端稳定读取。请等待图片加载完成，或重新选择画布中的生成结果后再试。",
+    };
+  }
+  if (category === "oversized_data_url") {
+    return {
+      summary: "当前图数据过大。",
+      detail: "我识别到当前图局部修改，但当前图片数据过大，暂时不能稳定作为基础图。请重新选择已保存的生成结果后再试。",
+    };
+  }
+  if (category === "image_payload_missing_base") {
+    return {
+      summary: "需要确认当前图。",
+      detail: "我识别到当前图局部修改，但没能把当前图稳定绑定到生成任务里。请重新选中目标图片节点后再试。",
+    };
+  }
+  return {
+    summary: "需要确认当前图。",
+    detail: "我已经识别到这是基于当前图的局部修改，但没能稳定生成可执行方案。请重新选中目标图，或明确说明要在哪张图上修改。",
+  };
+}
+
 function visualTaskPlanRoleToBriefRole(role: VisualTaskPlanReferenceRole) {
   if (role === "base_image") return "edit_target" as const;
   if (role === "product_identity") return "product_reference" as const;
@@ -1263,23 +1400,46 @@ async function buildGatedVisualTaskPlannerPlan(input: {
   imageGenerationSettings?: AgentImageGenerationSettings;
   visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
 }): Promise<WorkflowAgentPlan | null> {
-  if (!input.contextPack || input.contextPack.currentImageCandidates.length === 0) return null;
+  return (await buildGatedVisualTaskPlannerPlanWithDiagnostics(input)).plan;
+}
 
-  const plan = await planVisualTaskWithGPT({ contextPack: input.contextPack });
-  if (plan.taskType !== "current_image_delta" || plan.confidence < 0.65 || !plan.baseImage) {
-    return null;
+async function buildGatedVisualTaskPlannerPlanWithDiagnostics(input: {
+  message: string;
+  context: AgentCanvasContext;
+  contextPack?: VisualTaskContextPack;
+  imageGenerationSettings?: AgentImageGenerationSettings;
+  visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
+}): Promise<GatedVisualTaskPlannerResult> {
+  const baseSelection = selectCurrentImageDeltaBaseCandidate(input.contextPack);
+  if (!input.contextPack || !baseSelection.candidate) {
+    return {
+      plan: null,
+      failureCategory: baseSelection.failureCategory ?? "missing_base_image",
+    };
   }
 
-  const referenceImages = buildReferenceImagesFromVisualTaskPlan({
-    plan,
-    contextPack: input.contextPack,
+  const plannerContextPack = prioritizeCurrentImageDeltaBaseCandidate(input.contextPack, baseSelection.candidate);
+
+  const plan = await planVisualTaskWithGPT({ contextPack: plannerContextPack });
+  if (plan.taskType !== "current_image_delta" || plan.confidence < 0.65 || !plan.baseImage) {
+    return { plan: null, failureCategory: "planner_schema_failed" };
+  }
+
+  const referenceImages = ensureCurrentImageDeltaBaseReferenceImage({
+    referenceImages: buildReferenceImagesFromVisualTaskPlan({
+      plan,
+      contextPack: plannerContextPack,
+    }),
+    baseCandidate: baseSelection.candidate,
   });
-  if (referenceImages.length === 0) return null;
+  if (!baseSelection.candidate.nodeId || !referenceImages.some((image) => image.nodeId === baseSelection.candidate?.nodeId)) {
+    return { plan: null, failureCategory: "image_payload_missing_base" };
+  }
 
   const validation = validateFinalImagePromptForImageGeneration({
     prompt: plan.finalImagePrompt,
     plan,
-    contextPack: input.contextPack,
+    contextPack: plannerContextPack,
   });
   if (!validation.ok) {
     logPlannerEvent("plan_rejected", {
@@ -1288,7 +1448,11 @@ async function buildGatedVisualTaskPlannerPlan(input: {
       actionCount: 0,
       rejectedReason: validation.issues.join("; "),
     });
-    return null;
+    return {
+      plan: null,
+      failureCategory: "prompt_validator_rejected",
+      issues: validation.issues,
+    };
   }
 
   const brief = buildVisualBriefPlanFromVisualTaskPlan({
@@ -1296,15 +1460,17 @@ async function buildGatedVisualTaskPlannerPlan(input: {
     referenceImages,
   });
 
-  return buildVisualBriefGeneratePlan({
-    message: input.message,
-    context: input.context,
-    brief,
-    referenceImages,
-    imageGenerationSettings: input.imageGenerationSettings,
-    visualBriefTask: input.visualBriefTask,
-    finalImagePromptOverride: plan.finalImagePrompt,
-  });
+  return {
+    plan: buildVisualBriefGeneratePlan({
+      message: input.message,
+      context: input.context,
+      brief,
+      referenceImages,
+      imageGenerationSettings: input.imageGenerationSettings,
+      visualBriefTask: input.visualBriefTask,
+      finalImagePromptOverride: plan.finalImagePrompt,
+    }),
+  };
 }
 
 async function buildVisualIntentRoutedPlan(input: {
@@ -1587,58 +1753,71 @@ async function buildGatewayCurrentImageDeltaPlan(input: {
     reason: input.gatewayDecision.reason,
   });
 
+  logPlannerEvent("visual_current_image_delta_planner_started", {
+    route: input.gatewayDecision.route,
+    plannerUsed: "gated_visual_task_planner",
+    currentImageCandidateCount: input.visualTaskContextPack.currentImageCandidates.length,
+    nodeIds: currentNodeIds,
+  });
+
+  let result: GatedVisualTaskPlannerResult;
   try {
-    logPlannerEvent("visual_current_image_delta_planner_started", {
-      route: input.gatewayDecision.route,
-      plannerUsed: "gated_visual_task_planner",
-      currentImageCandidateCount: input.visualTaskContextPack.currentImageCandidates.length,
-      nodeIds: currentNodeIds,
-    });
-    const plan = await buildGatedVisualTaskPlannerPlan({
+    result = await buildGatedVisualTaskPlannerPlanWithDiagnostics({
       message: input.message,
       context: input.context,
       contextPack: input.visualTaskContextPack,
       imageGenerationSettings: input.imageGenerationSettings,
       visualBriefTask: input.visualBriefTask,
     });
-    if (plan) {
-      logVisualTaskRuntimeDiagnostic({
-        gatewayRoute: input.gatewayDecision.route,
-        executedRoute: "current_image_delta",
-        plannerUsed: "gated_visual_task_planner",
-        createdImageNode: planCreatesImageNode(plan),
-        calledRunImageGeneration: planCallsRunImageGeneration(plan),
-        imageUrlCount: input.visualTaskContextPack.currentImageCandidates.length,
-        hasReferenceImages: false,
-        hasCurrentImageCandidate: input.visualTaskContextPack.currentImageCandidates.length > 0,
-        hasCorrectionContext: false,
-        promptCleanlinessStatus: getPlanPromptCleanlinessStatus(plan),
-        fallbackOccurred: false,
-      });
-      logPlannerEvent("visual_current_image_delta_planner_succeeded", {
-        route: input.gatewayDecision.route,
-        plannerUsed: "gated_visual_task_planner",
-        currentImageCandidateCount: input.visualTaskContextPack.currentImageCandidates.length,
-        nodeIds: currentNodeIds,
-      });
-      return plan;
-    }
-    logPlannerEvent("visual_current_image_delta_planner_failed", {
-      route: input.gatewayDecision.route,
-      plannerUsed: "gated_visual_task_planner",
-      currentImageCandidateCount: input.visualTaskContextPack.currentImageCandidates.length,
-      nodeIds: currentNodeIds,
-      rejectedReason: "gated visual task planner returned no executable current image delta plan",
-    });
   } catch (error) {
+    const rejectedReason = summarizeWorkflowAgentSchemaError(error);
     logPlannerEvent("visual_current_image_delta_planner_failed", {
       route: input.gatewayDecision.route,
       plannerUsed: "gated_visual_task_planner",
       currentImageCandidateCount: input.visualTaskContextPack.currentImageCandidates.length,
       nodeIds: currentNodeIds,
-      rejectedReason: summarizeWorkflowAgentSchemaError(error),
+      rejectedReason,
+      failureCategory: "unknown_current_delta_failure",
     });
+    result = {
+      plan: null,
+      failureCategory: "unknown_current_delta_failure",
+      issues: [rejectedReason],
+    };
   }
+
+  if (result.plan) {
+    logVisualTaskRuntimeDiagnostic({
+      gatewayRoute: input.gatewayDecision.route,
+      executedRoute: "current_image_delta",
+      plannerUsed: "gated_visual_task_planner",
+      createdImageNode: planCreatesImageNode(result.plan),
+      calledRunImageGeneration: planCallsRunImageGeneration(result.plan),
+      imageUrlCount: input.visualTaskContextPack.currentImageCandidates.length,
+      hasReferenceImages: false,
+      hasCurrentImageCandidate: input.visualTaskContextPack.currentImageCandidates.length > 0,
+      hasCorrectionContext: false,
+      promptCleanlinessStatus: getPlanPromptCleanlinessStatus(result.plan),
+      fallbackOccurred: false,
+    });
+    logPlannerEvent("visual_current_image_delta_planner_succeeded", {
+      route: input.gatewayDecision.route,
+      plannerUsed: "gated_visual_task_planner",
+      currentImageCandidateCount: input.visualTaskContextPack.currentImageCandidates.length,
+      nodeIds: currentNodeIds,
+    });
+    return result.plan;
+  }
+
+  const failureCategory = result.failureCategory ?? "unknown_current_delta_failure";
+  logPlannerEvent("visual_current_image_delta_planner_failed", {
+    route: input.gatewayDecision.route,
+    plannerUsed: "gated_visual_task_planner",
+    currentImageCandidateCount: input.visualTaskContextPack.currentImageCandidates.length,
+    nodeIds: currentNodeIds,
+    rejectedReason: result.issues?.join("; ") ?? "gated visual task planner returned no executable current image delta plan",
+    failureCategory,
+  });
 
   logVisualTaskRuntimeDiagnostic({
     gatewayRoute: input.gatewayDecision.route,
@@ -1653,12 +1832,10 @@ async function buildGatewayCurrentImageDeltaPlan(input: {
     promptCleanlinessStatus: "not_checked",
     fallbackOccurred: true,
     fallbackRoute: "current_image_delta",
-    failureCategory: "current_image_delta_planner_failed",
+    failureCategory,
   });
-  return buildFallbackPlan(
-    "需要确认当前图。",
-    "我已经识别到这是基于当前图的局部修改，但没能稳定生成可执行方案。请重新选中目标图，或明确说明要在当前哪张图上修改。"
-  );
+  const fallbackCopy = getCurrentImageDeltaFailureCopy(failureCategory);
+  return buildFallbackPlan(fallbackCopy.summary, fallbackCopy.detail);
 }
 
 function canRunGatewayReferenceImageGeneration(input: {
@@ -3017,6 +3194,11 @@ export async function runWorkflowAgentOrchestrator(
       hasCorrectionContext: Boolean(visualBriefCorrection),
       promptCleanlinessStatus: "not_checked",
       fallbackOccurred: false,
+      failureCategory:
+        visualTaskGatewayDecision.fallbackRoute === "current_image_delta" ||
+        visualTaskGatewayDecision.shouldUseSelectedOrCurrentImage
+          ? "missing_base_image"
+          : undefined,
     });
     return buildResponse(input.message, buildGatewayClarificationPlan(visualTaskGatewayDecision));
   }
