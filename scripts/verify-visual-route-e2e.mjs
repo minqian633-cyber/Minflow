@@ -284,6 +284,24 @@ function createHarness(scenario) {
       },
     },
     "./visual-task-gateway": gatewayModule,
+    "./image-question-planner": {
+      planImageQuestion: async ({ userMessage, visualTaskContextPack, referenceImages }) => {
+        if (scenario !== "image_question") {
+          throw new Error(`Unexpected image-question planner call in ${scenario}`);
+        }
+        const imageCount =
+          (visualTaskContextPack?.messageImages.length ?? 0) +
+          (visualTaskContextPack?.selectedImages.length ?? 0) +
+          (visualTaskContextPack?.currentImageCandidates.length ?? 0) +
+          (referenceImages?.length ?? 0);
+        return {
+          answer: userMessage.includes("海报")
+            ? "这张图可以做电商海报，但建议强化主体层级、产品卖点和文字可读性。"
+            : "这张图主要可以优化主体突出度、构图层次、光线一致性和产品展示清晰度。",
+          imageCount: Math.max(1, imageCount),
+        };
+      },
+    },
     "./visual-text-to-image-planner": {
       planTextToImage: async ({ userMessage }) => {
         if (scenario !== "text_to_image") {
@@ -454,6 +472,88 @@ const currentContextPack = {
     executionMode: "controlled_regenerate_new_node",
   },
 };
+
+const imageQuestionResult = await runScenario(
+  "image_question",
+  {
+    message: "这张图哪里不好？",
+    canvasContext: createCanvasContext({
+      nodes: [currentNode],
+      selectedNodeIds: ["current"],
+      focusedNodeId: "current",
+    }),
+    conversation: [],
+    options: {
+      visualTaskContextPack: {
+        ...currentContextPack,
+        userMessage: "这张图哪里不好？",
+        selectedImages: [
+          {
+            imageId: "node:current",
+            nodeId: "current",
+            label: "Image 1",
+            imageUrl: "https://mock.local/current.png",
+            title: "Current generated image",
+            source: "selected_node",
+            isGenerated: true,
+          },
+        ],
+      },
+    },
+  }
+);
+assert(imageQuestionResult.diagnostic.gatewayRoute === "image_question", "image question gateway route");
+assert(imageQuestionResult.diagnostic.executedRoute === "image_question", "image question executed route");
+assert(imageQuestionResult.diagnostic.plannerUsed === "image_question_planner", "image question planner marker");
+assert(!imageQuestionResult.diagnostic.createdImageNode, "image question should not create image node");
+assert(!imageQuestionResult.diagnostic.calledRunImageGeneration, "image question should not call run_image_generation");
+assert(imageQuestionResult.diagnostic.imageUrlCount >= 1, "image question should count readable image context");
+assert(!hasRunImageGeneration(imageQuestionResult.response), "image question should not call image generation tool");
+assert(
+  imageQuestionResult.response.patches.every((patch) => patch.op !== "create_node"),
+  "image question should not create nodes"
+);
+assert(
+  imageQuestionResult.response.assistantMessage.content.includes("主体") ||
+    imageQuestionResult.response.assistantMessage.content.includes("构图"),
+  "image question should return visual analysis text"
+);
+assertUserVisibleDiagnosticSafe(imageQuestionResult.response.assistantMessage.content, "image question user message");
+
+const posterQuestionResult = await runScenario(
+  "image_question",
+  {
+    message: "这张图适合做电商海报吗？",
+    canvasContext: createCanvasContext({
+      nodes: [currentNode],
+      selectedNodeIds: ["current"],
+      focusedNodeId: "current",
+    }),
+    conversation: [],
+    options: {
+      visualTaskContextPack: {
+        ...currentContextPack,
+        userMessage: "这张图适合做电商海报吗？",
+        selectedImages: [
+          {
+            imageId: "node:current",
+            nodeId: "current",
+            label: "Image 1",
+            imageUrl: "https://mock.local/current.png",
+            title: "Current generated image",
+            source: "selected_node",
+            isGenerated: true,
+          },
+        ],
+      },
+    },
+  }
+);
+assert(posterQuestionResult.diagnostic.gatewayRoute === "image_question", "poster image question gateway route");
+assert(posterQuestionResult.diagnostic.executedRoute === "image_question", "poster image question executed route");
+assert(!posterQuestionResult.diagnostic.createdImageNode, "poster image question should not create image node");
+assert(!posterQuestionResult.diagnostic.calledRunImageGeneration, "poster image question should not call run_image_generation");
+
 const currentResult = await runScenario(
   "current_image_delta",
   baseInput(
@@ -511,6 +611,17 @@ assert(!clarifyResult.diagnostic.calledRunImageGeneration, "clarification should
 assert(clarifyResult.response.patches.every((patch) => patch.op !== "create_node"), "clarification should not create nodes");
 assert(!hasRunImageGeneration(clarifyResult.response), "clarification should not call tool");
 assertUserVisibleDiagnosticSafe(clarifyResult.response.assistantMessage.content, "clarification user message");
+
+const missingImageQuestionResult = await runScenario(
+  "clarification_needed",
+  baseInput("这张图哪里不好？")
+);
+assert(missingImageQuestionResult.diagnostic.gatewayRoute === "clarification_needed", "missing image question gateway route");
+assert(missingImageQuestionResult.diagnostic.executedRoute === "clarification_needed", "missing image question executed route");
+assert(!missingImageQuestionResult.diagnostic.createdImageNode, "missing image question should not create image node");
+assert(!missingImageQuestionResult.diagnostic.calledRunImageGeneration, "missing image question should not call run_image_generation");
+assert(!hasRunImageGeneration(missingImageQuestionResult.response), "missing image question should not call tool");
+assertUserVisibleDiagnosticSafe(missingImageQuestionResult.response.assistantMessage.content, "missing image question user message");
 
 const normalChatResult = await runScenario("normal_chat", baseInput("这个功能现在支持什么？"));
 assert(normalChatResult.diagnostic.gatewayRoute === "normal_chat", "normal chat gateway route");

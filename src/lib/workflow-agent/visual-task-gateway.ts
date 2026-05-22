@@ -3,6 +3,7 @@ import type { VisualTaskContextPack } from "./visual-task-context-pack";
 
 export type VisualTaskRoute =
   | "normal_chat"
+  | "image_question"
   | "text_to_image"
   | "reference_image_generation"
   | "current_image_delta"
@@ -19,6 +20,7 @@ export type VisualTaskRouteDiagnostic = {
     hasGenerationIntent: boolean;
     hasCurrentImageDeltaIntent: boolean;
     hasReferenceImageIntent: boolean;
+    hasImageQuestionIntent: boolean;
     hasNormalChatIntent: boolean;
   };
   imageContextSummary: {
@@ -206,6 +208,51 @@ function hasNormalChatIntent(normalizedMessage: string) {
   ]);
 }
 
+function hasImageQuestionIntent(normalizedMessage: string) {
+  const asksAboutImage = includesAny(normalizedMessage, [
+    "这张图",
+    "这个图",
+    "这幅图",
+    "这张图片",
+    "这个画面",
+    "这张海报",
+    "这张视觉",
+    "thisimage",
+    "thispicture",
+    "thisposter",
+  ]) || /图\d+/.test(normalizedMessage) || /image\d+/.test(normalizedMessage);
+  const analysisIntent = includesAny(normalizedMessage, [
+    "哪里不好",
+    "有什么问题",
+    "什么问题",
+    "帮我看看",
+    "分析一下",
+    "评价一下",
+    "点评一下",
+    "适合做海报吗",
+    "适合做电商海报吗",
+    "构图怎么样",
+    "产品展示清楚吗",
+    "色彩搭配怎么样",
+    "风格是否高级",
+    "哪里可以优化",
+    "可以优化",
+    "好不好",
+    "怎么样",
+    "是否适合",
+    "whatiswrong",
+    "what is wrong",
+    "whats wrong",
+    "analyze",
+    "analyse",
+    "review this image",
+    "is this image",
+    "is this poster",
+  ]);
+
+  return asksAboutImage && analysisIntent;
+}
+
 function createDecision(input: {
   route: VisualTaskRoute;
   confidence: number;
@@ -247,10 +294,15 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
   const referenceImageCount = visualBriefReferenceImages.length;
   const availableNamedImageCount = Math.max(referenceImageCount, messageImageCount);
   const requestedImageLabels = getRequestedImageLabels(normalizedMessage);
+  const largestRequestedImageLabel = requestedImageLabels.length > 0 ? Math.max(...requestedImageLabels) : 0;
+  const hasUnavailableRequestedImageLabels =
+    requestedImageLabels.length > 0 &&
+    (availableNamedImageCount === 0 || largestRequestedImageLabel > availableNamedImageCount);
   const generationIntent = hasGenerationIntent(normalizedMessage);
   const visualOutputIntent = hasVisualOutputIntent(normalizedMessage);
   const referenceIntent = hasReferenceImageIntent(normalizedMessage, requestedImageLabels);
   const currentImageDeltaIntent = hasCurrentImageDeltaIntent(normalizedMessage);
+  const imageQuestionIntent = hasImageQuestionIntent(normalizedMessage);
   const normalChatIntent = hasNormalChatIntent(normalizedMessage);
   const hasAnyImageContext = referenceImageCount > 0 || messageImageCount > 0 || selectedImageCount > 0 || currentImageCandidateCount > 0;
   const diagnosticBase: VisualTaskRouteDiagnostic = {
@@ -262,6 +314,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
       hasGenerationIntent: generationIntent || visualOutputIntent,
       hasCurrentImageDeltaIntent: currentImageDeltaIntent,
       hasReferenceImageIntent: referenceIntent,
+      hasImageQuestionIntent: imageQuestionIntent,
       hasNormalChatIntent: normalChatIntent,
     },
     imageContextSummary: {
@@ -321,9 +374,52 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
     });
   }
 
+  if (imageQuestionIntent && hasUnavailableRequestedImageLabels) {
+    return createDecision({
+      route: "clarification_needed",
+      confidence: 0.86,
+      reason: "The message asks a question about a referenced image label that is not available.",
+      shouldRunImageGeneration: false,
+      requiresImages: true,
+      allowsNoReferenceImages: false,
+      shouldUseSelectedOrCurrentImage: false,
+      shouldUseReferenceImages: true,
+      fallbackRoute: "image_question",
+      diagnostic: diagnosticBase,
+    });
+  }
+
+  if (imageQuestionIntent && hasAnyImageContext) {
+    return createDecision({
+      route: "image_question",
+      confidence: 0.86,
+      reason: "The message asks for analysis or feedback about the provided image context without requesting generation.",
+      shouldRunImageGeneration: false,
+      requiresImages: true,
+      allowsNoReferenceImages: false,
+      shouldUseSelectedOrCurrentImage: selectedImageCount > 0 || currentImageCandidateCount > 0,
+      shouldUseReferenceImages: referenceImageCount > 0 || messageImageCount > 0,
+      diagnostic: diagnosticBase,
+    });
+  }
+
+  if (imageQuestionIntent && !hasAnyImageContext) {
+    return createDecision({
+      route: "clarification_needed",
+      confidence: 0.84,
+      reason: "The message asks a question about an image, but no image context is available.",
+      shouldRunImageGeneration: false,
+      requiresImages: true,
+      allowsNoReferenceImages: false,
+      shouldUseSelectedOrCurrentImage: true,
+      shouldUseReferenceImages: false,
+      fallbackRoute: "image_question",
+      diagnostic: diagnosticBase,
+    });
+  }
+
   if (requestedImageLabels.length > 0) {
-    const largestRequestedLabel = Math.max(...requestedImageLabels);
-    if (availableNamedImageCount === 0 || largestRequestedLabel > availableNamedImageCount) {
+    if (hasUnavailableRequestedImageLabels) {
       return createDecision({
         route: "clarification_needed",
         confidence: 0.88,

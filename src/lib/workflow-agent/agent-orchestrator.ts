@@ -21,6 +21,7 @@ import {
 } from "./visual-task-gateway";
 import { planTextToImage } from "./visual-text-to-image-planner";
 import { validateTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
+import { planImageQuestion } from "./image-question-planner";
 import type {
   AgentCanvasContext,
   AgentCanvasNodeSummary,
@@ -1525,6 +1526,13 @@ function canRunGatewayCorrection(input: {
 }
 
 function buildGatewayClarificationPlan(decision: VisualTaskGatewayDecision): WorkflowAgentPlan {
+  if (decision.fallbackRoute === "image_question") {
+    return buildFallbackPlan(
+      "需要选择一张图片。",
+      "我识别到这是看图问题，但当前没有可读取的图片。请先选中一张图片节点，或把图片添加到 Agent 引用后再问。"
+    );
+  }
+
   if (decision.fallbackRoute === "current_image_delta" || decision.shouldUseSelectedOrCurrentImage) {
     return buildFallbackPlan(
       "需要选择当前图。",
@@ -2674,6 +2682,93 @@ async function buildGatewayNormalChatPlan(
   }
 }
 
+async function buildGatewayImageQuestionPlan(
+  input: RunWorkflowAgentOrchestratorInput,
+  visualBriefReferenceImages: VisualBriefReferenceImage[],
+  visualTaskContextPack: VisualTaskContextPack | undefined,
+  gatewayDecision: VisualTaskGatewayDecision
+): Promise<WorkflowAgentRunResponse> {
+  const visualTaskContextImageCount = countVisualTaskContextImages(visualTaskContextPack);
+  const hasReferenceImages =
+    visualBriefReferenceImages.length > 0 ||
+    (visualTaskContextPack?.messageImages.length ?? 0) > 0 ||
+    (visualTaskContextPack?.selectedImages.length ?? 0) > 0;
+  const hasCurrentImageCandidate = (visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0;
+
+  try {
+    logPlannerEvent("visual_image_question_planner_started", {
+      route: gatewayDecision.route,
+      confidence: gatewayDecision.confidence,
+      contextImageCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
+    });
+    const imageQuestionPlan = await planImageQuestion({
+      userMessage: input.message,
+      visualTaskContextPack,
+      referenceImages: visualBriefReferenceImages,
+    });
+    const plan: WorkflowAgentPlan = {
+      source: LLM_PLAN_SOURCE,
+      intent: "explain_workflow",
+      summary: clampText(imageQuestionPlan.answer, 400),
+      steps: [
+        makePlanStep("analysis", "读取图片问题", "识别为看图问答，不执行画布生图。"),
+        makePlanStep("message", "生成图片分析回答", "只返回文字分析，不创建图片节点。"),
+      ],
+      actions: [],
+      patches: [],
+      toolCalls: [],
+      requiresConfirmation: false,
+    };
+    logPlannerEvent("visual_image_question_planner_succeeded", {
+      route: gatewayDecision.route,
+      plannerUsed: "image_question_planner",
+      imageUrlCount: imageQuestionPlan.imageCount,
+    });
+    logVisualTaskRuntimeDiagnostic({
+      gatewayRoute: gatewayDecision.route,
+      executedRoute: "image_question",
+      plannerUsed: "image_question_planner",
+      createdImageNode: false,
+      calledRunImageGeneration: false,
+      imageUrlCount: imageQuestionPlan.imageCount,
+      hasReferenceImages,
+      hasCurrentImageCandidate,
+      hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
+      promptCleanlinessStatus: "not_checked",
+      fallbackOccurred: false,
+    });
+    return buildResponse(input.message, plan);
+  } catch (error) {
+    logPlannerEvent("visual_image_question_planner_failed", {
+      route: gatewayDecision.route,
+      plannerUsed: "image_question_planner",
+      rejectedReason: summarizeWorkflowAgentSchemaError(error),
+    });
+    logVisualTaskRuntimeDiagnostic({
+      gatewayRoute: gatewayDecision.route,
+      executedRoute: "image_question",
+      plannerUsed: "image_question_planner",
+      createdImageNode: false,
+      calledRunImageGeneration: false,
+      imageUrlCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
+      hasReferenceImages,
+      hasCurrentImageCandidate,
+      hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
+      promptCleanlinessStatus: "not_checked",
+      fallbackOccurred: true,
+      fallbackRoute: "image_question",
+      failureCategory: "image_question_planner_failed",
+    });
+    return buildResponse(
+      input.message,
+      buildFallbackPlan(
+        "需要一张可读图片来回答。",
+        "我识别到这是看图问题，但当前图片暂时不能被稳定读取。请重新选择图片节点，或重新添加一张可读图片后再试。"
+      )
+    );
+  }
+}
+
 export async function runWorkflowAgentOrchestrator(
   input: RunWorkflowAgentOrchestratorInput
 ): Promise<WorkflowAgentRunResponse> {
@@ -2898,6 +2993,15 @@ export async function runWorkflowAgentOrchestrator(
 
   if (visualTaskGatewayDecision.route === "normal_chat") {
     return await buildGatewayNormalChatPlan(input, visualBriefReferenceImages, visualTaskContextPack);
+  }
+
+  if (visualTaskGatewayDecision.route === "image_question") {
+    return await buildGatewayImageQuestionPlan(
+      input,
+      visualBriefReferenceImages,
+      visualTaskContextPack,
+      visualTaskGatewayDecision
+    );
   }
 
   if (visualTaskGatewayDecision.route === "clarification_needed") {

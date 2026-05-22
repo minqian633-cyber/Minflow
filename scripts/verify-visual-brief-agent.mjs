@@ -128,6 +128,7 @@ const finalImagePromptValidator = read("src/lib/workflow-agent/final-image-promp
 const visualTaskGateway = read("src/lib/workflow-agent/visual-task-gateway.ts");
 const visualTextToImageSchemas = read("src/lib/workflow-agent/visual-text-to-image-schemas.ts");
 const visualTextToImagePlanner = read("src/lib/workflow-agent/visual-text-to-image-planner.ts");
+const imageQuestionPlanner = read("src/lib/workflow-agent/image-question-planner.ts");
 const workflowAgentRunRoute = read("src/app/api/workflow-agent/run/route.ts");
 const composer = read("src/components/workflow/agent/agent-composer.tsx");
 const settingsPopover = read("src/components/workflow/agent/agent-image-settings-popover.tsx");
@@ -564,6 +565,8 @@ assertIncludes(visualTaskGateway, "VisualTaskRouteDiagnostic", "visual task gate
 assertIncludes(visualTaskGateway, "VisualTaskRuntimeDiagnostic", "visual task runtime diagnostic type");
 assertIncludes(visualTaskGateway, "promptCleanlinessStatus", "visual task runtime diagnostic prompt cleanliness field");
 assertIncludes(visualTaskGateway, "decideVisualTaskRoute", "visual task gateway pure decision function");
+assertIncludes(visualTaskGateway, "\"image_question\"", "visual task gateway image question route");
+assertIncludes(visualTaskGateway, "hasImageQuestionIntent", "visual task gateway detects image question intent");
 assertIncludes(visualTaskGateway, "\"text_to_image\"", "visual task gateway text-to-image route");
 assertIncludes(visualTaskGateway, "\"reference_image_generation\"", "visual task gateway reference image route");
 assertIncludes(visualTaskGateway, "\"current_image_delta\"", "visual task gateway current image delta route");
@@ -579,6 +582,10 @@ assertIncludes(visualTextToImagePlanner, "planTextToImage", "isolated text-to-im
 assertIncludes(visualTextToImagePlanner, "There are no reference images", "text-to-image planner receives no images");
 assertIncludes(visualTextToImagePlanner, "Do not output patches, toolCalls, steps", "text-to-image planner cannot execute");
 assertIncludes(visualTextToImagePlanner, "no images are available in this route", "text-to-image planner blocks image context");
+assertIncludes(imageQuestionPlanner, "planImageQuestion", "image question planner helper");
+assertIncludes(imageQuestionPlanner, "image_url", "image question planner sends image_url blocks");
+assertIncludes(imageQuestionPlanner, "visual Q&A only", "image question planner is not an execution route");
+assertIncludes(imageQuestionPlanner, "Do not create, edit, regenerate, or request image generation", "image question planner blocks generation");
 assertIncludes(orchestrator, "planVisualTaskWithGPT", "orchestrator calls GPT visual task planner");
 assertIncludes(orchestrator, "validateFinalImagePromptForImageGeneration", "orchestrator validates GPT final prompt");
 assertIncludes(orchestrator, "plan.taskType !== \"current_image_delta\"", "gated execution only for current image delta");
@@ -596,6 +603,11 @@ assertIncludes(orchestrator, "input.selectedImageCount === 0", "text-to-image ga
 assertIncludes(orchestrator, "buildTextToImageGeneratePlan", "orchestrator creates isolated text-to-image image node plan");
 assertIncludes(orchestrator, "planTextToImage", "orchestrator calls isolated text-to-image planner");
 assertIncludes(orchestrator, "validateTextToImagePlan", "orchestrator validates isolated text-to-image prompt");
+assertIncludes(orchestrator, "planImageQuestion", "orchestrator calls image question planner");
+assertIncludes(orchestrator, "buildGatewayImageQuestionPlan", "orchestrator has image question route wrapper");
+assertIncludes(orchestrator, "visual_image_question_planner_started", "image question route has private planner start diagnostic");
+assertIncludes(orchestrator, "visual_image_question_planner_succeeded", "image question route has private planner success diagnostic");
+assertIncludes(orchestrator, "visual_image_question_planner_failed", "image question route has private planner failure diagnostic");
 assertIncludes(orchestrator, "visual_text_to_image_planner_failed", "text-to-image planner has private failure log");
 assertIncludes(orchestrator, "GPT 没能稳定整理出可执行的文生图提示词", "text-to-image failure uses friendly user message");
 assertIncludes(orchestrator, "canRunGatewayReferenceImageGeneration", "orchestrator has narrow gateway guard for reference image generation");
@@ -619,10 +631,12 @@ assertIncludes(orchestrator, "getPlanPromptCleanlinessStatus", "runtime diagnost
 assertIncludes(orchestrator, "executedRoute: \"text_to_image\"", "text-to-image runtime diagnostic records executed route");
 assertIncludes(orchestrator, "executedRoute: \"reference_image_generation\"", "reference image runtime diagnostic records executed route");
 assertIncludes(orchestrator, "executedRoute: \"current_image_delta\"", "current image delta runtime diagnostic records executed route");
+assertIncludes(orchestrator, "executedRoute: \"image_question\"", "image question runtime diagnostic records executed route");
 assertIncludes(orchestrator, "executedRoute: \"correction\"", "correction runtime diagnostic records executed route");
 assertIncludes(orchestrator, "executedRoute: \"clarification_needed\"", "clarification runtime diagnostic records executed route");
 assertIncludes(orchestrator, "executedRoute: \"normal_chat\"", "normal chat runtime diagnostic records executed route");
 assertIncludes(orchestrator, "plannerUsed: \"text_to_image_planner\"", "text-to-image runtime diagnostic records planner");
+assertIncludes(orchestrator, "plannerUsed: \"image_question_planner\"", "image question runtime diagnostic records planner");
 assertIncludes(orchestrator, "plannerUsed: \"visual_intent_router\"", "reference runtime diagnostic records visual intent planner");
 assertIncludes(orchestrator, "plannerUsed: \"gated_visual_task_planner\"", "current delta runtime diagnostic records gated planner");
 assertIncludes(orchestrator, "plannerUsed: \"visual_correction_interpreter\"", "correction runtime diagnostic records interpreter");
@@ -647,6 +661,18 @@ if (orchestrator.indexOf("const gatedVisualTaskPlan = await buildGatedVisualTask
 }
 if (orchestrator.indexOf("await buildGatewayCurrentImageDeltaPlan") > orchestrator.indexOf("await buildGatewayReferenceImageGenerationPlan")) {
   throw new Error("Gateway current image delta execution should run before reference image route execution");
+}
+if (
+  orchestrator.indexOf("if (visualTaskGatewayDecision.route === \"normal_chat\")") >
+  orchestrator.indexOf("if (visualTaskGatewayDecision.route === \"image_question\")")
+) {
+  throw new Error("Normal chat guard should run before image question route.");
+}
+if (
+  orchestrator.indexOf("if (visualTaskGatewayDecision.route === \"image_question\")") >
+  orchestrator.indexOf("if (visualTaskGatewayDecision.route === \"clarification_needed\")")
+) {
+  throw new Error("Image question route should stop before visual clarification fallback.");
 }
 const currentDeltaRouteStart = orchestrator.indexOf("async function buildGatewayCurrentImageDeltaPlan");
 const currentDeltaRouteEnd = orchestrator.indexOf("function canRunGatewayReferenceImageGeneration", currentDeltaRouteStart);
@@ -684,6 +710,7 @@ assertNotIncludes(referenceRouteBody, "validateTextToImagePlan", "reference rout
 assertNotIncludes(referenceRouteBody, "looksLikeVisualModificationRequest", "reference route must not depend on keyword visual modification fallback");
 const runBody = extractFunctionBody(orchestrator, "runWorkflowAgentOrchestrator");
 const normalChatHelperBody = extractFunctionBody(orchestrator, "buildGatewayNormalChatPlan");
+const imageQuestionHelperBody = extractFunctionBody(orchestrator, "buildGatewayImageQuestionPlan");
 if (runBody.indexOf("if (canRunGatewayCorrection") > runBody.indexOf("if (visualTaskGatewayDecision.route === \"clarification_needed\")")) {
   throw new Error("Correction route must be handled before gateway clarification fallback");
 }
@@ -694,6 +721,14 @@ assertIncludes(normalChatHelperBody, "planWorkflowAgentWithLlm", "normal chat he
 assertIncludes(normalChatHelperBody, "普通聊天暂时无法稳定生成回答", "normal chat helper has friendly fallback");
 assertNotIncludes(normalChatHelperBody, "这属于图片相关请求，但这次没有被安全转换成 VisualBrief 出图链路", "normal chat helper must not use visual fallback copy");
 assertNotIncludes(normalChatHelperBody, "VisualBrief", "normal chat helper must not expose visual fallback phrasing");
+
+assertIncludes(imageQuestionHelperBody, "planImageQuestion", "image question helper uses image question planner");
+assertIncludes(imageQuestionHelperBody, "createdImageNode: false", "image question helper must not create image nodes");
+assertIncludes(imageQuestionHelperBody, "calledRunImageGeneration: false", "image question helper must not call run_image_generation");
+assertNotIncludes(imageQuestionHelperBody, "planTextToImage", "image question helper must not use text-to-image planner");
+assertNotIncludes(imageQuestionHelperBody, "buildGatewayReferenceImageGenerationPlan", "image question helper must not call reference route execution");
+assertNotIncludes(imageQuestionHelperBody, "buildGatewayCurrentImageDeltaPlan", "image question helper must not call current delta execution");
+assertNotIncludes(imageQuestionHelperBody, "buildVisualIntentRoutedPlan", "image question helper must not enter VisualIntent execution");
 
 const { decideVisualTaskRoute } = loadTsRuntime("src/lib/workflow-agent/visual-task-gateway.ts");
 const { parseTextToImagePlan, validateTextToImagePlan } = loadTsRuntime("src/lib/workflow-agent/visual-text-to-image-schemas.ts", {
@@ -1011,6 +1046,77 @@ const normalChatWithImageContextRoute = decideVisualTaskRoute({
 assertGatewayRoute(normalChatWithImageContextRoute, "normal_chat", "normal chat with image context gateway route");
 if (normalChatWithImageContextRoute.shouldRunImageGeneration || normalChatWithImageContextRoute.shouldUseReferenceImages) {
   throw new Error("normal chat with image context should not trigger visual execution");
+}
+
+const imageQuestionWithSelectedImageRoute = decideVisualTaskRoute({
+  userMessage: "这张图哪里不好？",
+  visualTaskContextPack: {
+    messageImages: [],
+    selectedImages: [
+      {
+        imageId: "node:current",
+        nodeId: "current",
+        label: "Image 1",
+        imageUrl: "https://example.com/current.png",
+        source: "selected_node",
+      },
+    ],
+    currentImageCandidates: [
+      {
+        imageId: "node:current",
+        nodeId: "current",
+        label: "Image 1",
+        imageUrl: "https://example.com/current.png",
+        source: "selected_node",
+        priority: 100,
+        reason: "Selected current image.",
+      },
+    ],
+  },
+});
+assertGatewayRoute(imageQuestionWithSelectedImageRoute, "image_question", "image question with selected image route");
+if (
+  imageQuestionWithSelectedImageRoute.shouldRunImageGeneration ||
+  !imageQuestionWithSelectedImageRoute.requiresImages ||
+  imageQuestionWithSelectedImageRoute.allowsNoReferenceImages ||
+  !imageQuestionWithSelectedImageRoute.shouldUseSelectedOrCurrentImage
+) {
+  throw new Error("image question should require selected/current image context without triggering generation");
+}
+assertGatewayDiagnosticSafe(imageQuestionWithSelectedImageRoute, "image question with selected image route");
+
+const posterImageQuestionRoute = decideVisualTaskRoute({
+  userMessage: "这张图适合做电商海报吗？",
+  visualTaskContextPack: {
+    messageImages: [],
+    selectedImages: [
+      {
+        imageId: "node:poster",
+        nodeId: "poster",
+        label: "Image 1",
+        imageUrl: "https://example.com/poster.png",
+        source: "selected_node",
+      },
+    ],
+    currentImageCandidates: [],
+  },
+});
+assertGatewayRoute(posterImageQuestionRoute, "image_question", "image question poster suitability route");
+if (posterImageQuestionRoute.shouldRunImageGeneration) {
+  throw new Error("poster image question should not trigger generation");
+}
+
+const missingImageQuestionRoute = decideVisualTaskRoute({
+  userMessage: "这张图哪里不好？",
+});
+assertGatewayRoute(missingImageQuestionRoute, "clarification_needed", "image question without image should clarify");
+if (
+  missingImageQuestionRoute.shouldRunImageGeneration ||
+  missingImageQuestionRoute.allowsNoReferenceImages ||
+  !missingImageQuestionRoute.requiresImages ||
+  missingImageQuestionRoute.fallbackRoute !== "image_question"
+) {
+  throw new Error("image question without image should request image context without falling through to generation");
 }
 
 const clarifyRoute = decideVisualTaskRoute({
