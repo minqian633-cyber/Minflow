@@ -16,6 +16,7 @@ import { planVisualTaskWithGPT } from "./visual-task-planner";
 import { validateFinalImagePromptForImageGeneration } from "./final-image-prompt-validator";
 import {
   decideVisualTaskRoute,
+  type VisualAgentTurnPlannerDryRunDiagnostic,
   type VisualTaskGatewayDecision,
   type VisualTaskRuntimeDiagnostic,
 } from "./visual-task-gateway";
@@ -23,6 +24,8 @@ import { planTextToImage } from "./visual-text-to-image-planner";
 import { validateTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
 import { planImageQuestion, type ImageQuestionPlan } from "./image-question-planner";
 import { planNormalChatAnswer } from "./normal-chat-planner";
+import { planVisualAgentTurn } from "./visual-agent-turn-planner";
+import type { VisualAgentTurnPlan } from "./visual-agent-turn-schemas";
 import {
   isExplicitNewTextToImageDecision,
   type VisualTaskSwitchingDecision,
@@ -1882,6 +1885,76 @@ function getTaskSwitchingRuntimeDiagnosticFields(
   };
 }
 
+function expectedGatewayRoutesForTurnPlan(plan: VisualAgentTurnPlan): Set<VisualTaskGatewayDecision["route"]> {
+  if (plan.replyType === "answer_only") return new Set(["normal_chat"]);
+  if (plan.replyType === "analyze_image") return new Set(["image_question", "clarification_needed"]);
+  if (plan.replyType === "edit_current_image") return new Set(["current_image_delta", "clarification_needed"]);
+  if (plan.replyType === "reference_generation") return new Set(["reference_image_generation", "clarification_needed"]);
+  if (plan.replyType === "clarification") return new Set(["clarification_needed", "normal_chat"]);
+  if (plan.replyType === "generate_images") {
+    if (plan.generation?.mode === "reference_based") return new Set(["reference_image_generation", "clarification_needed"]);
+    if (plan.generation?.mode === "same_type_as_previous" || plan.generation?.mode === "optimized_from_analysis") {
+      return new Set(["reference_image_generation", "text_to_image", "clarification_needed"]);
+    }
+    return new Set(["text_to_image", "reference_image_generation"]);
+  }
+  return new Set(["unsupported"]);
+}
+
+function buildTurnPlannerDryRunDiagnostic(input: {
+  plan?: VisualAgentTurnPlan | null;
+  failureReason?: string;
+  existingGatewayRoute: VisualTaskGatewayDecision["route"];
+}): VisualAgentTurnPlannerDryRunDiagnostic {
+  const plan = input.plan;
+  if (!plan) {
+    return {
+      existingGatewayRoute: input.existingGatewayRoute,
+      turnPlannerDisagreesWithGateway: false,
+      turnPlannerFailureReason: input.failureReason ? clampText(input.failureReason, 160) : "unknown_turn_planner_failure",
+    };
+  }
+
+  const expectedRoutes = expectedGatewayRoutesForTurnPlan(plan);
+  return {
+    turnPlannerReplyType: plan.replyType,
+    turnPlannerMode: plan.generation?.mode,
+    turnPlannerCount: plan.generation?.count,
+    turnPlannerConfidence: plan.confidence,
+    turnPlannerUsesPreviousImageAnalysis: plan.contextUsage.usePreviousImageAnalysis,
+    turnPlannerNeedsClarification: plan.needsClarification,
+    existingGatewayRoute: input.existingGatewayRoute,
+    turnPlannerDisagreesWithGateway: !expectedRoutes.has(input.existingGatewayRoute),
+  };
+}
+
+function getGatewayRuntimeDiagnosticFields(
+  decision?: VisualTaskGatewayDecision
+): Pick<
+  VisualTaskRuntimeDiagnostic,
+  | "taskSwitchingExplicitIntent"
+  | "isNewTask"
+  | "hasInheritanceIntent"
+  | "ignoredHistoricalVisualContext"
+  | "usedSelectedImage"
+  | "usedHistoricalVisualContext"
+  | "taskSwitchingReason"
+  | "turnPlannerReplyType"
+  | "turnPlannerMode"
+  | "turnPlannerCount"
+  | "turnPlannerConfidence"
+  | "turnPlannerUsesPreviousImageAnalysis"
+  | "turnPlannerNeedsClarification"
+  | "existingGatewayRoute"
+  | "turnPlannerDisagreesWithGateway"
+  | "turnPlannerFailureReason"
+> {
+  return {
+    ...getTaskSwitchingRuntimeDiagnosticFields(decision?.taskSwitchingDecision),
+    ...(decision?.turnPlannerDryRunDiagnostic ?? {}),
+  };
+}
+
 const ROUTE_PROMPT_INTERNAL_TERMS = [
   "VisualTaskGateway",
   "VisualTaskPlanner",
@@ -2215,7 +2288,7 @@ async function buildGatewayCurrentImageDeltaPlan(input: {
       hasCorrectionContext: false,
       promptCleanlinessStatus: getPlanPromptCleanlinessStatus(result.plan),
       fallbackOccurred: false,
-      ...getTaskSwitchingRuntimeDiagnosticFields(input.gatewayDecision.taskSwitchingDecision),
+      ...getGatewayRuntimeDiagnosticFields(input.gatewayDecision),
     });
     logPlannerEvent("visual_current_image_delta_planner_succeeded", {
       route: input.gatewayDecision.route,
@@ -2250,7 +2323,7 @@ async function buildGatewayCurrentImageDeltaPlan(input: {
     fallbackOccurred: true,
     fallbackRoute: "current_image_delta",
     failureCategory,
-    ...getTaskSwitchingRuntimeDiagnosticFields(input.gatewayDecision.taskSwitchingDecision),
+    ...getGatewayRuntimeDiagnosticFields(input.gatewayDecision),
   });
   const fallbackCopy = getCurrentImageDeltaFailureCopy(failureCategory);
   return buildFallbackPlan(fallbackCopy.summary, fallbackCopy.detail);
@@ -2330,7 +2403,7 @@ async function buildGatewayReferenceImageGenerationPlan(input: {
         promptCleanlinessStatus: getPlanPromptCleanlinessStatus(routedPlan),
         fallbackOccurred: false,
         ...input.imageQuestionContinuationDiagnostic,
-        ...getTaskSwitchingRuntimeDiagnosticFields(input.gatewayDecision.taskSwitchingDecision),
+        ...getGatewayRuntimeDiagnosticFields(input.gatewayDecision),
       });
       logPlannerEvent("visual_reference_image_generation_planner_succeeded", {
         route: input.gatewayDecision.route,
@@ -2403,7 +2476,7 @@ async function buildGatewayReferenceImageGenerationPlan(input: {
       fallbackOccurred: true,
       fallbackRoute: "reference_image_generation",
       ...input.imageQuestionContinuationDiagnostic,
-      ...getTaskSwitchingRuntimeDiagnosticFields(input.gatewayDecision.taskSwitchingDecision),
+      ...getGatewayRuntimeDiagnosticFields(input.gatewayDecision),
     });
     return fallbackPlan;
   } catch (error) {
@@ -2431,7 +2504,7 @@ async function buildGatewayReferenceImageGenerationPlan(input: {
     fallbackRoute: "reference_image_generation",
     failureCategory: "reference_image_generation_planner_failed",
     ...input.imageQuestionContinuationDiagnostic,
-    ...getTaskSwitchingRuntimeDiagnosticFields(input.gatewayDecision.taskSwitchingDecision),
+    ...getGatewayRuntimeDiagnosticFields(input.gatewayDecision),
   });
   return buildFallbackPlan(
     "需要确认参考图角色。",
@@ -3253,7 +3326,7 @@ async function buildGatewayNormalChatPlan(
       hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
       promptCleanlinessStatus: getPlanPromptCleanlinessStatus(plan),
       fallbackOccurred: false,
-      ...getTaskSwitchingRuntimeDiagnosticFields(gatewayDecision?.taskSwitchingDecision),
+      ...getGatewayRuntimeDiagnosticFields(gatewayDecision),
     });
     return buildResponse(input.message, plan);
   } catch (error) {
@@ -3282,7 +3355,7 @@ async function buildGatewayNormalChatPlan(
       fallbackOccurred: true,
       fallbackRoute: "normal_chat",
       failureCategory: "normal_chat_answer_failed",
-      ...getTaskSwitchingRuntimeDiagnosticFields(gatewayDecision?.taskSwitchingDecision),
+      ...getGatewayRuntimeDiagnosticFields(gatewayDecision),
     });
     return buildResponse(
       input.message,
@@ -3355,7 +3428,7 @@ async function buildGatewayImageQuestionPlan(
       hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
       promptCleanlinessStatus: "not_checked",
       fallbackOccurred: false,
-      ...getTaskSwitchingRuntimeDiagnosticFields(gatewayDecision.taskSwitchingDecision),
+      ...getGatewayRuntimeDiagnosticFields(gatewayDecision),
     });
     const response = buildResponse(input.message, plan);
     const imageQuestionContext = buildImageQuestionContext(imageQuestionPlan);
@@ -3397,7 +3470,7 @@ async function buildGatewayImageQuestionPlan(
       fallbackOccurred: true,
       fallbackRoute: "image_question",
       failureCategory,
-      ...getTaskSwitchingRuntimeDiagnosticFields(gatewayDecision.taskSwitchingDecision),
+      ...getGatewayRuntimeDiagnosticFields(gatewayDecision),
     });
     return buildResponse(
       input.message,
@@ -3434,7 +3507,7 @@ export async function runWorkflowAgentOrchestrator(
   const visualBriefCorrection = input.options?.visualBriefCorrection;
   const visualTaskContextPack = normalizeCurrentImageDeltaContextPack(input.options?.visualTaskContextPack);
   const recentImageQuestionContext = getRecentSuccessfulImageQuestionContext(input.conversation);
-  const visualTaskGatewayDecision = decideVisualTaskRoute({
+  let visualTaskGatewayDecision = decideVisualTaskRoute({
     userMessage: input.message,
     visualBriefReferenceImages,
     hasVisualBriefCorrection: Boolean(visualBriefCorrection),
@@ -3454,9 +3527,35 @@ export async function runWorkflowAgentOrchestrator(
     (visualTaskContextPack?.selectedImages.length ?? 0) > 0 ||
     (visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0;
   const selectedImageCount = getSelectedImageSummaries(input.canvasContext).length;
-  const taskSwitchingRuntimeDiagnostic = getTaskSwitchingRuntimeDiagnosticFields(
-    visualTaskGatewayDecision.taskSwitchingDecision
-  );
+  let turnPlannerPlan: VisualAgentTurnPlan | null = null;
+  let turnPlannerFailureReason: string | undefined;
+  try {
+    turnPlannerPlan = await planVisualAgentTurn({
+      userMessage: input.message,
+      conversation: input.conversation,
+      canvasContext: input.canvasContext,
+      visualTaskContextPack,
+      visualBriefReferenceImageCount: visualBriefReferenceImages.length,
+      imageGenerationSettings: input.options?.imageGenerationSettings,
+      knowledgeEnabled: false,
+    });
+  } catch (error) {
+    turnPlannerFailureReason = summarizeWorkflowAgentSchemaError(error);
+  }
+  visualTaskGatewayDecision = {
+    ...visualTaskGatewayDecision,
+    turnPlannerDryRunDiagnostic: buildTurnPlannerDryRunDiagnostic({
+      plan: turnPlannerPlan,
+      failureReason: turnPlannerFailureReason,
+      existingGatewayRoute: visualTaskGatewayDecision.route,
+    }),
+  };
+  logPlannerEvent("visual_agent_turn_planner_dry_run_diagnostic", {
+    ...visualTaskGatewayDecision.turnPlannerDryRunDiagnostic,
+    dryRunOnly: true,
+    knowledgeEnabled: false,
+  });
+  const taskSwitchingRuntimeDiagnostic = getGatewayRuntimeDiagnosticFields(visualTaskGatewayDecision);
   const canRunIsolatedTextToImage = canRunGatewayTextToImage({
     decision: visualTaskGatewayDecision,
     referenceImages: visualBriefReferenceImages,

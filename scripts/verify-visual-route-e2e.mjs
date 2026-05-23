@@ -386,6 +386,177 @@ function createHarness(scenario) {
       },
     },
     "./visual-task-gateway": gatewayModule,
+    "./visual-agent-turn-planner": {
+      planVisualAgentTurn: async ({ userMessage, conversation, visualBriefReferenceImageCount }) => {
+        const normalized = userMessage.replace(/\s+/g, "");
+        const hasPreviousImageAnalysis = (conversation ?? []).some(
+          (message) => message.imageQuestionContext?.status === "success"
+        );
+        const count = normalized.includes("3") || normalized.includes("三") ? 3 : normalized.includes("2") || normalized.includes("两") ? 2 : 1;
+        if (normalized.includes("能做什么") || normalized.includes("支持什么") || normalized.includes("支持哪些")) {
+          return {
+            replyType: "answer_only",
+            assistantReply: "可以帮你聊天、看图、生成图片和改图。",
+            intentSummary: "Capability question.",
+            contextUsage: {
+              useMessageImages: false,
+              useSelectedImage: false,
+              usePreviousImageAnalysis: false,
+              usePreviousGeneratedImages: false,
+              useRecentVisualBrief: false,
+              reason: "Capability questions do not need visual context.",
+            },
+            confidence: 0.9,
+            needsClarification: false,
+            requiresCanvasExecution: false,
+          };
+        }
+        if (
+          normalized.includes("根据分析") ||
+          normalized.includes("刚才的建议") ||
+          normalized.includes("这类型") ||
+          normalized.includes("这个方向")
+        ) {
+          return {
+            replyType: hasPreviousImageAnalysis ? "generate_images" : "clarification",
+            assistantReply: hasPreviousImageAnalysis ? "我会根据刚才分析规划同类型图片。" : "需要先有一张成功分析过的图片。",
+            intentSummary: "Generate from previous image analysis.",
+            contextUsage: {
+              useMessageImages: false,
+              useSelectedImage: false,
+              usePreviousImageAnalysis: hasPreviousImageAnalysis,
+              usePreviousGeneratedImages: false,
+              useRecentVisualBrief: false,
+              reason: hasPreviousImageAnalysis
+                ? "The user explicitly asks to generate from previous analysis."
+                : "No previous successful image analysis is available.",
+            },
+            generation: hasPreviousImageAnalysis
+              ? {
+                  count,
+                  mode: "same_type_as_previous",
+                  variantStrategy: "same_direction_variants",
+                  prompts: Array.from({ length: count }, (_, index) => ({
+                    title: `Analysis variant ${index + 1}`,
+                    finalImagePrompt: "Create an improved same-type visual based on the previous analysis.",
+                    referenceNodeIds: [],
+                  })),
+                }
+              : undefined,
+            confidence: hasPreviousImageAnalysis ? 0.86 : 0.55,
+            needsClarification: !hasPreviousImageAnalysis,
+            clarificationQuestion: hasPreviousImageAnalysis ? undefined : "请先选择并分析一张图片，或补充要生成的主体和风格。",
+            requiresCanvasExecution: hasPreviousImageAnalysis,
+          };
+        }
+        if ((normalized.includes("分析") || normalized.includes("哪里不好")) && normalized.includes("图")) {
+          return {
+            replyType: "analyze_image",
+            assistantReply: "我会分析这张图。",
+            intentSummary: "Image question.",
+            contextUsage: {
+              useMessageImages: false,
+              useSelectedImage: true,
+              usePreviousImageAnalysis: false,
+              usePreviousGeneratedImages: false,
+              useRecentVisualBrief: false,
+              reason: "The user asks about the selected/current image.",
+            },
+            confidence: 0.9,
+            needsClarification: false,
+            requiresCanvasExecution: false,
+          };
+        }
+        if (
+          normalized.includes("别改其他") ||
+          normalized.includes("只把背景换成") ||
+          normalized.includes("这版上") ||
+          normalized.toLowerCase().includes("thisversiononly") ||
+          normalized.toLowerCase().includes("keepeverythingelse")
+        ) {
+          return {
+            replyType: "edit_current_image",
+            assistantReply: "我会基于当前图做限定修改。",
+            intentSummary: "Current image edit.",
+            contextUsage: {
+              useMessageImages: false,
+              useSelectedImage: true,
+              usePreviousImageAnalysis: false,
+              usePreviousGeneratedImages: false,
+              useRecentVisualBrief: false,
+              reason: "The user anchors on the current image.",
+            },
+            confidence: 0.9,
+            needsClarification: false,
+            requiresCanvasExecution: true,
+          };
+        }
+        if (normalized.includes("图2") || normalized.includes("图1") || visualBriefReferenceImageCount > 1) {
+          return {
+            replyType: "reference_generation",
+            assistantReply: "我会按参考图关系生成。",
+            intentSummary: "Reference image generation.",
+            contextUsage: {
+              useMessageImages: true,
+              useSelectedImage: false,
+              usePreviousImageAnalysis: false,
+              usePreviousGeneratedImages: false,
+              useRecentVisualBrief: false,
+              reason: "The user explicitly references image labels.",
+            },
+            confidence: 0.88,
+            needsClarification: false,
+            requiresCanvasExecution: true,
+          };
+        }
+        if (normalized.includes("再来一版")) {
+          return {
+            replyType: "clarification",
+            assistantReply: "需要确认要延续哪一版。",
+            intentSummary: "Ambiguous continuation.",
+            contextUsage: {
+              useMessageImages: false,
+              useSelectedImage: false,
+              usePreviousImageAnalysis: false,
+              usePreviousGeneratedImages: false,
+              useRecentVisualBrief: false,
+              reason: "The request is too ambiguous without context.",
+            },
+            confidence: 0.45,
+            needsClarification: true,
+            clarificationQuestion: "你想基于哪张图或哪个方向再来一版？",
+            requiresCanvasExecution: false,
+          };
+        }
+        return {
+          replyType: "generate_images",
+          assistantReply: "我会规划新图片。",
+          intentSummary: "New image generation.",
+          contextUsage: {
+            useMessageImages: false,
+            useSelectedImage: false,
+            usePreviousImageAnalysis: false,
+            usePreviousGeneratedImages: false,
+            useRecentVisualBrief: false,
+            reason: "The user asks for a new image.",
+          },
+          generation: {
+            count,
+            mode: "new_images",
+            prompts: [
+              {
+                title: "New image",
+                finalImagePrompt: "Create a new image from the user request.",
+                referenceNodeIds: [],
+              },
+            ],
+          },
+          confidence: 0.82,
+          needsClarification: false,
+          requiresCanvasExecution: true,
+        };
+      },
+    },
     "./image-question-planner": {
       planImageQuestion: async ({ userMessage, visualTaskContextPack, referenceImages }) => {
         if (scenario !== "image_question") {
@@ -511,6 +682,11 @@ assert(textResult.diagnostic.plannerUsed === "text_to_image_planner", "text_to_i
 assert(textResult.diagnostic.createdImageNode, "text_to_image should create image node");
 assert(textResult.diagnostic.calledRunImageGeneration, "text_to_image should call run_image_generation");
 assert(textResult.diagnostic.imageUrlCount === 0, "text_to_image should not use image urls");
+assert(textResult.diagnostic.turnPlannerReplyType === "generate_images", "text_to_image turn planner reply type");
+assert(textResult.diagnostic.turnPlannerMode === "new_images", "text_to_image turn planner mode");
+assert(textResult.diagnostic.turnPlannerCount === 1, "text_to_image turn planner count");
+assert(textResult.diagnostic.existingGatewayRoute === "text_to_image", "text_to_image turn planner existing route");
+assert(textResult.diagnostic.turnPlannerDisagreesWithGateway === false, "text_to_image turn planner agrees with gateway");
 assert(hasRunImageGeneration(textResult.response), "text_to_image tool call");
 assert(getReferenceSourceIds(textResult.response).length === 0, "text_to_image should not bind references");
 assertPromptClean(getPrompt(textResult.response), "text_to_image prompt", [
@@ -539,6 +715,8 @@ assert(referenceResult.diagnostic.taskSwitchingExplicitIntent === "reference_ima
 assert(referenceResult.diagnostic.createdImageNode, "reference should create image node");
 assert(referenceResult.diagnostic.calledRunImageGeneration, "reference should call run_image_generation");
 assert(referenceResult.diagnostic.imageUrlCount >= 2, "reference should count reference images");
+assert(referenceResult.diagnostic.turnPlannerReplyType === "reference_generation", "reference turn planner reply type");
+assert(referenceResult.diagnostic.turnPlannerDisagreesWithGateway === false, "reference turn planner agrees");
 assert(getReferenceSourceIds(referenceResult.response).includes("product"), "reference should bind product image");
 assert(getReferenceSourceIds(referenceResult.response).includes("person"), "reference should bind person image");
 assertPromptClean(getPrompt(referenceResult.response), "reference prompt");
@@ -743,6 +921,9 @@ assert(
   imageQuestionResult.diagnostic.runReasoningReceivedImageUrl === true,
   "image question should record reasoning image_url delivery"
 );
+assert(imageQuestionResult.diagnostic.turnPlannerReplyType === "analyze_image", "image question turn planner reply type");
+assert(imageQuestionResult.diagnostic.existingGatewayRoute === "image_question", "image question turn planner gateway route");
+assert(imageQuestionResult.diagnostic.turnPlannerDisagreesWithGateway === false, "image question turn planner agrees");
 assert(
   imageQuestionResult.response.assistantMessage.imageQuestionContext?.status === "success",
   "successful image question should write continuation context"
@@ -823,6 +1004,39 @@ assertPromptClean(getPrompt(imageQuestionContinuationResult.response), "image_qu
   "taskSwitchingPolicy",
   "run_image_generation",
 ]);
+
+const analysisProductionDryRunResult = await runScenario("normal_chat", {
+  message: "根据分析帮我出3张这类型的图",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: [],
+    focusedNodeId: null,
+  }),
+  conversation: [imageQuestionResult.response.assistantMessage],
+  options: {},
+});
+assert(
+  analysisProductionDryRunResult.diagnostic.turnPlannerReplyType === "generate_images",
+  "analysis production dry-run reply type"
+);
+assert(
+  analysisProductionDryRunResult.diagnostic.turnPlannerMode === "same_type_as_previous",
+  "analysis production dry-run mode"
+);
+assert(analysisProductionDryRunResult.diagnostic.turnPlannerCount === 3, "analysis production dry-run count");
+assert(
+  analysisProductionDryRunResult.diagnostic.turnPlannerUsesPreviousImageAnalysis === true,
+  "analysis production dry-run uses previous image analysis"
+);
+assert(
+  analysisProductionDryRunResult.diagnostic.existingGatewayRoute === analysisProductionDryRunResult.diagnostic.gatewayRoute,
+  "analysis production dry-run records existing gateway route"
+);
+assert(
+  !analysisProductionDryRunResult.diagnostic.createdImageNode &&
+    !analysisProductionDryRunResult.diagnostic.calledRunImageGeneration,
+  "analysis production dry-run should not take over execution"
+);
 
 const textAfterImageQuestionResult = await runScenario("text_to_image", {
   message: "生成一个手上拿着扇子的女人",
@@ -1081,6 +1295,8 @@ assert(currentResult.diagnostic.gatewayRoute === "current_image_delta", "current
 assert(currentResult.diagnostic.executedRoute === "current_image_delta", "current delta executed route");
 assert(currentResult.diagnostic.plannerUsed === "gated_visual_task_planner", "current delta planner marker");
 assert(currentResult.diagnostic.imageUrlCount >= 1, "current delta should count current image");
+assert(currentResult.diagnostic.turnPlannerReplyType === "edit_current_image", "current delta turn planner reply type");
+assert(currentResult.diagnostic.turnPlannerDisagreesWithGateway === false, "current delta turn planner agrees");
 assert(getReferenceSourceIds(currentResult.response).includes("current"), "current delta should bind current image as base");
 assert(!getReferenceSourceIds(currentResult.response).includes("product"), "sourceReferenceNodeIds must not replace current base image");
 assert(getPrompt(currentResult.response).includes("Only add"), "current delta prompt should emphasize only requested change");
@@ -1405,12 +1621,29 @@ assert(normalChatResult.diagnostic.executedRoute === "normal_chat", "normal chat
 assert(normalChatResult.diagnostic.plannerUsed === "normal_chat_answer", "normal chat uses direct answer planner");
 assert(!normalChatResult.diagnostic.createdImageNode, "normal chat should not create image node");
 assert(!normalChatResult.diagnostic.calledRunImageGeneration, "normal chat should not call run_image_generation");
+assert(normalChatResult.diagnostic.turnPlannerReplyType === "answer_only", "normal chat turn planner reply type");
+assert(normalChatResult.diagnostic.turnPlannerDisagreesWithGateway === false, "normal chat turn planner agrees");
 assert(!hasRunImageGeneration(normalChatResult.response), "normal chat should not call tool");
 assert(normalChatResult.response.patches.every((patch) => patch.op !== "create_node"), "normal chat should not create nodes");
 assertNotIncludes(
   normalChatResult.response.assistantMessage.content,
   "Executable intents must include",
   "normal chat should not expose executable action schema errors"
+);
+
+const ambiguousContinuationDryRunResult = await runScenario("normal_chat", baseInput("再来一版"));
+assert(
+  ambiguousContinuationDryRunResult.diagnostic.turnPlannerReplyType === "clarification",
+  "ambiguous continuation dry-run should ask for clarification"
+);
+assert(
+  ambiguousContinuationDryRunResult.diagnostic.turnPlannerNeedsClarification === true,
+  "ambiguous continuation dry-run needs clarification"
+);
+assert(
+  !ambiguousContinuationDryRunResult.diagnostic.createdImageNode &&
+    !ambiguousContinuationDryRunResult.diagnostic.calledRunImageGeneration,
+  "ambiguous continuation dry-run should not take over execution"
 );
 assertNotIncludes(
   normalChatResult.response.assistantMessage.content,

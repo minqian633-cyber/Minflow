@@ -128,6 +128,8 @@ const visualTaskPlanner = read("src/lib/workflow-agent/visual-task-planner.ts");
 const finalImagePromptValidator = read("src/lib/workflow-agent/final-image-prompt-validator.ts");
 const visualTaskGateway = read("src/lib/workflow-agent/visual-task-gateway.ts");
 const visualTaskSwitchingPolicy = read("src/lib/workflow-agent/visual-task-switching-policy.ts");
+const visualAgentTurnSchemas = read("src/lib/workflow-agent/visual-agent-turn-schemas.ts");
+const visualAgentTurnPlanner = read("src/lib/workflow-agent/visual-agent-turn-planner.ts");
 const visualTextToImageSchemas = read("src/lib/workflow-agent/visual-text-to-image-schemas.ts");
 const visualTextToImagePlanner = read("src/lib/workflow-agent/visual-text-to-image-planner.ts");
 const imageQuestionPlanner = read("src/lib/workflow-agent/image-question-planner.ts");
@@ -645,6 +647,9 @@ assertIncludes(visualTaskGateway, "\"text_to_image\"", "visual task gateway text
 assertIncludes(visualTaskGateway, "\"reference_image_generation\"", "visual task gateway reference image route");
 assertIncludes(visualTaskGateway, "imageQuestionContinuationUsed", "visual task gateway diagnostics include image question continuation");
 assertIncludes(visualTaskGateway, "The current message explicitly asks to regenerate from the previous image analysis.", "visual task gateway routes analysis continuation");
+assertIncludes(visualTaskGateway, "VisualAgentTurnPlannerDryRunDiagnostic", "visual task gateway exposes turn planner dry-run diagnostic");
+assertIncludes(visualTaskGateway, "turnPlannerReplyType", "visual task runtime diagnostic records turn planner reply type");
+assertIncludes(visualTaskGateway, "turnPlannerDisagreesWithGateway", "visual task runtime diagnostic compares turn planner and gateway");
 assertIncludes(visualTaskGateway, "\"current_image_delta\"", "visual task gateway current image delta route");
 assertIncludes(visualTaskGateway, "effectiveCurrentImageCandidateCount", "visual task gateway can route selected images as current-image candidates");
 assertIncludes(visualTaskGateway, "The message asks to edit the current image, but no current image candidate is available.", "visual task gateway clarifies missing current image delta anchor");
@@ -659,6 +664,18 @@ assertIncludes(visualTextToImagePlanner, "planTextToImage", "isolated text-to-im
 assertIncludes(visualTextToImagePlanner, "There are no reference images", "text-to-image planner receives no images");
 assertIncludes(visualTextToImagePlanner, "Do not output patches, toolCalls, steps", "text-to-image planner cannot execute");
 assertIncludes(visualTextToImagePlanner, "no images are available in this route", "text-to-image planner blocks image context");
+assertIncludes(visualAgentTurnSchemas, "VisualAgentTurnPlan", "visual agent turn plan type");
+assertIncludes(visualAgentTurnSchemas, "answer_only", "visual agent turn plan answer-only reply type");
+assertIncludes(visualAgentTurnSchemas, "generate_images", "visual agent turn plan generation reply type");
+assertIncludes(visualAgentTurnSchemas, "same_type_as_previous", "visual agent turn plan same-type mode");
+assertIncludes(visualAgentTurnSchemas, "VISUAL_AGENT_TURN_MAX_GENERATION_COUNT", "visual agent turn plan caps generation count");
+assertIncludes(visualAgentTurnSchemas, "forbiddenPlanKeys", "visual agent turn plan forbids execution keys");
+assertIncludes(visualAgentTurnSchemas, "data:image", "visual agent turn plan forbids raw data urls");
+assertIncludes(visualAgentTurnPlanner, "planVisualAgentTurn", "visual agent turn planner helper");
+assertIncludes(visualAgentTurnPlanner, "runReasoning", "visual agent turn planner uses existing reasoning path");
+assertIncludes(visualAgentTurnPlanner, "dry-run planning", "visual agent turn planner is dry-run only");
+assertIncludes(visualAgentTurnPlanner, "knowledgeEnabled: false", "visual agent turn planner keeps knowledge disabled");
+assertIncludes(visualAgentTurnPlanner, "Safe turn context JSON", "visual agent turn planner uses safe context summary");
 assertIncludes(imageQuestionPlanner, "planImageQuestion", "image question planner helper");
 assertIncludes(imageQuestionPlanner, "image_url", "image question planner sends image_url blocks");
 assertIncludes(imageQuestionPlanner, "runReasoningReceivedImageUrl", "image question planner records image_url delivery");
@@ -672,6 +689,11 @@ assertIncludes(orchestrator, "plan.confidence < 0.65", "gated execution confiden
 assertIncludes(orchestrator, "finalImagePromptOverride: plan.finalImagePrompt", "gated execution uses validated GPT final prompt");
 assertIncludes(orchestrator, "decideVisualTaskRoute", "orchestrator computes visual task gateway dry-run route");
 assertIncludes(orchestrator, "visual_task_gateway_decision", "orchestrator logs visual task gateway diagnostics");
+assertIncludes(orchestrator, "planVisualAgentTurn", "orchestrator runs chat-first turn planner dry-run");
+assertIncludes(orchestrator, "visual_agent_turn_planner_dry_run_diagnostic", "orchestrator logs turn planner dry-run diagnostic");
+assertIncludes(orchestrator, "dryRunOnly: true", "turn planner diagnostic is marked dry-run only");
+assertIncludes(orchestrator, "knowledgeEnabled: false", "turn planner dry-run keeps knowledge disabled");
+assertIncludes(orchestrator, "getGatewayRuntimeDiagnosticFields", "runtime diagnostics include turn planner dry-run fields");
 assertIncludes(orchestrator, "canRunGatewayTextToImage", "orchestrator has consolidated text-to-image route guard");
 assertIncludes(orchestrator, "input.decision.route === \"text_to_image\"", "gateway only takes over isolated text-to-image route");
 assertIncludes(orchestrator, "allowsAmbientContextOverride", "text-to-image guard can ignore ambient visual context for explicit new tasks");
@@ -911,6 +933,9 @@ const { parseTextToImagePlan, validateTextToImagePlan } = loadTsRuntime("src/lib
 const { parseVisualTaskPlan } = loadTsRuntime("src/lib/workflow-agent/visual-task-plan-schemas.ts", {
   zod: require("zod"),
 });
+const { parseVisualAgentTurnPlan } = loadTsRuntime("src/lib/workflow-agent/visual-agent-turn-schemas.ts", {
+  zod: require("zod"),
+});
 const { visualTaskContextPackSchema } = loadTsRuntime("src/lib/workflow-agent/visual-task-context-pack.ts", {
   zod: require("zod"),
 });
@@ -930,6 +955,74 @@ const nodeDataImageUrlResult = resolveAgentUsableImage({
 });
 if (nodeDataImageUrlResult?.source !== "node" || nodeDataImageUrlResult.imageUrl !== "https://example.com/node-data-image.png") {
   throw new Error("Agent node adapter should resolve readable selected image URL from node.data.imageUrl");
+}
+
+const validTurnPlan = parseVisualAgentTurnPlan({
+  replyType: "generate_images",
+  assistantReply: "我会规划三张同类型图片。",
+  intentSummary: "Generate same-type images from previous analysis.",
+  contextUsage: {
+    useMessageImages: false,
+    useSelectedImage: false,
+    usePreviousImageAnalysis: true,
+    usePreviousGeneratedImages: false,
+    useRecentVisualBrief: false,
+    reason: "The user explicitly asks to generate from previous analysis.",
+  },
+  generation: {
+    count: 3,
+    mode: "same_type_as_previous",
+    variantStrategy: "same_direction_variants",
+    prompts: [
+      {
+        title: "方案 1",
+        finalImagePrompt: "Create a polished same-type image based on the previous analysis.",
+        referenceNodeIds: ["current"],
+      },
+    ],
+  },
+  confidence: 0.86,
+  needsClarification: false,
+  requiresCanvasExecution: true,
+});
+if (validTurnPlan.generation?.count !== 3 || validTurnPlan.contextUsage.usePreviousImageAnalysis !== true) {
+  throw new Error("VisualAgentTurnPlan should parse previous-analysis generation intent");
+}
+
+let rejectedUnsafeTurnPlan = false;
+try {
+  parseVisualAgentTurnPlan({
+    replyType: "generate_images",
+    assistantReply: "unsafe",
+    intentSummary: "unsafe",
+    contextUsage: {
+      useMessageImages: false,
+      useSelectedImage: false,
+      usePreviousImageAnalysis: false,
+      usePreviousGeneratedImages: false,
+      useRecentVisualBrief: false,
+      reason: "unsafe",
+    },
+    generation: {
+      count: 1,
+      mode: "new_images",
+      prompts: [
+        {
+          title: "unsafe",
+          finalImagePrompt: "run_image_generation with https://example.com/raw.png",
+          referenceNodeIds: [],
+        },
+      ],
+    },
+    confidence: 0.9,
+    needsClarification: false,
+    requiresCanvasExecution: true,
+  });
+} catch {
+  rejectedUnsafeTurnPlan = true;
+}
+if (!rejectedUnsafeTurnPlan) {
+  throw new Error("VisualAgentTurnPlan should reject unsafe tool/url output");
 }
 
 function assertGatewayRoute(decision, expectedRoute, label) {

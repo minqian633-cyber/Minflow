@@ -1,5 +1,6 @@
 import type { VisualBriefReferenceImage } from "./visual-brief-types";
 import type { VisualTaskContextPack } from "./visual-task-context-pack";
+import type { VisualAgentTurnGenerationMode, VisualAgentTurnReplyType } from "./visual-agent-turn-schemas";
 import {
   decideTaskContextPolicy,
   isExplicitNewTextToImageDecision,
@@ -89,7 +90,29 @@ export type VisualTaskRuntimeDiagnostic = {
   imageQuestionContinuationHasSourceImage?: boolean;
   imageQuestionContinuationHasAnalysisSummary?: boolean;
   imageQuestionContinuationSource?: "message_image" | "selected_image" | "current_image" | "recent_image_question" | "unknown";
+  turnPlannerReplyType?: VisualAgentTurnReplyType;
+  turnPlannerMode?: VisualAgentTurnGenerationMode;
+  turnPlannerCount?: number;
+  turnPlannerConfidence?: number;
+  turnPlannerUsesPreviousImageAnalysis?: boolean;
+  turnPlannerNeedsClarification?: boolean;
+  existingGatewayRoute?: VisualTaskRoute;
+  turnPlannerDisagreesWithGateway?: boolean;
+  turnPlannerFailureReason?: string;
 };
+
+export type VisualAgentTurnPlannerDryRunDiagnostic = Pick<
+  VisualTaskRuntimeDiagnostic,
+  | "turnPlannerReplyType"
+  | "turnPlannerMode"
+  | "turnPlannerCount"
+  | "turnPlannerConfidence"
+  | "turnPlannerUsesPreviousImageAnalysis"
+  | "turnPlannerNeedsClarification"
+  | "existingGatewayRoute"
+  | "turnPlannerDisagreesWithGateway"
+  | "turnPlannerFailureReason"
+>;
 
 export type VisualTaskGatewayDecision = {
   route: VisualTaskRoute;
@@ -103,6 +126,7 @@ export type VisualTaskGatewayDecision = {
   fallbackRoute?: VisualTaskRoute;
   diagnostic?: VisualTaskRouteDiagnostic;
   taskSwitchingDecision?: VisualTaskSwitchingDecision;
+  turnPlannerDryRunDiagnostic?: VisualAgentTurnPlannerDryRunDiagnostic;
 };
 
 export type DecideVisualTaskRouteInput = {
