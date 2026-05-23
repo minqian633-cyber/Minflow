@@ -398,6 +398,8 @@ function createHarness(scenario) {
             ? "这张图可以做电商海报，但建议强化主体层级、产品卖点和文字可读性。"
             : "这张图主要可以优化主体突出度、构图层次、光线一致性和产品展示清晰度。",
           imageCount: Math.max(1, imageCount),
+          imageSources: ["selected_node"],
+          runReasoningReceivedImageUrl: true,
         };
       },
     },
@@ -721,6 +723,95 @@ assert(
   "image question should return visual analysis text"
 );
 assertUserVisibleDiagnosticSafe(imageQuestionResult.response.assistantMessage.content, "image question user message");
+assert(imageQuestionResult.diagnostic.imageQuestionHasReadableImage === true, "image question should record readable image");
+assert(
+  imageQuestionResult.diagnostic.runReasoningReceivedImageUrl === true,
+  "image question should record reasoning image_url delivery"
+);
+
+const analyzeImageQuestionResult = await runScenario(
+  "image_question",
+  {
+    message: "分析下这张图",
+    canvasContext: createCanvasContext({
+      nodes: [currentNode],
+      selectedNodeIds: ["current"],
+      focusedNodeId: "current",
+    }),
+    conversation: [],
+    options: {
+      visualTaskContextPack: {
+        ...currentContextPack,
+        userMessage: "分析下这张图",
+        selectedImages: [
+          {
+            imageId: "node:current",
+            nodeId: "current",
+            label: "Image 1",
+            imageUrl: "https://mock.local/current.png",
+            title: "Current generated image",
+            source: "selected_node",
+            isGenerated: true,
+          },
+        ],
+      },
+    },
+  }
+);
+assert(analyzeImageQuestionResult.diagnostic.gatewayRoute === "image_question", "analyze image gateway route");
+assert(analyzeImageQuestionResult.diagnostic.executedRoute === "image_question", "analyze image executed route");
+assert(
+  analyzeImageQuestionResult.diagnostic.plannerUsed === "image_question_planner",
+  "analyze image should use image question planner"
+);
+assert(!analyzeImageQuestionResult.diagnostic.createdImageNode, "analyze image should not create image node");
+assert(!analyzeImageQuestionResult.diagnostic.calledRunImageGeneration, "analyze image should not generate image");
+
+let capturedImageQuestionReasoningInput = null;
+const directImageQuestionPlanner = loadTsModule("src/lib/workflow-agent/image-question-planner.ts", {
+  "@/lib/comfly": {
+    getComflyConfig: () => ({ reasoningModel: "mock-reasoning-model" }),
+    runReasoning: async (input) => {
+      capturedImageQuestionReasoningInput = input;
+      return { content: "这张图的构图、主体层级和光线关系都可以进一步优化。", parsePath: "mock" };
+    },
+  },
+});
+const directImageQuestionPlan = await directImageQuestionPlanner.planImageQuestion({
+  userMessage: "分析下这张图",
+  visualTaskContextPack: {
+    ...currentContextPack,
+    userMessage: "分析下这张图",
+    messageImages: [
+      {
+        imageId: "node:chip",
+        nodeId: "chip",
+        label: "Image 1",
+        imageUrl: "https://mock.local/chip.png",
+        title: "Current message image",
+        source: "message_chip",
+        isUserAttached: true,
+      },
+    ],
+    selectedImages: [],
+    currentImageCandidates: [],
+  },
+});
+const capturedUserMessage = capturedImageQuestionReasoningInput?.messages?.find((message) => message.role === "user");
+assert(Array.isArray(capturedUserMessage?.content), "image question runReasoning should receive multimodal content");
+assert(
+  capturedUserMessage.content.some(
+    (part) => part?.type === "image_url" && part.image_url?.url === "https://mock.local/chip.png"
+  ),
+  "image question runReasoning content should include image_url block"
+);
+assert(
+  capturedUserMessage.content
+    .filter((part) => part?.type === "text")
+    .every((part) => !part.text.includes("https://mock.local/chip.png")),
+  "image question should not pass image URLs only as plain text"
+);
+assert(directImageQuestionPlan.runReasoningReceivedImageUrl === true, "direct image question plan records image_url delivery");
 
 const emptyImageQuestionContextPack = {
   ...currentContextPack,
@@ -755,6 +846,14 @@ const emptyImageQuestionResult = await runScenario(
 assert(emptyImageQuestionResult.diagnostic.gatewayRoute === "image_question", "empty-url image question gateway route");
 assert(emptyImageQuestionResult.diagnostic.executedRoute === "image_question", "empty-url image question executed route");
 assert(emptyImageQuestionResult.diagnostic.failureCategory === "empty_image_url", "empty-url image question failure category");
+assert(
+  emptyImageQuestionResult.diagnostic.imageQuestionHasReadableImage === false,
+  "empty-url image question should record unreadable image"
+);
+assert(
+  emptyImageQuestionResult.diagnostic.runReasoningReceivedImageUrl === false,
+  "empty-url image question should not record reasoning image_url delivery"
+);
 assert(!emptyImageQuestionResult.diagnostic.createdImageNode, "empty-url image question should not create image node");
 assert(!emptyImageQuestionResult.diagnostic.calledRunImageGeneration, "empty-url image question should not call run_image_generation");
 assert(!hasRunImageGeneration(emptyImageQuestionResult.response), "empty-url image question should not call image generation tool");

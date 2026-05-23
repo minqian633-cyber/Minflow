@@ -650,6 +650,7 @@ assertIncludes(visualTextToImagePlanner, "Do not output patches, toolCalls, step
 assertIncludes(visualTextToImagePlanner, "no images are available in this route", "text-to-image planner blocks image context");
 assertIncludes(imageQuestionPlanner, "planImageQuestion", "image question planner helper");
 assertIncludes(imageQuestionPlanner, "image_url", "image question planner sends image_url blocks");
+assertIncludes(imageQuestionPlanner, "runReasoningReceivedImageUrl", "image question planner records image_url delivery");
 assertIncludes(imageQuestionPlanner, "visual Q&A only", "image question planner is not an execution route");
 assertIncludes(imageQuestionPlanner, "Do not create, edit, regenerate, or request image generation", "image question planner blocks generation");
 assertIncludes(orchestrator, "planVisualTaskWithGPT", "orchestrator calls GPT visual task planner");
@@ -675,6 +676,8 @@ assertIncludes(orchestrator, "buildGatewayImageQuestionPlan", "orchestrator has 
 assertIncludes(orchestrator, "visual_image_question_planner_started", "image question route has private planner start diagnostic");
 assertIncludes(orchestrator, "visual_image_question_planner_succeeded", "image question route has private planner success diagnostic");
 assertIncludes(orchestrator, "visual_image_question_planner_failed", "image question route has private planner failure diagnostic");
+assertIncludes(orchestrator, "imageQuestionHasReadableImage", "image question records readable image diagnostic");
+assertIncludes(orchestrator, "runReasoningReceivedImageUrl", "image question records reasoning image_url delivery diagnostic");
 assertIncludes(orchestrator, "visual_text_to_image_planner_failed", "text-to-image planner has private failure log");
 assertIncludes(orchestrator, "GPT 没能稳定整理出可执行的文生图提示词", "text-to-image failure uses friendly user message");
 assertIncludes(orchestrator, "canRunGatewayReferenceImageGeneration", "orchestrator has narrow gateway guard for reference image generation");
@@ -733,13 +736,13 @@ if (orchestrator.indexOf("await buildGatewayCurrentImageDeltaPlan") > orchestrat
   throw new Error("Gateway current image delta execution should run before reference image route execution");
 }
 if (
-  orchestrator.indexOf("if (visualTaskGatewayDecision.route === \"normal_chat\")") >
-  orchestrator.indexOf("if (visualTaskGatewayDecision.route === \"image_question\")")
+  orchestrator.indexOf("visualTaskGatewayDecision.route === \"image_question\"") >
+  orchestrator.indexOf("if (visualTaskGatewayDecision.route === \"normal_chat\")")
 ) {
-  throw new Error("Normal chat guard should run before image question route.");
+  throw new Error("Image question guard should run before normal chat so visual questions cannot be swallowed.");
 }
 if (
-  orchestrator.indexOf("if (visualTaskGatewayDecision.route === \"image_question\")") >
+  orchestrator.indexOf("visualTaskGatewayDecision.route === \"image_question\"") >
   orchestrator.indexOf("if (visualTaskGatewayDecision.route === \"clarification_needed\")")
 ) {
   throw new Error("Image question route should stop before visual clarification fallback.");
@@ -1323,6 +1326,41 @@ if (
   throw new Error("image question should require selected/current image context without triggering generation");
 }
 assertGatewayDiagnosticSafe(imageQuestionWithSelectedImageRoute, "image question with selected image route");
+
+const analyzeImageQuestionRoute = decideVisualTaskRoute({
+  userMessage: "分析下这张图",
+  visualTaskContextPack: {
+    messageImages: [],
+    selectedImages: [
+      {
+        imageId: "node:current",
+        nodeId: "current",
+        label: "Image 1",
+        imageUrl: "https://example.com/current.png",
+        source: "selected_node",
+      },
+    ],
+    currentImageCandidates: [
+      {
+        imageId: "node:current",
+        nodeId: "current",
+        label: "Image 1",
+        imageUrl: "https://example.com/current.png",
+        source: "selected_node",
+        priority: 100,
+        reason: "Selected current image.",
+      },
+    ],
+  },
+});
+assertGatewayRoute(analyzeImageQuestionRoute, "image_question", "analyze this image question route");
+if (
+  analyzeImageQuestionRoute.diagnostic?.inputSummary.hasImageQuestionIntent !== true ||
+  analyzeImageQuestionRoute.taskSwitchingDecision?.explicitIntent !== "image_question"
+) {
+  throw new Error("analyze this image should be handled as image_question by both policy and gateway");
+}
+assertGatewayDiagnosticSafe(analyzeImageQuestionRoute, "analyze this image question route");
 
 const posterImageQuestionRoute = decideVisualTaskRoute({
   userMessage: "这张图适合做电商海报吗？",

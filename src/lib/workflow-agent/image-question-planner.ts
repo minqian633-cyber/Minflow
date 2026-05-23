@@ -6,6 +6,8 @@ import type { VisualTaskContextImage, VisualTaskContextPack } from "./visual-tas
 export type ImageQuestionPlan = {
   answer: string;
   imageCount: number;
+  imageSources: VisualTaskContextImage["source"][];
+  runReasoningReceivedImageUrl: boolean;
 };
 
 const IMAGE_QUESTION_SYSTEM_PROMPT = [
@@ -168,5 +170,7 @@ export async function planImageQuestion(input: {
   return {
     answer,
     imageCount: images.length,
+    imageSources: Array.from(new Set(images.map((image) => image.source))),
+    runReasoningReceivedImageUrl: images.length > 0,
   };
 }

@@ -3189,6 +3189,9 @@ async function buildGatewayImageQuestionPlan(
       route: gatewayDecision.route,
       plannerUsed: "image_question_planner",
       imageUrlCount: imageQuestionPlan.imageCount,
+      imageQuestionImageCount: imageQuestionPlan.imageCount,
+      imageQuestionImageSource: imageQuestionPlan.imageSources[0],
+      runReasoningReceivedImageUrl: imageQuestionPlan.runReasoningReceivedImageUrl,
     });
     logVisualTaskRuntimeDiagnostic({
       gatewayRoute: gatewayDecision.route,
@@ -3197,6 +3200,10 @@ async function buildGatewayImageQuestionPlan(
       createdImageNode: false,
       calledRunImageGeneration: false,
       imageUrlCount: imageQuestionPlan.imageCount,
+      imageQuestionImageCount: imageQuestionPlan.imageCount,
+      imageQuestionHasReadableImage: imageQuestionPlan.imageCount > 0,
+      imageQuestionImageSource: imageQuestionPlan.imageSources[0],
+      runReasoningReceivedImageUrl: imageQuestionPlan.runReasoningReceivedImageUrl,
       hasReferenceImages,
       hasCurrentImageCandidate,
       hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
@@ -3206,10 +3213,15 @@ async function buildGatewayImageQuestionPlan(
     });
     return buildResponse(input.message, plan);
   } catch (error) {
+    const failureCategory = getImageQuestionFailureCategory({
+      visualTaskContextPack,
+      referenceImages: visualBriefReferenceImages,
+    });
     logPlannerEvent("visual_image_question_planner_failed", {
       route: gatewayDecision.route,
       plannerUsed: "image_question_planner",
       rejectedReason: summarizeWorkflowAgentSchemaError(error),
+      imageQuestionFailureReason: failureCategory,
     });
     logVisualTaskRuntimeDiagnostic({
       gatewayRoute: gatewayDecision.route,
@@ -3218,16 +3230,17 @@ async function buildGatewayImageQuestionPlan(
       createdImageNode: false,
       calledRunImageGeneration: false,
       imageUrlCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
+      imageQuestionImageCount: 0,
+      imageQuestionHasReadableImage: false,
+      imageQuestionFailureReason: failureCategory,
+      runReasoningReceivedImageUrl: false,
       hasReferenceImages,
       hasCurrentImageCandidate,
       hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
       promptCleanlinessStatus: "not_checked",
       fallbackOccurred: true,
       fallbackRoute: "image_question",
-      failureCategory: getImageQuestionFailureCategory({
-        visualTaskContextPack,
-        referenceImages: visualBriefReferenceImages,
-      }),
+      failureCategory,
       ...getTaskSwitchingRuntimeDiagnosticFields(gatewayDecision.taskSwitchingDecision),
     });
     return buildResponse(
@@ -3293,6 +3306,9 @@ export async function runWorkflowAgentOrchestrator(
     hasVisualTaskContextImages,
     selectedImageCount,
   });
+  const shouldForceImageQuestionRoute =
+    visualTaskGatewayDecision.taskSwitchingDecision?.explicitIntent === "image_question" &&
+    (visualBriefReferenceImages.length > 0 || hasVisualTaskContextImages);
 
   if (canRunIsolatedTextToImage) {
     try {
@@ -3471,17 +3487,17 @@ export async function runWorkflowAgentOrchestrator(
     );
   }
 
-  if (visualTaskGatewayDecision.route === "normal_chat") {
-    return await buildGatewayNormalChatPlan(input, visualBriefReferenceImages, visualTaskContextPack, visualTaskGatewayDecision);
-  }
-
-  if (visualTaskGatewayDecision.route === "image_question") {
+  if (visualTaskGatewayDecision.route === "image_question" || shouldForceImageQuestionRoute) {
     return await buildGatewayImageQuestionPlan(
       input,
       visualBriefReferenceImages,
       visualTaskContextPack,
       visualTaskGatewayDecision
     );
+  }
+
+  if (visualTaskGatewayDecision.route === "normal_chat") {
+    return await buildGatewayNormalChatPlan(input, visualBriefReferenceImages, visualTaskContextPack, visualTaskGatewayDecision);
   }
 
   if (visualTaskGatewayDecision.route === "clarification_needed") {

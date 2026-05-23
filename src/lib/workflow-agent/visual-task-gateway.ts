@@ -48,6 +48,11 @@ export type VisualTaskRouteDiagnostic = {
   usedSelectedImage?: boolean;
   usedHistoricalVisualContext?: boolean;
   taskSwitchingReason?: string;
+  imageQuestionImageCount?: number;
+  imageQuestionHasReadableImage?: boolean;
+  imageQuestionImageSource?: string;
+  imageQuestionFailureReason?: string;
+  runReasoningReceivedImageUrl?: boolean;
 };
 
 export type VisualTaskRuntimeDiagnostic = {
@@ -71,6 +76,11 @@ export type VisualTaskRuntimeDiagnostic = {
   usedSelectedImage?: boolean;
   usedHistoricalVisualContext?: boolean;
   taskSwitchingReason?: string;
+  imageQuestionImageCount?: number;
+  imageQuestionHasReadableImage?: boolean;
+  imageQuestionImageSource?: string;
+  imageQuestionFailureReason?: string;
+  runReasoningReceivedImageUrl?: boolean;
 };
 
 export type VisualTaskGatewayDecision = {
@@ -247,6 +257,9 @@ function hasImageQuestionIntent(normalizedMessage: string) {
     "什么问题",
     "帮我看看",
     "分析一下",
+    "分析下",
+    "看下这张图",
+    "看一下这张图",
     "评价一下",
     "点评一下",
     "适合做海报吗",
@@ -259,6 +272,8 @@ function hasImageQuestionIntent(normalizedMessage: string) {
     "可以优化",
     "好不好",
     "怎么样",
+    "这图怎么样",
+    "这个画面怎么样",
     "是否适合",
     "whatiswrong",
     "what is wrong",
@@ -343,6 +358,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
     hasVisualBriefCorrection: input.hasVisualBriefCorrection,
     hasSourceReferenceNodeIds,
   });
+  const imageQuestionRouteIntent = imageQuestionIntent || taskSwitchingDecision.explicitIntent === "image_question";
   const effectiveCurrentImageCandidateCount =
     currentImageCandidateCount > 0 ? currentImageCandidateCount : selectedImageCount + messageImageCount;
   const hasAnyImageContext = referenceImageCount > 0 || messageImageCount > 0 || selectedImageCount > 0 || currentImageCandidateCount > 0;
@@ -355,7 +371,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
       hasGenerationIntent: generationIntent || visualOutputIntent,
       hasCurrentImageDeltaIntent: currentImageDeltaIntent,
       hasReferenceImageIntent: referenceIntent,
-      hasImageQuestionIntent: imageQuestionIntent,
+      hasImageQuestionIntent: imageQuestionRouteIntent,
       hasNormalChatIntent: normalChatIntent,
     },
     imageContextSummary: {
@@ -409,7 +425,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
     });
   }
 
-  if (imageQuestionIntent && taskSwitchingDecision.explicitIntent === "image_question" && hasAnyImageContext) {
+  if (imageQuestionRouteIntent && taskSwitchingDecision.explicitIntent === "image_question" && hasAnyImageContext) {
     return createDecision({
       route: "image_question",
       confidence: 0.9,
@@ -424,7 +440,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
     });
   }
 
-  if (imageQuestionIntent && taskSwitchingDecision.explicitIntent === "image_question" && !hasAnyImageContext) {
+  if (imageQuestionRouteIntent && taskSwitchingDecision.explicitIntent === "image_question" && !hasAnyImageContext) {
     return createDecision({
       route: "clarification_needed",
       confidence: 0.86,
@@ -517,7 +533,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
     });
   }
 
-  if (imageQuestionIntent && hasUnavailableRequestedImageLabels) {
+  if (imageQuestionRouteIntent && hasUnavailableRequestedImageLabels) {
     return createDecision({
       route: "clarification_needed",
       confidence: 0.86,
@@ -533,7 +549,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
     });
   }
 
-  if (imageQuestionIntent && hasAnyImageContext) {
+  if (imageQuestionRouteIntent && hasAnyImageContext) {
     return createDecision({
       route: "image_question",
       confidence: 0.86,
@@ -548,7 +564,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
     });
   }
 
-  if (imageQuestionIntent && !hasAnyImageContext) {
+  if (imageQuestionRouteIntent && !hasAnyImageContext) {
     return createDecision({
       route: "clarification_needed",
       confidence: 0.84,
