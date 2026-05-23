@@ -227,6 +227,22 @@ const imageQuestionContextSchema = z
   })
   .strict();
 
+const visualAgentGenerationPlanSchema = z
+  .object({
+    type: z.literal("visual_agent_generation"),
+    status: z.enum(["executed", "failed"]),
+    source: z.literal("turn_planner"),
+    planId: z.string().trim().min(1).max(200),
+    originalUserMessage: z.string().trim().min(1).max(12000),
+    mode: z.enum(["new_images", "variants", "optimized_from_analysis", "same_type_as_previous", "reference_based"]),
+    count: z.number().int().min(1).max(4),
+    promptTitles: z.array(z.string().trim().min(1).max(120)).max(4).default([]),
+    generatedNodeIds: z.array(z.string().trim().min(1).max(240)).max(4).default([]),
+    sourceReferenceNodeIds: z.array(z.string().trim().min(1).max(240)).max(8).default([]),
+    createdAt: z.string().trim().min(1).max(80),
+  })
+  .strict();
+
 const workflowAgentVisualBriefTaskInputSchema = z.object({
   taskId: z.string().trim().min(1).max(200),
   parentTaskId: z.string().trim().min(1).max(200).optional(),
@@ -241,6 +257,7 @@ const agentMessageSchema = z.object({
   runId: z.string().min(1).optional(),
   visualBriefTaskRefs: z.array(visualBriefTaskRefSchema).max(4).optional(),
   imageQuestionContext: imageQuestionContextSchema.optional(),
+  visualAgentGenerationPlan: visualAgentGenerationPlanSchema.optional(),
 });
 
 const agentPatchSchema = z.discriminatedUnion("op", [

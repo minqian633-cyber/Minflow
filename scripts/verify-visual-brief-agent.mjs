@@ -142,6 +142,7 @@ const agentChatStore = read("src/lib/canvas-project-agent-chat-store.ts");
 const workflowTypes = read("src/components/workflow/workflow-types.ts");
 const imageRoute = read("src/app/api/ai/image/route.ts");
 const comfly = read("src/lib/comfly.ts");
+const agentsRules = read("AGENTS.md");
 
 [
   "product_reference",
@@ -173,6 +174,8 @@ assertIncludes(agentTypes, "visual_brief_continuation", "visual brief continuati
 assertIncludes(agentTypes, "visualBriefTaskRefs?: VisualBriefTaskRef[]", "agent message task refs metadata");
 assertIncludes(agentTypes, "ImageQuestionContext", "agent message image question context type");
 assertIncludes(agentTypes, "imageQuestionContext?: ImageQuestionContext", "agent message image question continuation metadata");
+assertIncludes(agentTypes, "VisualAgentGenerationPlanRef", "agent message visual agent generation plan ref type");
+assertIncludes(agentTypes, "visualAgentGenerationPlan?: VisualAgentGenerationPlanRef", "agent message visual agent generation metadata");
 assertIncludes(agentTypes, "visualBriefTask?: WorkflowAgentVisualBriefTaskInput", "visual brief task request option");
 assertIncludes(agentTypes, "visualBrief?: WorkflowVisualBriefMetadata", "create_node patch metadata");
 assertIncludes(agentTypes, "AgentImageGenerationSettings", "agent image settings type");
@@ -186,6 +189,7 @@ assertIncludes(agentSchemas, "visualBriefPlannerMessage", "visual brief correcti
 assertIncludes(agentSchemas, "visualBriefCorrection", "visual brief correction request schema");
 assertIncludes(agentSchemas, "visualBriefTaskRefSchema", "visual brief task ref message schema");
 assertIncludes(agentSchemas, "imageQuestionContextSchema", "image question continuation message schema");
+assertIncludes(agentSchemas, "visualAgentGenerationPlanSchema", "visual agent generation message schema");
 assertIncludes(agentSchemas, "workflowAgentVisualBriefTaskInputSchema", "visual brief task input schema");
 
 assertIncludes(orchestrator, "planVisualBrief", "orchestrator planner branch");
@@ -567,6 +571,8 @@ assertIncludes(
 );
 assertIncludes(hook, "hasRecentSuccessfulImageQuestionContext", "frontend detects image question continuation context");
 assertIncludes(hook, "imageQuestionContext", "frontend carries image question continuation metadata in conversation");
+assertIncludes(hook, "visualAgentGenerationPlan", "frontend carries visual agent generation metadata in conversation");
+assertIncludes(hook, "runParallelImageGenerationToolCalls", "frontend runs multiple image generation tool calls in parallel");
 assertIncludes(hook, "image_question_to_generation", "frontend keeps analysis-to-generation path separate from normal image questions");
 assertIncludes(hook, "isCurrentImageDeltaRequest", "frontend detects current image delta requests before source reference fallback");
 assertIncludes(hook, "currentImageDeltaReferenceNodes", "current image delta keeps current image references");
@@ -673,13 +679,18 @@ assertIncludes(visualAgentTurnSchemas, "forbiddenPlanKeys", "visual agent turn p
 assertIncludes(visualAgentTurnSchemas, "data:image", "visual agent turn plan forbids raw data urls");
 assertIncludes(visualAgentTurnPlanner, "planVisualAgentTurn", "visual agent turn planner helper");
 assertIncludes(visualAgentTurnPlanner, "runReasoning", "visual agent turn planner uses existing reasoning path");
-assertIncludes(visualAgentTurnPlanner, "dry-run planning", "visual agent turn planner is dry-run only");
+assertIncludes(visualAgentTurnPlanner, "only return the turn plan", "visual agent turn planner only returns a plan");
+assertIncludes(visualAgentTurnPlanner, "requiresCanvasExecution to true", "turn planner marks image generation as canvas execution");
+assertIncludes(visualAgentTurnPlanner, "this product, this item, this poster", "turn planner treats product analysis as image analysis when images exist");
 assertIncludes(visualAgentTurnPlanner, "knowledgeEnabled: false", "visual agent turn planner keeps knowledge disabled");
 assertIncludes(visualAgentTurnPlanner, "Safe turn context JSON", "visual agent turn planner uses safe context summary");
 assertIncludes(imageQuestionPlanner, "planImageQuestion", "image question planner helper");
 assertIncludes(imageQuestionPlanner, "image_url", "image question planner sends image_url blocks");
 assertIncludes(imageQuestionPlanner, "runReasoningReceivedImageUrl", "image question planner records image_url delivery");
 assertIncludes(imageQuestionPlanner, "primaryImage", "image question planner exposes safe primary image identity");
+assertIncludes(imageQuestionPlanner, "normalizeAssistantDisplayText", "image question planner preserves readable answer layout");
+assertIncludes(imageQuestionPlanner, "compact plain-text formatting", "image question prompt asks GPT for compact readable formatting");
+assertIncludes(imageQuestionPlanner, "horizontal rules like ---", "image question prompt blocks spacious markdown dividers");
 assertIncludes(imageQuestionPlanner, "visual Q&A only", "image question planner is not an execution route");
 assertIncludes(imageQuestionPlanner, "Do not create, edit, regenerate, or request image generation", "image question planner blocks generation");
 assertIncludes(orchestrator, "planVisualTaskWithGPT", "orchestrator calls GPT visual task planner");
@@ -690,9 +701,21 @@ assertIncludes(orchestrator, "finalImagePromptOverride: plan.finalImagePrompt", 
 assertIncludes(orchestrator, "decideVisualTaskRoute", "orchestrator computes visual task gateway dry-run route");
 assertIncludes(orchestrator, "visual_task_gateway_decision", "orchestrator logs visual task gateway diagnostics");
 assertIncludes(orchestrator, "planVisualAgentTurn", "orchestrator runs chat-first turn planner dry-run");
-assertIncludes(orchestrator, "visual_agent_turn_planner_dry_run_diagnostic", "orchestrator logs turn planner dry-run diagnostic");
-assertIncludes(orchestrator, "dryRunOnly: true", "turn planner diagnostic is marked dry-run only");
+assertIncludes(orchestrator, "visual_agent_turn_planner_diagnostic", "orchestrator logs turn planner diagnostic");
+assertIncludes(orchestrator, "visual_agent_brain_answer_only_first_response", "chat-first brain can answer before tool execution");
+assertIncludes(orchestrator, "visual_agent_brain_image_analysis_first_response", "chat-first brain can route image analysis before gateway execution");
+assertIncludes(orchestrator, "coerceExplicitGenerationTurnPlan", "orchestrator coerces explicit generation requests into canvas execution");
+assertIncludes(orchestrator, "hasExplicitImageGenerationExecutionIntent", "orchestrator detects explicit image generation execution intent");
+assertIncludes(orchestrator, "sanitizeTurnPlannerPlanForTaskSwitching", "orchestrator cleans turn planner historical context for new tasks");
+assertIncludes(orchestrator, "shouldAllowPreviousImageAnalysisForTurnGeneration", "orchestrator only allows previous image analysis for explicit continuations");
+assertIncludes(orchestrator, "hasPreviousAnalysisGenerationIntent", "orchestrator recognizes explicit analysis-to-generation continuation wording");
+assertIncludes(orchestrator, "Do not require the original analyzed image as an image reference", "analysis-based generation does not automatically bind the analyzed image");
+assertIncludes(orchestrator, "buildVisualAgentTurnGenerateImagesPlan", "orchestrator can execute turn planner image generation plans");
+assertIncludes(orchestrator, "visual_agent_turn_generate_images_executor_started", "turn planner executor has runtime diagnostic");
+assertIncludes(orchestrator, "visualAgentGenerationPlan", "turn planner executor writes assistant generation metadata");
 assertIncludes(orchestrator, "knowledgeEnabled: false", "turn planner dry-run keeps knowledge disabled");
+assertIncludes(agentsRules, "GPT 对话优先，Agent 只是 GPT 的手和画布工具，不是规则机器人。", "project rules lock GPT-first agent direction");
+assertIncludes(agentsRules, "Gateway、规则和校验层只能做安全兜底", "project rules demote gateway/rules to safety fallback");
 assertIncludes(orchestrator, "getGatewayRuntimeDiagnosticFields", "runtime diagnostics include turn planner dry-run fields");
 assertIncludes(orchestrator, "canRunGatewayTextToImage", "orchestrator has consolidated text-to-image route guard");
 assertIncludes(orchestrator, "input.decision.route === \"text_to_image\"", "gateway only takes over isolated text-to-image route");
@@ -706,6 +729,7 @@ assertIncludes(orchestrator, "buildTextToImageGeneratePlan", "orchestrator creat
 assertIncludes(orchestrator, "planTextToImage", "orchestrator calls isolated text-to-image planner");
 assertIncludes(orchestrator, "validateTextToImagePlan", "orchestrator validates isolated text-to-image prompt");
 assertIncludes(orchestrator, "planImageQuestion", "orchestrator calls image question planner");
+assertIncludes(orchestrator, "withAssistantMessageContent", "orchestrator separates full assistant message from short plan summary");
 assertIncludes(orchestrator, "buildGatewayImageQuestionPlan", "orchestrator has image question route wrapper");
 assertIncludes(orchestrator, "buildImageQuestionContext", "orchestrator stores safe image question continuation metadata");
 assertIncludes(orchestrator, "getRecentSuccessfulImageQuestionContext", "orchestrator can find previous successful image question context");
@@ -869,6 +893,9 @@ assertNotIncludes(normalChatHelperBody, "VisualBrief", "normal chat helper must 
 
 assertIncludes(normalChatPlanner, "planNormalChatAnswer", "normal chat planner exports direct answer helper");
 assertIncludes(normalChatPlanner, "runReasoning", "normal chat planner reuses reasoning model");
+assertIncludes(normalChatPlanner, "normalizeAssistantDisplayText", "normal chat planner preserves readable answer layout");
+assertIncludes(normalChatPlanner, "compact plain-text formatting", "normal chat prompt asks GPT for compact readable formatting");
+assertIncludes(normalChatPlanner, "horizontal rules like ---", "normal chat prompt blocks spacious markdown dividers");
 assertIncludes(normalChatPlanner, "actions", "normal chat planner forbids executable actions in prompt");
 assertIncludes(normalChatPlanner, "fallbackNormalChatAnswer", "normal chat planner has deterministic fallback");
 assertIncludes(normalChatPlanner, "tryParseJsonAnswer", "normal chat planner accepts JSON model output");
@@ -892,6 +919,28 @@ const plainNormalChatAnswer = await planNormalChatAnswer({
 });
 if (plainNormalChatAnswer.route !== "normal_chat" || !plainNormalChatAnswer.answer.includes("普通聊天")) {
   throw new Error("Normal chat planner should accept plain text model output");
+}
+mockNormalChatContent = ["I can help with:", "", "1. Image analysis", "2. Image generation"].join("\n");
+const multilineNormalChatAnswer = await planNormalChatAnswer({
+  userMessage: "What can you do?",
+  model: "mock-reasoning",
+});
+if (!multilineNormalChatAnswer.answer.includes("\n1. Image analysis\n2. Image generation")) {
+  throw new Error("Normal chat planner should preserve readable line breaks and lists");
+}
+mockNormalChatContent = ["---", "", "## Overview", "", "This stays readable.", "", "### 1. Main point", "", "> Keep it compact."].join("\n");
+const compactNormalChatAnswer = await planNormalChatAnswer({
+  userMessage: "Please format this.",
+  model: "mock-reasoning",
+});
+if (
+  compactNormalChatAnswer.answer.includes("---") ||
+  compactNormalChatAnswer.answer.includes("##") ||
+  compactNormalChatAnswer.answer.includes("\n\n\n") ||
+  !compactNormalChatAnswer.answer.includes("Overview:\nThis stays readable.") ||
+  !compactNormalChatAnswer.answer.includes("1. Main point:\n- Keep it compact.")
+) {
+  throw new Error("Normal chat planner should compact markdown-heavy model output");
 }
 mockNormalChatContent = JSON.stringify({ answer: "我可以帮你普通聊天、看图分析和生成图片。" });
 const jsonNormalChatAnswer = await planNormalChatAnswer({

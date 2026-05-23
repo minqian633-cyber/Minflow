@@ -22,6 +22,11 @@ const IMAGE_QUESTION_SYSTEM_PROMPT = [
   "Do not output JSON, patches, tool calls, steps, finalImagePrompt, or backend route names.",
   "Do not mention internal terms such as VisualTaskGateway, VisualBrief, VisualIntent, schema, Zod, run_image_generation, node, patch, toolCall, or validator.",
   "If the user asks for improvement suggestions, give concise and actionable visual feedback.",
+  "Use clear visual-analysis formatting. Prefer sections such as 总体判断, 优点, 问题, 优化建议, and 可用于出图的方向 when useful.",
+  "Do not compress the answer into one dense paragraph. Preserve readable line breaks and lists.",
+  "Use compact plain-text formatting instead of spacious Markdown formatting.",
+  "Do not use Markdown heading markers like #, ##, or ###, and do not use horizontal rules like ---.",
+  "Keep spacing tight with at most one blank line between sections.",
 ].join("\n");
 
 const INTERNAL_USER_VISIBLE_TERMS = [
@@ -104,12 +109,71 @@ export function collectImageQuestionImages(input: {
 }
 
 function sanitizeImageQuestionAnswer(answer: string) {
-  const normalized = answer.replace(/\s+/g, " ").trim();
+  const normalized = normalizeAssistantDisplayText(answer);
   if (!normalized) return "";
   if (INTERNAL_USER_VISIBLE_TERMS.some((term) => normalized.includes(term))) {
     return "我已经看过这张图。主要可以从主体突出度、构图层次、光线一致性、产品展示清晰度和文字可读性几个方向优化；建议优先减少背景干扰，让主体和核心卖点更明确。";
   }
   return normalized;
+}
+
+function normalizeAssistantDisplayText(value: string) {
+  const lines = value
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .split("\n")
+    .map(normalizeAssistantDisplayLine);
+  const compacted: string[] = [];
+  let previousBlank = false;
+  let previousWasSectionLabel = false;
+
+  for (const line of lines) {
+    if (!line) {
+      if (compacted.length === 0 || previousBlank || previousWasSectionLabel) continue;
+      compacted.push("");
+      previousBlank = true;
+      continue;
+    }
+
+    if (previousBlank && shouldAttachToPreviousLine(line, compacted[compacted.length - 2])) {
+      compacted.pop();
+    }
+
+    compacted.push(line);
+    previousBlank = false;
+    previousWasSectionLabel = isCompactSectionLabel(line);
+  }
+
+  return compacted.join("\n").trim();
+}
+
+function normalizeAssistantDisplayLine(value: string) {
+  let line = value.replace(/[ \t]+/g, " ").trim();
+  if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line)) return "";
+
+  const headingMatch = line.match(/^#{1,6}\s+(.+?)\s*#*$/);
+  if (headingMatch?.[1]) {
+    line = headingMatch[1].trim();
+    if (!/[：:。！？!?]$/.test(line)) {
+      line = `${line}:`;
+    }
+  }
+
+  line = line
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__([^_]+?)__/g, "$1")
+    .replace(/^>\s*/, "- ")
+    .replace(/^[*-]\s+/, "- ");
+
+  return line.trim();
+}
+
+function isCompactSectionLabel(value: string) {
+  return /[：:]$/.test(value);
+}
+
+function shouldAttachToPreviousLine(value: string, previousContent: string | undefined) {
+  return isCompactSectionLabel(previousContent ?? "") || /^[-*]\s+/.test(value) || /^\d+[.)、]\s+/.test(value);
 }
 
 export async function planImageQuestion(input: {
@@ -136,7 +200,8 @@ export async function planImageQuestion(input: {
         "Available image summaries without URLs:",
         JSON.stringify(images.map(contextImageSummary), null, 2),
         "",
-        "Answer in Chinese. Keep it concise and useful. Do not perform image generation.",
+        "Answer in Chinese. Keep it useful and visually scannable. Do not perform image generation.",
+        "When the question asks for analysis or suggestions, structure the answer with readable line breaks and short bullet/numbered lists.",
       ].join("\n"),
     },
     ...images.flatMap((image) => [

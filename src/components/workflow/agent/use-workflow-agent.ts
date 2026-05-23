@@ -2410,6 +2410,95 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       const initialNodes = snapshot?.nodes ?? latestNodesRef.current;
       const initialEdges = snapshot?.edges ?? latestEdgesRef.current;
 
+      const runParallelImageGenerationToolCalls = async () => {
+        const settledResults = await Promise.all(
+          toolCalls.map(async (toolCall) => {
+            const startedAt = new Date().toISOString();
+
+            if (runId) {
+              updateRunState(runId, (run) => ({
+                ...run,
+                steps: upsertToolCallStep(run.steps, toolCall, "running", {
+                  detail: `Running ${formatToolCallDisplayName(toolCall)}.`,
+                  startedAt,
+                  availableNodes: initialNodes,
+                }),
+              }));
+            }
+
+            try {
+              const toolResult = await executeSingleToolCall(toolCall, initialNodes, initialEdges);
+              if (runId) {
+                const completedAt = new Date().toISOString();
+                updateRunState(runId, (run) => ({
+                  ...run,
+                  steps: upsertToolCallStep(run.steps, toolCall, "completed", {
+                    detail: toolResult.prompt ? "Image prompt result was written." : "Tool result was written back to the target node.",
+                    startedAt,
+                    completedAt,
+                    availableNodes: latestNodesRef.current,
+                  }),
+                }));
+              }
+              return { toolCall, toolResult, error: null };
+            } catch (toolError) {
+              const failedNode = latestNodesRef.current.find((item) => item.id === toolCall.arguments.nodeId);
+              const formattedError = formatAgentToolError(toolError, failedNode?.data.error);
+              const message = formattedError.message;
+              config.addNotice(`${formatToolCallDisplayName(toolCall)} failed: ${message}`);
+              if (runId) {
+                const completedAt = new Date().toISOString();
+                updateRunState(runId, (run) => {
+                  const failedSteps = upsertToolCallStep(run.steps, toolCall, "failed", {
+                    detail: message,
+                    error: formattedError,
+                    startedAt,
+                    completedAt,
+                    availableNodes: latestNodesRef.current,
+                  });
+                  return {
+                    ...run,
+                    steps: failedSteps,
+                    summary: buildAgentRunFailureSummary({
+                      ...run,
+                      status: "failed",
+                      steps: failedSteps,
+                    }),
+                  };
+                });
+              }
+              return { toolCall, toolResult: null, error: formattedError };
+            }
+          })
+        );
+
+        for (const item of settledResults) {
+          if (item.toolResult) {
+            toolResults.push(item.toolResult);
+          }
+          if (item.error) {
+            hasFailure = true;
+            failedNodeIds.push(item.toolCall.arguments.nodeId);
+          }
+        }
+
+        if (runId) {
+          updateRunState(runId, (run) => ({
+            ...run,
+            status: hasFailure ? "failed" : "completed",
+            completedAt: new Date().toISOString(),
+          }));
+        }
+
+        const outcome = { hasFailure, toolResults, failedNodeIds } satisfies AgentFrontendToolRunOutcome;
+        updateVisualBriefTaskRefsForToolOutcome(runId, outcome);
+        return outcome;
+      };
+
+      if (toolCalls.length > 1 && toolCalls.every((toolCall) => toolCall.name === "run_image_generation")) {
+        return runParallelImageGenerationToolCalls();
+      }
+
       for (const [index, toolCall] of toolCalls.entries()) {
         const availableNodes = index === 0 ? initialNodes : latestNodesRef.current;
         const availableEdges = index === 0 ? initialEdges : latestEdgesRef.current;
@@ -3100,6 +3189,9 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         ...(message.runId ? { runId: message.runId } : {}),
         ...(message.visualBriefTaskRefs?.length ? { visualBriefTaskRefs: message.visualBriefTaskRefs } : {}),
         ...(message.imageQuestionContext ? { imageQuestionContext: message.imageQuestionContext } : {}),
+        ...(message.visualAgentGenerationPlan
+          ? { visualAgentGenerationPlan: message.visualAgentGenerationPlan }
+          : {}),
       }));
 
       if (universalDetailPageSession) {

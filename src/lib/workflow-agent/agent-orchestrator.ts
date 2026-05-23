@@ -47,6 +47,7 @@ import type {
   WorkflowAgentPlannerDraft,
   WorkflowAgentRunRequest,
   WorkflowAgentRunResponse,
+  VisualAgentGenerationPlanRef,
   WorkflowAgentVisualBriefTaskInput,
 } from "./agent-types";
 import type { VisualBriefPlan, VisualBriefReferenceImage, WorkflowVisualBriefMetadata } from "./visual-brief-types";
@@ -295,6 +296,16 @@ function buildResponse(message: string, plan: WorkflowAgentPlan): WorkflowAgentR
     patches: validatedPlan.patches,
     toolCalls: validatedPlan.toolCalls,
     requiresConfirmation: validatedPlan.requiresConfirmation,
+  };
+}
+
+function withAssistantMessageContent(response: WorkflowAgentRunResponse, content: string): WorkflowAgentRunResponse {
+  return {
+    ...response,
+    assistantMessage: {
+      ...response.assistantMessage,
+      content,
+    },
   };
 }
 
@@ -1928,6 +1939,210 @@ function buildTurnPlannerDryRunDiagnostic(input: {
   };
 }
 
+function parseRequestedImageCount(message: string) {
+  const normalized = message.replace(/\s+/g, "");
+  const digitMatch = normalized.match(/([1-4])(?:张|个|版|款|幅)?/);
+  if (digitMatch?.[1]) return Number(digitMatch[1]);
+  if (normalized.includes("四张") || normalized.includes("四个") || normalized.includes("四版")) return 4;
+  if (normalized.includes("三张") || normalized.includes("三个") || normalized.includes("三版")) return 3;
+  if (normalized.includes("两张") || normalized.includes("二张") || normalized.includes("两个") || normalized.includes("两版")) return 2;
+  return 1;
+}
+
+function hasExplicitImageGenerationExecutionIntent(message: string) {
+  const normalized = message.toLowerCase().replace(/\s+/g, "");
+  const hasImageTarget =
+    normalized.includes("图") ||
+    normalized.includes("图片") ||
+    normalized.includes("张") ||
+    normalized.includes("版") ||
+    normalized.includes("image") ||
+    normalized.includes("poster");
+  const hasGenerationVerb =
+    normalized.includes("出图") ||
+    normalized.includes("生成") ||
+    normalized.includes("画") ||
+    normalized.includes("做") ||
+    normalized.includes("出") ||
+    normalized.includes("generate") ||
+    normalized.includes("create") ||
+    normalized.includes("make");
+  return hasImageTarget && hasGenerationVerb;
+}
+
+function coerceExplicitGenerationTurnPlan(input: {
+  plan: VisualAgentTurnPlan | null;
+  userMessage: string;
+  recentImageQuestionContext?: ImageQuestionContext | null;
+  taskSwitchingDecision?: VisualTaskSwitchingDecision;
+}): VisualAgentTurnPlan | null {
+  const existingPlan = input.plan;
+  if (!hasExplicitImageGenerationExecutionIntent(input.userMessage)) return existingPlan;
+  if (existingPlan?.replyType === "generate_images" && existingPlan.generation) return existingPlan;
+  if (
+    existingPlan &&
+    !["answer_only", "clarification", "generate_images"].includes(existingPlan.replyType)
+  ) {
+    return existingPlan;
+  }
+
+  const count = parseRequestedImageCount(input.userMessage);
+  const usePreviousImageAnalysis = shouldAllowPreviousImageAnalysisForTurnGeneration({
+    userMessage: input.userMessage,
+    recentImageQuestionContext: input.recentImageQuestionContext,
+    taskSwitchingDecision: input.taskSwitchingDecision,
+  });
+  const analysisSummary = input.recentImageQuestionContext?.answerSummary?.trim();
+  const basePrompt = [
+    usePreviousImageAnalysis
+      ? "Create a same-type image based on the previous visual analysis and the referenced image."
+      : "Create an image based on the user's current request.",
+    `Current request: ${input.userMessage.trim()}`,
+    analysisSummary ? `Previous visual analysis guidance: ${analysisSummary}` : "",
+    "Keep the result polished, concrete, visually executable, and suitable for image generation.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return {
+    replyType: "generate_images",
+    assistantReply:
+      existingPlan?.assistantReply ||
+      `可以，我会根据你的要求在画布中生成 ${count} 张图片。`,
+    intentSummary:
+      existingPlan?.intentSummary ||
+      (usePreviousImageAnalysis
+        ? "Generate images from the previous image analysis."
+        : "Generate images from the user's current request."),
+    contextUsage: {
+      useMessageImages: false,
+      useSelectedImage: false,
+      usePreviousImageAnalysis,
+      usePreviousGeneratedImages: false,
+      useRecentVisualBrief: false,
+      reason: usePreviousImageAnalysis
+        ? "The user explicitly asks to generate images from the previous analysis."
+        : "The user explicitly asks to generate images.",
+    },
+    generation: {
+      count,
+      mode: usePreviousImageAnalysis ? "same_type_as_previous" : "new_images",
+      variantStrategy: count > 1 ? "same_direction_variants" : undefined,
+      prompts: Array.from({ length: count }, (_, index) => ({
+        title: count > 1 ? `方案 ${index + 1}` : "Generated image",
+        finalImagePrompt: basePrompt,
+        referenceNodeIds: [],
+      })),
+    },
+    confidence: Math.max(existingPlan?.confidence ?? 0, 0.78),
+    needsClarification: false,
+    clarificationQuestion: undefined,
+    requiresCanvasExecution: true,
+  };
+}
+
+function shouldAllowPreviousImageAnalysisForTurnGeneration(input: {
+  userMessage: string;
+  recentImageQuestionContext?: ImageQuestionContext | null;
+  taskSwitchingDecision?: VisualTaskSwitchingDecision;
+}) {
+  const explicitAnalysisContinuation =
+    input.taskSwitchingDecision?.explicitIntent === "image_question_to_generation" ||
+    hasPreviousAnalysisGenerationIntent(input.userMessage);
+  return Boolean(
+    input.recentImageQuestionContext?.answerSummary?.trim() &&
+      explicitAnalysisContinuation &&
+      !(input.taskSwitchingDecision ? isExplicitNewTextToImageDecision(input.taskSwitchingDecision) : false)
+  );
+}
+
+function hasPreviousAnalysisGenerationIntent(message: string) {
+  const normalized = message.toLowerCase().replace(/\s+/g, "");
+  const hasAnalysisAnchor =
+    normalized.includes("根据分析") ||
+    normalized.includes("上面分析") ||
+    normalized.includes("刚才分析") ||
+    normalized.includes("刚才的建议") ||
+    normalized.includes("你的建议") ||
+    normalized.includes("这类型") ||
+    normalized.includes("类似") ||
+    normalized.includes("这个方向") ||
+    normalized.includes("basedontheanalysis") ||
+    normalized.includes("basedonyouranalysis") ||
+    normalized.includes("basedonyoursuggestions");
+  const hasGenerationIntent =
+    normalized.includes("出图") ||
+    normalized.includes("出") ||
+    normalized.includes("生成") ||
+    normalized.includes("做") ||
+    normalized.includes("画") ||
+    normalized.includes("图") ||
+    normalized.includes("image") ||
+    normalized.includes("generate") ||
+    normalized.includes("create") ||
+    normalized.includes("make");
+  return hasAnalysisAnchor && hasGenerationIntent;
+}
+
+function sanitizeTurnPlannerPlanForTaskSwitching(input: {
+  plan: VisualAgentTurnPlan | null;
+  userMessage: string;
+  taskSwitchingDecision?: VisualTaskSwitchingDecision;
+  recentImageQuestionContext?: ImageQuestionContext | null;
+}): VisualAgentTurnPlan | null {
+  const plan = input.plan;
+  if (!plan) return null;
+
+  const shouldIgnoreHistoricalContext =
+    input.taskSwitchingDecision?.shouldIgnoreHistoricalVisualContext === true ||
+    (input.taskSwitchingDecision ? isExplicitNewTextToImageDecision(input.taskSwitchingDecision) : false);
+  const allowPreviousImageAnalysis = shouldAllowPreviousImageAnalysisForTurnGeneration({
+    userMessage: input.userMessage,
+    recentImageQuestionContext: input.recentImageQuestionContext,
+    taskSwitchingDecision: input.taskSwitchingDecision,
+  });
+  const shouldClearPreviousImageAnalysis = plan.contextUsage.usePreviousImageAnalysis && !allowPreviousImageAnalysis;
+  const shouldClearHistoricalContext =
+    shouldIgnoreHistoricalContext &&
+    (plan.contextUsage.useSelectedImage ||
+      plan.contextUsage.usePreviousGeneratedImages ||
+      plan.contextUsage.useRecentVisualBrief);
+
+  if (!shouldClearPreviousImageAnalysis && !shouldClearHistoricalContext) {
+    return plan;
+  }
+
+  const nextGeneration = plan.generation
+    ? {
+        ...plan.generation,
+        mode:
+          shouldClearPreviousImageAnalysis &&
+          (plan.generation.mode === "same_type_as_previous" || plan.generation.mode === "optimized_from_analysis")
+            ? "new_images"
+            : plan.generation.mode,
+        prompts: plan.generation.prompts.map((prompt) => ({
+          ...prompt,
+          referenceNodeIds: shouldIgnoreHistoricalContext ? [] : prompt.referenceNodeIds,
+        })),
+      }
+    : undefined;
+
+  return {
+    ...plan,
+    contextUsage: {
+      ...plan.contextUsage,
+      useSelectedImage: shouldIgnoreHistoricalContext ? false : plan.contextUsage.useSelectedImage,
+      usePreviousImageAnalysis: shouldClearPreviousImageAnalysis ? false : plan.contextUsage.usePreviousImageAnalysis,
+      usePreviousGeneratedImages: shouldIgnoreHistoricalContext ? false : plan.contextUsage.usePreviousGeneratedImages,
+      useRecentVisualBrief: shouldIgnoreHistoricalContext ? false : plan.contextUsage.useRecentVisualBrief,
+      reason: shouldClearPreviousImageAnalysis
+        ? "Task switching policy classified this turn as a new image generation task, so previous image analysis is ignored."
+        : plan.contextUsage.reason,
+    },
+    generation: nextGeneration,
+  };
+}
+
 function getGatewayRuntimeDiagnosticFields(
   decision?: VisualTaskGatewayDecision
 ): Pick<
@@ -2665,6 +2880,215 @@ function buildTextToImageGeneratePlan(input: {
   };
 }
 
+type TurnPlannerGenerationPrompt = NonNullable<VisualAgentTurnPlan["generation"]>["prompts"][number];
+
+function canRunVisualAgentTurnGenerateImages(plan: VisualAgentTurnPlan | null) {
+  return Boolean(
+    plan?.replyType === "generate_images" &&
+      plan.generation &&
+      !plan.needsClarification &&
+      plan.confidence >= 0.65
+  );
+}
+
+function getExistingImageNodeIds(context: AgentCanvasContext) {
+  return new Set(context.nodes.filter((node) => node.kind === "image").map((node) => node.id));
+}
+
+function getTurnPlannerReferenceNodeIds(input: {
+  context: AgentCanvasContext;
+  plan: VisualAgentTurnPlan;
+  prompt: TurnPlannerGenerationPrompt;
+  recentImageQuestionContext?: ImageQuestionContext | null;
+}) {
+  const existingImageNodeIds = getExistingImageNodeIds(input.context);
+  const referenceNodeIds = new Set<string>();
+
+  for (const nodeId of input.prompt.referenceNodeIds ?? []) {
+    if (existingImageNodeIds.has(nodeId)) referenceNodeIds.add(nodeId);
+  }
+
+  if (input.plan.contextUsage.useSelectedImage) {
+    for (const nodeId of input.context.selectedNodeIds) {
+      if (existingImageNodeIds.has(nodeId)) referenceNodeIds.add(nodeId);
+    }
+  }
+
+  return [...referenceNodeIds].slice(0, 8);
+}
+
+function buildTurnPlannerReferenceRoles(referenceNodeIds: string[]) {
+  return referenceNodeIds.map((nodeId, index) => ({
+    imageId: `node:${nodeId}`,
+    nodeId,
+    order: index + 1,
+    role: "style_reference" as const,
+    roleDescription: "Use this canvas image as a visual reference for subject, mood, style, or composition.",
+    mustPreserve: [],
+    mustNotCopy: ["Do not copy unreadable or distorted text from the reference image."],
+  }));
+}
+
+function buildTurnPlannerPrompt(input: {
+  message: string;
+  plan: VisualAgentTurnPlan;
+  prompt: TurnPlannerGenerationPrompt;
+  recentImageQuestionContext?: ImageQuestionContext | null;
+}) {
+  const basePrompt =
+    input.prompt.finalImagePrompt.trim() ||
+    input.plan.intentSummary.trim() ||
+    input.message.trim() ||
+    "Create a polished, high-quality image that follows the user's current request.";
+  const analysisSummary = input.recentImageQuestionContext?.answerSummary?.trim();
+  if (!input.plan.contextUsage.usePreviousImageAnalysis || !analysisSummary) {
+    return clampText(basePrompt, 7800);
+  }
+
+  return clampText(
+    [
+      "Use the previous visual analysis as creative guidance. Do not require the original analyzed image as an image reference unless the user explicitly asks to use or reference that image.",
+      `Current user request: ${input.message.trim()}`,
+      `Previous visual analysis guidance: ${analysisSummary}`,
+      `Positive image generation prompt: ${basePrompt}`,
+    ].join("\n\n"),
+    7800
+  );
+}
+
+function buildVisualAgentTurnGenerateImagesPlan(input: {
+  message: string;
+  context: AgentCanvasContext;
+  turnPlan: VisualAgentTurnPlan;
+  recentImageQuestionContext?: ImageQuestionContext | null;
+  imageGenerationSettings?: AgentImageGenerationSettings;
+}): { plan: WorkflowAgentPlan; generationPlanRef: VisualAgentGenerationPlanRef } {
+  const generation = input.turnPlan.generation;
+  if (!generation) {
+    throw new Error("Turn planner generation output is missing.");
+  }
+
+  const count = Math.min(4, Math.max(1, generation.count));
+  const createdAt = nowIso();
+  const basePrompt: TurnPlannerGenerationPrompt =
+    generation.prompts[0] ?? {
+      title: "Image 1",
+      finalImagePrompt: input.turnPlan.intentSummary || input.message,
+      referenceNodeIds: [],
+    };
+  const prompts = Array.from({ length: count }, (_, index) => generation.prompts[index] ?? basePrompt);
+  const createNodePatches: AgentPatch[] = [];
+  const referencePatches: AgentPatch[] = [];
+  const toolCalls: AgentToolCall[] = [];
+  const generatedNodeIds: string[] = [];
+  const promptTitles: string[] = [];
+  const allReferenceNodeIds = new Set<string>();
+  const anchorNodeId = input.context.selectedNodeIds[0];
+
+  prompts.forEach((prompt, index) => {
+    const imageNodeId = createId("agent_image");
+    const title = clampText(prompt.title || `Image ${index + 1}`, 80);
+    const referenceNodeIds = getTurnPlannerReferenceNodeIds({
+      context: input.context,
+      plan: input.turnPlan,
+      prompt,
+      recentImageQuestionContext: input.recentImageQuestionContext,
+    });
+    const finalImagePrompt = buildTurnPlannerPrompt({
+      message: input.message,
+      plan: input.turnPlan,
+      prompt,
+      recentImageQuestionContext: input.recentImageQuestionContext,
+    });
+    referenceNodeIds.forEach((nodeId) => allReferenceNodeIds.add(nodeId));
+    generatedNodeIds.push(imageNodeId);
+    promptTitles.push(title);
+    createNodePatches.push({
+      op: "create_node",
+      nodeId: imageNodeId,
+      nodeKind: "image",
+      position: buildNodePosition(input.context, 420 + index * 260, 40 + index * 40, anchorNodeId),
+      node: {
+        title,
+        eyebrow: "Image",
+        prompt: finalImagePrompt,
+        model: input.imageGenerationSettings?.model ?? "gpt-image-2",
+        mode: "generate",
+        status: "ready",
+        imageGenerationSettings: input.imageGenerationSettings,
+        visualBrief: {
+          originalUserMessage: input.message,
+          finalImagePrompt,
+          referenceRoles: buildTurnPlannerReferenceRoles(referenceNodeIds),
+          mustPreserve: [],
+          mustChange: [clampText(input.turnPlan.intentSummary, 500)],
+          negativeConstraints: [],
+          sourceReferenceNodeIds: referenceNodeIds,
+          createdAt,
+        },
+      },
+    });
+    for (const sourceNodeId of referenceNodeIds) {
+      referencePatches.push(
+        {
+          op: "create_edge",
+          sourceNodeId,
+          targetNodeId: imageNodeId,
+        },
+        {
+          op: "add_node_reference",
+          nodeId: imageNodeId,
+          sourceNodeId,
+        }
+      );
+    }
+    toolCalls.push({
+      id: createId("agent_tool"),
+      name: "run_image_generation",
+      arguments: { nodeId: imageNodeId },
+    });
+  });
+
+  const plan: WorkflowAgentPlan = {
+    source: LLM_PLAN_SOURCE,
+    intent: "create_image_node",
+    summary: `已根据你的这一轮要求规划 ${count} 张图片，正在画布中创建并生成。`,
+    estimatedNodeCount: count,
+    estimatedToolCallCount: count,
+    steps: [
+      makePlanStep("analysis", "理解本轮对话意图", "使用 Chat-first Turn Planner 判断这轮需要直接生成图片。"),
+      makePlanStep("planning", "整理可执行生图提示词", "把上一轮分析、当前要求和参考关系整理为可执行图片节点。"),
+      makePlanStep("patch", "创建图片节点", `在画布中创建 ${count} 个 image 节点。`),
+      makePlanStep("tool_call", "执行图片生成", "调用现有 run_image_generation，把结果回写到新 image 节点。"),
+    ],
+    actions: [],
+    patches: [
+      ...createNodePatches,
+      ...referencePatches,
+      { op: "show_notice", message: `已创建 ${count} 个图片节点，开始生成。` },
+    ],
+    toolCalls,
+    requiresConfirmation: false,
+  };
+
+  return {
+    plan,
+    generationPlanRef: {
+      type: "visual_agent_generation",
+      status: "executed",
+      source: "turn_planner",
+      planId: createId("visual_agent_generation"),
+      originalUserMessage: input.message,
+      mode: generation.mode,
+      count,
+      promptTitles,
+      generatedNodeIds,
+      sourceReferenceNodeIds: [...allReferenceNodeIds],
+      createdAt,
+    },
+  };
+}
+
 function getVisualBriefCorrectionTarget(
   context: AgentCanvasContext,
   targetNodeId: string
@@ -3312,7 +3736,7 @@ async function buildGatewayNormalChatPlan(
     };
     logPlannerEvent("visual_normal_chat_planner_succeeded", {
       route: "normal_chat",
-      answerLength: plan.summary.length,
+      answerLength: normalChatAnswer.answer.length,
     });
     logVisualTaskRuntimeDiagnostic({
       gatewayRoute: gatewayDecision?.route ?? "normal_chat",
@@ -3328,7 +3752,7 @@ async function buildGatewayNormalChatPlan(
       fallbackOccurred: false,
       ...getGatewayRuntimeDiagnosticFields(gatewayDecision),
     });
-    return buildResponse(input.message, plan);
+    return withAssistantMessageContent(buildResponse(input.message, plan), normalChatAnswer.answer);
   } catch (error) {
     const rejectedReason = summarizeWorkflowAgentSchemaError(error);
     logPlannerEvent("plan_rejected", {
@@ -3430,7 +3854,7 @@ async function buildGatewayImageQuestionPlan(
       fallbackOccurred: false,
       ...getGatewayRuntimeDiagnosticFields(gatewayDecision),
     });
-    const response = buildResponse(input.message, plan);
+    const response = withAssistantMessageContent(buildResponse(input.message, plan), imageQuestionPlan.answer);
     const imageQuestionContext = buildImageQuestionContext(imageQuestionPlan);
     return imageQuestionContext
       ? {
@@ -3526,6 +3950,7 @@ export async function runWorkflowAgentOrchestrator(
     (visualTaskContextPack?.messageImages.length ?? 0) > 0 ||
     (visualTaskContextPack?.selectedImages.length ?? 0) > 0 ||
     (visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0;
+  const hasCurrentImageCandidate = (visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0;
   const selectedImageCount = getSelectedImageSummaries(input.canvasContext).length;
   let turnPlannerPlan: VisualAgentTurnPlan | null = null;
   let turnPlannerFailureReason: string | undefined;
@@ -3542,6 +3967,18 @@ export async function runWorkflowAgentOrchestrator(
   } catch (error) {
     turnPlannerFailureReason = summarizeWorkflowAgentSchemaError(error);
   }
+  turnPlannerPlan = coerceExplicitGenerationTurnPlan({
+    plan: turnPlannerPlan,
+    userMessage: input.message,
+    recentImageQuestionContext,
+    taskSwitchingDecision: visualTaskGatewayDecision.taskSwitchingDecision,
+  });
+  turnPlannerPlan = sanitizeTurnPlannerPlanForTaskSwitching({
+    plan: turnPlannerPlan,
+    userMessage: input.message,
+    taskSwitchingDecision: visualTaskGatewayDecision.taskSwitchingDecision,
+    recentImageQuestionContext,
+  });
   visualTaskGatewayDecision = {
     ...visualTaskGatewayDecision,
     turnPlannerDryRunDiagnostic: buildTurnPlannerDryRunDiagnostic({
@@ -3550,9 +3987,9 @@ export async function runWorkflowAgentOrchestrator(
       existingGatewayRoute: visualTaskGatewayDecision.route,
     }),
   };
-  logPlannerEvent("visual_agent_turn_planner_dry_run_diagnostic", {
+  logPlannerEvent("visual_agent_turn_planner_diagnostic", {
     ...visualTaskGatewayDecision.turnPlannerDryRunDiagnostic,
-    dryRunOnly: true,
+    executorPhase: "planning_diagnostic",
     knowledgeEnabled: false,
   });
   const taskSwitchingRuntimeDiagnostic = getGatewayRuntimeDiagnosticFields(visualTaskGatewayDecision);
@@ -3566,6 +4003,155 @@ export async function runWorkflowAgentOrchestrator(
   const shouldForceImageQuestionRoute =
     visualTaskGatewayDecision.taskSwitchingDecision?.explicitIntent === "image_question" &&
     (visualBriefReferenceImages.length > 0 || hasVisualTaskContextImages);
+  const chatFirstImageQuestionDecision: VisualTaskGatewayDecision = {
+    ...visualTaskGatewayDecision,
+    route: "image_question",
+    reason: "Chat-first turn planner selected image analysis before gateway execution.",
+    shouldRunImageGeneration: false,
+    requiresImages: true,
+    allowsNoReferenceImages: false,
+    shouldUseSelectedOrCurrentImage: true,
+    shouldUseReferenceImages: true,
+  };
+
+  if (turnPlannerPlan?.replyType === "answer_only" && !turnPlannerPlan.needsClarification && !turnPlannerPlan.requiresCanvasExecution) {
+    logPlannerEvent("visual_agent_brain_answer_only_first_response", {
+      replyType: turnPlannerPlan.replyType,
+      confidence: turnPlannerPlan.confidence,
+      originalGatewayRoute: visualTaskGatewayDecision.route,
+      knowledgeEnabled: false,
+    });
+    return buildGatewayNormalChatPlan(
+      input,
+      visualBriefReferenceImages,
+      visualTaskContextPack,
+      visualTaskGatewayDecision
+    );
+  }
+
+  const shouldRunChatFirstImageAnalysis =
+    turnPlannerPlan?.replyType === "analyze_image" &&
+    !turnPlannerPlan.needsClarification &&
+    !visualTaskGatewayDecision.shouldRunImageGeneration &&
+    visualTaskGatewayDecision.route !== "reference_image_generation" &&
+    visualTaskGatewayDecision.route !== "current_image_delta" &&
+    visualTaskGatewayDecision.route !== "correction" &&
+    visualTaskGatewayDecision.taskSwitchingDecision?.explicitIntent !== "clarification_needed" &&
+    visualTaskGatewayDecision.taskSwitchingDecision?.explicitIntent !== "image_question_to_generation";
+
+  if (shouldRunChatFirstImageAnalysis && turnPlannerPlan) {
+    logPlannerEvent("visual_agent_brain_image_analysis_first_response", {
+      replyType: turnPlannerPlan.replyType,
+      confidence: turnPlannerPlan.confidence,
+      originalGatewayRoute: visualTaskGatewayDecision.route,
+      contextImageCount: Math.max(visualBriefReferenceImages.length, countVisualTaskContextImages(visualTaskContextPack)),
+      knowledgeEnabled: false,
+    });
+    return buildGatewayImageQuestionPlan(
+      input,
+      visualBriefReferenceImages,
+      visualTaskContextPack,
+      chatFirstImageQuestionDecision
+    );
+  }
+  const shouldRunTurnPlannerGenerateImages =
+    canRunVisualAgentTurnGenerateImages(turnPlannerPlan) &&
+    Boolean(
+      visualTaskGatewayDecision.route === "normal_chat" ||
+        (visualTaskGatewayDecision.route === "clarification_needed" &&
+          turnPlannerPlan?.contextUsage.usePreviousImageAnalysis) ||
+        visualTaskGatewayDecision.route === "unsupported" ||
+        visualTaskGatewayDecision.route === "text_to_image" ||
+        visualTaskGatewayDecision.taskSwitchingDecision?.explicitIntent === "image_question_to_generation"
+    ) &&
+    Boolean(
+      !canRunIsolatedTextToImage ||
+        (turnPlannerPlan?.generation?.count ?? 0) > 1 ||
+        turnPlannerPlan?.contextUsage.usePreviousImageAnalysis ||
+        turnPlannerPlan?.contextUsage.usePreviousGeneratedImages ||
+        turnPlannerPlan?.contextUsage.useSelectedImage ||
+        turnPlannerPlan?.generation?.mode !== "new_images"
+    );
+
+  if (shouldRunTurnPlannerGenerateImages && turnPlannerPlan?.generation) {
+    const turnGeneration = turnPlannerPlan.generation;
+    const needsPreviousAnalysis = Boolean(turnPlannerPlan.contextUsage.usePreviousImageAnalysis);
+    const hasPreviousAnalysisContext = Boolean(recentImageQuestionContext?.answerSummary?.trim());
+
+    if (needsPreviousAnalysis && !hasPreviousAnalysisContext) {
+      logVisualTaskRuntimeDiagnostic({
+        gatewayRoute: visualTaskGatewayDecision.route,
+        executedRoute: "text_to_image",
+        plannerUsed: "visual_agent_turn_planner",
+        createdImageNode: false,
+        calledRunImageGeneration: false,
+        imageUrlCount: 0,
+        hasReferenceImages: false,
+        hasCurrentImageCandidate: false,
+        hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
+        promptCleanlinessStatus: "not_checked",
+        fallbackOccurred: true,
+        fallbackRoute: "clarification_needed",
+        failureCategory: "visual_agent_turn_previous_analysis_source_missing",
+        ...taskSwitchingRuntimeDiagnostic,
+        ...getImageQuestionContinuationRuntimeDiagnosticFields({
+          used: needsPreviousAnalysis,
+          imageQuestionContext: recentImageQuestionContext,
+          hasSourceImage: false,
+        }),
+      });
+      return buildResponse(
+        input.message,
+        buildFallbackPlan(
+          "需要重新选择刚才分析过的图片。",
+          "我理解你想根据上一次分析继续出图，但当前找不到那张可用于生成的画布图片。请重新选择那张图，或重新发图后再让我生成。"
+        )
+      );
+    }
+
+    const { plan: turnGeneratePlan, generationPlanRef } = buildVisualAgentTurnGenerateImagesPlan({
+      message: input.message,
+      context: input.canvasContext,
+      turnPlan: turnPlannerPlan,
+      recentImageQuestionContext,
+      imageGenerationSettings: input.options?.imageGenerationSettings,
+    });
+    logPlannerEvent("visual_agent_turn_generate_images_executor_started", {
+      replyType: turnPlannerPlan.replyType,
+      mode: turnGeneration?.mode,
+      count: turnGeneration?.count,
+      usesPreviousImageAnalysis: turnPlannerPlan.contextUsage.usePreviousImageAnalysis,
+      sourceReferenceNodeCount: generationPlanRef.sourceReferenceNodeIds.length,
+      knowledgeEnabled: false,
+    });
+    logVisualTaskRuntimeDiagnostic({
+      gatewayRoute: visualTaskGatewayDecision.route,
+      executedRoute: "text_to_image",
+      plannerUsed: "visual_agent_turn_planner",
+      createdImageNode: planCreatesImageNode(turnGeneratePlan),
+      calledRunImageGeneration: planCallsRunImageGeneration(turnGeneratePlan),
+      imageUrlCount: generationPlanRef.sourceReferenceNodeIds.length,
+      hasReferenceImages: generationPlanRef.sourceReferenceNodeIds.length > 0,
+      hasCurrentImageCandidate,
+      hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
+      promptCleanlinessStatus: getPlanPromptCleanlinessStatus(turnGeneratePlan),
+      fallbackOccurred: false,
+      ...taskSwitchingRuntimeDiagnostic,
+      ...getImageQuestionContinuationRuntimeDiagnosticFields({
+        used: Boolean(turnPlannerPlan.contextUsage.usePreviousImageAnalysis),
+        imageQuestionContext: recentImageQuestionContext,
+        hasSourceImage: generationPlanRef.sourceReferenceNodeIds.length > 0,
+      }),
+    });
+    const response = buildResponse(input.message, turnGeneratePlan);
+    return {
+      ...response,
+      assistantMessage: {
+        ...response.assistantMessage,
+        visualAgentGenerationPlan: generationPlanRef,
+      },
+    };
+  }
 
   if (canRunIsolatedTextToImage) {
     try {

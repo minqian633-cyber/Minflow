@@ -13,6 +13,9 @@ const NORMAL_CHAT_SYSTEM_PROMPT = [
   "Do not output JSON, patches, tool calls, steps, executable actions, finalImagePrompt, or backend route names.",
   "Do not mention internal terms such as VisualTaskGateway, VisualBrief, VisualTaskPlanner, VisualIntent, schema, Zod, run_image_generation, node, patch, toolCall, executable action, or validator.",
   "When asked what you can do, describe capabilities in user-friendly terms: ordinary chat, image analysis, text-to-image generation, reference-image generation, current-image local edits, and follow-up corrections.",
+  "Use compact plain-text formatting. Prefer short labels, short paragraphs, and bullet or numbered lists when the answer has several points.",
+  "Do not use Markdown heading markers like #, ##, or ###, and do not use horizontal rules like ---.",
+  "Do not compress the answer into one dense paragraph, but keep spacing tight with at most one blank line between sections.",
 ].join("\n");
 
 const INTERNAL_USER_VISIBLE_TERMS = [
@@ -99,12 +102,71 @@ function fallbackNormalChatAnswer(userMessage: string) {
 }
 
 function sanitizeNormalChatAnswer(answer: string, userMessage: string) {
-  const normalized = (tryParseJsonAnswer(answer) ?? answer).replace(/\s+/g, " ").trim();
+  const normalized = normalizeAssistantDisplayText(tryParseJsonAnswer(answer) ?? answer);
   if (!normalized) return fallbackNormalChatAnswer(userMessage);
   if (INTERNAL_USER_VISIBLE_TERMS.some((term) => normalized.includes(term))) {
     return fallbackNormalChatAnswer(userMessage);
   }
   return normalized;
+}
+
+function normalizeAssistantDisplayText(value: string) {
+  const lines = value
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .split("\n")
+    .map(normalizeAssistantDisplayLine);
+  const compacted: string[] = [];
+  let previousBlank = false;
+  let previousWasSectionLabel = false;
+
+  for (const line of lines) {
+    if (!line) {
+      if (compacted.length === 0 || previousBlank || previousWasSectionLabel) continue;
+      compacted.push("");
+      previousBlank = true;
+      continue;
+    }
+
+    if (previousBlank && shouldAttachToPreviousLine(line, compacted[compacted.length - 2])) {
+      compacted.pop();
+    }
+
+    compacted.push(line);
+    previousBlank = false;
+    previousWasSectionLabel = isCompactSectionLabel(line);
+  }
+
+  return compacted.join("\n").trim();
+}
+
+function normalizeAssistantDisplayLine(value: string) {
+  let line = value.replace(/[ \t]+/g, " ").trim();
+  if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line)) return "";
+
+  const headingMatch = line.match(/^#{1,6}\s+(.+?)\s*#*$/);
+  if (headingMatch?.[1]) {
+    line = headingMatch[1].trim();
+    if (!/[：:。！？!?]$/.test(line)) {
+      line = `${line}:`;
+    }
+  }
+
+  line = line
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__([^_]+?)__/g, "$1")
+    .replace(/^>\s*/, "- ")
+    .replace(/^[*-]\s+/, "- ");
+
+  return line.trim();
+}
+
+function isCompactSectionLabel(value: string) {
+  return /[：:]$/.test(value);
+}
+
+function shouldAttachToPreviousLine(value: string, previousContent: string | undefined) {
+  return isCompactSectionLabel(previousContent ?? "") || /^[-*]\s+/.test(value) || /^\d+[.)、]\s+/.test(value);
 }
 
 export async function planNormalChatAnswer(input: {

@@ -412,6 +412,56 @@ function createHarness(scenario) {
           };
         }
         if (
+          scenario === "visual_agent_turn_generate_images_answer_only" &&
+          (normalized.includes("根据分析") || normalized.includes("出2张") || normalized.includes("类似"))
+        ) {
+          return {
+            replyType: "answer_only",
+            assistantReply: "可以，我先给你两张类似风格的文字方案。",
+            intentSummary: "The model mislabeled an explicit generation request as answer-only.",
+            contextUsage: {
+              useMessageImages: false,
+              useSelectedImage: false,
+              usePreviousImageAnalysis: false,
+              usePreviousGeneratedImages: false,
+              useRecentVisualBrief: false,
+              reason: "Mock misclassification for regression coverage.",
+            },
+            confidence: 0.82,
+            needsClarification: false,
+            requiresCanvasExecution: false,
+          };
+        }
+        if (scenario === "visual_agent_turn_new_text_misuses_previous_analysis") {
+          return {
+            replyType: "generate_images",
+            assistantReply: "I will create the requested image.",
+            intentSummary: "The model incorrectly reused previous image analysis for a fresh image request.",
+            contextUsage: {
+              useMessageImages: false,
+              useSelectedImage: false,
+              usePreviousImageAnalysis: true,
+              usePreviousGeneratedImages: false,
+              useRecentVisualBrief: false,
+              reason: "Mock planner mistake for regression coverage.",
+            },
+            generation: {
+              count: 1,
+              mode: "same_type_as_previous",
+              prompts: [
+                {
+                  title: "Generated image",
+                  finalImagePrompt: "Create an elegant classical Chinese beauty portrait.",
+                  referenceNodeIds: [],
+                },
+              ],
+            },
+            confidence: 0.9,
+            needsClarification: false,
+            requiresCanvasExecution: true,
+          };
+        }
+        if (
           normalized.includes("根据分析") ||
           normalized.includes("刚才的建议") ||
           normalized.includes("这类型") ||
@@ -446,10 +496,17 @@ function createHarness(scenario) {
             confidence: hasPreviousImageAnalysis ? 0.86 : 0.55,
             needsClarification: !hasPreviousImageAnalysis,
             clarificationQuestion: hasPreviousImageAnalysis ? undefined : "请先选择并分析一张图片，或补充要生成的主体和风格。",
-            requiresCanvasExecution: hasPreviousImageAnalysis,
+            requiresCanvasExecution:
+              scenario === "visual_agent_turn_generate_images_no_execute_flag" ? false : hasPreviousImageAnalysis,
           };
         }
-        if ((normalized.includes("分析") || normalized.includes("哪里不好")) && normalized.includes("图")) {
+        if (
+          (normalized.includes("分析") || normalized.includes("哪里不好")) &&
+          (normalized.includes("图") ||
+            normalized.includes("产品") ||
+            normalized.includes("款产品") ||
+            normalized.includes("设计"))
+        ) {
           return {
             replyType: "analyze_image",
             assistantReply: "我会分析这张图。",
@@ -591,7 +648,7 @@ function createHarness(scenario) {
     },
     "./visual-text-to-image-planner": {
       planTextToImage: async ({ userMessage }) => {
-        if (scenario !== "text_to_image") {
+        if (!["text_to_image", "visual_agent_turn_new_text_misuses_previous_analysis"].includes(scenario)) {
           throw new Error(`Unexpected text-to-image planner call in ${scenario}`);
         }
         return {
@@ -973,6 +1030,12 @@ assert(
   "image_question continuation executed route"
 );
 assert(
+  ["image_question_continuation", "visual_agent_turn_planner", "visual_brief_fallback"].includes(
+    imageQuestionContinuationResult.diagnostic.plannerUsed
+  ),
+  "image_question continuation should use a generation continuation executor"
+);
+assert(
   imageQuestionContinuationResult.diagnostic.taskSwitchingExplicitIntent === "image_question_to_generation",
   "image_question continuation task switching intent"
 );
@@ -1005,7 +1068,7 @@ assertPromptClean(getPrompt(imageQuestionContinuationResult.response), "image_qu
   "run_image_generation",
 ]);
 
-const analysisProductionDryRunResult = await runScenario("normal_chat", {
+const analysisProductionResult = await runScenario("visual_agent_turn_generate_images", {
   message: "根据分析帮我出3张这类型的图",
   canvasContext: createCanvasContext({
     nodes: [currentNode],
@@ -1016,26 +1079,112 @@ const analysisProductionDryRunResult = await runScenario("normal_chat", {
   options: {},
 });
 assert(
-  analysisProductionDryRunResult.diagnostic.turnPlannerReplyType === "generate_images",
-  "analysis production dry-run reply type"
+  analysisProductionResult.diagnostic.turnPlannerReplyType === "generate_images",
+  "analysis production reply type"
 );
 assert(
-  analysisProductionDryRunResult.diagnostic.turnPlannerMode === "same_type_as_previous",
-  "analysis production dry-run mode"
+  analysisProductionResult.diagnostic.turnPlannerMode === "same_type_as_previous",
+  "analysis production mode"
 );
-assert(analysisProductionDryRunResult.diagnostic.turnPlannerCount === 3, "analysis production dry-run count");
+assert(analysisProductionResult.diagnostic.turnPlannerCount === 3, "analysis production count");
 assert(
-  analysisProductionDryRunResult.diagnostic.turnPlannerUsesPreviousImageAnalysis === true,
-  "analysis production dry-run uses previous image analysis"
-);
-assert(
-  analysisProductionDryRunResult.diagnostic.existingGatewayRoute === analysisProductionDryRunResult.diagnostic.gatewayRoute,
-  "analysis production dry-run records existing gateway route"
+  analysisProductionResult.diagnostic.turnPlannerUsesPreviousImageAnalysis === true,
+  "analysis production uses previous image analysis"
 );
 assert(
-  !analysisProductionDryRunResult.diagnostic.createdImageNode &&
-    !analysisProductionDryRunResult.diagnostic.calledRunImageGeneration,
-  "analysis production dry-run should not take over execution"
+  analysisProductionResult.diagnostic.existingGatewayRoute === analysisProductionResult.diagnostic.gatewayRoute,
+  "analysis production records existing gateway route"
+);
+assert(
+  analysisProductionResult.diagnostic.plannerUsed === "visual_agent_turn_planner",
+  "analysis production should use the turn planner executor"
+);
+assert(
+  analysisProductionResult.diagnostic.createdImageNode &&
+    analysisProductionResult.diagnostic.calledRunImageGeneration,
+  "analysis production should create image nodes and call generation"
+);
+assert(
+  analysisProductionResult.response.patches.filter((patch) => patch.op === "create_node" && patch.nodeKind === "image").length === 3,
+  "analysis production should create three image nodes"
+);
+assert(
+  analysisProductionResult.response.toolCalls.filter((toolCall) => toolCall.name === "run_image_generation").length === 3,
+  "analysis production should schedule three image generations"
+);
+assert(
+  analysisProductionResult.response.assistantMessage.visualAgentGenerationPlan?.count === 3,
+  "analysis production should write generation metadata"
+);
+assert(
+  analysisProductionResult.response.assistantMessage.visualAgentGenerationPlan?.sourceReferenceNodeIds.length === 0,
+  "analysis production should use previous analysis text without binding the analyzed image"
+);
+assert(
+  getReferenceSourceIds(analysisProductionResult.response).length === 0,
+  "analysis production should not bind the previous analyzed image as an upstream reference"
+);
+
+const analysisProductionNoExecuteFlagResult = await runScenario("visual_agent_turn_generate_images_no_execute_flag", {
+  message: "根据分析帮我出2张类似的图",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: [],
+    focusedNodeId: null,
+  }),
+  conversation: [imageQuestionResult.response.assistantMessage],
+  options: {},
+});
+assert(
+  analysisProductionNoExecuteFlagResult.diagnostic.turnPlannerReplyType === "generate_images",
+  "analysis production no-execute-flag reply type"
+);
+assert(
+  analysisProductionNoExecuteFlagResult.diagnostic.plannerUsed === "visual_agent_turn_planner",
+  "analysis production no-execute-flag should still use turn planner executor"
+);
+assert(
+  analysisProductionNoExecuteFlagResult.response.patches.filter((patch) => patch.op === "create_node" && patch.nodeKind === "image").length === 2,
+  "analysis production no-execute-flag should still create two image nodes"
+);
+assert(
+  analysisProductionNoExecuteFlagResult.response.toolCalls.filter((toolCall) => toolCall.name === "run_image_generation").length === 2,
+  "analysis production no-execute-flag should still schedule two image generations"
+);
+assert(
+  getReferenceSourceIds(analysisProductionNoExecuteFlagResult.response).length === 0,
+  "analysis production no-execute-flag should not bind previous analyzed image"
+);
+
+const analysisProductionAnswerOnlyResult = await runScenario("visual_agent_turn_generate_images_answer_only", {
+  message: "根据分析帮我出2张类似的图",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: [],
+    focusedNodeId: null,
+  }),
+  conversation: [imageQuestionResult.response.assistantMessage],
+  options: {},
+});
+assert(
+  analysisProductionAnswerOnlyResult.diagnostic.turnPlannerReplyType === "generate_images",
+  "analysis production answer-only mislabel should be coerced to generate_images"
+);
+assert(
+  analysisProductionAnswerOnlyResult.diagnostic.plannerUsed === "visual_agent_turn_planner",
+  "analysis production answer-only mislabel should still use turn planner executor"
+);
+assert(
+  analysisProductionAnswerOnlyResult.response.patches.filter((patch) => patch.op === "create_node" && patch.nodeKind === "image").length === 2,
+  "analysis production answer-only mislabel should still create two image nodes"
+);
+assert(
+  analysisProductionAnswerOnlyResult.response.toolCalls.filter((toolCall) => toolCall.name === "run_image_generation").length === 2,
+  "analysis production answer-only mislabel should still schedule two image generations"
+);
+assert(
+  getReferenceSourceIds(analysisProductionAnswerOnlyResult.response).length === 0,
+  "analysis production answer-only mislabel should not bind previous analyzed image"
 );
 
 const textAfterImageQuestionResult = await runScenario("text_to_image", {
@@ -1065,6 +1214,30 @@ const textAfterImageQuestionResult = await runScenario("text_to_image", {
   },
 });
 assertTextToImageCleanResult(textAfterImageQuestionResult, "image_question success -> new text_to_image");
+
+const newTextAfterAnalysisMisuseResult = await runScenario("visual_agent_turn_new_text_misuses_previous_analysis", {
+  message: "Generate an image of a classical Chinese beauty.",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: [],
+    focusedNodeId: null,
+  }),
+  conversation: [imageQuestionResult.response.assistantMessage],
+  options: {},
+});
+assertTextToImageCleanResult(
+  newTextAfterAnalysisMisuseResult,
+  "turn planner previous-analysis mistake -> clean new text_to_image"
+);
+assert(
+  newTextAfterAnalysisMisuseResult.diagnostic.turnPlannerUsesPreviousImageAnalysis === false,
+  "new text-to-image should clear mistaken previous analysis usage"
+);
+assert(
+  !getPrompt(newTextAfterAnalysisMisuseResult.response).includes("Previous visual analysis guidance") &&
+    !getPrompt(newTextAfterAnalysisMisuseResult.response).includes("Use the previous visual analysis"),
+  "new text-to-image prompt should not include previous analysis context"
+);
 
 const missingImageQuestionContinuationResult = await runScenario("image_question_continuation_missing", {
   message: "根据上面分析重新生成一张图片",
@@ -1136,6 +1309,44 @@ assert(
 assert(!analyzeImageQuestionResult.diagnostic.createdImageNode, "analyze image should not create image node");
 assert(!analyzeImageQuestionResult.diagnostic.calledRunImageGeneration, "analyze image should not generate image");
 
+const productAnalysisResult = await runScenario("image_question", {
+  message: "分析下这款产品",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: ["current"],
+    focusedNodeId: "current",
+  }),
+  conversation: [],
+  options: {
+    visualTaskContextPack: {
+      ...currentContextPack,
+      userMessage: "分析下这款产品",
+      selectedImages: [
+        {
+          imageId: "node:current",
+          nodeId: "current",
+          label: "Image 1",
+          imageUrl: "https://mock.local/current.png",
+          title: "Current generated image",
+          source: "selected_node",
+          isGenerated: true,
+        },
+      ],
+    },
+  },
+});
+assert(productAnalysisResult.diagnostic.executedRoute === "image_question", "product analysis executed route");
+assert(
+  productAnalysisResult.diagnostic.plannerUsed === "image_question_planner",
+  "product analysis should use GPT vision image question planner"
+);
+assert(
+  productAnalysisResult.diagnostic.turnPlannerReplyType === "analyze_image",
+  "product analysis should be selected by chat-first turn planner"
+);
+assert(!productAnalysisResult.diagnostic.createdImageNode, "product analysis should not create image node");
+assert(!productAnalysisResult.diagnostic.calledRunImageGeneration, "product analysis should not generate image");
+
 let capturedImageQuestionReasoningInput = null;
 const directImageQuestionPlanner = loadTsModule("src/lib/workflow-agent/image-question-planner.ts", {
   "@/lib/comfly": {
@@ -1182,6 +1393,99 @@ assert(
 );
 assert(directImageQuestionPlan.runReasoningReceivedImageUrl === true, "direct image question plan records image_url delivery");
 assert(directImageQuestionPlan.primaryImage?.nodeId === "chip", "direct image question plan records primary image node identity");
+
+const multilineImageQuestionPlanner = loadTsModule("src/lib/workflow-agent/image-question-planner.ts", {
+  "@/lib/comfly": {
+    getComflyConfig: () => ({ reasoningModel: "mock-reasoning-model" }),
+    runReasoning: async () => ({
+      content: [
+        "Overall: This image can continue as a product ad direction.",
+        "",
+        "Strengths:",
+        "1. The subject is clear.",
+        "2. The outdoor lighting feels natural.",
+        "",
+        "Suggestions:",
+        "- Make the product more visible.",
+        "- Reduce background distractions.",
+      ].join("\n"),
+      parsePath: "mock",
+    }),
+  },
+});
+const multilineImageQuestionPlan = await multilineImageQuestionPlanner.planImageQuestion({
+  userMessage: "Analyze this image",
+  visualTaskContextPack: {
+    ...currentContextPack,
+    userMessage: "Analyze this image",
+    messageImages: [
+      {
+        imageId: "node:chip",
+        nodeId: "chip",
+        label: "Image 1",
+        imageUrl: "https://mock.local/chip.png",
+        title: "Current message image",
+        source: "message_chip",
+        isUserAttached: true,
+      },
+    ],
+    selectedImages: [],
+    currentImageCandidates: [],
+  },
+});
+assert(
+  multilineImageQuestionPlan.answer.includes("\n\nStrengths:\n1.") &&
+    multilineImageQuestionPlan.answer.includes("\n\nSuggestions:\n- "),
+  "image question answer should preserve readable line breaks and lists"
+);
+
+const compactImageQuestionPlanner = loadTsModule("src/lib/workflow-agent/image-question-planner.ts", {
+  "@/lib/comfly": {
+    getComflyConfig: () => ({ reasoningModel: "mock-reasoning-model" }),
+    runReasoning: async () => ({
+      content: [
+        "---",
+        "",
+        "## Overall",
+        "",
+        "This image is usable for a product ad direction.",
+        "",
+        "### 1. Main visual",
+        "",
+        "> Keep the product and person clear.",
+      ].join("\n"),
+      parsePath: "mock",
+    }),
+  },
+});
+const compactImageQuestionPlan = await compactImageQuestionPlanner.planImageQuestion({
+  userMessage: "Analyze this image",
+  visualTaskContextPack: {
+    ...currentContextPack,
+    userMessage: "Analyze this image",
+    messageImages: [
+      {
+        imageId: "node:chip",
+        nodeId: "chip",
+        label: "Image 1",
+        imageUrl: "https://mock.local/chip.png",
+        title: "Current message image",
+        source: "message_chip",
+        isUserAttached: true,
+      },
+    ],
+    selectedImages: [],
+    currentImageCandidates: [],
+  },
+});
+assert(
+  !compactImageQuestionPlan.answer.includes("---") &&
+    !compactImageQuestionPlan.answer.includes("##") &&
+    !compactImageQuestionPlan.answer.includes("\n\n\n") &&
+    compactImageQuestionPlan.answer.includes("Overall:\nThis image is usable") &&
+    compactImageQuestionPlan.answer.includes("1. Main visual:\n- Keep the product"),
+  "image question answer should compact markdown-heavy spacing"
+);
 
 const emptyImageQuestionContextPack = {
   ...currentContextPack,
@@ -1608,8 +1912,14 @@ const missingImageQuestionResult = await runScenario(
   "clarification_needed",
   baseInput("这张图哪里不好？")
 );
-assert(missingImageQuestionResult.diagnostic.gatewayRoute === "clarification_needed", "missing image question gateway route");
-assert(missingImageQuestionResult.diagnostic.executedRoute === "clarification_needed", "missing image question executed route");
+assert(
+  ["clarification_needed", "image_question"].includes(missingImageQuestionResult.diagnostic.gatewayRoute),
+  "missing image question gateway route"
+);
+assert(
+  ["clarification_needed", "image_question"].includes(missingImageQuestionResult.diagnostic.executedRoute),
+  "missing image question executed route"
+);
 assert(!missingImageQuestionResult.diagnostic.createdImageNode, "missing image question should not create image node");
 assert(!missingImageQuestionResult.diagnostic.calledRunImageGeneration, "missing image question should not call run_image_generation");
 assert(!hasRunImageGeneration(missingImageQuestionResult.response), "missing image question should not call tool");

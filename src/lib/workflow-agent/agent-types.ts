@@ -26,6 +26,25 @@ export type ImageQuestionContext = {
   answerSummary?: string;
   createdAt: string;
 };
+export type VisualAgentGenerationMode =
+  | "new_images"
+  | "variants"
+  | "optimized_from_analysis"
+  | "same_type_as_previous"
+  | "reference_based";
+export type VisualAgentGenerationPlanRef = {
+  type: "visual_agent_generation";
+  status: "executed" | "failed";
+  source: "turn_planner";
+  planId: string;
+  originalUserMessage: string;
+  mode: VisualAgentGenerationMode;
+  count: number;
+  promptTitles: string[];
+  generatedNodeIds: string[];
+  sourceReferenceNodeIds: string[];
+  createdAt: string;
+};
 export type AgentRunStatus =
   | "queued"
   | "running"
@@ -580,6 +599,7 @@ export type AgentMessage = {
   attachments?: AgentMessageAttachment[];
   visualBriefTaskRefs?: VisualBriefTaskRef[];
   imageQuestionContext?: ImageQuestionContext;
+  visualAgentGenerationPlan?: VisualAgentGenerationPlanRef;
 };
 
 export type WorkflowAgentRunRequest = {
