@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import type { NodeProps } from "@xyflow/react";
 import { Handle, Position, useReactFlow } from "@xyflow/react";
 import { Brush, ChevronDown, ChevronRight, Crop, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, Plus, Scissors, Sparkles } from "lucide-react";
+import ImageRedrawOverlay from "./redraw/ImageRedrawOverlay";
+import { useWorkflowRedrawContext } from "./redraw/redraw-context";
 import { DETAIL_PAGE_STITCH_WORKFLOW_ROLE } from "./workflow-detail-page-template";
 import type { WorkflowArtifact, WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams, WorkflowTextParams } from "./workflow-types";
 
@@ -14,6 +16,8 @@ const NODE_RESIZE_HISTORY_EVENT = "minflow:workflow-node-resize-history";
 const NODE_IMAGE_DOWNLOAD_EVENT = "minflow:workflow-node-image-download";
 const NODE_IMAGE_PREVIEW_EVENT = "minflow:workflow-node-image-preview";
 const NODE_IMAGE_SET_PRIMARY_EVENT = "minflow:workflow-node-image-set-primary";
+const NODE_IMAGE_REDRAW_SUBMIT_EVENT = "minflow:workflow-node-image-redraw-submit";
+const NODE_IMAGE_REDRAW_EXIT_EVENT = "minflow:workflow-node-redraw-exit";
 
 const imageToolbarActions: Array<{
   key: string;
@@ -120,7 +124,16 @@ function getLatestImageBatchArtifacts(data: WorkflowCanvasNode["data"]) {
   return [];
 }
 
-function ImageToolbar({ onDownload, onPreview }: { onDownload: (event: ReactMouseEvent<HTMLButtonElement>) => void; onPreview: (event: ReactMouseEvent<HTMLButtonElement>) => void }) {
+function ImageToolbar({
+  nodeId,
+  onDownload,
+  onPreview,
+}: {
+  nodeId: string;
+  onDownload: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+  onPreview: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+}) {
+  const { startRedraw } = useWorkflowRedrawContext();
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const [selectedRedrawOption, setSelectedRedrawOption] = useState(redrawMenuOptions[0].label);
   const toolActions: Array<{
@@ -159,6 +172,11 @@ function ImageToolbar({ onDownload, onPreview }: { onDownload: (event: ReactMous
                 if (!isRedrawAction) return;
                 event.preventDefault();
                 event.stopPropagation();
+                if (selectedRedrawOption === "重绘") {
+                  startRedraw(nodeId);
+                  setOpenMenuKey(null);
+                  return;
+                }
                 setOpenMenuKey((current) => (current === action.key ? null : action.key));
               }}
               className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-zinc-100 transition hover:bg-white/8"
@@ -183,6 +201,9 @@ function ImageToolbar({ onDownload, onPreview }: { onDownload: (event: ReactMous
                           event.stopPropagation();
                           setSelectedRedrawOption(option.label);
                           setOpenMenuKey(null);
+                          if (option.label === "重绘") {
+                            startRedraw(nodeId);
+                          }
                         }}
                         className={`flex w-full items-center gap-2 px-3 py-2 text-left transition ${
                           isSelected ? "bg-white/12 text-white" : "hover:bg-white/8 hover:text-white"
@@ -218,6 +239,7 @@ function ImageToolbar({ onDownload, onPreview }: { onDownload: (event: ReactMous
 
 export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
   const reactFlow = useReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>();
+  const { activeNodeId } = useWorkflowRedrawContext();
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null);
   const imageResizeRef = useRef<ImageResizeState | null>(null);
   const textResizeStartRef = useRef<{ width: number; height: number } | null>(null);
@@ -267,6 +289,14 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
   const isImageGenerating = data.kind === "image" && data.status === "running";
   const isVisualReverseRunning = data.kind === "text" && data.status === "running" && textParams?.mode === "reverse-prompt" && hasImageReference;
   const isNodeRunning = isImageGenerating || isVisualReverseRunning;
+  const isRedrawActive =
+    data.kind === "image" &&
+    activeNodeId === id &&
+    selected &&
+    Boolean(sourceImageUrl) &&
+    !isImageGenerating &&
+    !isLongImageStitchNode &&
+    !hasImageBatch;
   const handleOffset = data.kind === "text" ? -42 : -34;
   const textFrameWidth = Math.max(textBoxWidth, measuredTextBoxSize?.width ?? 0, 420);
   const textFrameHeight = Math.max(textBoxHeight, measuredTextBoxSize?.height ?? 0, 220);
@@ -453,6 +483,28 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
     [id, reactFlow]
   );
 
+  const updateImageParams = useCallback(
+    (params: Partial<WorkflowImageParams>) => {
+      reactFlow.setNodes((currentNodes) =>
+        currentNodes.map((node) => {
+          if (node.id !== id || node.data.kind !== "image" || node.data.status === "running") return node;
+
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              params: {
+                ...(node.data.params as WorkflowImageParams),
+                ...params,
+              },
+            },
+          };
+        })
+      );
+    },
+    [id, reactFlow]
+  );
+
   const startImageResize = useCallback(
     (event: React.PointerEvent<HTMLButtonElement>, mode: ImageResizeMode) => {
       if (!imageFrameSize) return;
@@ -560,6 +612,28 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
     [id]
   );
 
+  const submitImageRedraw = useCallback(
+    (payload: { prompt: string; maskDataUrl: string; maskWidth: number; maskHeight: number }) =>
+      new Promise<void>((resolve, reject) => {
+        window.dispatchEvent(
+          new CustomEvent(NODE_IMAGE_REDRAW_SUBMIT_EVENT, {
+            detail: {
+              nodeId: id,
+              ...payload,
+              onComplete: (result: { ok: boolean; error?: string }) => {
+                if (result.ok) {
+                  resolve();
+                  return;
+                }
+                reject(new Error(result.error || "局部重绘失败"));
+              },
+            },
+          })
+        );
+      }),
+    [id]
+  );
+
   const toggleImageBatchExpanded = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     event.stopPropagation();
@@ -573,8 +647,8 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
         <span>{displayTitle}</span>
         {data.kind === "image" && !isLongImageStitchNode ? <span className="ml-auto pr-2 text-xs text-zinc-400">上传</span> : null}
       </div>
-      {data.kind === "image" && sourceImageUrl && selected && !isImageGenerating && !isLongImageStitchNode && !hasImageBatch ? (
-        <ImageToolbar onDownload={requestImageDownload} onPreview={requestImagePreview} />
+      {data.kind === "image" && sourceImageUrl && selected && !isImageGenerating && !isLongImageStitchNode && !hasImageBatch && !isRedrawActive ? (
+        <ImageToolbar nodeId={id} onDownload={requestImageDownload} onPreview={requestImagePreview} />
       ) : null}
 
       <div
@@ -712,13 +786,25 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
                 style={{ backgroundImage: `url(${sourceImageUrl})` }}
               />
             )}
-            {!hasImageBatch ? (
+            {isRedrawActive && imageFrameSize && sourceImageWidth && sourceImageHeight && imageParams ? (
+              <ImageRedrawOverlay
+                frameSize={imageFrameSize}
+                naturalSize={{ width: sourceImageWidth, height: sourceImageHeight }}
+                imageParams={imageParams}
+                onExit={() => {
+                  window.dispatchEvent(new CustomEvent(NODE_IMAGE_REDRAW_EXIT_EVENT, { detail: { nodeId: id } }));
+                }}
+                onUpdateParams={updateImageParams}
+                onSubmit={submitImageRedraw}
+              />
+            ) : null}
+            {!hasImageBatch && !isRedrawActive ? (
             <div className="absolute bottom-5 left-5 right-5 flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/45 px-2.5 py-1.5 text-[11px] text-zinc-200 backdrop-blur">
               <ImageIcon className="h-3.5 w-3.5 shrink-0 text-[#52ffd5]" />
               <span className="min-w-0 truncate">{sourceImageName || "已加载图片"}</span>
             </div>
             ) : null}
-            {imageFrameSize ? (
+            {imageFrameSize && !isRedrawActive ? (
               <>
                 <button
                   type="button"

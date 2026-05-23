@@ -42,6 +42,7 @@ export interface GenerateImageInput {
   count?: number;
   model?: string;
   imageUrls?: string[];
+  maskDataUrl?: string;
   timeoutMs?: number;
 }
 
@@ -516,6 +517,10 @@ export async function generateImageWithEdit(input: GenerateImageInput) {
   for (const image of imageFiles) {
     formData.append("image[]", image.blob, image.filename);
   }
+  if (input.maskDataUrl) {
+    const mask = await imageUrlToBlob(input.maskDataUrl, imageFiles.length);
+    formData.append("mask", mask.blob, "mask.png");
+  }
 
   if (process.env.NODE_ENV === "development") {
     console.info("[image-debug] comfly edit request", {
@@ -527,6 +532,7 @@ export async function generateImageWithEdit(input: GenerateImageInput) {
       promptPreview: input.prompt.slice(0, 300),
       imageUrlsLength: imageUrls.length,
       imageUrlsSummary: imageUrls.map(summarizeImageUrl),
+      hasMask: Boolean(input.maskDataUrl),
     });
   }
 

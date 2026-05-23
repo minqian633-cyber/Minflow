@@ -23,6 +23,7 @@ type ImageQuality = "low" | "medium" | "high";
 const validAspectRatios = new Set<ImageAspectRatio>(["1:1", "3:4", "4:3", "2:3", "3:2", "4:5", "5:4", "16:9", "9:16", "21:9", "9:21"]);
 const MAX_IMAGE_ROUTE_REFERENCE_URL_CHARS = 4 * 1024 * 1024;
 const MAX_IMAGE_ROUTE_REFERENCE_URLS_TOTAL_CHARS = 14 * 1024 * 1024;
+const MAX_IMAGE_ROUTE_MASK_DATA_URL_CHARS = 8 * 1024 * 1024;
 
 class ImageGenerationInputError extends Error {
   status: number;
@@ -153,6 +154,31 @@ function assertImageUrlPayloadFitsRouteBudget(imageUrls: string[]) {
   }
 }
 
+function normalizeMaskDataUrl(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  const maskDataUrl = value.trim();
+  if (!maskDataUrl) return undefined;
+
+  if (!/^data:image\/png;base64,/i.test(maskDataUrl)) {
+    throw new ImageGenerationInputError("局部重绘遮罩必须是 PNG data URL。", 400);
+  }
+
+  if (maskDataUrl.length > MAX_IMAGE_ROUTE_MASK_DATA_URL_CHARS) {
+    throw new ImageGenerationInputError("局部重绘遮罩数据过大，已中止生成。请缩小图片尺寸或减少遮罩后重试。", 413);
+  }
+
+  return maskDataUrl;
+}
+
+function buildImageEditPrompt(userPrompt: string) {
+  const request = userPrompt.trim() || "自然修复/补全选中区域";
+  return [
+    "Edit only the selected masked area according to the user request.",
+    "Keep all unmasked areas, composition, lighting, perspective, style, and text unchanged as much as possible.",
+    `User request: ${request}`,
+  ].join(" ");
+}
+
 function logImageRouteDiagnostics(input: {
   promptLength: number;
   imageUrls: string[];
@@ -161,6 +187,7 @@ function logImageRouteDiagnostics(input: {
   quality: ImageQuality;
   size: string;
   model?: string;
+  hasMask?: boolean;
 }) {
   if (process.env.NODE_ENV !== "development") {
     console.info("[api/ai/image]", {
@@ -178,6 +205,7 @@ function logImageRouteDiagnostics(input: {
       imageInputKinds: Array.from(new Set(input.imageUrls.map(classifyImageUrl))),
       hasDataUrl: input.imageUrls.some((url) => url.startsWith("data:")),
       hasBlobUrl: input.imageUrls.some((url) => url.startsWith("blob:")),
+      hasMask: Boolean(input.hasMask),
     });
   }
 
@@ -196,6 +224,7 @@ function logImageRouteDiagnostics(input: {
     imageInputKinds: Array.from(new Set(input.imageUrls.map(classifyImageUrl))),
     hasDataUrl: input.imageUrls.some((url) => url.startsWith("data:")),
     hasBlobUrl: input.imageUrls.some((url) => url.startsWith("blob:")),
+    hasMask: Boolean(input.hasMask),
   });
 }
 
@@ -210,6 +239,7 @@ type ImageGenerationRouteInput = {
   count: number;
   imageUrls: string[];
   model?: string;
+  maskDataUrl?: string;
 };
 
 type ImageGenerationRouteResult = {
@@ -218,6 +248,18 @@ type ImageGenerationRouteResult = {
 };
 
 async function runImageGenerationRequest(input: ImageGenerationRouteInput): Promise<ImageGenerationRouteResult> {
+  if (input.maskDataUrl) {
+    if (input.imageUrls.length === 0) {
+      throw new ImageGenerationInputError("局部重绘需要提供原图。", 400);
+    }
+
+    if (!shouldUseImageEditEndpoint(input.model)) {
+      throw new ImageGenerationInputError("当前模型暂不支持局部重绘，请切换支持重绘的模型。", 400);
+    }
+
+    return generateImageWithEdit(input);
+  }
+
   if (input.imageUrls.length > 0 && shouldUseImageEditEndpoint(input.model)) {
     return generateImageWithEdit(input);
   }
@@ -344,28 +386,28 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
-
-    if (!prompt) {
-      return NextResponse.json({ error: "Prompt is required" }, { status: 400 });
-    }
-
     const ratio = normalizeAspectRatio(body.ratio);
     const resolution = normalizeResolution(body.resolution);
     const quality = normalizeQuality(body.quality);
     const size = getOutputSize(ratio, resolution);
     const count = clampCount(body.count);
     const imageUrls = normalizeImageUrls(body.imageUrls, getRequestOrigin(request));
+    const maskDataUrl = normalizeMaskDataUrl(body.maskDataUrl);
     const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
+    if (!prompt && !maskDataUrl) {
+      return NextResponse.json({ error: "Prompt is required" }, { status: 400 });
+    }
     assertImageUrlPayloadFitsRouteBudget(imageUrls);
-    logImageRouteDiagnostics({ promptLength: prompt.length, imageUrls, ratio, resolution, quality, size, model });
+    logImageRouteDiagnostics({ promptLength: prompt.length, imageUrls, ratio, resolution, quality, size, model, hasMask: Boolean(maskDataUrl) });
 
     const generationInput = {
-      prompt,
+      prompt: maskDataUrl ? buildImageEditPrompt(prompt) : prompt,
       size,
       quality,
       count,
       imageUrls,
       model,
+      maskDataUrl,
     };
     const result =
       count > 1 && imageUrls.length > 0
