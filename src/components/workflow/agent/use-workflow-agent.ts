@@ -1025,6 +1025,13 @@ function pruneVisualTaskContextPackForSwitching(
     };
   }
 
+  if (decision.explicitIntent === "image_question_to_generation") {
+    return {
+      ...contextPack,
+      recentVisualBriefTasks: [],
+    };
+  }
+
   if (decision.explicitIntent === "current_image_delta" || decision.explicitIntent === "clarification_needed") {
     return {
       ...contextPack,
@@ -1053,7 +1060,11 @@ function shouldSkipVisualBriefReferenceResolutionForRoute(
   taskSwitchingDecision: VisualTaskSwitchingDecision
 ) {
   if (isExplicitNewTextToImageDecision(taskSwitchingDecision)) return true;
-  if (taskSwitchingDecision.explicitIntent === "normal_chat" || taskSwitchingDecision.explicitIntent === "image_question") {
+  if (
+    taskSwitchingDecision.explicitIntent === "normal_chat" ||
+    taskSwitchingDecision.explicitIntent === "image_question" ||
+    taskSwitchingDecision.explicitIntent === "image_question_to_generation"
+  ) {
     return true;
   }
   if (decision.route === "image_question") return true;
@@ -1073,6 +1084,15 @@ function shouldSendVisualExecutionOptionsForRoute(
     return false;
   }
   return decision.route !== "normal_chat" && decision.route !== "image_question";
+}
+
+function hasRecentSuccessfulImageQuestionContext(messages: AgentMessage[]) {
+  return messages.some(
+    (message) =>
+      message.imageQuestionContext?.type === "image_question" &&
+      message.imageQuestionContext.status === "success" &&
+      message.imageQuestionContext.hasReadableImage
+  );
 }
 
 function clampUniversalDetailImageCount(value: unknown) {
@@ -3079,6 +3099,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         createdAt: message.createdAt,
         ...(message.runId ? { runId: message.runId } : {}),
         ...(message.visualBriefTaskRefs?.length ? { visualBriefTaskRefs: message.visualBriefTaskRefs } : {}),
+        ...(message.imageQuestionContext ? { imageQuestionContext: message.imageQuestionContext } : {}),
       }));
 
       if (universalDetailPageSession) {
@@ -3220,6 +3241,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           messages,
           resolveModelImageUrl: config.resolveModelImageUrl,
         });
+        const hasImageQuestionContext = hasRecentSuccessfulImageQuestionContext(messages);
         const taskSwitchingDecision = decideTaskContextPolicy({
           userMessage: requestMessage,
           messageImageCount: rawVisualTaskContextPack.messageImages.length,
@@ -3228,6 +3250,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           recentVisualBriefTaskCount: rawVisualTaskContextPack.recentVisualBriefTasks.length,
           hasSourceReferenceNodeIds: hasVisualTaskContextPackSourceReferences(rawVisualTaskContextPack),
           hasImageGenerationSettings: Boolean(args.imageGenerationSettings),
+          hasImageQuestionContext,
         });
         const visualTaskContextPack = pruneVisualTaskContextPackForSwitching(
           rawVisualTaskContextPack,
@@ -3236,6 +3259,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         const visualTaskGatewayPreview = decideVisualTaskRoute({
           userMessage: requestMessage,
           visualBriefReferenceImages: [],
+          hasImageQuestionContext,
           visualTaskContextPack,
         });
         const visualBriefInput: VisualBriefReferenceImageBuildResult =

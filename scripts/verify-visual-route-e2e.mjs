@@ -236,6 +236,9 @@ function createHarness(scenario) {
     "./visual-task-ir": {
       compileFinalImagePromptFromVisualTaskIR: (input) => {
         const message = input.userMessage ?? "";
+        if (message.includes("Previous visual analysis summary")) {
+          return "Use 图1 as the visual basis. Create an improved polished version with clearer subject hierarchy, cleaner lighting, fewer distracting background elements, and refined product or hand edges while preserving the main subject and visual intent.";
+        }
         if (message.includes("style") || message.includes("poster")) {
           return "Use the first reference image as the product identity source and the second reference image as the style and poster atmosphere reference. Generate a premium ecommerce poster while preserving the product appearance. Clean ecommerce headline or selling-point copy is allowed when it supports the design. Do not copy real brand logos.";
         }
@@ -388,6 +391,11 @@ function createHarness(scenario) {
         if (scenario !== "image_question") {
           throw new Error(`Unexpected image-question planner call in ${scenario}`);
         }
+        const primaryImage =
+          visualTaskContextPack?.selectedImages?.[0] ??
+          visualTaskContextPack?.messageImages?.[0] ??
+          visualTaskContextPack?.currentImageCandidates?.[0] ??
+          referenceImages?.[0];
         const imageCount =
           (visualTaskContextPack?.messageImages.length ?? 0) +
           (visualTaskContextPack?.selectedImages.length ?? 0) +
@@ -399,6 +407,13 @@ function createHarness(scenario) {
             : "这张图主要可以优化主体突出度、构图层次、光线一致性和产品展示清晰度。",
           imageCount: Math.max(1, imageCount),
           imageSources: ["selected_node"],
+          primaryImage: primaryImage
+            ? {
+                imageId: primaryImage.imageId ?? `node:${primaryImage.nodeId}`,
+                nodeId: primaryImage.nodeId,
+                source: primaryImage.source ?? "selected_node",
+              }
+            : undefined,
           runReasoningReceivedImageUrl: true,
         };
       },
@@ -728,6 +743,146 @@ assert(
   imageQuestionResult.diagnostic.runReasoningReceivedImageUrl === true,
   "image question should record reasoning image_url delivery"
 );
+assert(
+  imageQuestionResult.response.assistantMessage.imageQuestionContext?.status === "success",
+  "successful image question should write continuation context"
+);
+assert(
+  imageQuestionResult.response.assistantMessage.imageQuestionContext?.sourceNodeId === "current",
+  "image question continuation context should record source node id"
+);
+assert(
+  !JSON.stringify(imageQuestionResult.response.assistantMessage.imageQuestionContext).includes("https://"),
+  "image question continuation context should not store raw image url"
+);
+
+const imageQuestionContinuationResult = await runScenario("image_question_to_generation", {
+  message: "根据上面分析的图帮我重新生成一张图片",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: [],
+    focusedNodeId: null,
+  }),
+  conversation: [imageQuestionResult.response.assistantMessage],
+  options: {
+    visualTaskContextPack: {
+      ...currentContextPack,
+      userMessage: "根据上面分析的图帮我重新生成一张图片",
+      selectedImages: [
+        {
+          imageId: "node:current",
+          nodeId: "current",
+          label: "Image 1",
+          imageUrl: "https://mock.local/current.png",
+          title: "Current generated image",
+          source: "selected_node",
+          isGenerated: true,
+        },
+      ],
+      recentVisualBriefTasks: [],
+    },
+  },
+});
+assert(
+  imageQuestionContinuationResult.diagnostic.gatewayRoute === "reference_image_generation",
+  "image_question continuation gateway route"
+);
+assert(
+  imageQuestionContinuationResult.diagnostic.executedRoute === "reference_image_generation",
+  "image_question continuation executed route"
+);
+assert(
+  imageQuestionContinuationResult.diagnostic.taskSwitchingExplicitIntent === "image_question_to_generation",
+  "image_question continuation task switching intent"
+);
+assert(
+  imageQuestionContinuationResult.diagnostic.imageQuestionContinuationUsed === true,
+  "image_question continuation diagnostic should mark continuation"
+);
+assert(
+  imageQuestionContinuationResult.diagnostic.imageQuestionContinuationHasSourceImage === true,
+  "image_question continuation should find source image"
+);
+assert(
+  imageQuestionContinuationResult.diagnostic.imageQuestionContinuationHasAnalysisSummary === true,
+  "image_question continuation should use analysis summary"
+);
+assert(imageQuestionContinuationResult.diagnostic.createdImageNode, "image_question continuation should create image node");
+assert(
+  imageQuestionContinuationResult.diagnostic.calledRunImageGeneration,
+  "image_question continuation should call run_image_generation"
+);
+assert(hasRunImageGeneration(imageQuestionContinuationResult.response), "image_question continuation tool call");
+assert(
+  getReferenceSourceIds(imageQuestionContinuationResult.response).includes("current"),
+  "image_question continuation should bind previous analyzed image"
+);
+assertPromptClean(getPrompt(imageQuestionContinuationResult.response), "image_question continuation prompt", [
+  "image_question",
+  "Gateway",
+  "taskSwitchingPolicy",
+  "run_image_generation",
+]);
+
+const textAfterImageQuestionResult = await runScenario("text_to_image", {
+  message: "生成一个手上拿着扇子的女人",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: ["current"],
+    focusedNodeId: "current",
+  }),
+  conversation: [imageQuestionResult.response.assistantMessage],
+  options: {
+    visualTaskContextPack: {
+      ...currentContextPack,
+      userMessage: "生成一个手上拿着扇子的女人",
+      selectedImages: [
+        {
+          imageId: "node:current",
+          nodeId: "current",
+          label: "Image 1",
+          imageUrl: "https://mock.local/current.png",
+          title: "Current generated image",
+          source: "selected_node",
+          isGenerated: true,
+        },
+      ],
+    },
+  },
+});
+assertTextToImageCleanResult(textAfterImageQuestionResult, "image_question success -> new text_to_image");
+
+const missingImageQuestionContinuationResult = await runScenario("image_question_continuation_missing", {
+  message: "根据上面分析重新生成一张图片",
+  canvasContext: createCanvasContext({ nodes: [currentNode], selectedNodeIds: [] }),
+  conversation: [
+    {
+      id: "assistant_failed_image_question",
+      role: "assistant",
+      content: "Image question failed.",
+      createdAt: "2026-05-21T00:00:00.000Z",
+      imageQuestionContext: {
+        type: "image_question",
+        status: "failed",
+        hasReadableImage: false,
+        createdAt: "2026-05-21T00:00:00.000Z",
+      },
+    },
+  ],
+  options: {},
+});
+assert(
+  missingImageQuestionContinuationResult.diagnostic.gatewayRoute === "clarification_needed",
+  "failed image_question continuation should ask for clarification"
+);
+assert(
+  !missingImageQuestionContinuationResult.diagnostic.calledRunImageGeneration,
+  "failed image_question continuation should not generate"
+);
+assert(
+  !hasRunImageGeneration(missingImageQuestionContinuationResult.response),
+  "failed image_question continuation should not call image generation tool"
+);
 
 const analyzeImageQuestionResult = await runScenario(
   "image_question",
@@ -812,6 +967,7 @@ assert(
   "image question should not pass image URLs only as plain text"
 );
 assert(directImageQuestionPlan.runReasoningReceivedImageUrl === true, "direct image question plan records image_url delivery");
+assert(directImageQuestionPlan.primaryImage?.nodeId === "chip", "direct image question plan records primary image node identity");
 
 const emptyImageQuestionContextPack = {
   ...currentContextPack,

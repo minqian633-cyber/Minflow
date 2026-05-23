@@ -21,7 +21,7 @@ import {
 } from "./visual-task-gateway";
 import { planTextToImage } from "./visual-text-to-image-planner";
 import { validateTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
-import { planImageQuestion } from "./image-question-planner";
+import { planImageQuestion, type ImageQuestionPlan } from "./image-question-planner";
 import { planNormalChatAnswer } from "./normal-chat-planner";
 import {
   isExplicitNewTextToImageDecision,
@@ -31,6 +31,8 @@ import type {
   AgentCanvasContext,
   AgentCanvasNodeSummary,
   AgentImageGenerationSettings,
+  ImageQuestionContext,
+  ImageQuestionContextSource,
   AgentMessage,
   AgentPatch,
   AgentRun,
@@ -1956,6 +1958,133 @@ function getImageQuestionFailureCategory(input: {
   return "image_question_planner_failed";
 }
 
+function mapImageQuestionContextSource(source: VisualTaskContextImage["source"] | undefined): ImageQuestionContextSource {
+  if (source === "message_chip") return "message_image";
+  if (source === "selected_node") return "selected_image";
+  if (source === "recent_generated" || source === "visual_brief_task") return "current_image";
+  return "unknown";
+}
+
+function buildImageQuestionContext(plan: ImageQuestionPlan): ImageQuestionContext | undefined {
+  if (plan.imageCount <= 0 || !plan.runReasoningReceivedImageUrl) return undefined;
+  const primaryImage = plan.primaryImage;
+  const imageSource = mapImageQuestionContextSource(primaryImage?.source ?? plan.imageSources[0]);
+  return {
+    type: "image_question",
+    status: "success",
+    ...(primaryImage?.nodeId ? { sourceNodeId: primaryImage.nodeId } : {}),
+    ...(primaryImage?.imageId ? { sourceImageId: primaryImage.imageId } : {}),
+    imageSource,
+    hasReadableImage: true,
+    answerSummary: clampText(plan.answer, 800),
+    createdAt: nowIso(),
+  };
+}
+
+function getRecentSuccessfulImageQuestionContext(conversation?: AgentMessage[]) {
+  for (const message of [...(conversation ?? [])].reverse()) {
+    const context = message.imageQuestionContext;
+    if (context?.type === "image_question" && context.status === "success" && context.hasReadableImage) {
+      return context;
+    }
+  }
+  return null;
+}
+
+function collectImageQuestionContextImages(visualTaskContextPack?: VisualTaskContextPack) {
+  return [
+    ...(visualTaskContextPack?.messageImages ?? []),
+    ...(visualTaskContextPack?.selectedImages ?? []),
+    ...(visualTaskContextPack?.currentImageCandidates ?? []),
+  ];
+}
+
+function isReadableContinuationImageUrl(value: string | undefined) {
+  const normalized = value?.trim();
+  return Boolean(normalized) && !normalized?.toLowerCase().startsWith("blob:");
+}
+
+function findImageQuestionContextImage(input: {
+  imageQuestionContext: ImageQuestionContext;
+  visualTaskContextPack?: VisualTaskContextPack;
+}) {
+  const images = collectImageQuestionContextImages(input.visualTaskContextPack);
+  if (input.imageQuestionContext.sourceNodeId) {
+    const byNode = images.find((image) => image.nodeId === input.imageQuestionContext.sourceNodeId);
+    if (byNode) return byNode;
+  }
+  if (input.imageQuestionContext.sourceImageId) {
+    const byImage = images.find((image) => image.imageId === input.imageQuestionContext.sourceImageId);
+    if (byImage) return byImage;
+  }
+  return undefined;
+}
+
+function resolveImageQuestionContinuationReferenceImage(input: {
+  imageQuestionContext: ImageQuestionContext | null;
+  canvasContext: AgentCanvasContext;
+  visualTaskContextPack?: VisualTaskContextPack;
+}): { referenceImage?: VisualBriefReferenceImage; failureCategory?: string } {
+  const imageQuestionContext = input.imageQuestionContext;
+  if (!imageQuestionContext) return { failureCategory: "image_question_continuation_context_missing" };
+
+  const contextImage = findImageQuestionContextImage({
+    imageQuestionContext,
+    visualTaskContextPack: input.visualTaskContextPack,
+  });
+  const sourceNodeId = imageQuestionContext.sourceNodeId ?? contextImage?.nodeId;
+  if (!sourceNodeId) return { failureCategory: "image_question_continuation_source_missing" };
+
+  const sourceNode = input.canvasContext.nodes.find((node) => node.id === sourceNodeId);
+  const imageUrl = contextImage?.imageUrl ?? sourceNode?.imageSummary?.usableImage?.imageUrl;
+  if (!isReadableContinuationImageUrl(imageUrl)) {
+    return { failureCategory: imageUrl ? "unsupported_image_url" : "empty_image_url" };
+  }
+
+  return {
+    referenceImage: {
+      nodeId: sourceNodeId,
+      order: 1,
+      label: "图1",
+      imageUrl: imageUrl as string,
+    },
+  };
+}
+
+function buildImageQuestionContinuationPlannerMessage(input: {
+  userMessage: string;
+  imageQuestionContext: ImageQuestionContext;
+}) {
+  const analysisSummary = clampText(input.imageQuestionContext.answerSummary ?? "", 900);
+  return [
+    input.userMessage,
+    "",
+    "Use 图1 as the visual basis for a new generated image.",
+    "Keep the main subject, overall intent, and useful visual identity from 图1.",
+    analysisSummary ? `Previous visual analysis summary:\n${analysisSummary}` : "Previous visual analysis summary is unavailable.",
+    "Turn the analysis into positive, executable visual improvements. Do not describe flaws as flaws in the final image; produce an improved version.",
+  ].join("\n");
+}
+
+function getImageQuestionContinuationRuntimeDiagnosticFields(input: {
+  used: boolean;
+  imageQuestionContext?: ImageQuestionContext | null;
+  hasSourceImage: boolean;
+}): Pick<
+  VisualTaskRuntimeDiagnostic,
+  | "imageQuestionContinuationUsed"
+  | "imageQuestionContinuationHasSourceImage"
+  | "imageQuestionContinuationHasAnalysisSummary"
+  | "imageQuestionContinuationSource"
+> {
+  return {
+    imageQuestionContinuationUsed: input.used,
+    imageQuestionContinuationHasSourceImage: input.hasSourceImage,
+    imageQuestionContinuationHasAnalysisSummary: Boolean(input.imageQuestionContext?.answerSummary),
+    imageQuestionContinuationSource: input.imageQuestionContext?.imageSource ?? "unknown",
+  };
+}
+
 function logVisualTaskRuntimeDiagnostic(diagnostic: VisualTaskRuntimeDiagnostic) {
   logPlannerEvent("visual_task_route_runtime_diagnostic", diagnostic);
 }
@@ -1972,6 +2101,13 @@ function canRunGatewayCorrection(input: {
 }
 
 function buildGatewayClarificationPlan(decision: VisualTaskGatewayDecision): WorkflowAgentPlan {
+  if (decision.taskSwitchingDecision?.reason.includes("previous image analysis")) {
+    return buildFallbackPlan(
+      "需要先有一张成功分析过的图片。",
+      "我识别到你想根据刚才的图片分析重新生成，但当前会话里没有可继承的成功看图分析。请重新选择图片并先分析一次，或直接补充要生成的主体、场景和风格。"
+    );
+  }
+
   if (decision.fallbackRoute === "image_question") {
     return buildFallbackPlan(
       "需要选择一张图片。",
@@ -2147,6 +2283,13 @@ async function buildGatewayReferenceImageGenerationPlan(input: {
   visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
   visualTaskContextPack?: VisualTaskContextPack;
   gatewayDecision: VisualTaskGatewayDecision;
+  imageQuestionContinuationDiagnostic?: Pick<
+    VisualTaskRuntimeDiagnostic,
+    | "imageQuestionContinuationUsed"
+    | "imageQuestionContinuationHasSourceImage"
+    | "imageQuestionContinuationHasAnalysisSummary"
+    | "imageQuestionContinuationSource"
+  >;
 }): Promise<WorkflowAgentPlan> {
   const referenceNodeIds = input.referenceImages.map((image) => image.nodeId).filter(Boolean);
   logPlannerEvent("visual_reference_image_generation_route_selected", {
@@ -2186,6 +2329,7 @@ async function buildGatewayReferenceImageGenerationPlan(input: {
         hasCorrectionContext: false,
         promptCleanlinessStatus: getPlanPromptCleanlinessStatus(routedPlan),
         fallbackOccurred: false,
+        ...input.imageQuestionContinuationDiagnostic,
         ...getTaskSwitchingRuntimeDiagnosticFields(input.gatewayDecision.taskSwitchingDecision),
       });
       logPlannerEvent("visual_reference_image_generation_planner_succeeded", {
@@ -2258,6 +2402,7 @@ async function buildGatewayReferenceImageGenerationPlan(input: {
       promptCleanlinessStatus: getPlanPromptCleanlinessStatus(fallbackPlan),
       fallbackOccurred: true,
       fallbackRoute: "reference_image_generation",
+      ...input.imageQuestionContinuationDiagnostic,
       ...getTaskSwitchingRuntimeDiagnosticFields(input.gatewayDecision.taskSwitchingDecision),
     });
     return fallbackPlan;
@@ -2285,6 +2430,7 @@ async function buildGatewayReferenceImageGenerationPlan(input: {
     fallbackOccurred: true,
     fallbackRoute: "reference_image_generation",
     failureCategory: "reference_image_generation_planner_failed",
+    ...input.imageQuestionContinuationDiagnostic,
     ...getTaskSwitchingRuntimeDiagnosticFields(input.gatewayDecision.taskSwitchingDecision),
   });
   return buildFallbackPlan(
@@ -3211,7 +3357,17 @@ async function buildGatewayImageQuestionPlan(
       fallbackOccurred: false,
       ...getTaskSwitchingRuntimeDiagnosticFields(gatewayDecision.taskSwitchingDecision),
     });
-    return buildResponse(input.message, plan);
+    const response = buildResponse(input.message, plan);
+    const imageQuestionContext = buildImageQuestionContext(imageQuestionPlan);
+    return imageQuestionContext
+      ? {
+          ...response,
+          assistantMessage: {
+            ...response.assistantMessage,
+            imageQuestionContext,
+          },
+        }
+      : response;
   } catch (error) {
     const failureCategory = getImageQuestionFailureCategory({
       visualTaskContextPack,
@@ -3277,10 +3433,12 @@ export async function runWorkflowAgentOrchestrator(
   const visualBriefReferenceImages = input.options?.visualBriefReferenceImages ?? [];
   const visualBriefCorrection = input.options?.visualBriefCorrection;
   const visualTaskContextPack = normalizeCurrentImageDeltaContextPack(input.options?.visualTaskContextPack);
+  const recentImageQuestionContext = getRecentSuccessfulImageQuestionContext(input.conversation);
   const visualTaskGatewayDecision = decideVisualTaskRoute({
     userMessage: input.message,
     visualBriefReferenceImages,
     hasVisualBriefCorrection: Boolean(visualBriefCorrection),
+    hasImageQuestionContext: Boolean(recentImageQuestionContext),
     visualTaskContextPack,
   });
   logPlannerEvent("visual_task_gateway_decision", {
@@ -3378,6 +3536,71 @@ export async function runWorkflowAgentOrchestrator(
         )
       );
     }
+  }
+
+  if (visualTaskGatewayDecision.taskSwitchingDecision?.explicitIntent === "image_question_to_generation") {
+    const resolvedContinuationReference = resolveImageQuestionContinuationReferenceImage({
+      imageQuestionContext: recentImageQuestionContext,
+      canvasContext: input.canvasContext,
+      visualTaskContextPack,
+    });
+    const continuationDiagnostic = getImageQuestionContinuationRuntimeDiagnosticFields({
+      used: true,
+      imageQuestionContext: recentImageQuestionContext,
+      hasSourceImage: Boolean(resolvedContinuationReference.referenceImage),
+    });
+
+    if (!recentImageQuestionContext || !resolvedContinuationReference.referenceImage) {
+      logVisualTaskRuntimeDiagnostic({
+        gatewayRoute: visualTaskGatewayDecision.route,
+        executedRoute: "reference_image_generation",
+        plannerUsed: "image_question_continuation",
+        createdImageNode: false,
+        calledRunImageGeneration: false,
+        imageUrlCount: 0,
+        hasReferenceImages: false,
+        hasCurrentImageCandidate: false,
+        hasCorrectionContext: false,
+        promptCleanlinessStatus: "not_checked",
+        fallbackOccurred: true,
+        fallbackRoute: "reference_image_generation",
+        failureCategory:
+          resolvedContinuationReference.failureCategory ?? "image_question_continuation_context_missing",
+        ...continuationDiagnostic,
+        ...taskSwitchingRuntimeDiagnostic,
+      });
+      return buildResponse(
+        input.message,
+        buildFallbackPlan(
+          "需要重新选择图片。",
+          "我识别到你想根据刚才的图片分析重新生成，但当前没有可读取的上一轮分析图片。请重新选择或重新添加那张图后再试。"
+        )
+      );
+    }
+
+    const continuationPlannerMessage = buildImageQuestionContinuationPlannerMessage({
+      userMessage: input.message,
+      imageQuestionContext: recentImageQuestionContext,
+    });
+    return buildResponse(
+      input.message,
+      await buildGatewayReferenceImageGenerationPlan({
+        message: continuationPlannerMessage,
+        context: input.canvasContext,
+        conversation: input.conversation,
+        referenceImages: [resolvedContinuationReference.referenceImage],
+        imageGenerationSettings: input.options?.imageGenerationSettings,
+        visualBriefTask:
+          input.options?.visualBriefTask ??
+          ({
+            taskId: createId("visual_brief_task"),
+            intent: "visual_brief_generate",
+          } satisfies WorkflowAgentVisualBriefTaskInput),
+        visualTaskContextPack,
+        gatewayDecision: visualTaskGatewayDecision,
+        imageQuestionContinuationDiagnostic: continuationDiagnostic,
+      })
+    );
   }
 
   if (canRunGatewayCorrection({ decision: visualTaskGatewayDecision, visualBriefCorrection })) {

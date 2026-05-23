@@ -3,6 +3,7 @@ export type VisualTaskSwitchingExplicitIntent =
   | "image_question"
   | "text_to_image"
   | "reference_image_generation"
+  | "image_question_to_generation"
   | "current_image_delta"
   | "correction"
   | "clarification_needed"
@@ -30,6 +31,7 @@ export type VisualTaskSwitchingPolicyInput = {
   hasVisualBriefCorrection?: boolean;
   hasSourceReferenceNodeIds?: boolean;
   hasImageGenerationSettings?: boolean;
+  hasImageQuestionContext?: boolean;
   previousFailureCategory?: string;
 };
 
@@ -112,6 +114,51 @@ function hasGenerationIntent(normalizedMessage: string) {
     hasExplicitNewImageGenerationIntent(normalizedMessage) ||
     includesAny(normalizedMessage, ["生成", "出图", "生图", "创建", "generate", "create", "makeimage", "draw"])
   );
+}
+
+function hasImageQuestionContinuationIntent(normalizedMessage: string) {
+  const analysisAnchor = includesAny(normalizedMessage, [
+    "根据上面分析",
+    "根据上面的分析",
+    "根据刚才分析",
+    "根据刚才的分析",
+    "按刚才分析",
+    "按你刚才分析",
+    "按你的建议",
+    "根据你的建议",
+    "按这些问题",
+    "根据这些问题",
+    "根据这张图的问题",
+    "按上面的优化建议",
+    "照你刚才说的问题",
+    "根据刚才那张图和你的建议",
+    "按刚才那张图",
+    "basedontheanalysis",
+    "basedonyouranalysis",
+    "basedonyoursuggestions",
+    "accordingtoyouranalysis",
+  ]);
+  const regenerateIntent = includesAny(normalizedMessage, [
+    "重新生成",
+    "重新做",
+    "重新出",
+    "生成一版",
+    "生成一张",
+    "生成一个",
+    "出一张",
+    "出一版",
+    "优化一版",
+    "改进版",
+    "更好的版本",
+    "优化版",
+    "regenerate",
+    "generateanew",
+    "createanew",
+    "makeanew",
+    "improvedversion",
+  ]);
+
+  return analysisAnchor && regenerateIntent;
 }
 
 function hasImageQuestionIntent(normalizedMessage: string) {
@@ -310,6 +357,22 @@ export function decideTaskContextPolicy(input: VisualTaskSwitchingPolicyInput): 
   const inheritanceIntent = hasInheritanceIntent(normalizedMessage, input.hasVisualBriefCorrection === true);
   const generationIntent = hasGenerationIntent(normalizedMessage);
   const explicitNewGenerationIntent = hasExplicitNewImageGenerationIntent(normalizedMessage);
+  const imageQuestionContinuationIntent = hasImageQuestionContinuationIntent(normalizedMessage);
+
+  if (imageQuestionContinuationIntent) {
+    return createDecision({
+      explicitIntent: input.hasImageQuestionContext ? "image_question_to_generation" : "clarification_needed",
+      isNewTask: false,
+      hasInheritanceIntent: true,
+      shouldUseCurrentTurnImages: false,
+      shouldUseSelectedImage: false,
+      shouldUseHistoricalVisualContext: input.hasImageQuestionContext === true,
+      shouldIgnoreHistoricalVisualContext: input.hasImageQuestionContext !== true,
+      reason: input.hasImageQuestionContext
+        ? "The message explicitly asks to regenerate from the previous image analysis."
+        : "The message asks to regenerate from a previous image analysis, but no successful image question context is available.",
+    });
+  }
 
   if (normalChatIntent && !generationIntent && !explicitReferenceIntent && !currentImageDeltaIntent && !imageQuestionIntent) {
     return createDecision({

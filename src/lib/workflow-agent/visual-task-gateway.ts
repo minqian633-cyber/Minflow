@@ -53,6 +53,10 @@ export type VisualTaskRouteDiagnostic = {
   imageQuestionImageSource?: string;
   imageQuestionFailureReason?: string;
   runReasoningReceivedImageUrl?: boolean;
+  imageQuestionContinuationUsed?: boolean;
+  imageQuestionContinuationHasSourceImage?: boolean;
+  imageQuestionContinuationHasAnalysisSummary?: boolean;
+  imageQuestionContinuationSource?: "message_image" | "selected_image" | "current_image" | "recent_image_question" | "unknown";
 };
 
 export type VisualTaskRuntimeDiagnostic = {
@@ -81,6 +85,10 @@ export type VisualTaskRuntimeDiagnostic = {
   imageQuestionImageSource?: string;
   imageQuestionFailureReason?: string;
   runReasoningReceivedImageUrl?: boolean;
+  imageQuestionContinuationUsed?: boolean;
+  imageQuestionContinuationHasSourceImage?: boolean;
+  imageQuestionContinuationHasAnalysisSummary?: boolean;
+  imageQuestionContinuationSource?: "message_image" | "selected_image" | "current_image" | "recent_image_question" | "unknown";
 };
 
 export type VisualTaskGatewayDecision = {
@@ -101,6 +109,7 @@ export type DecideVisualTaskRouteInput = {
   userMessage: string;
   visualBriefReferenceImages?: VisualBriefReferenceImage[];
   hasVisualBriefCorrection?: boolean;
+  hasImageQuestionContext?: boolean;
   visualTaskContextPack?: Pick<
     VisualTaskContextPack,
     "messageImages" | "selectedImages" | "currentImageCandidates" | "recentVisualBriefTasks"
@@ -357,6 +366,7 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
     visualBriefReferenceImageCount: referenceImageCount,
     hasVisualBriefCorrection: input.hasVisualBriefCorrection,
     hasSourceReferenceNodeIds,
+    hasImageQuestionContext: input.hasImageQuestionContext,
   });
   const imageQuestionRouteIntent = imageQuestionIntent || taskSwitchingDecision.explicitIntent === "image_question";
   const effectiveCurrentImageCandidateCount =
@@ -420,6 +430,21 @@ export function decideVisualTaskRoute(input: DecideVisualTaskRouteInput): Visual
       allowsNoReferenceImages: true,
       shouldUseSelectedOrCurrentImage: false,
       shouldUseReferenceImages: false,
+      diagnostic: diagnosticBase,
+      taskSwitchingDecision,
+    });
+  }
+
+  if (taskSwitchingDecision.explicitIntent === "image_question_to_generation") {
+    return createDecision({
+      route: "reference_image_generation",
+      confidence: 0.91,
+      reason: "The current message explicitly asks to regenerate from the previous image analysis.",
+      shouldRunImageGeneration: true,
+      requiresImages: true,
+      allowsNoReferenceImages: false,
+      shouldUseSelectedOrCurrentImage: false,
+      shouldUseReferenceImages: true,
       diagnostic: diagnosticBase,
       taskSwitchingDecision,
     });

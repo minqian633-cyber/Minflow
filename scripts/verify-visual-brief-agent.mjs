@@ -169,6 +169,8 @@ assertIncludes(agentTypes, "visual_brief_correction", "visual brief correction i
 assertIncludes(agentTypes, "VisualBriefTaskRef", "visual brief task ref type");
 assertIncludes(agentTypes, "visual_brief_continuation", "visual brief continuation task intent");
 assertIncludes(agentTypes, "visualBriefTaskRefs?: VisualBriefTaskRef[]", "agent message task refs metadata");
+assertIncludes(agentTypes, "ImageQuestionContext", "agent message image question context type");
+assertIncludes(agentTypes, "imageQuestionContext?: ImageQuestionContext", "agent message image question continuation metadata");
 assertIncludes(agentTypes, "visualBriefTask?: WorkflowAgentVisualBriefTaskInput", "visual brief task request option");
 assertIncludes(agentTypes, "visualBrief?: WorkflowVisualBriefMetadata", "create_node patch metadata");
 assertIncludes(agentTypes, "AgentImageGenerationSettings", "agent image settings type");
@@ -181,6 +183,7 @@ assertIncludes(agentSchemas, "agentImageGenerationSettingsSchema", "agent image 
 assertIncludes(agentSchemas, "visualBriefPlannerMessage", "visual brief correction planner message schema");
 assertIncludes(agentSchemas, "visualBriefCorrection", "visual brief correction request schema");
 assertIncludes(agentSchemas, "visualBriefTaskRefSchema", "visual brief task ref message schema");
+assertIncludes(agentSchemas, "imageQuestionContextSchema", "image question continuation message schema");
 assertIncludes(agentSchemas, "workflowAgentVisualBriefTaskInputSchema", "visual brief task input schema");
 
 assertIncludes(orchestrator, "planVisualBrief", "orchestrator planner branch");
@@ -560,6 +563,9 @@ assertIncludes(
   "shouldSendVisualExecutionOptionsForRoute",
   "frontend withholds generation-only options from normal chat and image questions"
 );
+assertIncludes(hook, "hasRecentSuccessfulImageQuestionContext", "frontend detects image question continuation context");
+assertIncludes(hook, "imageQuestionContext", "frontend carries image question continuation metadata in conversation");
+assertIncludes(hook, "image_question_to_generation", "frontend keeps analysis-to-generation path separate from normal image questions");
 assertIncludes(hook, "isCurrentImageDeltaRequest", "frontend detects current image delta requests before source reference fallback");
 assertIncludes(hook, "currentImageDeltaReferenceNodes", "current image delta keeps current image references");
 assertIncludes(hook, "resolveNodeModelReadableImageUrl", "frontend resolves model-readable image URLs for context candidates");
@@ -629,11 +635,16 @@ assertIncludes(visualTaskGateway, "ignoredHistoricalVisualContext", "visual task
 assertIncludes(visualTaskSwitchingPolicy, "VisualTaskSwitchingDecision", "task switching policy decision type");
 assertIncludes(visualTaskSwitchingPolicy, "shouldIgnoreHistoricalVisualContext", "task switching policy can ignore visual history");
 assertIncludes(visualTaskSwitchingPolicy, "isExplicitNewTextToImageDecision", "task switching policy exposes new text-to-image guard");
+assertIncludes(visualTaskSwitchingPolicy, "\"image_question_to_generation\"", "task switching policy has image question continuation intent");
+assertIncludes(visualTaskSwitchingPolicy, "hasImageQuestionContext", "task switching policy only enables analysis continuation with context");
+assertIncludes(visualTaskSwitchingPolicy, "hasImageQuestionContinuationIntent", "task switching policy detects analysis-to-generation wording");
 assertNotIncludes(visualTaskGateway, "\"拿着\"", "gateway reference intent should not treat holding as an implicit reference image relation");
 assertIncludes(visualTaskGateway, "\"image_question\"", "visual task gateway image question route");
 assertIncludes(visualTaskGateway, "hasImageQuestionIntent", "visual task gateway detects image question intent");
 assertIncludes(visualTaskGateway, "\"text_to_image\"", "visual task gateway text-to-image route");
 assertIncludes(visualTaskGateway, "\"reference_image_generation\"", "visual task gateway reference image route");
+assertIncludes(visualTaskGateway, "imageQuestionContinuationUsed", "visual task gateway diagnostics include image question continuation");
+assertIncludes(visualTaskGateway, "The current message explicitly asks to regenerate from the previous image analysis.", "visual task gateway routes analysis continuation");
 assertIncludes(visualTaskGateway, "\"current_image_delta\"", "visual task gateway current image delta route");
 assertIncludes(visualTaskGateway, "effectiveCurrentImageCandidateCount", "visual task gateway can route selected images as current-image candidates");
 assertIncludes(visualTaskGateway, "The message asks to edit the current image, but no current image candidate is available.", "visual task gateway clarifies missing current image delta anchor");
@@ -651,6 +662,7 @@ assertIncludes(visualTextToImagePlanner, "no images are available in this route"
 assertIncludes(imageQuestionPlanner, "planImageQuestion", "image question planner helper");
 assertIncludes(imageQuestionPlanner, "image_url", "image question planner sends image_url blocks");
 assertIncludes(imageQuestionPlanner, "runReasoningReceivedImageUrl", "image question planner records image_url delivery");
+assertIncludes(imageQuestionPlanner, "primaryImage", "image question planner exposes safe primary image identity");
 assertIncludes(imageQuestionPlanner, "visual Q&A only", "image question planner is not an execution route");
 assertIncludes(imageQuestionPlanner, "Do not create, edit, regenerate, or request image generation", "image question planner blocks generation");
 assertIncludes(orchestrator, "planVisualTaskWithGPT", "orchestrator calls GPT visual task planner");
@@ -673,11 +685,17 @@ assertIncludes(orchestrator, "planTextToImage", "orchestrator calls isolated tex
 assertIncludes(orchestrator, "validateTextToImagePlan", "orchestrator validates isolated text-to-image prompt");
 assertIncludes(orchestrator, "planImageQuestion", "orchestrator calls image question planner");
 assertIncludes(orchestrator, "buildGatewayImageQuestionPlan", "orchestrator has image question route wrapper");
+assertIncludes(orchestrator, "buildImageQuestionContext", "orchestrator stores safe image question continuation metadata");
+assertIncludes(orchestrator, "getRecentSuccessfulImageQuestionContext", "orchestrator can find previous successful image question context");
+assertIncludes(orchestrator, "resolveImageQuestionContinuationReferenceImage", "orchestrator resolves previous analyzed image for continuation");
+assertIncludes(orchestrator, "buildImageQuestionContinuationPlannerMessage", "orchestrator builds analysis-to-generation planner message");
+assertIncludes(orchestrator, "image_question_continuation", "orchestrator has image question continuation diagnostics");
 assertIncludes(orchestrator, "visual_image_question_planner_started", "image question route has private planner start diagnostic");
 assertIncludes(orchestrator, "visual_image_question_planner_succeeded", "image question route has private planner success diagnostic");
 assertIncludes(orchestrator, "visual_image_question_planner_failed", "image question route has private planner failure diagnostic");
 assertIncludes(orchestrator, "imageQuestionHasReadableImage", "image question records readable image diagnostic");
 assertIncludes(orchestrator, "runReasoningReceivedImageUrl", "image question records reasoning image_url delivery diagnostic");
+assertIncludes(orchestrator, "imageQuestionContinuationUsed", "image question continuation runtime diagnostic");
 assertIncludes(orchestrator, "visual_text_to_image_planner_failed", "text-to-image planner has private failure log");
 assertIncludes(orchestrator, "GPT 没能稳定整理出可执行的文生图提示词", "text-to-image failure uses friendly user message");
 assertIncludes(orchestrator, "canRunGatewayReferenceImageGeneration", "orchestrator has narrow gateway guard for reference image generation");
@@ -732,7 +750,10 @@ assertNotIncludes(runtimeDiagnosticLoggerBody, "finalImagePrompt", "runtime diag
 if (orchestrator.indexOf("const gatedVisualTaskPlan = await buildGatedVisualTaskPlannerPlan") > orchestrator.indexOf("const decision = await routeVisualIntent")) {
   throw new Error("GPT VisualTaskPlanner gated execution should run before Visual Intent Router can fallback to source references");
 }
-if (orchestrator.indexOf("await buildGatewayCurrentImageDeltaPlan") > orchestrator.indexOf("await buildGatewayReferenceImageGenerationPlan")) {
+if (
+  orchestrator.indexOf("await buildGatewayCurrentImageDeltaPlan") >
+  orchestrator.indexOf("canRunGatewayReferenceImageGeneration({")
+) {
   throw new Error("Gateway current image delta execution should run before reference image route execution");
 }
 if (
@@ -1065,6 +1086,31 @@ if (
   throw new Error("reference image route should require and use reference images only");
 }
 assertGatewayDiagnosticSafe(referenceImageRoute, "reference image gateway route");
+
+const imageQuestionContinuationRoute = decideVisualTaskRoute({
+  userMessage: "根据上面分析的图帮我重新生成一张图片",
+  hasImageQuestionContext: true,
+});
+assertGatewayRoute(imageQuestionContinuationRoute, "reference_image_generation", "image question continuation gateway route");
+if (
+  imageQuestionContinuationRoute.taskSwitchingDecision?.explicitIntent !== "image_question_to_generation" ||
+  !imageQuestionContinuationRoute.shouldRunImageGeneration ||
+  !imageQuestionContinuationRoute.requiresImages ||
+  !imageQuestionContinuationRoute.shouldUseReferenceImages ||
+  imageQuestionContinuationRoute.shouldUseSelectedOrCurrentImage
+) {
+  throw new Error("image question continuation should route to reference generation without selected-image anchoring");
+}
+assertGatewayDiagnosticSafe(imageQuestionContinuationRoute, "image question continuation gateway route");
+
+const missingImageQuestionContinuationRoute = decideVisualTaskRoute({
+  userMessage: "根据上面分析重新生成一张图片",
+  hasImageQuestionContext: false,
+});
+assertGatewayRoute(missingImageQuestionContinuationRoute, "clarification_needed", "missing image question continuation route");
+if (missingImageQuestionContinuationRoute.shouldRunImageGeneration) {
+  throw new Error("missing image question continuation context should not generate");
+}
 
 const referenceProductStyleRoute = decideVisualTaskRoute({
   userMessage: "Use image1 product and image2 style to create a premium ecommerce poster",

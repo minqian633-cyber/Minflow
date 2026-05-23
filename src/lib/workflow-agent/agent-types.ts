@@ -15,6 +15,17 @@ export type AgentMessageAttachment = {
   label: string;
   imageUrl?: string;
 };
+export type ImageQuestionContextSource = "message_image" | "selected_image" | "current_image" | "unknown";
+export type ImageQuestionContext = {
+  type: "image_question";
+  status: "success" | "failed";
+  sourceNodeId?: string;
+  sourceImageId?: string;
+  imageSource?: ImageQuestionContextSource;
+  hasReadableImage: boolean;
+  answerSummary?: string;
+  createdAt: string;
+};
 export type AgentRunStatus =
   | "queued"
   | "running"
@@ -568,6 +579,7 @@ export type AgentMessage = {
   runId?: string;
   attachments?: AgentMessageAttachment[];
   visualBriefTaskRefs?: VisualBriefTaskRef[];
+  imageQuestionContext?: ImageQuestionContext;
 };
 
 export type WorkflowAgentRunRequest = {

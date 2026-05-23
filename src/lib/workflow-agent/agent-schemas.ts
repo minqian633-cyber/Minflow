@@ -214,6 +214,19 @@ const visualBriefTaskRefSchema = z.object({
   updatedAt: z.string().trim().min(1).max(80).optional(),
 });
 
+const imageQuestionContextSchema = z
+  .object({
+    type: z.literal("image_question"),
+    status: z.enum(["success", "failed"]),
+    sourceNodeId: z.string().trim().min(1).max(240).optional(),
+    sourceImageId: z.string().trim().min(1).max(240).optional(),
+    imageSource: z.enum(["message_image", "selected_image", "current_image", "unknown"]).optional(),
+    hasReadableImage: z.boolean(),
+    answerSummary: z.string().trim().min(1).max(1000).optional(),
+    createdAt: z.string().trim().min(1).max(80),
+  })
+  .strict();
+
 const workflowAgentVisualBriefTaskInputSchema = z.object({
   taskId: z.string().trim().min(1).max(200),
   parentTaskId: z.string().trim().min(1).max(200).optional(),
@@ -227,6 +240,7 @@ const agentMessageSchema = z.object({
   createdAt: z.string().min(1),
   runId: z.string().min(1).optional(),
   visualBriefTaskRefs: z.array(visualBriefTaskRefSchema).max(4).optional(),
+  imageQuestionContext: imageQuestionContextSchema.optional(),
 });
 
 const agentPatchSchema = z.discriminatedUnion("op", [

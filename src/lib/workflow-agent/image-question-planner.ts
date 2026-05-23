@@ -7,6 +7,11 @@ export type ImageQuestionPlan = {
   answer: string;
   imageCount: number;
   imageSources: VisualTaskContextImage["source"][];
+  primaryImage?: {
+    imageId: string;
+    nodeId?: string;
+    source: VisualTaskContextImage["source"];
+  };
   runReasoningReceivedImageUrl: boolean;
 };
 
@@ -171,6 +176,13 @@ export async function planImageQuestion(input: {
     answer,
     imageCount: images.length,
     imageSources: Array.from(new Set(images.map((image) => image.source))),
+    primaryImage: images[0]
+      ? {
+          imageId: images[0].imageId,
+          nodeId: images[0].nodeId,
+          source: images[0].source,
+        }
+      : undefined,
     runReasoningReceivedImageUrl: images.length > 0,
   };
 }
