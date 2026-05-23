@@ -1947,20 +1947,8 @@ function PromptPanelAnchor({ selectedNode, onUpdateParams, onRunCheck, onPickIma
     const visualWidth = width * scale;
     const centeredLeft = rect.left + rect.width / 2;
     const left = Math.min(Math.max(centeredLeft - visualWidth / 2, 16), Math.max(16, window.innerWidth - visualWidth - 16));
-    const referenceCount = selectedNode.data.references?.length ?? 0;
-    const imagePromptBoxExtraHeight =
-      selectedNode.data.kind === "image"
-        ? Math.max(0, (((selectedNode.data.params as WorkflowImageParams).promptBoxHeight ?? IMAGE_PROMPT_BOX_MIN_HEIGHT) - IMAGE_PROMPT_BOX_MIN_HEIGHT))
-        : 0;
-    const estimatedHeight =
-      (selectedNode.data.kind === "image" ? (referenceCount > 0 ? 190 : 138) : referenceCount > 0 ? 170 : 126) + imagePromptBoxExtraHeight;
-    const visualHeight = estimatedHeight * scale;
     const gap = Math.max(8, 18 * scale);
-    const belowTop = rect.bottom + gap;
-    const roomBelow = window.innerHeight - belowTop - 20;
-    const roomAbove = rect.top - 84 - gap;
-    const shouldPlaceAbove = roomBelow < visualHeight && roomAbove > roomBelow && roomAbove > 100;
-    const top = shouldPlaceAbove ? Math.max(84, rect.top - visualHeight - gap) : belowTop;
+    const top = rect.bottom + gap;
 
     setAnchor({ left, top, width, scale });
   }, [selectedNode, viewport.zoom]);
