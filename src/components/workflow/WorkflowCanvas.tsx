@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type Dispatch, type DragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction } from "react";
 import { useRouter } from "next/navigation";
 import {
   addEdge,
@@ -39,12 +39,14 @@ import {
   FileText,
   Grid3X3,
   Layers3,
+  Link2,
   Map,
   Moon,
   Play,
   Redo2,
   Scan,
   Send,
+  Settings2,
   Share2,
   Sun,
   Type,
@@ -1227,6 +1229,388 @@ type TopBarProps = {
   canDeleteProject: boolean;
 };
 
+type ApiSettingsTab = "chat" | "image" | "video";
+type ApiSettingsModel = {
+  id: string;
+  name: string;
+  modelId: string;
+  typeLabel: string;
+  apiKey: string;
+  baseUrl: string;
+};
+type ApiSettingsState = {
+  selectedModelIds: Record<ApiSettingsTab, string>;
+  globalBaseUrl: string;
+  globalApiKey: string;
+  models: Record<ApiSettingsTab, ApiSettingsModel[]>;
+};
+
+const API_SETTINGS_STORAGE_KEY = "minflow.workflow.apiSettings.v1";
+
+const apiSettingsTabs: Array<{ id: ApiSettingsTab; label: string; count: number }> = [
+  { id: "chat", label: "Chat", count: 3 },
+  { id: "image", label: "Image", count: 3 },
+  { id: "video", label: "Video", count: 0 },
+];
+
+const apiSettingsModels: Record<ApiSettingsTab, ApiSettingsModel[]> = {
+  chat: [
+    { id: "chat-gemini-3-1-pro", name: "Gemini 3.1 Pro", modelId: "Gemini 3.1 Pro", typeLabel: "Chat", apiKey: "", baseUrl: "" },
+    { id: "chat-gpt-5-4", name: "GPT 5.4", modelId: "GPT 5.4", typeLabel: "Chat", apiKey: "", baseUrl: "" },
+    { id: "chat-gpt-5-5", name: "GPT 5.5", modelId: "GPT 5.5", typeLabel: "Chat", apiKey: "", baseUrl: "" },
+  ],
+  image: [
+    { id: "image-gpt-image-2", name: "GPT Image 2", modelId: "GPT Image 2", typeLabel: "Image", apiKey: "", baseUrl: "" },
+    { id: "image-nano-banana-pro", name: "Nano Banana Pro", modelId: "Nano Banana Pro", typeLabel: "Image", apiKey: "", baseUrl: "" },
+    { id: "image-nano-banana-2", name: "Nano Banana 2", modelId: "Nano Banana 2", typeLabel: "Image", apiKey: "", baseUrl: "" },
+  ],
+  video: [],
+};
+
+function createDefaultApiSettingsState(): ApiSettingsState {
+  return {
+    selectedModelIds: {
+      chat: apiSettingsModels.chat[0]?.id ?? "",
+      image: apiSettingsModels.image[0]?.id ?? "",
+      video: "",
+    },
+    globalBaseUrl: "",
+    globalApiKey: "",
+    models: {
+      chat: apiSettingsModels.chat.map((model) => ({ ...model })),
+      image: apiSettingsModels.image.map((model) => ({ ...model })),
+      video: apiSettingsModels.video.map((model) => ({ ...model })),
+    },
+  };
+}
+
+function getApiSettingsModelKey(tab: ApiSettingsTab, modelId: string) {
+  return `${tab}:${modelId}`;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readStringField(source: Record<string, unknown>, key: string, fallback: string) {
+  const value = source[key];
+  return typeof value === "string" ? value : fallback;
+}
+
+function normalizeApiSettingsModels(value: unknown, tab: ApiSettingsTab): ApiSettingsModel[] {
+  const storedModels = isPlainObject(value) && Array.isArray(value[tab]) ? value[tab] : [];
+  return apiSettingsModels[tab].map((defaultModel, index) => {
+    const storedById = storedModels.find((item) => isPlainObject(item) && item.id === defaultModel.id);
+    const storedModel = isPlainObject(storedById) ? storedById : isPlainObject(storedModels[index]) ? storedModels[index] : null;
+    if (!storedModel) return { ...defaultModel };
+    return {
+      ...defaultModel,
+      modelId: readStringField(storedModel, "modelId", defaultModel.modelId),
+      apiKey: readStringField(storedModel, "apiKey", ""),
+      baseUrl: readStringField(storedModel, "baseUrl", ""),
+    };
+  });
+}
+
+function normalizeApiSettingsState(value: unknown): ApiSettingsState {
+  const fallback = createDefaultApiSettingsState();
+  if (!isPlainObject(value)) return fallback;
+
+  const selectedModelIdsSource = isPlainObject(value.selectedModelIds) ? value.selectedModelIds : {};
+  const models = {
+    chat: normalizeApiSettingsModels(value.models, "chat"),
+    image: normalizeApiSettingsModels(value.models, "image"),
+    video: normalizeApiSettingsModels(value.models, "video"),
+  };
+  const selectedModelIds = {
+    chat: readStringField(selectedModelIdsSource, "chat", fallback.selectedModelIds.chat),
+    image: readStringField(selectedModelIdsSource, "image", fallback.selectedModelIds.image),
+    video: readStringField(selectedModelIdsSource, "video", fallback.selectedModelIds.video),
+  };
+
+  return {
+    selectedModelIds: {
+      chat: models.chat.some((model) => model.id === selectedModelIds.chat) ? selectedModelIds.chat : fallback.selectedModelIds.chat,
+      image: models.image.some((model) => model.id === selectedModelIds.image) ? selectedModelIds.image : fallback.selectedModelIds.image,
+      video: models.video.some((model) => model.id === selectedModelIds.video) ? selectedModelIds.video : fallback.selectedModelIds.video,
+    },
+    globalBaseUrl: readStringField(value, "globalBaseUrl", ""),
+    globalApiKey: readStringField(value, "globalApiKey", ""),
+    models,
+  };
+}
+
+function readApiSettingsState() {
+  if (typeof localStorage === "undefined") return createDefaultApiSettingsState();
+
+  try {
+    const raw = localStorage.getItem(API_SETTINGS_STORAGE_KEY);
+    return normalizeApiSettingsState(raw ? JSON.parse(raw) : null);
+  } catch {
+    return createDefaultApiSettingsState();
+  }
+}
+
+function writeApiSettingsState(settings: ApiSettingsState) {
+  if (typeof localStorage === "undefined") return;
+
+  try {
+    localStorage.setItem(API_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage quota or privacy-mode failures; the UI still keeps the in-memory draft.
+  }
+}
+
+function ApiSettingsModal({
+  settings,
+  onSettingsChange,
+  onClose,
+}: {
+  settings: ApiSettingsState;
+  onSettingsChange: Dispatch<SetStateAction<ApiSettingsState>>;
+  onClose: () => void;
+}) {
+  const [activeTab, setActiveTab] = useState<ApiSettingsTab>("chat");
+  const [expandedModels, setExpandedModels] = useState<Record<string, boolean>>({
+    [getApiSettingsModelKey("chat", apiSettingsModels.chat[0]?.id ?? "")]: true,
+    [getApiSettingsModelKey("image", apiSettingsModels.image[0]?.id ?? "")]: true,
+  });
+  const [globalApiKeyVisible, setGlobalApiKeyVisible] = useState(false);
+  const [modelApiKeyVisible, setModelApiKeyVisible] = useState<Record<string, boolean>>({});
+  const models = settings.models[activeTab];
+
+  const updateModel = useCallback(
+    (tab: ApiSettingsTab, modelId: string, changes: Partial<Pick<ApiSettingsModel, "modelId" | "apiKey" | "baseUrl">>) => {
+      onSettingsChange((current) => ({
+        ...current,
+        models: {
+          ...current.models,
+          [tab]: current.models[tab].map((model) => (model.id === modelId ? { ...model, ...changes } : model)),
+        },
+      }));
+    },
+    [onSettingsChange]
+  );
+
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-[90] flex items-start justify-center bg-black/40 px-4 pt-[54px] backdrop-blur-[2px]"
+      onClick={onClose}
+    >
+      <div
+        className="mf-api-settings-dialog flex h-[min(650px,calc(100vh-78px))] w-[min(760px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl border text-[var(--mf-text)] shadow-[0_28px_90px_rgba(0,0,0,0.56)]"
+        style={{ borderColor: "var(--mf-panel-border)" }}
+        onClick={(event) => event.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="模型接口配置"
+      >
+        <div className="flex h-14 shrink-0 items-center justify-between border-b px-5" style={{ borderColor: "var(--mf-panel-border)" }}>
+          <div className="text-[15px] font-semibold">模型接口配置</div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-8 w-8 items-center justify-center rounded-md text-zinc-500 transition hover:bg-white/8 hover:text-zinc-100"
+            aria-label="关闭 API 设置"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex h-12 shrink-0 items-end gap-2 border-b px-5" style={{ borderColor: "var(--mf-panel-border)" }}>
+          {apiSettingsTabs.map((tab) => {
+            const active = tab.id === activeTab;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={[
+                  "flex h-9 items-center gap-2 rounded-t-lg px-3 text-[13px] transition",
+                  active
+                    ? "border-b-2 border-[#5aa7ff] bg-white/[0.06] text-[#71b7ff]"
+                    : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100",
+                ].join(" ")}
+              >
+                <span>{tab.label}</span>
+                <span className={active ? "rounded bg-[#245594] px-1.5 py-0.5 text-[10px] text-[#d7ecff]" : "rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-zinc-500"}>
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          <div className="grid gap-3">
+            <label className="grid gap-1.5">
+              <span className="text-[10px] uppercase tracking-[0.04em] text-zinc-500">GLOBAL BASE URL（全局 API 地址）</span>
+              <div className="mf-api-settings-input flex h-10 items-center rounded-lg border px-3" style={{ borderColor: "var(--mf-panel-border)" }}>
+                <input
+                  value={settings.globalBaseUrl}
+                  onChange={(event) => onSettingsChange((current) => ({ ...current, globalBaseUrl: event.target.value }))}
+                  placeholder="请输入 API 地址"
+                  className="min-w-0 flex-1 bg-transparent text-[13px] font-medium text-[var(--mf-text)] outline-none"
+                  aria-label="全局 API 地址"
+                />
+              </div>
+            </label>
+            <label className="grid gap-1.5">
+              <span className="text-[10px] uppercase tracking-[0.04em] text-zinc-500">GLOBAL API KEY（可选，全局默认 KEY）</span>
+              <div className="mf-api-settings-input flex h-10 items-center gap-2 rounded-lg border px-3" style={{ borderColor: "var(--mf-panel-border)" }}>
+                <input
+                  type={globalApiKeyVisible ? "text" : "password"}
+                  value={settings.globalApiKey}
+                  onChange={(event) => onSettingsChange((current) => ({ ...current, globalApiKey: event.target.value }))}
+                  placeholder="请输入 API Key"
+                  className="min-w-0 flex-1 bg-transparent text-[13px] font-medium text-[var(--mf-text)] outline-none"
+                  aria-label="全局 API Key"
+                />
+                <button
+                  type="button"
+                  onClick={() => setGlobalApiKeyVisible((visible) => !visible)}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-500 transition hover:bg-white/8 hover:text-zinc-100"
+                  aria-label={globalApiKeyVisible ? "隐藏全局 API Key" : "显示全局 API Key"}
+                >
+                  {globalApiKeyVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </label>
+          </div>
+
+          <div className="mt-4 grid gap-3">
+            {models.map((model) => {
+              const modelKey = getApiSettingsModelKey(activeTab, model.id);
+              const selected = settings.selectedModelIds[activeTab] === model.id;
+              const expanded = expandedModels[modelKey] ?? false;
+              const apiKeyVisible = modelApiKeyVisible[modelKey] ?? false;
+              return (
+                <div
+                  key={model.id}
+                  className={[
+                    "mf-api-settings-card rounded-xl border p-4 text-left transition",
+                    selected ? "border-[#52ffd5]/45 shadow-[0_0_0_1px_rgba(82,255,213,0.18)]" : "border-white/10",
+                  ].join(" ")}
+                >
+                  <div className="flex w-full items-center gap-2 text-left">
+                    <button
+                      type="button"
+                      onClick={() => onSettingsChange((current) => ({ ...current, selectedModelIds: { ...current.selectedModelIds, [activeTab]: model.id } }))}
+                      className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left"
+                      aria-pressed={selected}
+                      aria-label={`选择 ${model.name}`}
+                    >
+                      <span className={selected ? "h-2.5 w-2.5 rounded-full bg-[#38f27b] shadow-[0_0_14px_rgba(56,242,123,0.65)]" : "h-2.5 w-2.5 rounded-full bg-zinc-600"} />
+                      <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-[var(--mf-text)]">{model.name}</span>
+                      <span className="rounded bg-[#173570] px-2 py-1 text-[10px] text-[#9ec5ff]">{model.typeLabel}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSettingsChange((current) => ({ ...current, selectedModelIds: { ...current.selectedModelIds, [activeTab]: model.id } }));
+                        setExpandedModels((current) => ({ ...current, [modelKey]: !(current[modelKey] ?? false) }));
+                      }}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-500 transition hover:bg-white/8 hover:text-zinc-100"
+                      aria-expanded={expanded}
+                      aria-label={`${model.name} 展开`}
+                    >
+                      <ChevronDown className={["h-4 w-4 shrink-0 transition", expanded ? "rotate-0" : "-rotate-90"].join(" ")} />
+                    </button>
+                  </div>
+
+                  {expanded ? (
+                    <div className="mt-3 grid gap-2">
+                      <div className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-2">
+                        <span className="text-right text-[10px] uppercase text-zinc-500">MODEL ID</span>
+                        <div className="mf-api-settings-input flex h-8 items-center rounded-md border px-3" style={{ borderColor: "var(--mf-panel-border)" }}>
+                          <input
+                            value={model.modelId}
+                            onChange={(event) => updateModel(activeTab, model.id, { modelId: event.target.value })}
+                            placeholder="Model ID"
+                            className="min-w-0 flex-1 bg-transparent text-[12px] font-medium text-[var(--mf-text)] outline-none"
+                            aria-label={`${model.name} Model ID`}
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-2">
+                        <span className="text-right text-[10px] uppercase text-zinc-500">API KEY</span>
+                        <div className="mf-api-settings-input flex h-8 items-center gap-2 rounded-md border px-2" style={{ borderColor: "var(--mf-panel-border)" }}>
+                          <input
+                            type={apiKeyVisible ? "text" : "password"}
+                            value={model.apiKey}
+                            onChange={(event) => updateModel(activeTab, model.id, { apiKey: event.target.value })}
+                            placeholder="请输入 API Key"
+                            className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--mf-text)] outline-none"
+                            aria-label={`${model.name} API Key`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setModelApiKeyVisible((current) => ({ ...current, [modelKey]: !(current[modelKey] ?? false) }))}
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-zinc-500 transition hover:bg-white/8 hover:text-zinc-100"
+                            aria-label={apiKeyVisible ? `隐藏 ${model.name} API Key` : `显示 ${model.name} API Key`}
+                          >
+                            {apiKeyVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-2">
+                        <span className="text-right text-[10px] uppercase text-zinc-500">BASE URL</span>
+                        <div className="mf-api-settings-input flex h-8 items-center rounded-md border px-3" style={{ borderColor: "var(--mf-panel-border)" }}>
+                          <input
+                            value={model.baseUrl}
+                            onChange={(event) => updateModel(activeTab, model.id, { baseUrl: event.target.value })}
+                            placeholder="请输入 API 地址"
+                            className="min-w-0 flex-1 bg-transparent text-[12px] font-medium text-[var(--mf-text)] outline-none"
+                            aria-label={`${model.name} API 地址`}
+                          />
+                        </div>
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-end border-t pt-2" style={{ borderColor: "var(--mf-panel-border)" }}>
+                        <button
+                          type="button"
+                          className="flex items-center gap-1 text-[12px] text-zinc-500 transition hover:text-zinc-300"
+                          aria-label={`测试 ${model.name} 连接`}
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                          <span>测试连接</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+            {models.length === 0 ? (
+              <div className="flex min-h-[220px] items-center justify-center rounded-xl border border-dashed border-white/12 bg-white/[0.025] text-sm text-zinc-500">
+                Video 模型配置暂未添加
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex h-[68px] shrink-0 items-center justify-end border-t px-5" style={{ borderColor: "var(--mf-panel-border)" }}>
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-10 rounded-lg bg-white/10 px-6 text-[13px] font-medium text-[var(--mf-text)] transition hover:bg-white/14"
+          >
+            关闭
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function TopBar({
   workflowName,
   lastSavedAt,
@@ -1238,6 +1622,8 @@ function TopBar({
   canDeleteProject,
 }: TopBarProps) {
   const [logoMenuOpen, setLogoMenuOpen] = useState(false);
+  const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
+  const [apiSettings, setApiSettings] = useState<ApiSettingsState>(() => readApiSettingsState());
 
   useEffect(() => {
     if (!logoMenuOpen) return;
@@ -1247,95 +1633,112 @@ function TopBar({
     return () => window.removeEventListener("click", closeMenu);
   }, [logoMenuOpen]);
 
+  useEffect(() => {
+    writeApiSettingsState(apiSettings);
+  }, [apiSettings]);
+
   return (
-    <header className="mf-topbar absolute left-0 right-0 top-0 z-30 flex h-10 items-center justify-between px-4 text-zinc-200">
-      <div className="flex items-center gap-2">
-        <div className="relative">
+    <>
+      <header className="mf-topbar absolute left-0 right-0 top-0 z-30 flex h-10 items-center justify-between px-4 text-zinc-200">
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                setLogoMenuOpen((open) => !open);
+              }}
+              className="mf-canvas-logo-button flex h-[26px] items-center gap-1 whitespace-nowrap rounded-md border border-white/8 bg-[#202126]/90 px-2 text-[10px] font-black text-white shadow-[0_10px_32px_rgba(0,0,0,0.28)] backdrop-blur transition hover:bg-white/10"
+              aria-label="打开我的画布菜单"
+            >
+              <span className="relative flex h-3.5 w-4 items-center justify-center">
+                <span className="mf-canvas-logo-mark absolute h-2.5 w-3.5 -skew-x-12 rounded-sm border-2 border-white" />
+                <span className="absolute right-0 top-0 h-1 w-1 rounded-sm bg-[#52ffd5]" />
+              </span>
+              <span>我的画布</span>
+            </button>
+
+            {logoMenuOpen ? (
+              <div
+                className="absolute left-0 top-8 z-50 w-36 overflow-hidden rounded-lg border border-white/10 bg-[#2f2f2f]/98 py-1 text-[11px] font-bold text-white shadow-[0_18px_64px_rgba(0,0,0,0.58)] backdrop-blur-xl"
+                onClick={(event) => event.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLogoMenuOpen(false);
+                    onOpenProjects();
+                  }}
+                  className="block w-full px-3 py-2 text-left hover:bg-white/8"
+                >
+                  全部项目
+                </button>
+                <div className="my-1 h-px bg-white/10" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLogoMenuOpen(false);
+                    onCreateProject();
+                  }}
+                  className="block w-full px-3 py-2 text-left hover:bg-white/8"
+                >
+                  创建新项目
+                </button>
+                <button
+                  type="button"
+                  disabled={!canDeleteProject}
+                  onClick={() => {
+                    setLogoMenuOpen(false);
+                    onDeleteProject();
+                  }}
+                  className="block w-full px-3 py-2 text-left hover:bg-white/8 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-transparent"
+                >
+                  删除项目
+                </button>
+              </div>
+            ) : null}
+          </div>
+          <input
+            value={workflowName}
+            onChange={(event) => onNameChange(event.target.value)}
+            className="w-[144px] bg-transparent text-[15px] font-semibold tracking-normal text-white outline-none placeholder:text-zinc-600"
+            placeholder="Untitled"
+            aria-label="工作流名称"
+          />
+          {lastSavedAt ? <span className="hidden text-[10px] text-zinc-500 md:inline">已自动保存 {lastSavedAt}</span> : null}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button type="button" className="relative rounded-md bg-[#202126] p-1 text-zinc-300 hover:bg-white/10" title="通知">
+            <Bell className="h-3 w-3" />
+            <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-red-500" />
+          </button>
           <button
             type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              setLogoMenuOpen((open) => !open);
-            }}
-            className="mf-canvas-logo-button flex h-[26px] items-center gap-1 whitespace-nowrap rounded-md border border-white/8 bg-[#202126]/90 px-2 text-[10px] font-black text-white shadow-[0_10px_32px_rgba(0,0,0,0.28)] backdrop-blur transition hover:bg-white/10"
-            aria-label="打开我的画布菜单"
+            onClick={() => setApiSettingsOpen(true)}
+            className="flex h-[26px] items-center gap-1 rounded-md bg-[#202126] px-2.5 text-[11px] text-zinc-200 hover:bg-white/10"
+            title="API 设置"
+            aria-label="API 设置"
           >
-            <span className="relative flex h-3.5 w-4 items-center justify-center">
-              <span className="mf-canvas-logo-mark absolute h-2.5 w-3.5 -skew-x-12 rounded-sm border-2 border-white" />
-              <span className="absolute right-0 top-0 h-1 w-1 rounded-sm bg-[#52ffd5]" />
-            </span>
-            <span>我的画布</span>
+            <Settings2 className="h-3 w-3" />
+            <span>API 设置</span>
           </button>
-
-          {logoMenuOpen ? (
-            <div
-              className="absolute left-0 top-8 z-50 w-36 overflow-hidden rounded-lg border border-white/10 bg-[#2f2f2f]/98 py-1 text-[11px] font-bold text-white shadow-[0_18px_64px_rgba(0,0,0,0.58)] backdrop-blur-xl"
-              onClick={(event) => event.stopPropagation()}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setLogoMenuOpen(false);
-                  onOpenProjects();
-                }}
-                className="block w-full px-3 py-2 text-left hover:bg-white/8"
-              >
-                全部项目
-              </button>
-              <div className="my-1 h-px bg-white/10" />
-              <button
-                type="button"
-                onClick={() => {
-                  setLogoMenuOpen(false);
-                  onCreateProject();
-                }}
-                className="block w-full px-3 py-2 text-left hover:bg-white/8"
-              >
-                创建新项目
-              </button>
-              <button
-                type="button"
-                disabled={!canDeleteProject}
-                onClick={() => {
-                  setLogoMenuOpen(false);
-                  onDeleteProject();
-                }}
-                className="block w-full px-3 py-2 text-left hover:bg-white/8 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-transparent"
-              >
-                删除项目
-              </button>
-            </div>
-          ) : null}
+          <button type="button" className="flex items-center gap-1 rounded-md bg-[#202126] px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-white/10">
+            <Share2 className="h-3 w-3" />
+            分享
+          </button>
+          <button
+            type="button"
+            onClick={onToggleAssistant}
+            className="flex h-[26px] w-[26px] items-center justify-center rounded-full border border-blue-500/70 bg-[#202126] text-blue-300 shadow-[0_0_14px_rgba(70,120,255,0.45)]"
+            title="AI 助手"
+          >
+            <UserCircle className="h-3.5 w-3.5" />
+          </button>
         </div>
-        <input
-          value={workflowName}
-          onChange={(event) => onNameChange(event.target.value)}
-          className="w-[144px] bg-transparent text-[15px] font-semibold tracking-normal text-white outline-none placeholder:text-zinc-600"
-          placeholder="Untitled"
-          aria-label="工作流名称"
-        />
-        {lastSavedAt ? <span className="hidden text-[10px] text-zinc-500 md:inline">已自动保存 {lastSavedAt}</span> : null}
-      </div>
-
-      <div className="flex items-center gap-1.5">
-        <button type="button" className="relative rounded-md bg-[#202126] p-1 text-zinc-300 hover:bg-white/10" title="通知">
-          <Bell className="h-3 w-3" />
-          <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-red-500" />
-        </button>
-        <button type="button" className="flex items-center gap-1 rounded-md bg-[#202126] px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-white/10">
-          <Share2 className="h-3 w-3" />
-          分享
-        </button>
-        <button
-          type="button"
-          onClick={onToggleAssistant}
-          className="flex h-[26px] w-[26px] items-center justify-center rounded-full border border-blue-500/70 bg-[#202126] text-blue-300 shadow-[0_0_14px_rgba(70,120,255,0.45)]"
-          title="AI 助手"
-        >
-          <UserCircle className="h-3.5 w-3.5" />
-        </button>
-      </div>
-    </header>
+      </header>
+      {apiSettingsOpen ? <ApiSettingsModal settings={apiSettings} onSettingsChange={setApiSettings} onClose={() => setApiSettingsOpen(false)} /> : null}
+    </>
   );
 }
 

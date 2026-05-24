@@ -284,6 +284,38 @@ body {
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18) !important;
 }
 
+.mf-api-settings-dialog {
+  background: #202123 !important;
+}
+
+.mf-api-settings-input {
+  background: #2b2c30 !important;
+}
+
+.mf-api-settings-card {
+  background: #191a1d !important;
+}
+
+.mf-api-settings-card:hover {
+  background: #202126 !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-api-settings-dialog {
+  background: #ffffff !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-api-settings-input {
+  background: #f8fafc !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-api-settings-card {
+  background: #ffffff !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-api-settings-card:hover {
+  background: #f8fafc !important;
+}
+
 .mf-prompt-resize-grip {
   background: rgba(17, 18, 20, 0.78);
   border-color: rgba(255, 255, 255, 0.12);
