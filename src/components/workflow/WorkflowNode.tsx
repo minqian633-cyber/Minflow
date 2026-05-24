@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import type { NodeProps } from "@xyflow/react";
 import { Handle, Position, useReactFlow } from "@xyflow/react";
 import { Brush, ChevronDown, ChevronRight, Crop, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, Plus, Scissors, Sparkles } from "lucide-react";
+import ImageExpandOverlay from "./expand/ImageExpandOverlay";
 import ImageRedrawOverlay from "./redraw/ImageRedrawOverlay";
 import { useWorkflowRedrawContext } from "./redraw/redraw-context";
 import { DETAIL_PAGE_STITCH_WORKFLOW_ROLE } from "./workflow-detail-page-template";
@@ -18,6 +19,8 @@ const NODE_IMAGE_PREVIEW_EVENT = "minflow:workflow-node-image-preview";
 const NODE_IMAGE_SET_PRIMARY_EVENT = "minflow:workflow-node-image-set-primary";
 const NODE_IMAGE_REDRAW_SUBMIT_EVENT = "minflow:workflow-node-image-redraw-submit";
 const NODE_IMAGE_REDRAW_EXIT_EVENT = "minflow:workflow-node-redraw-exit";
+const NODE_IMAGE_EXPAND_SUBMIT_EVENT = "minflow:workflow-node-image-expand-submit";
+const NODE_IMAGE_EXPAND_EXIT_EVENT = "minflow:workflow-node-expand-exit";
 
 const imageToolbarActions: Array<{
   key: string;
@@ -133,7 +136,7 @@ function ImageToolbar({
   onDownload: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   onPreview: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
-  const { startRedraw } = useWorkflowRedrawContext();
+  const { startRedraw, startExpand } = useWorkflowRedrawContext();
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const [selectedRedrawOption, setSelectedRedrawOption] = useState(redrawMenuOptions[0].label);
   const toolActions: Array<{
@@ -177,6 +180,11 @@ function ImageToolbar({
                   setOpenMenuKey(null);
                   return;
                 }
+                if (selectedRedrawOption === "扩图") {
+                  startExpand(nodeId);
+                  setOpenMenuKey(null);
+                  return;
+                }
                 setOpenMenuKey((current) => (current === action.key ? null : action.key));
               }}
               className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-zinc-100 transition hover:bg-white/8"
@@ -203,6 +211,8 @@ function ImageToolbar({
                           setOpenMenuKey(null);
                           if (option.label === "重绘") {
                             startRedraw(nodeId);
+                          } else if (option.label === "扩图") {
+                            startExpand(nodeId);
                           }
                         }}
                         className={`flex w-full items-center gap-2 px-3 py-2 text-left transition ${
@@ -239,7 +249,7 @@ function ImageToolbar({
 
 export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
   const reactFlow = useReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>();
-  const { activeNodeId } = useWorkflowRedrawContext();
+  const { activeNodeId, activeMode } = useWorkflowRedrawContext();
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null);
   const imageResizeRef = useRef<ImageResizeState | null>(null);
   const textResizeStartRef = useRef<{ width: number; height: number } | null>(null);
@@ -292,6 +302,16 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
   const isRedrawActive =
     data.kind === "image" &&
     activeNodeId === id &&
+    activeMode !== "expand" &&
+    selected &&
+    Boolean(sourceImageUrl) &&
+    !isImageGenerating &&
+    !isLongImageStitchNode &&
+    !hasImageBatch;
+  const isExpandActive =
+    data.kind === "image" &&
+    activeNodeId === id &&
+    activeMode === "expand" &&
     selected &&
     Boolean(sourceImageUrl) &&
     !isImageGenerating &&
@@ -634,6 +654,38 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
     [id]
   );
 
+  const submitImageExpand = useCallback(
+    (payload: {
+      prompt: string;
+      sourceFrameSize: { width: number; height: number };
+      sourceNaturalSize: { width: number; height: number };
+      targetFrameRect: { x: number; y: number; width: number; height: number };
+      marginsCanvas: { left: number; top: number; right: number; bottom: number };
+      aspectRatioPreset: string;
+      model: string;
+      resolution: WorkflowImageParams["resolution"];
+      count: number;
+    }) =>
+      new Promise<void>((resolve, reject) => {
+        window.dispatchEvent(
+          new CustomEvent(NODE_IMAGE_EXPAND_SUBMIT_EVENT, {
+            detail: {
+              nodeId: id,
+              ...payload,
+              onComplete: (result: { ok: boolean; error?: string }) => {
+                if (result.ok) {
+                  resolve();
+                  return;
+                }
+                reject(new Error(result.error || "扩图失败"));
+              },
+            },
+          })
+        );
+      }),
+    [id]
+  );
+
   const toggleImageBatchExpanded = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     event.stopPropagation();
@@ -647,7 +699,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
         <span>{displayTitle}</span>
         {data.kind === "image" && !isLongImageStitchNode ? <span className="ml-auto pr-2 text-xs text-zinc-400">上传</span> : null}
       </div>
-      {data.kind === "image" && sourceImageUrl && selected && !isImageGenerating && !isLongImageStitchNode && !hasImageBatch && !isRedrawActive ? (
+      {data.kind === "image" && sourceImageUrl && selected && !isImageGenerating && !isLongImageStitchNode && !hasImageBatch && !isRedrawActive && !isExpandActive ? (
         <ImageToolbar nodeId={id} onDownload={requestImageDownload} onPreview={requestImagePreview} />
       ) : null}
 
@@ -798,13 +850,25 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
                 onSubmit={submitImageRedraw}
               />
             ) : null}
-            {!hasImageBatch && !isRedrawActive ? (
+            {isExpandActive && imageFrameSize && sourceImageWidth && sourceImageHeight && imageParams ? (
+              <ImageExpandOverlay
+                frameSize={imageFrameSize}
+                naturalSize={{ width: sourceImageWidth, height: sourceImageHeight }}
+                imageParams={imageParams}
+                onExit={() => {
+                  window.dispatchEvent(new CustomEvent(NODE_IMAGE_EXPAND_EXIT_EVENT, { detail: { nodeId: id } }));
+                }}
+                onUpdateParams={updateImageParams}
+                onSubmit={submitImageExpand}
+              />
+            ) : null}
+            {!hasImageBatch && !isRedrawActive && !isExpandActive ? (
             <div className="absolute bottom-5 left-5 right-5 flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/45 px-2.5 py-1.5 text-[11px] text-zinc-200 backdrop-blur">
               <ImageIcon className="h-3.5 w-3.5 shrink-0 text-[#52ffd5]" />
               <span className="min-w-0 truncate">{sourceImageName || "已加载图片"}</span>
             </div>
             ) : null}
-            {imageFrameSize && !isRedrawActive ? (
+            {imageFrameSize && !isRedrawActive && !isExpandActive ? (
               <>
                 <button
                   type="button"

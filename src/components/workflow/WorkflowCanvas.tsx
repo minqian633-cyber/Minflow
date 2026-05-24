@@ -58,6 +58,7 @@ import LeftDock from "./LeftDock";
 import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
 import BottomPromptBar from "./BottomPromptBar";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
+import type { ExpandAspectPreset, ExpandMargins, ExpandRect, ExpandSize } from "./expand/expand-geometry";
 import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
 import AssistantPanel from "./AssistantPanel";
 import { useWorkflowAgent } from "./agent/use-workflow-agent";
@@ -66,6 +67,7 @@ import type { AgentToolExecutionResult } from "./agent/agent-types";
 import { collectGenerationContext, type GenerationContext } from "@/lib/workflow-agent/generation-context-collector";
 import { isAgentUsableImageUrl, resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapters";
 import { classifyImageUrl, summarizeImageUrl } from "@/lib/image-url-diagnostics";
+import type { OutpaintDryRunResult } from "@/lib/ai/image-outpaint";
 import { assetService, historyService } from "./asset-history-service";
 import {
   buildWorkflowDocument,
@@ -247,6 +249,8 @@ const NODE_IMAGE_PREVIEW_EVENT = "minflow:workflow-node-image-preview";
 const NODE_IMAGE_SET_PRIMARY_EVENT = "minflow:workflow-node-image-set-primary";
 const NODE_IMAGE_REDRAW_SUBMIT_EVENT = "minflow:workflow-node-image-redraw-submit";
 const NODE_IMAGE_REDRAW_EXIT_EVENT = "minflow:workflow-node-redraw-exit";
+const NODE_IMAGE_EXPAND_SUBMIT_EVENT = "minflow:workflow-node-image-expand-submit";
+const NODE_IMAGE_EXPAND_EXIT_EVENT = "minflow:workflow-node-expand-exit";
 const CANVAS_GROUP_PADDING = 28;
 const CANVAS_GROUP_TOOLBAR_OFFSET = 18;
 const CANVAS_FLOATING_TOOLBAR_MIN_VISUAL_ZOOM = 0.88;
@@ -282,6 +286,19 @@ type RedrawSubmitEventDetail = {
   maskHeight?: number;
   multiplier?: string;
   processMode?: RedrawProcessMode;
+  onComplete?: (result: { ok: boolean; error?: string }) => void;
+};
+type ExpandSubmitEventDetail = {
+  nodeId?: string;
+  prompt?: string;
+  sourceFrameSize?: ExpandSize;
+  sourceNaturalSize?: ExpandSize;
+  targetFrameRect?: ExpandRect;
+  marginsCanvas?: ExpandMargins;
+  aspectRatioPreset?: ExpandAspectPreset;
+  model?: string;
+  resolution?: WorkflowImageParams["resolution"];
+  count?: number;
   onComplete?: (result: { ok: boolean; error?: string }) => void;
 };
 const DEFAULT_VISUAL_REVERSE_PROMPT =
@@ -778,6 +795,32 @@ async function resolvePixelLockSourceImageUrl(url: string) {
   }
 
   return dataUrl;
+}
+
+async function resolveOutpaintSourceImageUrl(url: string) {
+  if (url.startsWith("blob:")) {
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error("当前图片无法读取，请重新生成或保存为画布资产后再扩图。");
+    }
+
+    const dataUrl = await blobToDataUrl(await response.blob());
+    if (!dataUrl.startsWith("data:image/")) {
+      throw new Error("当前图片不是可扩图的图片格式。");
+    }
+
+    if (dataUrl.length > REDRAW_PIXEL_LOCK_SOURCE_DATA_URL_MAX_CHARS) {
+      throw new Error("原图数据过大，无法扩图。请先降低图片尺寸后再试。");
+    }
+
+    return dataUrl;
+  }
+
+  if (url.startsWith("data:image/") && url.length > REDRAW_PIXEL_LOCK_SOURCE_DATA_URL_MAX_CHARS) {
+    throw new Error("原图数据过大，无法扩图。请先降低图片尺寸后再试。");
+  }
+
+  return url;
 }
 
 function getImageInputKindForDiagnostics(url: string) {
@@ -2132,6 +2175,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<string[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [activeRedrawNodeId, setActiveRedrawNodeId] = useState<string | null>(null);
+  const [activeExpandNodeId, setActiveExpandNodeId] = useState<string | null>(null);
   const [assetCreationDialog, setAssetCreationDialog] = useState<AddCanvasAssetsDialogState | null>(null);
   const [assetCreationGroup, setAssetCreationGroup] = useState<CanvasAssetGroup | "all">("other");
   const [assetCreationSaving, setAssetCreationSaving] = useState(false);
@@ -2483,6 +2527,30 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       setSelectedEdgeIds([]);
       setSelectedGroupId(null);
       setActiveRedrawNodeId(node.id);
+      setActiveExpandNodeId(null);
+      setImageContextMenu(null);
+      setActiveModal(null);
+    },
+    [nodes, showNotice]
+  );
+
+  const startImageExpand = useCallback(
+    (nodeId: string) => {
+      const node = nodes.find((currentNode) => currentNode.id === nodeId);
+      if (!node || node.data.kind !== "image") return;
+
+      const imageParams = node.data.params as WorkflowImageParams;
+      if (!imageParams.sourceImageUrl) {
+        showNotice("这个图片节点还没有可扩图的图片。");
+        return;
+      }
+
+      setSelectedNodeId(node.id);
+      setSelectedNodeIds([node.id]);
+      setSelectedEdgeIds([]);
+      setSelectedGroupId(null);
+      setActiveRedrawNodeId(null);
+      setActiveExpandNodeId(node.id);
       setImageContextMenu(null);
       setActiveModal(null);
     },
@@ -2491,10 +2559,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
   const redrawContextValue = useMemo(
     () => ({
-      activeNodeId: activeRedrawNodeId,
+      activeNodeId: activeRedrawNodeId ?? activeExpandNodeId,
+      activeMode: activeRedrawNodeId ? "redraw" as const : activeExpandNodeId ? "expand" as const : null,
       startRedraw: startImageRedraw,
+      startExpand: startImageExpand,
     }),
-    [activeRedrawNodeId, startImageRedraw]
+    [activeExpandNodeId, activeRedrawNodeId, startImageExpand, startImageRedraw]
   );
 
   useEffect(() => {
@@ -2513,6 +2583,23 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [activeRedrawNodeId, nodes, selectedNodeIds]);
+
+  useEffect(() => {
+    if (!activeExpandNodeId) return;
+
+    const activeNode = nodes.find((node) => node.id === activeExpandNodeId);
+    const shouldExitExpand =
+      !activeNode ||
+      activeNode.data.kind !== "image" ||
+      activeNode.data.status === "running" ||
+      !selectedNodeIds.includes(activeExpandNodeId);
+    if (!shouldExitExpand) return;
+
+    const timer = window.setTimeout(() => {
+      setActiveExpandNodeId((current) => (current === activeExpandNodeId ? null : current));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeExpandNodeId, nodes, selectedNodeIds]);
 
   const selectedNodesBounds = useMemo(
     () => (selectedNodeIds.length >= 2 && !selectedGroupId ? getSelectedNodesBounds(nodes, selectedNodeIds) : null),
@@ -6055,6 +6142,80 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     ]
   );
 
+  const runImageExpand = useCallback(
+    async (input: {
+      nodeId: string;
+      prompt: string;
+      sourceFrameSize: ExpandSize;
+      sourceNaturalSize?: ExpandSize;
+      targetFrameRect: ExpandRect;
+      marginsCanvas: ExpandMargins;
+      aspectRatioPreset: ExpandAspectPreset;
+      model: string;
+      resolution: WorkflowImageParams["resolution"];
+      count: number;
+    }) => {
+      const snapshot = getCurrentCanvasSnapshot();
+      const sourceNode = snapshot.nodes.find((node) => node.id === input.nodeId);
+      if (!sourceNode || sourceNode.data.kind !== "image") {
+        throw new Error("没有找到可扩图的图片节点。");
+      }
+
+      const imageParams = sourceNode.data.params as WorkflowImageParams;
+      const sourceImageUrl = imageParams.sourceImageUrl;
+      if (!sourceImageUrl) {
+        throw new Error("这个图片节点没有可扩图的原图。");
+      }
+
+      const sourceNaturalWidth = Math.round(input.sourceNaturalSize?.width || imageParams.sourceImageWidth || 0);
+      const sourceNaturalHeight = Math.round(input.sourceNaturalSize?.height || imageParams.sourceImageHeight || 0);
+      if (sourceNaturalWidth <= 0 || sourceNaturalHeight <= 0) {
+        throw new Error("无法读取原图尺寸，请重新生成或保存为画布资产后再扩图。");
+      }
+
+      const expandTotal =
+        input.marginsCanvas.left + input.marginsCanvas.top + input.marginsCanvas.right + input.marginsCanvas.bottom;
+      if (expandTotal <= 0) {
+        throw new Error("请先向外扩展画布范围后再生成。");
+      }
+
+      const count = Math.min(Math.max(Math.floor(input.count || 1), 1), 4);
+      const outpaintSourceImageUrl = await resolveOutpaintSourceImageUrl(sourceImageUrl);
+      const response = await fetch("/api/ai/outpaint", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          sourceNodeId: sourceNode.id,
+          sourceImageUrl: outpaintSourceImageUrl,
+          sourceNaturalWidth,
+          sourceNaturalHeight,
+          sourceCanvasRect: { x: 0, y: 0, width: input.sourceFrameSize.width, height: input.sourceFrameSize.height },
+          targetCanvasRect: input.targetFrameRect,
+          marginsCanvas: input.marginsCanvas,
+          aspectRatioPreset: input.aspectRatioPreset,
+          prompt: input.prompt,
+          model: input.model,
+          resolution: input.resolution,
+          count,
+          dryRun: true,
+        }),
+      });
+      const payload = (await response.json()) as Partial<OutpaintDryRunResult> & { error?: unknown };
+      if (!response.ok) {
+        throw new Error(typeof payload.error === "string" ? payload.error : "扩图 dry-run 失败");
+      }
+      if (payload.outpaintStrategy !== "single_global_outpaint" || !payload.targetImage || !payload.maskSummary) {
+        throw new Error("扩图 dry-run 没有返回统一目标画布信息。");
+      }
+
+      showNotice(
+        `扩图 dry-run 已通过：统一目标画布 ${payload.targetImage.width}x${payload.targetImage.height}，单个合并 mask。`
+      );
+    },
+    [getCurrentCanvasSnapshot, showNotice]
+  );
   const runImageGeneration = useCallback(
     async (node: WorkflowCanvasNode, options?: { nodes?: WorkflowCanvasNode[] }) => {
       if (node.data.kind !== "image") return;
@@ -6628,6 +6789,54 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     };
   }, [runImageRedraw]);
 
+  useEffect(() => {
+    const handleNodeImageExpandExit = (event: Event) => {
+      const detail = (event as CustomEvent<{ nodeId?: string }>).detail;
+      if (!detail?.nodeId) return;
+      setActiveExpandNodeId((current) => (current === detail.nodeId ? null : current));
+    };
+
+    const handleNodeImageExpandSubmit = (event: Event) => {
+      const detail = (event as CustomEvent<ExpandSubmitEventDetail>).detail;
+      if (!detail?.nodeId || !detail.sourceFrameSize || !detail.targetFrameRect || !detail.marginsCanvas) {
+        detail?.onComplete?.({ ok: false, error: "缺少扩图范围。" });
+        return;
+      }
+
+      setActiveExpandNodeId((current) => (current === detail.nodeId ? null : current));
+      void runImageExpand({
+        nodeId: detail.nodeId,
+        prompt: typeof detail.prompt === "string" ? detail.prompt : "",
+        sourceFrameSize: detail.sourceFrameSize,
+        sourceNaturalSize: detail.sourceNaturalSize,
+        targetFrameRect: detail.targetFrameRect,
+        marginsCanvas: detail.marginsCanvas,
+        aspectRatioPreset: detail.aspectRatioPreset ?? "custom",
+        model: typeof detail.model === "string" && detail.model.trim() ? detail.model.trim() : "gpt-image-2",
+        resolution:
+          detail.resolution === "1k" || detail.resolution === "2k" || detail.resolution === "4k"
+            ? detail.resolution
+            : "2k",
+        count: Number(detail.count) || 1,
+      }).then(
+        () => {
+          setActiveExpandNodeId((current) => (current === detail.nodeId ? null : current));
+          detail.onComplete?.({ ok: true });
+        },
+        (error) => {
+          detail.onComplete?.({ ok: false, error: error instanceof Error ? error.message : "扩图失败" });
+        }
+      );
+    };
+
+    window.addEventListener(NODE_IMAGE_EXPAND_EXIT_EVENT, handleNodeImageExpandExit as EventListener);
+    window.addEventListener(NODE_IMAGE_EXPAND_SUBMIT_EVENT, handleNodeImageExpandSubmit as EventListener);
+    return () => {
+      window.removeEventListener(NODE_IMAGE_EXPAND_EXIT_EVENT, handleNodeImageExpandExit as EventListener);
+      window.removeEventListener(NODE_IMAGE_EXPAND_SUBMIT_EVENT, handleNodeImageExpandSubmit as EventListener);
+    };
+  }, [runImageExpand]);
+
   const runWorkflowCheck = useCallback(() => {
     const selectedNodeSnapshot = selectedNodeId ? nodes.find((node) => node.id === selectedNodeId) : null;
     const shouldRunImageGeneration = selectedNodeSnapshot?.data.kind === "image";
@@ -7165,7 +7374,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           onAddNode={(kind) => addNodeAtScreenPoint(kind, referenceMenu.position, referenceMenu.sourceNodeId)}
         />
       ) : null}
-      {selectedNode && selectedNode.id !== activeRedrawNodeId ? (
+      {selectedNode && selectedNode.id !== activeRedrawNodeId && selectedNode.id !== activeExpandNodeId ? (
         <PromptPanelAnchor
           selectedNode={selectedNode}
           onUpdateParams={updateSelectedNodeParams}
