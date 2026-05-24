@@ -23,6 +23,7 @@ import {
   type EdgeProps,
   type EdgeTypes,
   type FinalConnectionState,
+  type NodeChange,
   type NodeTypes,
   type OnNodeDrag,
   type NodeMouseHandler,
@@ -2646,52 +2647,58 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     if (!activeRedrawNodeId) return;
 
     const activeNode = nodes.find((node) => node.id === activeRedrawNodeId);
+    const selectedDifferentNode = selectedNodeIds.length > 0 && !selectedNodeIds.includes(activeRedrawNodeId);
     const shouldExitRedraw =
       !activeNode ||
       activeNode.data.kind !== "image" ||
       activeNode.data.status === "running" ||
-      !selectedNodeIds.includes(activeRedrawNodeId);
+      selectedDifferentNode ||
+      selectedEdgeIds.length > 0;
     if (!shouldExitRedraw) return;
 
     const timer = window.setTimeout(() => {
       setActiveRedrawNodeId((current) => (current === activeRedrawNodeId ? null : current));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [activeRedrawNodeId, nodes, selectedNodeIds]);
+  }, [activeRedrawNodeId, nodes, selectedEdgeIds.length, selectedNodeIds]);
 
   useEffect(() => {
     if (!activeExpandNodeId) return;
 
     const activeNode = nodes.find((node) => node.id === activeExpandNodeId);
+    const selectedDifferentNode = selectedNodeIds.length > 0 && !selectedNodeIds.includes(activeExpandNodeId);
     const shouldExitExpand =
       !activeNode ||
       activeNode.data.kind !== "image" ||
       activeNode.data.status === "running" ||
-      !selectedNodeIds.includes(activeExpandNodeId);
+      selectedDifferentNode ||
+      selectedEdgeIds.length > 0;
     if (!shouldExitExpand) return;
 
     const timer = window.setTimeout(() => {
       setActiveExpandNodeId((current) => (current === activeExpandNodeId ? null : current));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [activeExpandNodeId, nodes, selectedNodeIds]);
+  }, [activeExpandNodeId, nodes, selectedEdgeIds.length, selectedNodeIds]);
 
   useEffect(() => {
     if (!activeCropNodeId) return;
 
     const activeNode = nodes.find((node) => node.id === activeCropNodeId);
+    const selectedDifferentNode = selectedNodeIds.length > 0 && !selectedNodeIds.includes(activeCropNodeId);
     const shouldExitCrop =
       !activeNode ||
       activeNode.data.kind !== "image" ||
       activeNode.data.status === "running" ||
-      !selectedNodeIds.includes(activeCropNodeId);
+      selectedDifferentNode ||
+      selectedEdgeIds.length > 0;
     if (!shouldExitCrop) return;
 
     const timer = window.setTimeout(() => {
       setActiveCropNodeId((current) => (current === activeCropNodeId ? null : current));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [activeCropNodeId, nodes, selectedNodeIds]);
+  }, [activeCropNodeId, nodes, selectedEdgeIds.length, selectedNodeIds]);
 
   const selectedNodesBounds = useMemo(
     () => (selectedNodeIds.length >= 2 && !selectedGroupId ? getSelectedNodesBounds(nodes, selectedNodeIds) : null),
@@ -4878,6 +4885,26 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     selectionDragRef.current = null;
   }, [applyCanvasSelectionState, getPreciseSelectionDragSnapshot]);
 
+  const onWorkflowNodesChange = useCallback(
+    (changes: NodeChange<WorkflowCanvasNode>[]) => {
+      const activeImageEditNodeId = activeRedrawNodeId ?? activeExpandNodeId ?? activeCropNodeId;
+      const shouldPreserveActiveSelection =
+        Boolean(activeImageEditNodeId) &&
+        !changes.some((change) => change.type === "select" && change.selected && change.id !== activeImageEditNodeId);
+      const nextChanges =
+        shouldPreserveActiveSelection && activeImageEditNodeId
+          ? changes.map((change) =>
+              change.type === "select" && change.id === activeImageEditNodeId && !change.selected
+                ? { ...change, selected: true }
+                : change
+            )
+          : changes;
+
+      onNodesChange(nextChanges);
+    },
+    [activeCropNodeId, activeExpandNodeId, activeRedrawNodeId, onNodesChange]
+  );
+
   const onSelectionChange = useCallback(({ nodes: selectedNodes, edges: selectedEdges }: OnSelectionChangeParams<WorkflowCanvasNode, WorkflowCanvasEdge>) => {
     const preciseSelection = getPreciseSelectionDragSnapshot();
     if (preciseSelection) {
@@ -4887,6 +4914,19 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
     const nodeIds = selectedNodes.map((node) => node.id);
     const edgeIds = selectedEdges.map((edge) => edge.id);
+    const activeImageEditNodeId = activeRedrawNodeId ?? activeExpandNodeId ?? activeCropNodeId;
+    if (activeImageEditNodeId && nodeIds.length === 0 && edgeIds.length === 0) {
+      selectionRef.current = {
+        selectedNodeId: activeImageEditNodeId,
+        selectedNodeIds: [activeImageEditNodeId],
+        selectedEdgeIds: [],
+      };
+      setSelectedNodeIds([activeImageEditNodeId]);
+      setSelectedEdgeIds([]);
+      setSelectedNodeId(activeImageEditNodeId);
+      setSelectedGroupId(null);
+      return;
+    }
 
     selectionRef.current = {
       selectedNodeId: nodeIds[0] ?? null,
@@ -4897,7 +4937,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setSelectedEdgeIds(edgeIds);
     setSelectedNodeId(nodeIds[0] ?? null);
     setSelectedGroupId(null);
-  }, [applyCanvasSelectionState, getPreciseSelectionDragSnapshot]);
+  }, [activeCropNodeId, activeExpandNodeId, activeRedrawNodeId, applyCanvasSelectionState, getPreciseSelectionDragSnapshot]);
 
   const onNodeClick = useCallback<NodeMouseHandler<WorkflowCanvasNode>>((event, node) => {
     setSelectedGroupId(null);
@@ -7922,7 +7962,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         edges={styledEdges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        onNodesChange={onNodesChange}
+        onNodesChange={onWorkflowNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         onConnectStart={onConnectStart}
@@ -7939,6 +7979,17 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         onPaneClick={(event) => {
           if (skipNextPaneClickRef.current) {
             skipNextPaneClickRef.current = false;
+            return;
+          }
+
+          const activeImageEditNodeId = activeRedrawNodeId ?? activeExpandNodeId ?? activeCropNodeId;
+          if (activeImageEditNodeId) {
+            applyCanvasSelectionState([activeImageEditNodeId], []);
+            setSelectedGroupId(null);
+            setAddMenuPosition(null);
+            setReferenceMenu(null);
+            setImageContextMenu(null);
+            setActiveModal(null);
             return;
           }
 
