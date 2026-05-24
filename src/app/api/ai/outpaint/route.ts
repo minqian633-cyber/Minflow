@@ -1,17 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isPotentiallyConsumableImageUrl, toAbsoluteImageUrl } from "@/lib/image-url-diagnostics";
+import { storeAssetOriginal } from "@/lib/asset-media-store";
 import {
+  buildOutpaintPrompt,
+  composeOutpaintResult,
   createOutpaintDryRunResult,
   OutpaintGeometryError,
+  prepareOutpaintEdit,
   type OutpaintMargins,
   type OutpaintRect,
   type OutpaintRequest,
 } from "@/lib/ai/image-outpaint";
+import { OutpaintProviderError, runOutpaintProvider } from "@/lib/ai/image-outpaint-provider";
 
 export const runtime = "nodejs";
 
 const MAX_OUTPAINT_SOURCE_DATA_URL_CHARS = 18 * 1024 * 1024;
 const MAX_OUTPAINT_COUNT = 4;
+const MAX_OUTPAINT_TARGET_DIMENSION = 4096;
+const MAX_OUTPAINT_TARGET_PIXELS = 4096 * 4096;
 
 class OutpaintInputError extends Error {
   status: number;
@@ -118,6 +125,15 @@ function normalizeString(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function normalizeModel(value: unknown) {
+  return normalizeString(value) || "gpt-image-2";
+}
+
+function normalizeResolution(value: unknown) {
+  const resolution = normalizeString(value).toLowerCase();
+  return resolution === "1k" || resolution === "2k" || resolution === "4k" ? resolution : "2k";
+}
+
 function createOutpaintRequest(body: Record<string, unknown>, sourceImageUrl: string): OutpaintRequest {
   const sourceNodeId = normalizeString(body.sourceNodeId);
   if (!sourceNodeId) {
@@ -134,10 +150,77 @@ function createOutpaintRequest(body: Record<string, unknown>, sourceImageUrl: st
     marginsCanvas: normalizeMargins(body.marginsCanvas),
     aspectRatioPreset: normalizeString(body.aspectRatioPreset) || "custom",
     prompt: normalizeString(body.prompt),
-    model: normalizeString(body.model),
-    resolution: normalizeString(body.resolution),
+    model: normalizeModel(body.model),
+    resolution: normalizeResolution(body.resolution),
     count: normalizeCount(body.count),
-    dryRun: true,
+    dryRun: body.dryRun === true,
+  };
+}
+
+function parseImageDataUrlToBuffer(dataUrl: string) {
+  const commaIndex = dataUrl.indexOf(",");
+  if (commaIndex < 0) throw new OutpaintInputError("当前图片无法读取，请重新生成或保存为画布资产后再扩图。");
+
+  const header = dataUrl.slice(0, commaIndex);
+  if (!/^data:image\/[a-zA-Z0-9.+-]+;base64$/i.test(header)) {
+    throw new OutpaintInputError("当前图片无法读取，请重新生成或保存为画布资产后再扩图。");
+  }
+
+  return Buffer.from(dataUrl.slice(commaIndex + 1).replace(/\s/g, ""), "base64");
+}
+
+async function readImageBufferFromUrl(url: string) {
+  if (url.startsWith("data:image/")) return parseImageDataUrlToBuffer(url);
+
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`source fetch failed: ${response.status}`);
+    const contentType = response.headers.get("content-type") || "";
+    if (contentType && !contentType.startsWith("image/")) {
+      throw new OutpaintInputError("当前图片不是可扩图的图片格式。");
+    }
+    return Buffer.from(await response.arrayBuffer());
+  } catch (error) {
+    if (error instanceof OutpaintInputError) throw error;
+    throw new OutpaintInputError("当前图片无法读取，请重新生成或保存为画布资产后再扩图。", 400);
+  }
+}
+
+function assertTargetSizeIsSafe(width: number, height: number) {
+  if (
+    width <= 0 ||
+    height <= 0 ||
+    width > MAX_OUTPAINT_TARGET_DIMENSION ||
+    height > MAX_OUTPAINT_TARGET_DIMENSION ||
+    width * height > MAX_OUTPAINT_TARGET_PIXELS
+  ) {
+    throw new OutpaintInputError("扩图目标尺寸过大，请缩小扩图范围后再试。", 413);
+  }
+}
+
+function getSafeMetadataImageUrl(url: string) {
+  if (url.startsWith("data:") || url.startsWith("blob:") || /^[a-zA-Z]:[\\/]/.test(url)) return undefined;
+  return url;
+}
+
+function createBaseMetadata(input: {
+  request: OutpaintRequest;
+  marginsPixels: OutpaintMargins;
+  createdAt: string;
+  sourceImageUrl?: string;
+}) {
+  return {
+    operation: "outpaint",
+    sourceNodeId: input.request.sourceNodeId,
+    sourceImageUrl: input.sourceImageUrl,
+    aspectRatioPreset: input.request.aspectRatioPreset,
+    marginsCanvas: input.request.marginsCanvas,
+    marginsPixels: input.marginsPixels,
+    model: input.request.model,
+    resolution: input.request.resolution,
+    count: input.request.count,
+    prompt: input.request.prompt,
+    createdAt: input.createdAt,
   };
 }
 
@@ -148,32 +231,108 @@ export async function POST(request: NextRequest) {
       throw new OutpaintInputError("扩图请求无效。");
     }
 
-    if (rawBody.dryRun === false) {
-      throw new OutpaintInputError("当前阶段仅支持扩图 dry-run，不会调用真实模型。", 501);
-    }
-
     const origin = getRequestOrigin(request);
     const sourceImageUrl = normalizeSourceImageUrl(rawBody.sourceImageUrl, origin);
     const outpaintRequest = createOutpaintRequest(rawBody, sourceImageUrl);
-    const dryRunResult = createOutpaintDryRunResult(outpaintRequest);
+    if (outpaintRequest.dryRun) {
+      const dryRunResult = createOutpaintDryRunResult(outpaintRequest);
+
+      return NextResponse.json({
+        ...dryRunResult,
+        metadata: {
+          sourceNodeId: outpaintRequest.sourceNodeId,
+          aspectRatioPreset: outpaintRequest.aspectRatioPreset,
+          model: outpaintRequest.model,
+          resolution: outpaintRequest.resolution,
+          count: outpaintRequest.count,
+          prompt: outpaintRequest.prompt,
+          createdAt: new Date().toISOString(),
+        },
+      });
+    }
+
+    const sourceImageBuffer = await readImageBufferFromUrl(outpaintRequest.sourceImageUrl);
+    const prepared = await prepareOutpaintEdit({
+      sourceImageBuffer,
+      sourceCanvasRect: outpaintRequest.sourceCanvasRect,
+      targetCanvasRect: outpaintRequest.targetCanvasRect,
+      marginsCanvas: outpaintRequest.marginsCanvas,
+    });
+    assertTargetSizeIsSafe(prepared.targetImage.width, prepared.targetImage.height);
+
+    const prompt = buildOutpaintPrompt(outpaintRequest.prompt);
+    const providerResult = await runOutpaintProvider({
+      imagePng: prepared.imagePng,
+      maskPng: prepared.maskPng,
+      prompt,
+      model: outpaintRequest.model,
+      count: outpaintRequest.count ?? 1,
+      sizeHint: {
+        width: prepared.targetImage.width,
+        height: prepared.targetImage.height,
+        resolution: outpaintRequest.resolution,
+      },
+    });
+
+    const createdAt = new Date().toISOString();
+    const sourceImageMetadataUrl = getSafeMetadataImageUrl(outpaintRequest.sourceImageUrl);
+    const images = await Promise.all(
+      providerResult.images.map(async (image, index) => {
+        const composed = await composeOutpaintResult({
+          generatedImageBuffer: image.buffer,
+          sourcePng: prepared.sourcePng,
+          imagePlacement: prepared.imagePlacement,
+          targetWidth: prepared.targetImage.width,
+          targetHeight: prepared.targetImage.height,
+          featherRadius: prepared.featherRadius,
+        });
+        const stored = await storeAssetOriginal(composed.buffer, composed.mimeType);
+        if (!stored.url) {
+          throw new OutpaintInputError("扩图结果保存失败，请稍后重试。", 500);
+        }
+
+        return {
+          imageUrl: stored.url,
+          width: stored.width ?? composed.width,
+          height: stored.height ?? composed.height,
+          sourceRectInOutput: prepared.imagePlacement,
+          metadata: {
+            ...createBaseMetadata({
+              request: outpaintRequest,
+              marginsPixels: prepared.marginsPixels,
+              createdAt,
+              sourceImageUrl: sourceImageMetadataUrl,
+            }),
+            ...composed.metadata,
+            outpaintStrategy: prepared.outpaintStrategy,
+            targetImage: prepared.targetImage,
+            maskSummary: prepared.maskSummary,
+            batchIndex: index + 1,
+            batchCount: providerResult.images.length,
+          },
+        };
+      })
+    );
 
     return NextResponse.json({
-      ...dryRunResult,
-      metadata: {
-        sourceNodeId: outpaintRequest.sourceNodeId,
-        aspectRatioPreset: outpaintRequest.aspectRatioPreset,
-        model: outpaintRequest.model,
-        resolution: outpaintRequest.resolution,
-        count: outpaintRequest.count,
-        prompt: outpaintRequest.prompt,
-        createdAt: new Date().toISOString(),
-      },
+      ok: true,
+      dryRun: false,
+      outpaintStrategy: "single_global_outpaint",
+      images,
+      metadata: createBaseMetadata({
+        request: outpaintRequest,
+        marginsPixels: prepared.marginsPixels,
+        createdAt,
+        sourceImageUrl: sourceImageMetadataUrl,
+      }),
     });
   } catch (error) {
     const status =
-      error instanceof OutpaintInputError || error instanceof OutpaintGeometryError ? error.status : 500;
+      error instanceof OutpaintInputError || error instanceof OutpaintGeometryError || error instanceof OutpaintProviderError
+        ? error.status
+        : 500;
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "扩图 dry-run 失败" },
+      { error: error instanceof Error ? error.message : "扩图生成失败，请稍后重试。" },
       { status }
     );
   }

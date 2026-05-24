@@ -67,7 +67,6 @@ import type { AgentToolExecutionResult } from "./agent/agent-types";
 import { collectGenerationContext, type GenerationContext } from "@/lib/workflow-agent/generation-context-collector";
 import { isAgentUsableImageUrl, resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapters";
 import { classifyImageUrl, summarizeImageUrl } from "@/lib/image-url-diagnostics";
-import type { OutpaintDryRunResult } from "@/lib/ai/image-outpaint";
 import { assetService, historyService } from "./asset-history-service";
 import {
   buildWorkflowDocument,
@@ -300,6 +299,20 @@ type ExpandSubmitEventDetail = {
   resolution?: WorkflowImageParams["resolution"];
   count?: number;
   onComplete?: (result: { ok: boolean; error?: string }) => void;
+};
+type OutpaintGeneratedImageResponse = {
+  imageUrl?: unknown;
+  width?: unknown;
+  height?: unknown;
+  sourceRectInOutput?: unknown;
+  metadata?: unknown;
+};
+type OutpaintResponsePayload = {
+  ok?: unknown;
+  dryRun?: unknown;
+  images?: OutpaintGeneratedImageResponse[];
+  metadata?: unknown;
+  error?: unknown;
 };
 const DEFAULT_VISUAL_REVERSE_PROMPT =
   "请基于引用图片反推出适合后续生成图片的详细中文提示词。请描述主体、材质、颜色、构图、光影、背景、风格和关键细节。";
@@ -1982,6 +1995,22 @@ function getRedrawResultNodePosition(sourceNode: WorkflowCanvasNode, sourceParam
     x: sourceNode.position.x + Math.min(Math.max(Math.round(sourceFrameWidth), 180), 760) + REDRAW_RESULT_NODE_GAP,
     y: sourceNode.position.y,
   };
+}
+
+function getOutpaintAspectRatioLabel(targetFrameRect: ExpandRect, aspectRatioPreset: ExpandAspectPreset, fallback: string) {
+  if (aspectRatioPreset !== "custom" && aspectRatioPreset !== "original") return aspectRatioPreset;
+  if (targetFrameRect.width <= 0 || targetFrameRect.height <= 0) return fallback;
+
+  const gcd = (left: number, right: number): number => (right === 0 ? left : gcd(right, left % right));
+  const roundedWidth = Math.max(1, Math.round(targetFrameRect.width));
+  const roundedHeight = Math.max(1, Math.round(targetFrameRect.height));
+  const divisor = gcd(roundedWidth, roundedHeight);
+  return `${Math.round(roundedWidth / divisor)}:${Math.round(roundedHeight / divisor)}`;
+}
+
+function getSafeMetadataImageUrl(url: string | undefined) {
+  if (!url || url.startsWith("blob:") || url.startsWith("data:")) return undefined;
+  return url;
 }
 
 function clearInterruptedImageGeneration(node: WorkflowCanvasNode, message: string): WorkflowCanvasNode {
@@ -6155,13 +6184,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       resolution: WorkflowImageParams["resolution"];
       count: number;
     }) => {
-      const snapshot = getCurrentCanvasSnapshot();
-      const sourceNode = snapshot.nodes.find((node) => node.id === input.nodeId);
-      if (!sourceNode || sourceNode.data.kind !== "image") {
+      const generationBeforeSnapshot = getCurrentCanvasSnapshot();
+      const generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
+      if (!generationTargetNode || generationTargetNode.data.kind !== "image") {
         throw new Error("没有找到可扩图的图片节点。");
       }
 
-      const imageParams = sourceNode.data.params as WorkflowImageParams;
+      const imageParams = generationTargetNode.data.params as WorkflowImageParams;
       const sourceImageUrl = imageParams.sourceImageUrl;
       if (!sourceImageUrl) {
         throw new Error("这个图片节点没有可扩图的原图。");
@@ -6180,41 +6209,279 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       }
 
       const count = Math.min(Math.max(Math.floor(input.count || 1), 1), 4);
-      const outpaintSourceImageUrl = await resolveOutpaintSourceImageUrl(sourceImageUrl);
-      const response = await fetch("/api/ai/outpaint", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          sourceNodeId: sourceNode.id,
-          sourceImageUrl: outpaintSourceImageUrl,
-          sourceNaturalWidth,
-          sourceNaturalHeight,
-          sourceCanvasRect: { x: 0, y: 0, width: input.sourceFrameSize.width, height: input.sourceFrameSize.height },
-          targetCanvasRect: input.targetFrameRect,
-          marginsCanvas: input.marginsCanvas,
-          aspectRatioPreset: input.aspectRatioPreset,
-          prompt: input.prompt,
-          model: input.model,
-          resolution: input.resolution,
-          count,
-          dryRun: true,
-        }),
-      });
-      const payload = (await response.json()) as Partial<OutpaintDryRunResult> & { error?: unknown };
-      if (!response.ok) {
-        throw new Error(typeof payload.error === "string" ? payload.error : "扩图 dry-run 失败");
-      }
-      if (payload.outpaintStrategy !== "single_global_outpaint" || !payload.targetImage || !payload.maskSummary) {
-        throw new Error("扩图 dry-run 没有返回统一目标画布信息。");
-      }
+      const runId = `run-${generationTargetNode.id}-outpaint-${Date.now()}`;
+      const startedAt = new Date().toISOString();
+      const prompt = input.prompt.trim();
+      const displayPrompt = prompt || "根据原图自然扩展画面";
+      const aspectRatio = getOutpaintAspectRatioLabel(input.targetFrameRect, input.aspectRatioPreset, imageParams.aspectRatio);
+      const inputArtifactIds = [imageParams.sourceImageArtifactId || generationTargetNode.id].filter((id): id is string => Boolean(id));
+      const historyParams = {
+        editMode: "outpaint",
+        sourceNodeId: generationTargetNode.id,
+        sourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
+        sourceImageArtifactId: imageParams.sourceImageArtifactId,
+        sourceFrameSize: input.sourceFrameSize,
+        targetFrameRect: input.targetFrameRect,
+        expandMargins: input.marginsCanvas,
+        targetAspectRatio: aspectRatio,
+        aspectRatioPreset: input.aspectRatioPreset,
+        model: input.model,
+        resolution: input.resolution,
+        count,
+        prompt: displayPrompt,
+      };
 
-      showNotice(
-        `扩图 dry-run 已通过：统一目标画布 ${payload.targetImage.width}x${payload.targetImage.height}，单个合并 mask。`
-      );
+      showNotice("扩图生成中，正在创建统一目标画布和合并 mask。");
+
+      try {
+        const outpaintSourceImageUrl = await resolveOutpaintSourceImageUrl(sourceImageUrl);
+        const response = await fetch("/api/ai/outpaint", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            sourceNodeId: generationTargetNode.id,
+            sourceImageUrl: outpaintSourceImageUrl,
+            sourceNaturalWidth,
+            sourceNaturalHeight,
+            sourceCanvasRect: { x: 0, y: 0, width: input.sourceFrameSize.width, height: input.sourceFrameSize.height },
+            targetCanvasRect: input.targetFrameRect,
+            marginsCanvas: input.marginsCanvas,
+            aspectRatioPreset: input.aspectRatioPreset,
+            prompt,
+            model: input.model,
+            resolution: input.resolution,
+            count,
+            dryRun: false,
+          }),
+        });
+        const payload = (await response.json()) as OutpaintResponsePayload;
+        if (!response.ok) {
+          throw new Error(typeof payload.error === "string" ? payload.error : "扩图生成失败，请稍后重试。");
+        }
+
+        const generatedImages =
+          payload.images?.flatMap((image) => {
+            const imageUrl = typeof image.imageUrl === "string" ? image.imageUrl.trim() : "";
+            if (!imageUrl) return [];
+            return [
+              {
+                imageUrl,
+                width: typeof image.width === "number" ? image.width : undefined,
+                height: typeof image.height === "number" ? image.height : undefined,
+                sourceRectInOutput:
+                  image.sourceRectInOutput && typeof image.sourceRectInOutput === "object"
+                    ? (image.sourceRectInOutput as Record<string, unknown>)
+                    : undefined,
+                metadata:
+                  image.metadata && typeof image.metadata === "object"
+                    ? (image.metadata as Record<string, unknown>)
+                    : undefined,
+              },
+            ];
+          }) ?? [];
+
+        if (generatedImages.length === 0) {
+          throw new Error("扩图接口没有返回可用图片。");
+        }
+
+        const generatedAt = Date.now();
+        const generatedResults = await Promise.all(
+          generatedImages.map(async (generatedImage, index) => {
+            const resultNode = createWorkflowNode(
+              "image",
+              {
+                x: generationTargetNode.position.x + input.targetFrameRect.x + index * (input.targetFrameRect.width + REDRAW_RESULT_NODE_GAP),
+                y: generationTargetNode.position.y + input.targetFrameRect.y,
+              },
+              generationBeforeSnapshot.nodes.length + index
+            );
+            const imageName = generatedImages.length > 1 ? `outpaint-${generatedAt}-${index + 1}.png` : `outpaint-${generatedAt}.png`;
+            const dimensions = {
+              width: generatedImage.width,
+              height: generatedImage.height,
+            };
+            const fallbackDimensions: { width?: number; height?: number } =
+              dimensions.width && dimensions.height ? dimensions : await readImageDimensions(generatedImage.imageUrl).catch(() => ({}));
+            let displayUrl = generatedImage.imageUrl;
+            let imageArtifactId: string | undefined;
+
+            try {
+              const generatedAsset = await storeWorkflowImageUrl(generatedImage.imageUrl, imageName, fallbackDimensions, "generated");
+              displayUrl = trackAssetObjectUrl(createWorkflowAssetObjectUrl(generatedAsset));
+              imageArtifactId = generatedAsset.id;
+            } catch {
+              displayUrl = generatedImage.imageUrl;
+            }
+
+            const completedAt = new Date().toISOString();
+            const artifact: WorkflowArtifact = {
+              id: imageArtifactId || `artifact-${resultNode.id}-outpaint-${generatedAt}-${index + 1}`,
+              kind: "image",
+              label: imageName,
+              createdAt: completedAt,
+              sourceNodeId: resultNode.id,
+              sourceOutputId: "image",
+              url: displayUrl,
+              width: fallbackDimensions.width,
+              height: fallbackDimensions.height,
+              metadata: {
+                ...(imageArtifactId ? { storage: "indexeddb" } : {}),
+                ...(generatedImage.metadata ?? {}),
+                sourceKind: "generated",
+                editMode: "outpaint",
+                sourceNodeId: generationTargetNode.id,
+                resultNodeId: resultNode.id,
+                sourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
+                sourceImageArtifactId: imageParams.sourceImageArtifactId,
+                sourceFrameSize: input.sourceFrameSize,
+                targetFrameRect: input.targetFrameRect,
+                expandMargins: input.marginsCanvas,
+                targetAspectRatio: aspectRatio,
+                aspectRatioPreset: input.aspectRatioPreset,
+                userPrompt: displayPrompt,
+                sourcePrompt: displayPrompt,
+                sourceModelName: input.model,
+                resolution: input.resolution,
+                count,
+                batchIndex: index + 1,
+                batchCount: generatedImages.length,
+              },
+            };
+            const historyEntry: WorkflowNodeRunHistoryEntry = {
+              id: `${runId}-${index + 1}`,
+              status: "success",
+              startedAt,
+              completedAt,
+              inputArtifactIds,
+              outputArtifactIds: [artifact.id],
+              message: "扩图完成",
+            };
+            const resultParams: WorkflowImageParams = {
+              ...(resultNode.data.params as WorkflowImageParams),
+              prompt: displayPrompt,
+              model: input.model,
+              sourceKind: "generated",
+              sourcePrompt: displayPrompt,
+              sourceModelName: input.model,
+              sourceImageUrl: displayUrl,
+              sourceImageName: imageName,
+              sourceImageArtifactId: imageArtifactId,
+              sourceImageWidth: fallbackDimensions.width,
+              sourceImageHeight: fallbackDimensions.height,
+              aspectRatio,
+              quality: imageParams.quality,
+              resolution: input.resolution,
+              multiplier: `${count}x`,
+              price: imageParams.price,
+              displayImageWidth: input.targetFrameRect.width,
+              displayImageHeight: input.targetFrameRect.height,
+            };
+            const node: WorkflowCanvasNode = {
+              ...resultNode,
+              selected: index === 0,
+              data: {
+                ...resultNode.data,
+                status: "success",
+                runningStartedAt: undefined,
+                canCancelGeneration: false,
+                params: resultParams,
+                artifacts: [artifact],
+                history: [historyEntry],
+                outputs: updateNodeOutputArtifacts(resultNode.data.outputs, "image", [artifact.id]),
+                error: undefined,
+                visualOperation: "outpaint",
+                sourceNodeId: generationTargetNode.id,
+                sourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
+                sourceRectInOutput: generatedImage.sourceRectInOutput,
+                expandMargins: input.marginsCanvas,
+                marginsPixels: generatedImage.metadata?.marginsPixels,
+              },
+            };
+            const edge: WorkflowCanvasEdge = {
+              id: `edge-${generationTargetNode.id}-${resultNode.id}-${Date.now()}-${index + 1}`,
+              source: generationTargetNode.id,
+              sourceHandle: "right",
+              target: resultNode.id,
+              targetHandle: "left",
+              type: "workflow",
+              animated: false,
+            };
+
+            void historyService
+              .createHistoryItem({
+                canvasId: activeCanvasId,
+                mediaType: "image",
+                status: "success",
+                source: "image_to_image",
+                title: generatedImages.length > 1 ? `${generationTargetNode.data.title} 扩图结果 ${index + 1}` : imageName,
+                url: generatedImage.imageUrl,
+                thumbnailUrl: generatedImage.imageUrl,
+                previewUrl: generatedImage.imageUrl,
+                nodeId: resultNode.id,
+                runId,
+                assetId: imageArtifactId ?? null,
+                prompt: displayPrompt,
+                modelName: input.model,
+                params: {
+                  ...historyParams,
+                  ...(artifact.metadata ?? {}),
+                  resultNodeId: resultNode.id,
+                },
+                width: fallbackDimensions.width,
+                height: fallbackDimensions.height,
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                historyListCacheRef.current.clear();
+                if (activeModal === "history") void refreshHistory({ force: true });
+              });
+
+            return { node, edge, artifact };
+          })
+        );
+
+        const nextEdges = generatedResults.reduce((edges, result) => addEdge(result.edge, edges), generationBeforeSnapshot.edges);
+        const nextNodes = generatedResults.reduce(
+          (nodes, result) => ensureReferenceForEdge(nodes, result.edge),
+          [
+            ...generationBeforeSnapshot.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })),
+            ...generatedResults.map((result) => result.node),
+          ]
+        );
+        const selectedResultNodeId = generatedResults[0]?.node.id ?? null;
+        const historyAfterSnapshot = createCanvasSnapshotRef.current(nextNodes, nextEdges, {
+          selectedNodeId: selectedResultNodeId,
+          selectedNodeIds: selectedResultNodeId ? [selectedResultNodeId] : [],
+          selectedEdgeIds: [],
+        });
+
+        applyCanvasStateChange(
+          generatedResults.length > 1 ? `扩图接出 ${generatedResults.length} 张图片` : "扩图接出图片",
+          historyAfterSnapshot,
+          generationBeforeSnapshot
+        );
+        showNotice(
+          generatedResults.length > 1
+            ? `扩图完成，已从原图接出 ${generatedResults.length} 张结果。`
+            : "扩图完成，已从原图接出新图片节点。"
+        );
+      } catch (error) {
+        const message = normalizeWorkflowRunErrorMessage(error, "扩图生成失败，请稍后重试。");
+        showNotice(message);
+        throw error instanceof Error ? error : new Error(message);
+      }
     },
-    [getCurrentCanvasSnapshot, showNotice]
+    [
+      activeCanvasId,
+      activeModal,
+      applyCanvasStateChange,
+      getCurrentCanvasSnapshot,
+      refreshHistory,
+      showNotice,
+      trackAssetObjectUrl,
+    ]
   );
   const runImageGeneration = useCallback(
     async (node: WorkflowCanvasNode, options?: { nodes?: WorkflowCanvasNode[] }) => {

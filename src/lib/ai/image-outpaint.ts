@@ -1,3 +1,5 @@
+import sharp from "sharp";
+
 export type OutpaintRect = {
   x: number;
   y: number;
@@ -49,6 +51,31 @@ export type OutpaintDryRunResult = {
     editableBounds: OutpaintRect;
   };
 };
+
+export type PreparedOutpaintEdit = OutpaintDryRunResult & {
+  sourcePng: Buffer;
+  imagePng: Buffer;
+  maskPng: Buffer;
+  featherRadius: number;
+};
+
+export type ComposedOutpaintResult = {
+  buffer: Buffer;
+  mimeType: "image/png";
+  width: number;
+  height: number;
+  metadata: {
+    sourcePixelLocked: true;
+    featherRadius: number;
+    outpaintStrategy: "single_global_outpaint";
+  };
+};
+
+export const OUTPAINT_FEATHER_RADIUS_PX = 16;
+const OUTPAINT_FEATHER_EDGE_ALPHA = 168;
+
+const DEFAULT_OUTPAINT_PROMPT =
+  "Extend the image naturally beyond its original boundaries. Continue the same scene, lighting, perspective, colors, depth of field, texture, architecture, foliage, ground, and spatial layout. Preserve the original image content exactly. Only generate the newly expanded outer areas. Do not add new readable text, logos, watermarks, extra people, extra products, or unrelated objects unless required by the existing scene.";
 
 export class OutpaintGeometryError extends Error {
   status: number;
@@ -164,7 +191,12 @@ export function createOutpaintDryRunResult(input: {
   targetCanvasRect: OutpaintRect;
   marginsCanvas: OutpaintMargins;
 }): OutpaintDryRunResult {
-  if (!isFiniteNumber(input.sourceNaturalWidth) || !isFiniteNumber(input.sourceNaturalHeight) || input.sourceNaturalWidth <= 0 || input.sourceNaturalHeight <= 0) {
+  if (
+    !isFiniteNumber(input.sourceNaturalWidth) ||
+    !isFiniteNumber(input.sourceNaturalHeight) ||
+    input.sourceNaturalWidth <= 0 ||
+    input.sourceNaturalHeight <= 0
+  ) {
     throw new OutpaintGeometryError("原图尺寸无效。");
   }
 
@@ -214,6 +246,185 @@ export function createOutpaintDryRunResult(input: {
       height: targetHeight,
       editableRegionCount,
       editableBounds: getEditableBounds(targetWidth, targetHeight, marginsPixels),
+    },
+  };
+}
+
+export function buildOutpaintPrompt(userPrompt: string | undefined) {
+  const normalizedPrompt = userPrompt?.trim();
+  if (!normalizedPrompt) return DEFAULT_OUTPAINT_PROMPT;
+
+  return [
+    "User instruction for the expanded area:",
+    normalizedPrompt,
+    "",
+    "Follow the instruction only for the newly expanded outer areas. Preserve the original image content exactly. Keep the same perspective, lighting, color temperature, depth of field, and spatial continuity. Do not alter the original subject, person, product, text, logo, layout, or existing composition.",
+  ].join("\n");
+}
+
+function getFeatherRadius(sourceWidth: number, sourceHeight: number) {
+  return Math.max(0, Math.min(OUTPAINT_FEATHER_RADIUS_PX, Math.floor(Math.min(sourceWidth, sourceHeight) / 8)));
+}
+
+async function normalizeSourceImage(sourceImageBuffer: Buffer) {
+  const normalized = await sharp(sourceImageBuffer).rotate().ensureAlpha().png().toBuffer({ resolveWithObject: true });
+  if (!normalized.info.width || !normalized.info.height) {
+    throw new OutpaintGeometryError("原图尺寸无效。");
+  }
+
+  return {
+    buffer: normalized.data,
+    width: normalized.info.width,
+    height: normalized.info.height,
+  };
+}
+
+async function createProviderMask(input: { width: number; height: number; imagePlacement: OutpaintRect }) {
+  const lockedSourceRegion = await sharp({
+    create: {
+      width: input.imagePlacement.width,
+      height: input.imagePlacement.height,
+      channels: 4,
+      background: { r: 255, g: 255, b: 255, alpha: 1 },
+    },
+  })
+    .png()
+    .toBuffer();
+
+  return sharp({
+    create: {
+      width: input.width,
+      height: input.height,
+      channels: 4,
+      background: { r: 255, g: 255, b: 255, alpha: 0 },
+    },
+  })
+    .composite([{ input: lockedSourceRegion, left: input.imagePlacement.x, top: input.imagePlacement.y }])
+    .png()
+    .toBuffer();
+}
+
+export async function prepareOutpaintEdit(input: {
+  sourceImageBuffer: Buffer;
+  sourceCanvasRect: OutpaintRect;
+  targetCanvasRect: OutpaintRect;
+  marginsCanvas: OutpaintMargins;
+}): Promise<PreparedOutpaintEdit> {
+  const source = await normalizeSourceImage(input.sourceImageBuffer);
+  const geometry = createOutpaintDryRunResult({
+    sourceNaturalWidth: source.width,
+    sourceNaturalHeight: source.height,
+    sourceCanvasRect: input.sourceCanvasRect,
+    targetCanvasRect: input.targetCanvasRect,
+    marginsCanvas: input.marginsCanvas,
+  });
+
+  const imagePng = await sharp({
+    create: {
+      width: geometry.targetImage.width,
+      height: geometry.targetImage.height,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite([{ input: source.buffer, left: geometry.imagePlacement.x, top: geometry.imagePlacement.y }])
+    .png()
+    .toBuffer();
+  const maskPng = await createProviderMask({
+    width: geometry.targetImage.width,
+    height: geometry.targetImage.height,
+    imagePlacement: geometry.imagePlacement,
+  });
+
+  return {
+    ...geometry,
+    sourcePng: source.buffer,
+    imagePng,
+    maskPng,
+    featherRadius: getFeatherRadius(source.width, source.height),
+  };
+}
+
+async function resizeGeneratedToTarget(input: { generatedImageBuffer: Buffer; width: number; height: number }) {
+  const image = sharp(input.generatedImageBuffer).rotate().ensureAlpha();
+  const metadata = await image.metadata();
+  if (metadata.width === input.width && metadata.height === input.height) {
+    return image.png().toBuffer();
+  }
+
+  return image.resize(input.width, input.height, { fit: "fill" }).png().toBuffer();
+}
+
+async function createFeatheredSourceOverlay(input: {
+  sourcePng: Buffer;
+  sourceWidth: number;
+  sourceHeight: number;
+  featherRadius: number;
+}) {
+  const raw = await sharp(input.sourcePng).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const width = raw.info.width;
+  const height = raw.info.height;
+  const data = Buffer.from(raw.data);
+  const featherRadius = Math.max(0, Math.min(input.featherRadius, Math.floor(Math.min(width, height) / 2)));
+
+  if (featherRadius > 0) {
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const edgeDistance = Math.min(x, y, width - 1 - x, height - 1 - y);
+        if (edgeDistance >= featherRadius) continue;
+
+        const blend = edgeDistance / featherRadius;
+        const featherAlpha = OUTPAINT_FEATHER_EDGE_ALPHA + (255 - OUTPAINT_FEATHER_EDGE_ALPHA) * blend;
+        const alphaIndex = (y * width + x) * 4 + 3;
+        data[alphaIndex] = Math.round((data[alphaIndex] * featherAlpha) / 255);
+      }
+    }
+  }
+
+  return sharp(data, {
+    raw: {
+      width,
+      height,
+      channels: 4,
+    },
+  })
+    .png()
+    .toBuffer();
+}
+
+export async function composeOutpaintResult(input: {
+  generatedImageBuffer: Buffer;
+  sourcePng: Buffer;
+  imagePlacement: OutpaintRect;
+  targetWidth: number;
+  targetHeight: number;
+  featherRadius: number;
+}): Promise<ComposedOutpaintResult> {
+  const generatedPng = await resizeGeneratedToTarget({
+    generatedImageBuffer: input.generatedImageBuffer,
+    width: input.targetWidth,
+    height: input.targetHeight,
+  });
+  const sourceOverlay = await createFeatheredSourceOverlay({
+    sourcePng: input.sourcePng,
+    sourceWidth: input.imagePlacement.width,
+    sourceHeight: input.imagePlacement.height,
+    featherRadius: input.featherRadius,
+  });
+  const buffer = await sharp(generatedPng)
+    .composite([{ input: sourceOverlay, left: input.imagePlacement.x, top: input.imagePlacement.y }])
+    .png()
+    .toBuffer();
+
+  return {
+    buffer,
+    mimeType: "image/png",
+    width: input.targetWidth,
+    height: input.targetHeight,
+    metadata: {
+      sourcePixelLocked: true,
+      featherRadius: input.featherRadius,
+      outpaintStrategy: "single_global_outpaint",
     },
   };
 }
