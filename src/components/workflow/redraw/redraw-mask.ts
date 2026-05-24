@@ -12,6 +12,13 @@ export type Point2D = {
   y: number;
 };
 
+export type RedrawMaskColor = {
+  id: string;
+  label: string;
+  hex: string;
+  rgb: [number, number, number];
+};
+
 export type ImageContentRect = {
   x: number;
   y: number;
@@ -21,13 +28,45 @@ export type ImageContentRect = {
 };
 
 export const REDRAW_MASK_HISTORY_LIMIT = 30;
-export const REDRAW_MIN_BRUSH_SIZE = 8;
-export const REDRAW_MAX_BRUSH_SIZE = 120;
-export const REDRAW_DEFAULT_BRUSH_SIZE = 34;
+export const REDRAW_MIN_BRUSH_SIZE = 6;
+export const REDRAW_MAX_BRUSH_SIZE = 96;
+export const REDRAW_DEFAULT_BRUSH_SIZE = 24;
+export const REDRAW_BRUSH_SLIDER_MIN = 0;
+export const REDRAW_BRUSH_SLIDER_MAX = 100;
+const REDRAW_BRUSH_SLIDER_CURVE = 2.25;
+export const REDRAW_MASK_COLORS: RedrawMaskColor[] = [
+  { id: "red", label: "红色", hex: "#ff4d5e", rgb: [255, 77, 94] },
+  { id: "orange", label: "橙色", hex: "#ff9f1c", rgb: [255, 159, 28] },
+  { id: "yellow", label: "黄色", hex: "#ffe45e", rgb: [255, 228, 94] },
+  { id: "green", label: "绿色", hex: "#35e27a", rgb: [53, 226, 122] },
+  { id: "cyan", label: "青色", hex: "#52ffd5", rgb: [82, 255, 213] },
+  { id: "blue", label: "蓝色", hex: "#5b8cff", rgb: [91, 140, 255] },
+  { id: "violet", label: "紫色", hex: "#b66dff", rgb: [182, 109, 255] },
+];
+export const REDRAW_DEFAULT_MASK_COLOR = REDRAW_MASK_COLORS[4];
 
 export function clampRedrawBrushSize(value: number) {
   if (!Number.isFinite(value)) return REDRAW_DEFAULT_BRUSH_SIZE;
   return Math.min(REDRAW_MAX_BRUSH_SIZE, Math.max(REDRAW_MIN_BRUSH_SIZE, Math.round(value)));
+}
+
+export function redrawBrushSliderValueToSize(value: number) {
+  if (!Number.isFinite(value)) return REDRAW_DEFAULT_BRUSH_SIZE;
+  const sliderRange = REDRAW_BRUSH_SLIDER_MAX - REDRAW_BRUSH_SLIDER_MIN;
+  const sliderValue = Math.min(REDRAW_BRUSH_SLIDER_MAX, Math.max(REDRAW_BRUSH_SLIDER_MIN, value));
+  const progress = sliderRange > 0 ? (sliderValue - REDRAW_BRUSH_SLIDER_MIN) / sliderRange : 0;
+  const curvedProgress = Math.pow(progress, REDRAW_BRUSH_SLIDER_CURVE);
+
+  return clampRedrawBrushSize(REDRAW_MIN_BRUSH_SIZE + (REDRAW_MAX_BRUSH_SIZE - REDRAW_MIN_BRUSH_SIZE) * curvedProgress);
+}
+
+export function redrawBrushSizeToSliderValue(value: number) {
+  const brushSize = clampRedrawBrushSize(value);
+  const brushRange = REDRAW_MAX_BRUSH_SIZE - REDRAW_MIN_BRUSH_SIZE;
+  const progress = brushRange > 0 ? (brushSize - REDRAW_MIN_BRUSH_SIZE) / brushRange : 0;
+  const sliderProgress = Math.pow(Math.min(1, Math.max(0, progress)), 1 / REDRAW_BRUSH_SLIDER_CURVE);
+
+  return Math.round(REDRAW_BRUSH_SLIDER_MIN + (REDRAW_BRUSH_SLIDER_MAX - REDRAW_BRUSH_SLIDER_MIN) * sliderProgress);
 }
 
 export function getImageContentRect(frame: Size2D, natural: Size2D, fit: ImageFitMode = "cover"): ImageContentRect {

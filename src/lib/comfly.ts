@@ -33,6 +33,7 @@ export class ComflyApiError extends Error {
 export interface GeneratedImage {
   url: string;
   revisedPrompt?: string;
+  metadata?: Record<string, unknown>;
 }
 
 export interface GenerateImageInput {

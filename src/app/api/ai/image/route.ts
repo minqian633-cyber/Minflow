@@ -13,6 +13,7 @@ import {
   summarizeImageUrl,
   toAbsoluteImageUrl,
 } from "@/lib/image-url-diagnostics";
+import { composeInpaintResult, ImageCompositeError } from "@/lib/ai/image-composite";
 
 export const runtime = "nodejs";
 
@@ -24,6 +25,7 @@ const validAspectRatios = new Set<ImageAspectRatio>(["1:1", "3:4", "4:3", "2:3",
 const MAX_IMAGE_ROUTE_REFERENCE_URL_CHARS = 4 * 1024 * 1024;
 const MAX_IMAGE_ROUTE_REFERENCE_URLS_TOTAL_CHARS = 14 * 1024 * 1024;
 const MAX_IMAGE_ROUTE_MASK_DATA_URL_CHARS = 8 * 1024 * 1024;
+const MAX_IMAGE_ROUTE_PIXEL_LOCK_SOURCE_URL_CHARS = 18 * 1024 * 1024;
 
 class ImageGenerationInputError extends Error {
   status: number;
@@ -179,6 +181,71 @@ function buildImageEditPrompt(userPrompt: string) {
   ].join(" ");
 }
 
+function normalizePixelLockSourceImageUrl(value: unknown, origin: string | undefined) {
+  if (typeof value !== "string") return undefined;
+  const trimmedUrl = value.trim();
+  if (!trimmedUrl) return undefined;
+
+  const normalizedUrl = trimmedUrl.startsWith("/") && origin ? toAbsoluteImageUrl(trimmedUrl, origin) : trimmedUrl;
+  if (!isPotentiallyConsumableImageUrl(normalizedUrl)) {
+    throw new ImageGenerationInputError("局部重绘原图地址不可用，请重新选择图片后再试。", 400);
+  }
+
+  if (normalizedUrl.startsWith("data:") && normalizedUrl.length > MAX_IMAGE_ROUTE_PIXEL_LOCK_SOURCE_URL_CHARS) {
+    throw new ImageGenerationInputError("局部重绘原图数据过大，请先降低图片尺寸后再试。", 413);
+  }
+
+  return normalizedUrl;
+}
+
+function parseImageDataUrlToBuffer(dataUrl: string, label: string) {
+  const commaIndex = dataUrl.indexOf(",");
+  if (commaIndex < 0) {
+    throw new ImageGenerationInputError(`${label} 不是有效的图片 data URL。`, 400);
+  }
+
+  const header = dataUrl.slice(0, commaIndex);
+  const payload = dataUrl.slice(commaIndex + 1);
+  const mimeMatch = /^data:(image\/[a-zA-Z0-9.+-]+);base64$/i.exec(header);
+  if (!mimeMatch) {
+    throw new ImageGenerationInputError(`${label} 不是有效的 base64 图片 data URL。`, 400);
+  }
+
+  return {
+    buffer: Buffer.from(payload.replace(/\s/g, ""), "base64"),
+    mimeType: mimeMatch[1],
+  };
+}
+
+async function readImageBufferFromUrl(url: string, label: string) {
+  if (url.startsWith("data:image/")) {
+    return parseImageDataUrlToBuffer(url, label).buffer;
+  }
+
+  try {
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`${label} fetch failed: ${response.status}`);
+    }
+
+    return Buffer.from(await response.arrayBuffer());
+  } catch (error) {
+    console.warn("[api/ai/image] failed to read image for pixel-locked redraw", {
+      label,
+      urlSummary: summarizeImageUrl(url),
+      errorName: error instanceof Error ? error.name : undefined,
+    });
+    throw new ImageGenerationInputError(
+      label === "edited image" ? "局部重绘生成结果无法读取，请重试。" : "局部重绘合成失败，请重试。",
+      500
+    );
+  }
+}
+
+function imageBufferToDataUrl(buffer: Buffer, mimeType: string) {
+  return `data:${mimeType};base64,${buffer.toString("base64")}`;
+}
+
 function logImageRouteDiagnostics(input: {
   promptLength: number;
   imageUrls: string[];
@@ -240,6 +307,8 @@ type ImageGenerationRouteInput = {
   imageUrls: string[];
   model?: string;
   maskDataUrl?: string;
+  lockUnmaskedPixels?: boolean;
+  pixelLockSourceImageUrl?: string;
 };
 
 type ImageGenerationRouteResult = {
@@ -370,6 +439,93 @@ async function fillMissingGeneratedImages(input: ImageGenerationRouteInput, init
   };
 }
 
+function getPixelLockedCompositeErrorMessage(error: ImageCompositeError) {
+  if (error.code === "mask_size_mismatch") {
+    return {
+      message: "重绘区域生成失败：遮罩尺寸与原图不一致。",
+      status: 400,
+    };
+  }
+
+  if (error.code === "image_decode_failed") {
+    return {
+      message: "局部重绘生成结果无法读取，请重试。",
+      status: 500,
+    };
+  }
+
+  if (error.code === "edited_size_mismatch") {
+    return {
+      message: "局部重绘结果尺寸异常，请重试或切换模型。",
+      status: 500,
+    };
+  }
+
+  return {
+    message: "局部重绘合成失败，请重试。",
+    status: 500,
+  };
+}
+
+async function applyPixelLockedComposite(input: ImageGenerationRouteInput, result: ImageGenerationRouteResult) {
+  if (!input.maskDataUrl || !input.lockUnmaskedPixels) return result;
+
+  const originalImageUrl = input.pixelLockSourceImageUrl || input.imageUrls[0];
+  if (!originalImageUrl) {
+    throw new ImageGenerationInputError("局部重绘合成失败：缺少原图。", 400);
+  }
+
+  try {
+    const originalImageBuffer = await readImageBufferFromUrl(originalImageUrl, "original image");
+    const maskImageBuffer = parseImageDataUrlToBuffer(input.maskDataUrl, "mask image").buffer;
+
+    const images = await Promise.all(
+      result.images.map(async (image) => {
+        const editedImageBuffer = await readImageBufferFromUrl(image.url, "edited image");
+        const composite = await composeInpaintResult({
+          originalImageBuffer,
+          editedImageBuffer,
+          maskImageBuffer,
+          maskSemantics: "transparent_is_editable",
+          outputFormat: "png",
+        });
+
+        return {
+          ...image,
+          url: imageBufferToDataUrl(composite.buffer, composite.mimeType),
+          metadata: {
+            ...(image.metadata ?? {}),
+            ...composite.metadata,
+          },
+        };
+      })
+    );
+
+    return {
+      ...result,
+      images,
+    };
+  } catch (error) {
+    if (error instanceof ImageGenerationInputError) {
+      throw error;
+    }
+
+    if (error instanceof ImageCompositeError) {
+      const mappedError = getPixelLockedCompositeErrorMessage(error);
+      console.warn("[api/ai/image] pixel-locked redraw composite failed", {
+        code: error.code,
+        details: error.details,
+      });
+      throw new ImageGenerationInputError(mappedError.message, mappedError.status);
+    }
+
+    console.warn("[api/ai/image] pixel-locked redraw composite failed", {
+      errorName: error instanceof Error ? error.name : undefined,
+    });
+    throw new ImageGenerationInputError("局部重绘合成失败，请重试。", 500);
+  }
+}
+
 export async function GET() {
   try {
     const { imageModel } = getComflyConfig();
@@ -391,8 +547,11 @@ export async function POST(request: NextRequest) {
     const quality = normalizeQuality(body.quality);
     const size = getOutputSize(ratio, resolution);
     const count = clampCount(body.count);
-    const imageUrls = normalizeImageUrls(body.imageUrls, getRequestOrigin(request));
+    const requestOrigin = getRequestOrigin(request);
+    const imageUrls = normalizeImageUrls(body.imageUrls, requestOrigin);
     const maskDataUrl = normalizeMaskDataUrl(body.maskDataUrl);
+    const lockUnmaskedPixels = Boolean(maskDataUrl) && body.lockUnmaskedPixels !== false;
+    const pixelLockSourceImageUrl = normalizePixelLockSourceImageUrl(body.pixelLockSourceImageUrl, requestOrigin);
     const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
     if (!prompt && !maskDataUrl) {
       return NextResponse.json({ error: "Prompt is required" }, { status: 400 });
@@ -408,8 +567,10 @@ export async function POST(request: NextRequest) {
       imageUrls,
       model,
       maskDataUrl,
+      lockUnmaskedPixels,
+      pixelLockSourceImageUrl,
     };
-    const result =
+    const generationResult =
       count > 1 && imageUrls.length > 0
         ? await runSequentialImageGenerationRequests(generationInput)
         : await (async () => {
@@ -418,6 +579,7 @@ export async function POST(request: NextRequest) {
               ? fillMissingGeneratedImages(generationInput, initialResult)
               : initialResult;
           })();
+    const result = await applyPixelLockedComposite(generationInput, generationResult);
 
     return NextResponse.json(result);
   } catch (error) {

@@ -9,6 +9,7 @@ import {
   createOpenAiEditMaskDataUrl,
   getImageContentRect,
   getNaturalBrushSize,
+  REDRAW_DEFAULT_MASK_COLOR,
   hasEditableMaskPixels,
   mapFramePointToNaturalPoint,
   REDRAW_DEFAULT_BRUSH_SIZE,
@@ -47,12 +48,19 @@ type DrawState =
       currentPoint: Point2D;
     };
 
+type RedrawMaskSnapshot = {
+  mask: string;
+  color: string;
+};
+
 function getPointerPoint(event: ReactPointerEvent<HTMLCanvasElement>, frameSize: Size2D, naturalSize: Size2D) {
   const rect = event.currentTarget.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+
   return mapFramePointToNaturalPoint(
     {
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top,
+      x: ((event.clientX - rect.left) / rect.width) * frameSize.width,
+      y: ((event.clientY - rect.top) / rect.height) * frameSize.height,
     },
     frameSize,
     naturalSize,
@@ -81,13 +89,15 @@ export default function ImageRedrawOverlay({
   onSubmit,
 }: ImageRedrawOverlayProps) {
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const colorCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawStateRef = useRef<DrawState | null>(null);
   const [tool, setTool] = useState<RedrawTool>("brush");
   const [brushSize, setBrushSize] = useState(REDRAW_DEFAULT_BRUSH_SIZE);
+  const [maskColor, setMaskColor] = useState(REDRAW_DEFAULT_MASK_COLOR);
   const [prompt, setPrompt] = useState("");
-  const [history, setHistory] = useState<string[]>([]);
-  const [redoStack, setRedoStack] = useState<string[]>([]);
+  const [history, setHistory] = useState<RedrawMaskSnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<RedrawMaskSnapshot[]>([]);
   const [rectPreview, setRectPreview] = useState<{ start: Point2D; current: Point2D } | null>(null);
   const [renderNonce, setRenderNonce] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -103,9 +113,25 @@ export default function ImageRedrawOverlay({
       maskCanvasRef.current = canvas;
     }
 
+    let shouldClearHistory = false;
     if (canvas.width !== naturalSize.width || canvas.height !== naturalSize.height) {
       canvas.width = naturalSize.width;
       canvas.height = naturalSize.height;
+      shouldClearHistory = true;
+    }
+
+    let colorCanvas = colorCanvasRef.current;
+    if (!colorCanvas) {
+      colorCanvas = document.createElement("canvas");
+      colorCanvasRef.current = colorCanvas;
+    }
+    if (colorCanvas.width !== naturalSize.width || colorCanvas.height !== naturalSize.height) {
+      colorCanvas.width = naturalSize.width;
+      colorCanvas.height = naturalSize.height;
+      shouldClearHistory = true;
+    }
+
+    if (shouldClearHistory) {
       setHistory([]);
       setRedoStack([]);
     }
@@ -113,10 +139,20 @@ export default function ImageRedrawOverlay({
     return canvas;
   }, [naturalSize.height, naturalSize.width]);
 
-  const createSnapshot = useCallback(() => {
-    const canvas = ensureMaskCanvas();
-    return canvas.toDataURL("image/png");
+  const ensureColorCanvas = useCallback(() => {
+    ensureMaskCanvas();
+    return colorCanvasRef.current;
   }, [ensureMaskCanvas]);
+
+  const createSnapshot = useCallback(() => {
+    const maskCanvas = ensureMaskCanvas();
+    const colorCanvas = ensureColorCanvas();
+
+    return {
+      mask: maskCanvas.toDataURL("image/png"),
+      color: colorCanvas?.toDataURL("image/png") ?? "",
+    };
+  }, [ensureColorCanvas, ensureMaskCanvas]);
 
   const pushUndoSnapshot = useCallback(() => {
     const snapshot = createSnapshot();
@@ -126,35 +162,45 @@ export default function ImageRedrawOverlay({
 
   const drawBrushSegment = useCallback(
     (from: Point2D, to: Point2D, mode: "draw" | "erase") => {
-      const canvas = ensureMaskCanvas();
-      const context = canvas.getContext("2d");
-      if (!context) return;
+      const maskCanvas = ensureMaskCanvas();
+      const colorCanvas = ensureColorCanvas();
+      const maskContext = maskCanvas.getContext("2d");
+      const colorContext = colorCanvas?.getContext("2d");
+      if (!maskContext || !colorContext) return;
 
-      context.save();
-      context.globalCompositeOperation = mode === "erase" ? "destination-out" : "source-over";
-      context.strokeStyle = "rgba(255,255,255,1)";
-      context.fillStyle = "rgba(255,255,255,1)";
-      context.lineCap = "round";
-      context.lineJoin = "round";
-      context.lineWidth = getNaturalBrushSize(brushSize, frameSize, naturalSize, "cover");
-      context.beginPath();
-      context.moveTo(from.x, from.y);
-      context.lineTo(to.x, to.y);
-      context.stroke();
-      context.beginPath();
-      context.arc(to.x, to.y, context.lineWidth / 2, 0, Math.PI * 2);
-      context.fill();
-      context.restore();
+      const lineWidth = getNaturalBrushSize(brushSize, frameSize, naturalSize, "cover");
+      const drawToContext = (context: CanvasRenderingContext2D, strokeStyle: string, fillStyle: string) => {
+        context.save();
+        context.globalCompositeOperation = mode === "erase" ? "destination-out" : "source-over";
+        context.strokeStyle = strokeStyle;
+        context.fillStyle = fillStyle;
+        context.lineCap = "round";
+        context.lineJoin = "round";
+        context.lineWidth = lineWidth;
+        context.beginPath();
+        context.moveTo(from.x, from.y);
+        context.lineTo(to.x, to.y);
+        context.stroke();
+        context.beginPath();
+        context.arc(to.x, to.y, context.lineWidth / 2, 0, Math.PI * 2);
+        context.fill();
+        context.restore();
+      };
+      const [red, green, blue] = maskColor.rgb;
+      drawToContext(maskContext, "rgba(255,255,255,1)", "rgba(255,255,255,1)");
+      drawToContext(colorContext, `rgba(${red},${green},${blue},1)`, `rgba(${red},${green},${blue},1)`);
       schedulePreviewRender();
     },
-    [brushSize, ensureMaskCanvas, frameSize, naturalSize, schedulePreviewRender]
+    [brushSize, ensureColorCanvas, ensureMaskCanvas, frameSize, maskColor, naturalSize, schedulePreviewRender]
   );
 
   const drawRect = useCallback(
     (start: Point2D, current: Point2D) => {
-      const canvas = ensureMaskCanvas();
-      const context = canvas.getContext("2d");
-      if (!context) return;
+      const maskCanvas = ensureMaskCanvas();
+      const colorCanvas = ensureColorCanvas();
+      const maskContext = maskCanvas.getContext("2d");
+      const colorContext = colorCanvas?.getContext("2d");
+      if (!maskContext || !colorContext) return;
 
       const x = Math.min(start.x, current.x);
       const y = Math.min(start.y, current.y);
@@ -162,19 +208,25 @@ export default function ImageRedrawOverlay({
       const height = Math.abs(current.y - start.y);
       if (width < 1 || height < 1) return;
 
-      context.save();
-      context.globalCompositeOperation = "source-over";
-      context.fillStyle = "rgba(255,255,255,1)";
-      context.fillRect(x, y, width, height);
-      context.restore();
+      const [red, green, blue] = maskColor.rgb;
+      maskContext.save();
+      maskContext.globalCompositeOperation = "source-over";
+      maskContext.fillStyle = "rgba(255,255,255,1)";
+      maskContext.fillRect(x, y, width, height);
+      maskContext.restore();
+      colorContext.save();
+      colorContext.globalCompositeOperation = "source-over";
+      colorContext.fillStyle = `rgba(${red},${green},${blue},1)`;
+      colorContext.fillRect(x, y, width, height);
+      colorContext.restore();
       schedulePreviewRender();
     },
-    [ensureMaskCanvas, schedulePreviewRender]
+    [ensureColorCanvas, ensureMaskCanvas, maskColor, schedulePreviewRender]
   );
 
   const renderPreview = useCallback(() => {
     const previewCanvas = previewCanvasRef.current;
-    const maskCanvas = ensureMaskCanvas();
+    const colorCanvas = ensureColorCanvas();
     if (!previewCanvas) return;
 
     const dpr = window.devicePixelRatio || 1;
@@ -189,51 +241,53 @@ export default function ImageRedrawOverlay({
     if (!previewContext) return;
     previewContext.clearRect(0, 0, previewWidth, previewHeight);
 
-    const alphaCanvas = document.createElement("canvas");
-    alphaCanvas.width = previewWidth;
-    alphaCanvas.height = previewHeight;
-    const alphaContext = alphaCanvas.getContext("2d", { willReadFrequently: true });
-    if (!alphaContext) return;
-    alphaContext.drawImage(
-      maskCanvas,
+    const colorPreviewCanvas = document.createElement("canvas");
+    colorPreviewCanvas.width = previewWidth;
+    colorPreviewCanvas.height = previewHeight;
+    const colorPreviewContext = colorPreviewCanvas.getContext("2d", { willReadFrequently: true });
+    if (!colorPreviewContext || !colorCanvas) return;
+    colorPreviewContext.drawImage(
+      colorCanvas,
       contentRect.x * dpr,
       contentRect.y * dpr,
       contentRect.width * dpr,
       contentRect.height * dpr
     );
 
-    const alphaData = alphaContext.getImageData(0, 0, previewWidth, previewHeight).data;
+    const colorData = colorPreviewContext.getImageData(0, 0, previewWidth, previewHeight).data;
     const output = previewContext.createImageData(previewWidth, previewHeight);
     const outputData = output.data;
     for (let y = 0; y < previewHeight; y += 1) {
       for (let x = 0; x < previewWidth; x += 1) {
         const index = (y * previewWidth + x) * 4;
-        if (alphaData[index + 3] <= 8) continue;
+        if (colorData[index + 3] <= 8) continue;
 
         const checker = (Math.floor(x / (8 * dpr)) + Math.floor(y / (8 * dpr))) % 2 === 0;
-        outputData[index] = checker ? 244 : 178;
-        outputData[index + 1] = checker ? 248 : 186;
-        outputData[index + 2] = checker ? 250 : 196;
-        outputData[index + 3] = 176;
+        const shade = checker ? 1 : 0.72;
+        outputData[index] = Math.round(colorData[index] * shade);
+        outputData[index + 1] = Math.round(colorData[index + 1] * shade);
+        outputData[index + 2] = Math.round(colorData[index + 2] * shade);
+        outputData[index + 3] = Math.min(176, colorData[index + 3]);
       }
     }
     previewContext.putImageData(output, 0, 0);
 
     if (rectPreview) {
+      const [maskRed, maskGreen, maskBlue] = maskColor.rgb;
       const x = contentRect.x * dpr + Math.min(rectPreview.start.x, rectPreview.current.x) * contentRect.scale * dpr;
       const y = contentRect.y * dpr + Math.min(rectPreview.start.y, rectPreview.current.y) * contentRect.scale * dpr;
       const width = Math.abs(rectPreview.current.x - rectPreview.start.x) * contentRect.scale * dpr;
       const height = Math.abs(rectPreview.current.y - rectPreview.start.y) * contentRect.scale * dpr;
       previewContext.save();
-      previewContext.strokeStyle = "rgba(82,255,213,0.9)";
+      previewContext.strokeStyle = `rgba(${maskRed},${maskGreen},${maskBlue},0.92)`;
       previewContext.lineWidth = Math.max(1, 1.5 * dpr);
       previewContext.setLineDash([6 * dpr, 5 * dpr]);
       previewContext.strokeRect(x, y, width, height);
-      previewContext.fillStyle = "rgba(82,255,213,0.1)";
+      previewContext.fillStyle = `rgba(${maskRed},${maskGreen},${maskBlue},0.1)`;
       previewContext.fillRect(x, y, width, height);
       previewContext.restore();
     }
-  }, [contentRect, ensureMaskCanvas, frameSize.height, frameSize.width, rectPreview]);
+  }, [contentRect, ensureColorCanvas, frameSize.height, frameSize.width, maskColor, rectPreview]);
 
   useEffect(() => {
     ensureMaskCanvas();
@@ -247,8 +301,12 @@ export default function ImageRedrawOverlay({
     const currentSnapshot = createSnapshot();
     setHistory((current) => current.slice(0, -1));
     setRedoStack((current) => [...current, currentSnapshot]);
-    loadSnapshotIntoCanvas(ensureMaskCanvas(), previous, schedulePreviewRender);
-  }, [createSnapshot, ensureMaskCanvas, history, schedulePreviewRender]);
+    loadSnapshotIntoCanvas(ensureMaskCanvas(), previous.mask, schedulePreviewRender);
+    if (previous.color) {
+      const colorCanvas = ensureColorCanvas();
+      if (colorCanvas) loadSnapshotIntoCanvas(colorCanvas, previous.color, schedulePreviewRender);
+    }
+  }, [createSnapshot, ensureColorCanvas, ensureMaskCanvas, history, schedulePreviewRender]);
 
   const redo = useCallback(() => {
     const next = redoStack.at(-1);
@@ -257,8 +315,12 @@ export default function ImageRedrawOverlay({
     const currentSnapshot = createSnapshot();
     setRedoStack((current) => current.slice(0, -1));
     setHistory((current) => [...current.slice(Math.max(0, current.length - REDRAW_MASK_HISTORY_LIMIT + 1)), currentSnapshot]);
-    loadSnapshotIntoCanvas(ensureMaskCanvas(), next, schedulePreviewRender);
-  }, [createSnapshot, ensureMaskCanvas, redoStack, schedulePreviewRender]);
+    loadSnapshotIntoCanvas(ensureMaskCanvas(), next.mask, schedulePreviewRender);
+    if (next.color) {
+      const colorCanvas = ensureColorCanvas();
+      if (colorCanvas) loadSnapshotIntoCanvas(colorCanvas, next.color, schedulePreviewRender);
+    }
+  }, [createSnapshot, ensureColorCanvas, ensureMaskCanvas, redoStack, schedulePreviewRender]);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (event.button !== 0 || !event.isPrimary || isSubmitting) return;
@@ -351,11 +413,16 @@ export default function ImageRedrawOverlay({
       <ImageRedrawToolbar
         tool={tool}
         brushSize={brushSize}
+        maskColor={maskColor}
         canUndo={history.length > 0}
         canRedo={redoStack.length > 0}
         onExit={onExit}
         onToolChange={setTool}
         onBrushSizeChange={(value) => setBrushSize(clampRedrawBrushSize(value))}
+        onMaskColorChange={(color) => {
+          setMaskColor(color);
+          schedulePreviewRender();
+        }}
         onUndo={undo}
         onRedo={redo}
       />

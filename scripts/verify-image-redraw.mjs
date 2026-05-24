@@ -32,6 +32,25 @@ assertIncludes(workflowCanvas, "selectedNode.id !== activeRedrawNodeId", "normal
 assertIncludes(workflowCanvas, "NODE_IMAGE_REDRAW_SUBMIT_EVENT", "redraw submit event");
 assertIncludes(workflowCanvas, "maskDataUrl", "redraw submit payload");
 assertIncludes(workflowCanvas, 'editMode: "inpaint"', "redraw API edit mode");
+assertIncludes(workflowCanvas, "lockUnmaskedPixels: true", "redraw pixel lock flag");
+assertIncludes(workflowCanvas, "pixelLockSourceImageUrl", "redraw pixel lock source payload");
+assertIncludes(workflowCanvas, "preserveDimensions: true", "redraw model image size preservation");
+assertIncludes(workflowCanvas, 'composeMode: "pixel_locked"', "redraw pixel lock metadata");
+assertIncludes(workflowCanvas, "resultBaseNode", "redraw creates a result node");
+assertIncludes(workflowCanvas, "getRedrawResultNodePosition", "redraw result node placement");
+assertIncludes(workflowCanvas, "addEdge(redrawEdge", "redraw result edge");
+assertIncludes(workflowCanvas, "局部重绘完成，已从原图接出新图片节点。", "redraw result node notice");
+assertIncludes(workflowCanvas, "局部重绘中，已从原图接出新的图片节点。", "redraw running result node notice");
+assertIncludes(workflowCanvas, "nodeId: resultBaseNode.id", "redraw history belongs to result node");
+assertIncludes(overlay, "/ rect.width) * frameSize.width", "zoom-aware pointer x mapping");
+assertIncludes(overlay, "/ rect.height) * frameSize.height", "zoom-aware pointer y mapping");
+assertIncludes(mask, "redrawBrushSliderValueToSize", "nonlinear brush slider mapping");
+assertIncludes(mask, "REDRAW_BRUSH_SLIDER_CURVE", "brush slider curve");
+assertIncludes(mask, "REDRAW_MASK_COLORS", "redraw mask color palette");
+assertIncludes(overlay, "maskColor.rgb", "redraw preview color state");
+assertIncludes(overlay, "colorCanvasRef", "persistent per-stroke color preview canvas");
+assertIncludes(overlay, "RedrawMaskSnapshot", "mask undo stores color snapshots");
+assertIncludes(read("src/components/workflow/redraw/ImageRedrawToolbar.tsx"), "PaintBucket", "redraw color selector icon");
 assertIncludes(overlay, "hasEditableMaskPixels", "empty mask guard");
 assertIncludes(overlay, "drawBrushSegment", "brush mask drawing");
 assertIncludes(overlay, "drawRect", "rect mask drawing");
@@ -42,7 +61,12 @@ assertIncludes(mask, "createOpenAiEditMaskDataUrl", "OpenAI-compatible mask expo
 assertIncludes(mask, "mapFramePointToNaturalPoint", "display-to-natural coordinate mapping");
 assertIncludes(imageRoute, "normalizeMaskDataUrl", "mask route normalization");
 assertIncludes(imageRoute, "buildImageEditPrompt", "clean backend edit prompt");
+assertIncludes(imageRoute, "composeInpaintResult", "pixel-locked composite helper");
+assertIncludes(imageRoute, "applyPixelLockedComposite", "pixel-locked image edit branch");
+assertIncludes(imageRoute, "lockUnmaskedPixels", "pixel-locked route flag");
+assertIncludes(imageRoute, "transparent_is_editable", "OpenAI mask semantics for compositing");
 assertIncludes(imageRoute, "当前模型暂不支持局部重绘", "unsupported model error");
 assertIncludes(comfly, 'formData.append("mask"', "provider mask form data");
+assertIncludes(read("src/lib/ai/image-composite.ts"), 'composeMode: "pixel_locked"', "pixel-locked composite metadata");
 
 console.log("Image redraw verification passed.");
