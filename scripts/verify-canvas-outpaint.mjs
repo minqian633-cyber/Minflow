@@ -269,14 +269,17 @@ assert(providerCalls[0].maskDataUrl, "provider should receive one combined mask"
 
 const providerImage = await imageDataUrlInfo(providerCalls[0].imageUrls[0]);
 const providerMask = await imageDataUrlInfo(providerCalls[0].maskDataUrl);
-assert.equal(providerImage.info.width, 125, "target canvas width should use all margins");
-assert.equal(providerImage.info.height, 105, "target canvas height should use all margins");
+assert.equal(providerImage.info.width, 128, "real provider target canvas width should be aligned to provider granularity");
+assert.equal(providerImage.info.height, 112, "real provider target canvas height should be aligned to provider granularity");
+assert.equal(providerImage.info.width % imageOutpaint.OUTPAINT_PROVIDER_SIZE_GRANULARITY_PX, 0, "provider width should be divisible by the outpaint granularity");
+assert.equal(providerImage.info.height % imageOutpaint.OUTPAINT_PROVIDER_SIZE_GRANULARITY_PX, 0, "provider height should be divisible by the outpaint granularity");
 assert.equal(providerMask.info.width, providerImage.info.width, "mask width should match target canvas");
 assert.equal(providerMask.info.height, providerImage.info.height, "mask height should match target canvas");
 assert.equal(alphaAt(providerMask, 0, 0), 0, "expanded area should be transparent/editable in the combined mask");
 assert.equal(alphaAt(providerMask, 60, 45), 255, "source center should be opaque/preserved in the combined mask");
 assertJsonEqual(routeResponse.body.images[0].sourceRectInOutput, { x: 10, y: 5, width: 100, height: 80 });
-assertJsonEqual(routeResponse.body.images[0].metadata.marginsPixels, { left: 10, top: 5, right: 15, bottom: 20 });
+assertJsonEqual(routeResponse.body.images[0].metadata.marginsPixels, { left: 10, top: 5, right: 18, bottom: 27 });
+assertJsonEqual(routeResponse.body.images[0].metadata.targetImage, { width: 128, height: 112 });
 assert.equal(storedOriginals.length, 3, "real branch should save each post-processed result");
 
 const output = await sharp(storedOriginals[0].buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });

@@ -72,6 +72,7 @@ export type ComposedOutpaintResult = {
 };
 
 export const OUTPAINT_FEATHER_RADIUS_PX = 16;
+export const OUTPAINT_PROVIDER_SIZE_GRANULARITY_PX = 16;
 const OUTPAINT_FEATHER_EDGE_ALPHA = 168;
 
 const DEFAULT_OUTPAINT_PROMPT =
@@ -250,6 +251,41 @@ export function createOutpaintDryRunResult(input: {
   };
 }
 
+function alignDimensionUp(value: number, granularity: number) {
+  return Math.ceil(value / granularity) * granularity;
+}
+
+function alignGeometryForProvider(geometry: OutpaintDryRunResult): OutpaintDryRunResult {
+  // The image edit provider rejects arbitrary sizes, so pad the single global canvas instead of splitting the outpaint by side.
+  const targetWidth = alignDimensionUp(geometry.targetImage.width, OUTPAINT_PROVIDER_SIZE_GRANULARITY_PX);
+  const targetHeight = alignDimensionUp(geometry.targetImage.height, OUTPAINT_PROVIDER_SIZE_GRANULARITY_PX);
+  const extraRight = targetWidth - geometry.targetImage.width;
+  const extraBottom = targetHeight - geometry.targetImage.height;
+
+  if (extraRight === 0 && extraBottom === 0) return geometry;
+
+  const marginsPixels = {
+    ...geometry.marginsPixels,
+    right: geometry.marginsPixels.right + extraRight,
+    bottom: geometry.marginsPixels.bottom + extraBottom,
+  };
+
+  return {
+    ...geometry,
+    targetImage: {
+      width: targetWidth,
+      height: targetHeight,
+    },
+    marginsPixels,
+    maskSummary: {
+      ...geometry.maskSummary,
+      width: targetWidth,
+      height: targetHeight,
+      editableBounds: getEditableBounds(targetWidth, targetHeight, marginsPixels),
+    },
+  };
+}
+
 export function buildOutpaintPrompt(userPrompt: string | undefined) {
   const normalizedPrompt = userPrompt?.trim();
   if (!normalizedPrompt) return DEFAULT_OUTPAINT_PROMPT;
@@ -311,13 +347,13 @@ export async function prepareOutpaintEdit(input: {
   marginsCanvas: OutpaintMargins;
 }): Promise<PreparedOutpaintEdit> {
   const source = await normalizeSourceImage(input.sourceImageBuffer);
-  const geometry = createOutpaintDryRunResult({
+  const geometry = alignGeometryForProvider(createOutpaintDryRunResult({
     sourceNaturalWidth: source.width,
     sourceNaturalHeight: source.height,
     sourceCanvasRect: input.sourceCanvasRect,
     targetCanvasRect: input.targetCanvasRect,
     marginsCanvas: input.marginsCanvas,
-  });
+  }));
 
   const imagePng = await sharp({
     create: {
