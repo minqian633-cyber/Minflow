@@ -98,7 +98,13 @@ async function testTransparentMaskHardComposite(composeInpaintResult) {
   assert(result.mimeType === "image/png", "composite should output png");
   assert(result.metadata.composeMode === "pixel_locked", "metadata should mark pixel lock");
   assert(result.metadata.savedImageKind === "composite", "metadata should record composite as saved image");
+  assert(result.metadata.redrawCompositeProfile === "precision", "default composite profile should be precision");
   assert(result.metadata.featherRadius === 0, "metadata should keep explicit feather radius");
+  assert(typeof result.metadata.providerDilatePx === "number", "metadata should record provider mask dilation");
+  assert(result.metadata.compositeDilatePx === 0, "precision composite should not dilate by default");
+  assert(result.metadata.compositeShrinkPx === 0, "hard composite should not shrink the composite mask");
+  assert(result.metadata.innerFeatherPx === 0, "hard composite should not feather the composite mask");
+  assert(result.metadata.lockedDiffBoundary === "user_mask", "precision hard composite should lock outside the user mask");
   assert(result.metadata.matteChannelsBeforeBlur === 1, "matte should start as one channel");
   assert(result.metadata.matteChannelsAfterBlur === 1, "hard matte should stay one channel");
   assert(result.metadata.matteChannelsForComposite === 1, "composite should read one matte channel");
@@ -136,6 +142,12 @@ async function testFeatheredComposite(composeInpaintResult) {
   const insideEdgePixel = await readPixel(result.buffer, 3, 4);
   const centerPixel = await readPixel(result.buffer, 4, 4);
   assert(result.metadata.featherMode === "inside_only", "feather should stay inside the user mask");
+  assert(result.metadata.redrawCompositeProfile === "precision", "default feather profile should be precision");
+  assert(typeof result.metadata.providerDilatePx === "number", "metadata should record provider mask dilation");
+  assert(result.metadata.compositeDilatePx === 0, "precision feather should not dilate composite mask by default");
+  assert(typeof result.metadata.compositeShrinkPx === "number", "metadata should record composite mask shrink");
+  assert(result.metadata.innerFeatherPx === 2, "metadata should record explicit inner feather radius");
+  assert(result.metadata.lockedDiffBoundary === "user_mask", "precision feather should lock outside user mask");
   assert(result.metadata.matteChannelsBeforeBlur === 1, "feather matte should start as one channel");
   assert(result.metadata.matteChannelsAfterBlur === 1, "feather matte should be converted back to one channel");
   assert(result.metadata.matteChannelsForComposite === 1, "feather composite should read one matte channel");
@@ -148,6 +160,41 @@ async function testFeatheredComposite(composeInpaintResult) {
   assert(samePixel(bottomOutsidePixel, [0, 0, 0, 255]), "bottom mask outside should stay original");
   assert(insideEdgePixel[0] > 0 && insideEdgePixel[0] < 255, "inner feather should blend inside-edge pixels");
   assert(centerPixel[0] > insideEdgePixel[0], "feather center should stay stronger than inside edge");
+}
+
+async function testPhotoshopStyleSoftMaskEdge(composeInpaintResult) {
+  const width = 21;
+  const height = 21;
+  const original = await pngFromRgba(width, height, [0, 0, 0, 255]);
+  const edited = await pngFromRgba(width, height, [255, 255, 255, 255]);
+  const maskRaw = rgbaBuffer(width, height, [0, 0, 0, 255]);
+  for (let y = 5; y <= 15; y += 1) {
+    for (let x = 5; x <= 15; x += 1) {
+      maskRaw[(y * width + x) * 4 + 3] = 0;
+    }
+  }
+  const mask = await pngFromRaw(width, height, maskRaw);
+
+  const result = await composeInpaintResult({
+    originalImageBuffer: original,
+    editedImageBuffer: edited,
+    maskImageBuffer: mask,
+    maskSemantics: "transparent_is_editable",
+    compositeShrinkPx: 0,
+    featherRadius: 5,
+  });
+
+  const outsidePixel = await readPixel(result.buffer, 4, 10);
+  const firstInsidePixel = await readPixel(result.buffer, 5, 10);
+  const shallowInsidePixel = await readPixel(result.buffer, 6, 10);
+  const deepInsidePixel = await readPixel(result.buffer, 10, 10);
+
+  assert(samePixel(outsidePixel, [0, 0, 0, 255]), "soft mask should keep the mask exterior original");
+  assert(firstInsidePixel[0] > 0 && firstInsidePixel[0] < 40, "soft mask should start near original at the inside edge");
+  assert(shallowInsidePixel[0] > firstInsidePixel[0], "soft mask should increase gradually inward");
+  assert(deepInsidePixel[0] > 230, "soft mask should reach the edited image deeper inside the mask");
+  assert(result.metadata.lockedOutsideDiffMax === 0, "soft mask should keep locked exterior pixels exact");
+  assert(result.metadata.lockedOutsideDiffPixelCount === 0, "soft mask should report no locked exterior changes");
 }
 
 async function testMaskSemanticsSingleChannel(composeInpaintResult) {
@@ -193,6 +240,93 @@ async function testMaskSemanticsSingleChannel(composeInpaintResult) {
     assert(result.metadata.lockedOutsideDiffMax === 0, `${testCase.semantics} should preserve outside pixels`);
     assert(result.metadata.lockedOutsideDiffPixelCount === 0, `${testCase.semantics} should report no outside pixel changes`);
   }
+}
+
+async function testProviderMaskDilation(createProviderInpaintMask) {
+  const maskRaw = rgbaBuffer(9, 9, [0, 0, 0, 255]);
+  maskRaw[(4 * 9 + 4) * 4 + 3] = 0;
+  const mask = await pngFromRaw(9, 9, maskRaw);
+  const result = await createProviderInpaintMask({
+    maskImageBuffer: mask,
+    maskSemantics: "transparent_is_editable",
+    providerDilatePx: 1,
+  });
+
+  assert(result.mimeType === "image/png", "provider mask should output png");
+  assert(result.metadata.providerDilatePx === 1, "provider mask should record dilation radius");
+  assert((await readPixel(result.buffer, 4, 4))[3] === 0, "provider mask original editable center should stay transparent");
+  assert((await readPixel(result.buffer, 3, 4))[3] === 0, "provider mask should dilate to adjacent pixels");
+  assert((await readPixel(result.buffer, 0, 0))[3] === 255, "provider mask far outside should stay opaque");
+}
+
+async function testStructureProfileCompositeExpansion(composeInpaintResult) {
+  const width = 40;
+  const height = 40;
+  const original = await pngFromRgba(width, height, [0, 0, 0, 255]);
+  const edited = await pngFromRgba(width, height, [255, 255, 255, 255]);
+  const maskRaw = rgbaBuffer(width, height, [0, 0, 0, 255]);
+  for (let y = 12; y < 28; y += 1) {
+    for (let x = 12; x < 28; x += 1) {
+      maskRaw[(y * width + x) * 4 + 3] = 0;
+    }
+  }
+  const mask = await pngFromRaw(width, height, maskRaw);
+  const result = await composeInpaintResult({
+    originalImageBuffer: original,
+    editedImageBuffer: edited,
+    maskImageBuffer: mask,
+    maskSemantics: "transparent_is_editable",
+    redrawCompositeProfile: "structure",
+    providerDilatePx: 5,
+    compositeDilatePx: 3,
+    innerFeatherPx: 3,
+  });
+
+  assert(result.metadata.redrawCompositeProfile === "structure", "structure profile should be recorded");
+  assert(result.metadata.providerDilatePx === 5, "structure profile should record provider dilation");
+  assert(result.metadata.compositeDilatePx === 3, "structure profile should record composite dilation");
+  assert(result.metadata.compositeShrinkPx === 0, "structure profile should not shrink by default");
+  assert(result.metadata.innerFeatherPx === 3, "structure profile should record inner feather");
+  assert(result.metadata.lockedDiffBoundary === "safe_expanded_mask", "structure profile should lock outside safe expanded mask");
+  assert(result.metadata.lockedOutsideDiffMax === 0, "structure profile should preserve outside safe expanded mask");
+  assert(result.metadata.lockedOutsideDiffPixelCount === 0, "structure profile should report no outside safe-boundary changes");
+  const expandedPixel = await readPixel(result.buffer, 10, 20);
+  const farOutsidePixel = await readPixel(result.buffer, 6, 20);
+  assert(expandedPixel[0] > 0, "structure profile should allow replacement in the safe expanded ring");
+  assert(samePixel(farOutsidePixel, [0, 0, 0, 255]), "structure profile should keep far outside pixels original");
+}
+
+async function testCompositeShrinkForLargeMask(composeInpaintResult) {
+  const width = 40;
+  const height = 40;
+  const original = await pngFromRgba(width, height, [0, 0, 0, 255]);
+  const edited = await pngFromRgba(width, height, [255, 255, 255, 255]);
+  const maskRaw = rgbaBuffer(width, height, [0, 0, 0, 255]);
+  for (let y = 10; y < 30; y += 1) {
+    for (let x = 10; x < 30; x += 1) {
+      maskRaw[(y * width + x) * 4 + 3] = 0;
+    }
+  }
+  const mask = await pngFromRaw(width, height, maskRaw);
+  const result = await composeInpaintResult({
+    originalImageBuffer: original,
+    editedImageBuffer: edited,
+    maskImageBuffer: mask,
+    maskSemantics: "transparent_is_editable",
+    providerDilatePx: 3,
+    compositeShrinkPx: 2,
+    innerFeatherPx: 4,
+  });
+
+  assert(result.metadata.providerDilatePx === 3, "composite should record provider dilation");
+  assert(result.metadata.compositeDilatePx === 0, "precision composite should not dilate when not requested");
+  assert(result.metadata.compositeShrinkPx === 2, "composite should record composite shrink");
+  assert(result.metadata.innerFeatherPx === 4, "composite should record inner feather");
+  assert(result.metadata.lockedOutsideDiffMax === 0, "composite shrink should preserve outside pixels");
+  assert(samePixel(await readPixel(result.buffer, 9, 20), [0, 0, 0, 255]), "user mask exterior should stay original");
+  assert(samePixel(await readPixel(result.buffer, 10, 20), [0, 0, 0, 255]), "composite shrink should keep the original mask edge original");
+  const insidePixel = await readPixel(result.buffer, 13, 20);
+  assert(insidePixel[0] > 0 && insidePixel[0] < 255, "inner feather should blend inside the shrunken mask");
 }
 
 async function testHorizontalStripeRegression(composeInpaintResult) {
@@ -288,12 +422,17 @@ async function testEditedResize(composeInpaintResult) {
 }
 
 async function main() {
-  const { composeInpaintResult } = await compileCompositeModule();
+  const { composeInpaintResult, createProviderInpaintMask } = await compileCompositeModule();
   assert(typeof composeInpaintResult === "function", "composeInpaintResult should be exported");
+  assert(typeof createProviderInpaintMask === "function", "createProviderInpaintMask should be exported");
 
   await testTransparentMaskHardComposite(composeInpaintResult);
   await testFeatheredComposite(composeInpaintResult);
+  await testPhotoshopStyleSoftMaskEdge(composeInpaintResult);
   await testMaskSemanticsSingleChannel(composeInpaintResult);
+  await testProviderMaskDilation(createProviderInpaintMask);
+  await testStructureProfileCompositeExpansion(composeInpaintResult);
+  await testCompositeShrinkForLargeMask(composeInpaintResult);
   await testHorizontalStripeRegression(composeInpaintResult);
   await testMaskSizeMismatch(composeInpaintResult);
   await testEditedResize(composeInpaintResult);
@@ -301,8 +440,16 @@ async function main() {
   const route = readFileSync(routePath, "utf8");
   assertIncludes(route, "composeInpaintResult", "image route composite import");
   assertIncludes(route, "applyPixelLockedComposite", "image route composite branch");
+  assertIncludes(route, "createProviderInpaintMask", "image route provider mask helper");
+  assertIncludes(route, "createProviderMaskDataUrl", "image route provider mask data url");
+  assertIncludes(route, "selectRedrawCompositeProfile", "image route profile selector");
+  assertIncludes(route, "redrawCompositeProfileReason", "image route profile reason metadata");
+  assertIncludes(route, "applyRedrawProcessMetadata", "image route redraw process metadata");
+  assertIncludes(route, "manual_raw_edit", "image route manual mode skips automatic composite");
   assertIncludes(route, "lockUnmaskedPixels", "image route pixel lock flag");
   assertIncludes(route, "pixelLockSourceImageUrl", "image route original source field");
+  assertIncludes(route, "compositeMaskDataUrl", "image route composite mask field");
+  assertIncludes(route, "欧美人脸", "image route structure profile keyword");
   assertIncludes(route, "transparent_is_editable", "image route mask semantics");
   assertIncludes(route, "MINFLOW_REDRAW_SAVE_RAW_EDIT_DEBUG", "raw edit debug switch");
   assertIncludes(route, ".codex-runlogs", "raw edit debug stays outside persisted project data");

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { WorkflowImageParams } from "../workflow-types";
-import ImageRedrawPromptBar from "./ImageRedrawPromptBar";
+import ImageRedrawPromptBar, { type RedrawProcessMode } from "./ImageRedrawPromptBar";
 import ImageRedrawToolbar from "./ImageRedrawToolbar";
 import {
   clampRedrawBrushSize,
@@ -24,6 +24,7 @@ type RedrawSubmitPayload = {
   maskDataUrl: string;
   maskWidth: number;
   maskHeight: number;
+  processMode: RedrawProcessMode;
 };
 
 type ImageRedrawOverlayProps = {
@@ -95,6 +96,7 @@ export default function ImageRedrawOverlay({
   const [tool, setTool] = useState<RedrawTool>("brush");
   const [brushSize, setBrushSize] = useState(REDRAW_DEFAULT_BRUSH_SIZE);
   const [maskColor, setMaskColor] = useState(REDRAW_DEFAULT_MASK_COLOR);
+  const [processMode, setProcessMode] = useState<RedrawProcessMode>("auto");
   const [prompt, setPrompt] = useState("");
   const [history, setHistory] = useState<RedrawMaskSnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<RedrawMaskSnapshot[]>([]);
@@ -400,6 +402,7 @@ export default function ImageRedrawOverlay({
         maskDataUrl,
         maskWidth: maskCanvas.width,
         maskHeight: maskCanvas.height,
+        processMode,
       });
     } catch (error) {
       setError(error instanceof Error ? error.message : "局部重绘失败");
@@ -440,9 +443,11 @@ export default function ImageRedrawOverlay({
         prompt={prompt}
         error={error}
         imageParams={imageParams}
+        processMode={processMode}
         isSubmitting={isSubmitting}
         onPromptChange={setPrompt}
         onUpdateParams={onUpdateParams}
+        onProcessModeChange={setProcessMode}
         onSubmit={submitRedraw}
       />
     </>

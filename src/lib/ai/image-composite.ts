@@ -2,6 +2,8 @@ import sharp from "sharp";
 
 export type MaskSemantics = "transparent_is_editable" | "white_is_editable" | "black_is_editable";
 export type CompositeOutputFormat = "png" | "webp";
+export type RedrawCompositeProfile = "precision" | "structure";
+export type LockedDiffBoundary = "user_mask" | "safe_expanded_mask";
 
 export type ImageCompositeSize = {
   width: number;
@@ -14,9 +16,15 @@ export type InpaintCompositeMetadata = {
   savedImageKind: "composite";
   providerReturnedFullImage: true;
   usedEditedRawResult: false;
+  redrawCompositeProfile: RedrawCompositeProfile;
   maskSemantics: MaskSemantics;
   featherRadius: number;
   featherMode: "none" | "inside_only";
+  providerDilatePx: number;
+  compositeDilatePx: number;
+  compositeShrinkPx: number;
+  innerFeatherPx: number;
+  lockedDiffBoundary: LockedDiffBoundary;
   compositeOutputFormat: CompositeOutputFormat;
   originalSize: ImageCompositeSize;
   maskSize: ImageCompositeSize;
@@ -56,9 +64,23 @@ type EditedWeightMatte = {
   data: Buffer;
   sourceMatte: Buffer;
   featherMode: "none" | "inside_only";
+  providerDilatePx: number;
+  compositeDilatePx: number;
+  compositeShrinkPx: number;
+  innerFeatherPx: number;
+  lockedDiffBoundary: LockedDiffBoundary;
   channelsBeforeBlur: number;
   channelsAfterBlur: number;
   channelsForComposite: 1;
+};
+
+type InpaintMaskPipelineSettings = {
+  redrawCompositeProfile: RedrawCompositeProfile;
+  providerDilatePx: number;
+  compositeDilatePx: number;
+  compositeShrinkPx: number;
+  innerFeatherPx: number;
+  lockedDiffBoundary: LockedDiffBoundary;
 };
 
 type LockedOutsideDiff = {
@@ -66,12 +88,21 @@ type LockedOutsideDiff = {
   pixelCount: number;
 };
 
+const DISTANCE_SCALE = 256;
+const DIAGONAL_DISTANCE = 362;
+const MAX_DISTANCE = 0x3fffffff;
+
 type ComposeInpaintResultInput = {
   originalImageBuffer: Buffer;
   editedImageBuffer: Buffer;
   maskImageBuffer: Buffer;
   maskSemantics: MaskSemantics;
+  redrawCompositeProfile?: RedrawCompositeProfile;
   featherRadius?: number;
+  providerDilatePx?: number;
+  compositeDilatePx?: number;
+  compositeShrinkPx?: number;
+  innerFeatherPx?: number;
   outputFormat?: CompositeOutputFormat;
 };
 
@@ -81,13 +112,69 @@ type ComposeInpaintResultOutput = {
   metadata: InpaintCompositeMetadata;
 };
 
-function clampFeatherRadius(value: number, width: number, height: number) {
+type CreateProviderInpaintMaskInput = {
+  maskImageBuffer: Buffer;
+  maskSemantics: MaskSemantics;
+  redrawCompositeProfile?: RedrawCompositeProfile;
+  providerDilatePx?: number;
+};
+
+type CreateProviderInpaintMaskOutput = {
+  buffer: Buffer;
+  mimeType: "image/png";
+  metadata: {
+    redrawCompositeProfile: RedrawCompositeProfile;
+    providerDilatePx: number;
+    maskSize: ImageCompositeSize;
+    maskSemantics: MaskSemantics;
+  };
+};
+
+function clampInteger(value: number, min: number, max: number) {
+  if (!Number.isFinite(value)) return min;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+function resolveDynamicPx(value: number | undefined, shortSide: number, ratio: number, min: number, max: number) {
   if (Number.isFinite(value)) {
-    return Math.max(0, Math.min(16, Math.round(value)));
+    return clampInteger(value ?? Number.NaN, 0, max);
   }
 
-  const adaptiveRadius = Math.round(Math.min(width, height) * 0.003);
-  return Math.max(2, Math.min(8, adaptiveRadius));
+  return clampInteger(shortSide * ratio, min, max);
+}
+
+function resolveMaskPipelineSettings(
+  width: number,
+  height: number,
+  input: Pick<
+    ComposeInpaintResultInput,
+    "redrawCompositeProfile" | "providerDilatePx" | "compositeDilatePx" | "compositeShrinkPx" | "innerFeatherPx" | "featherRadius"
+  > = {}
+): InpaintMaskPipelineSettings {
+  const shortSide = Math.max(1, Math.min(width, height));
+  const redrawCompositeProfile: RedrawCompositeProfile = input.redrawCompositeProfile === "structure" ? "structure" : "precision";
+  const innerFeatherExplicit = input.innerFeatherPx ?? input.featherRadius;
+  const shouldDisableInnerBlend = innerFeatherExplicit === 0;
+
+  if (redrawCompositeProfile === "structure") {
+    return {
+      redrawCompositeProfile,
+      providerDilatePx: resolveDynamicPx(input.providerDilatePx, shortSide, 0.024, 8, 40),
+      compositeDilatePx: shouldDisableInnerBlend ? 0 : resolveDynamicPx(input.compositeDilatePx, shortSide, 0.01, 4, 18),
+      compositeShrinkPx: shouldDisableInnerBlend ? 0 : resolveDynamicPx(input.compositeShrinkPx, shortSide, 0, 0, 12),
+      innerFeatherPx: shouldDisableInnerBlend ? 0 : resolveDynamicPx(innerFeatherExplicit, shortSide, 0.022, 10, 36),
+      lockedDiffBoundary: "safe_expanded_mask",
+    };
+  }
+
+  return {
+    redrawCompositeProfile,
+    providerDilatePx: resolveDynamicPx(input.providerDilatePx, shortSide, 0.012, 4, 24),
+    compositeDilatePx: shouldDisableInnerBlend ? 0 : resolveDynamicPx(input.compositeDilatePx, shortSide, 0, 0, 8),
+    compositeShrinkPx: shouldDisableInnerBlend ? 0 : resolveDynamicPx(input.compositeShrinkPx, shortSide, 0.0035, 1, 8),
+    innerFeatherPx: shouldDisableInnerBlend ? 0 : resolveDynamicPx(innerFeatherExplicit, shortSide, 0.014, 6, 24),
+    lockedDiffBoundary: "user_mask",
+  };
 }
 
 async function decodeRgbaImage(buffer: Buffer, label: string): Promise<DecodedImage> {
@@ -132,7 +219,7 @@ function rgbToLuminance(red: number, green: number, blue: number) {
   return Math.round(red * 0.2126 + green * 0.7152 + blue * 0.0722);
 }
 
-async function createEditedWeightMatte(mask: DecodedImage, semantics: MaskSemantics, featherRadius: number) {
+function createUserEditableMatte(mask: DecodedImage, semantics: MaskSemantics) {
   const pixelCount = mask.width * mask.height;
   const matte = Buffer.alloc(pixelCount);
 
@@ -159,50 +246,261 @@ async function createEditedWeightMatte(mask: DecodedImage, semantics: MaskSemant
     });
   }
 
-  if (featherRadius <= 0) {
+  return matte;
+}
+
+function hasVisibleMattePixels(matte: Buffer) {
+  for (const value of matte) {
+    if (value > 0) return true;
+  }
+
+  return false;
+}
+
+function countVisibleMattePixels(matte: Buffer) {
+  let count = 0;
+  for (const value of matte) {
+    if (value > 0) count += 1;
+  }
+
+  return count;
+}
+
+async function ensureSingleChannelBuffer(data: Buffer, width: number, height: number, label: string) {
+  const expectedLength = width * height;
+  if (data.length === expectedLength) return data;
+
+  throw new ImageCompositeError(`${label}_channel_mismatch`, `${label} matte has invalid channel layout`, {
+    width,
+    height,
+    byteLength: data.length,
+    expectedByteLength: expectedLength,
+  });
+}
+
+function applyExtremaLine(
+  source: Buffer,
+  output: Buffer,
+  length: number,
+  radiusPx: number,
+  getIndex: (position: number) => number,
+  operation: "dilate" | "erode"
+) {
+  const deque = new Array<number>(length);
+  let head = 0;
+  let tail = 0;
+  let nextToAdd = 0;
+  const shouldPopTail =
+    operation === "dilate"
+      ? (nextValue: number, tailValue: number) => nextValue >= tailValue
+      : (nextValue: number, tailValue: number) => nextValue <= tailValue;
+
+  for (let position = 0; position < length; position += 1) {
+    const addUntil = Math.min(length - 1, position + radiusPx);
+    while (nextToAdd <= addUntil) {
+      const nextIndex = getIndex(nextToAdd);
+      const nextValue = source[nextIndex] ?? 0;
+      while (tail > head) {
+        const tailPosition = deque[tail - 1] ?? 0;
+        const tailValue = source[getIndex(tailPosition)] ?? 0;
+        if (!shouldPopTail(nextValue, tailValue)) break;
+        tail -= 1;
+      }
+      deque[tail] = nextToAdd;
+      tail += 1;
+      nextToAdd += 1;
+    }
+
+    const minPosition = position - radiusPx;
+    while (tail > head && (deque[head] ?? 0) < minPosition) {
+      head += 1;
+    }
+
+    output[getIndex(position)] = source[getIndex(deque[head] ?? position)] ?? 0;
+  }
+}
+
+async function applyMatteMorphology(matte: Buffer, width: number, height: number, operation: "dilate" | "erode", radiusPx: number) {
+  if (radiusPx <= 0) return Buffer.from(matte);
+  await ensureSingleChannelBuffer(matte, width, height, "mask_morphology_input");
+
+  const horizontal = Buffer.alloc(matte.length);
+  const output = Buffer.alloc(matte.length);
+
+  for (let y = 0; y < height; y += 1) {
+    applyExtremaLine(matte, horizontal, width, radiusPx, (x) => y * width + x, operation);
+  }
+  for (let x = 0; x < width; x += 1) {
+    applyExtremaLine(horizontal, output, height, radiusPx, (y) => y * width + x, operation);
+  }
+
+  return output;
+}
+
+function smoothstep(value: number) {
+  const clamped = Math.max(0, Math.min(1, value));
+  return clamped * clamped * (3 - 2 * clamped);
+}
+
+function relaxDistance(distances: Uint32Array, targetIndex: number, neighborIndex: number, cost: number) {
+  const neighborDistance = distances[neighborIndex] ?? MAX_DISTANCE;
+  if (neighborDistance >= MAX_DISTANCE) return;
+  const nextDistance = neighborDistance + cost;
+  if (nextDistance < (distances[targetIndex] ?? MAX_DISTANCE)) {
+    distances[targetIndex] = nextDistance;
+  }
+}
+
+async function createInsideDistanceFeatherMatte(matte: Buffer, width: number, height: number, radiusPx: number) {
+  await ensureSingleChannelBuffer(matte, width, height, "mask_feather");
+  if (radiusPx <= 0) return Buffer.from(matte);
+
+  const pixelCount = width * height;
+  const distances = new Uint32Array(pixelCount);
+  let hasEditablePixel = false;
+  let hasLockedPixel = false;
+
+  for (let pixelIndex = 0; pixelIndex < pixelCount; pixelIndex += 1) {
+    if ((matte[pixelIndex] ?? 0) > 0) {
+      distances[pixelIndex] = MAX_DISTANCE;
+      hasEditablePixel = true;
+    } else {
+      distances[pixelIndex] = 0;
+      hasLockedPixel = true;
+    }
+  }
+
+  if (!hasEditablePixel) return Buffer.from(matte);
+  if (!hasLockedPixel) return Buffer.from(matte);
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = y * width + x;
+      if (x > 0) relaxDistance(distances, index, index - 1, DISTANCE_SCALE);
+      if (y > 0) relaxDistance(distances, index, index - width, DISTANCE_SCALE);
+      if (x > 0 && y > 0) relaxDistance(distances, index, index - width - 1, DIAGONAL_DISTANCE);
+      if (x + 1 < width && y > 0) relaxDistance(distances, index, index - width + 1, DIAGONAL_DISTANCE);
+    }
+  }
+
+  for (let y = height - 1; y >= 0; y -= 1) {
+    for (let x = width - 1; x >= 0; x -= 1) {
+      const index = y * width + x;
+      if (x + 1 < width) relaxDistance(distances, index, index + 1, DISTANCE_SCALE);
+      if (y + 1 < height) relaxDistance(distances, index, index + width, DISTANCE_SCALE);
+      if (x + 1 < width && y + 1 < height) relaxDistance(distances, index, index + width + 1, DIAGONAL_DISTANCE);
+      if (x > 0 && y + 1 < height) relaxDistance(distances, index, index + width - 1, DIAGONAL_DISTANCE);
+    }
+  }
+
+  const radiusDistance = Math.max(1, radiusPx) * DISTANCE_SCALE;
+  const output = Buffer.alloc(pixelCount);
+
+  for (let pixelIndex = 0; pixelIndex < pixelCount; pixelIndex += 1) {
+    const baseWeight = matte[pixelIndex] ?? 0;
+    if (baseWeight <= 0) {
+      output[pixelIndex] = 0;
+      continue;
+    }
+
+    // Match the Photoshop-style layer mask feel: the first inside pixel starts soft,
+    // then eases to the edited image as it moves deeper into the painted region.
+    const edgeAdjustedDistance = Math.max(0, (distances[pixelIndex] ?? 0) - DISTANCE_SCALE / 2);
+    output[pixelIndex] = Math.min(baseWeight, Math.round(baseWeight * smoothstep(edgeAdjustedDistance / radiusDistance)));
+  }
+
+  return output;
+}
+
+async function encodeOpenAiTransparentEditableMask(matte: Buffer, width: number, height: number) {
+  const pixelCount = width * height;
+  await ensureSingleChannelBuffer(matte, width, height, "provider_mask");
+  const rgba = Buffer.alloc(pixelCount * 4);
+
+  for (let pixelIndex = 0; pixelIndex < pixelCount; pixelIndex += 1) {
+    const sourceIndex = pixelIndex * 4;
+    rgba[sourceIndex] = 0;
+    rgba[sourceIndex + 1] = 0;
+    rgba[sourceIndex + 2] = 0;
+    rgba[sourceIndex + 3] = 255 - (matte[pixelIndex] ?? 0);
+  }
+
+  return sharp(rgba, {
+    raw: {
+      width,
+      height,
+      channels: 4,
+    },
+  })
+    .png()
+    .toBuffer();
+}
+
+async function createEditedWeightMatte(mask: DecodedImage, semantics: MaskSemantics, settings: InpaintMaskPipelineSettings) {
+  const pixelCount = mask.width * mask.height;
+  const userMatte = createUserEditableMatte(mask, semantics);
+  let compositeBaseMatte = userMatte;
+  let lockedBoundaryMatte = userMatte;
+  let compositeDilatePx = settings.compositeDilatePx;
+  let compositeShrinkPx = settings.compositeShrinkPx;
+  const originalVisiblePixels = countVisibleMattePixels(userMatte);
+
+  if (compositeDilatePx > 0) {
+    const dilatedMatte = await applyMatteMorphology(userMatte, mask.width, mask.height, "dilate", compositeDilatePx);
+    if (hasVisibleMattePixels(dilatedMatte)) {
+      compositeBaseMatte = dilatedMatte;
+      if (settings.lockedDiffBoundary === "safe_expanded_mask") {
+        lockedBoundaryMatte = dilatedMatte;
+      }
+    } else {
+      compositeDilatePx = 0;
+    }
+  }
+
+  if (compositeShrinkPx > 0) {
+    const shrunkenMatte = await applyMatteMorphology(compositeBaseMatte, mask.width, mask.height, "erode", compositeShrinkPx);
+    const shrunkenVisiblePixels = countVisibleMattePixels(shrunkenMatte);
+    if (hasVisibleMattePixels(shrunkenMatte) && shrunkenVisiblePixels >= Math.max(4, Math.round(originalVisiblePixels * 0.25))) {
+      compositeBaseMatte = shrunkenMatte;
+    } else {
+      compositeShrinkPx = 0;
+    }
+  }
+
+  if (settings.innerFeatherPx <= 0) {
     return {
-      data: matte,
-      sourceMatte: matte,
+      data: compositeBaseMatte,
+      sourceMatte: lockedBoundaryMatte,
       featherMode: "none",
+      providerDilatePx: settings.providerDilatePx,
+      compositeDilatePx,
+      compositeShrinkPx,
+      innerFeatherPx: 0,
+      lockedDiffBoundary: settings.lockedDiffBoundary,
       channelsBeforeBlur: 1,
       channelsAfterBlur: 1,
       channelsForComposite: 1,
     } satisfies EditedWeightMatte;
   }
 
-  const { data, info } = await sharp(matte, {
-    raw: {
-      width: mask.width,
-      height: mask.height,
-      channels: 1,
-    },
-  })
-    .blur(featherRadius)
-    .greyscale()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-
-  if (info.channels !== 1 || data.length !== pixelCount) {
-    throw new ImageCompositeError("mask_feather_failed", "Feathered mask matte has invalid channel layout", {
-      width: mask.width,
-      height: mask.height,
-      channels: info.channels,
-      byteLength: data.length,
-    });
-  }
-
+  const featheredMatte = await createInsideDistanceFeatherMatte(compositeBaseMatte, mask.width, mask.height, settings.innerFeatherPx);
   const innerFeatheredMatte = Buffer.alloc(pixelCount);
   for (let pixelIndex = 0; pixelIndex < pixelCount; pixelIndex += 1) {
-    // Pixel locking means the user-mask exterior must remain exact original pixels.
-    innerFeatheredMatte[pixelIndex] = matte[pixelIndex] > 0 ? Math.min(matte[pixelIndex], data[pixelIndex] ?? 0) : 0;
+    innerFeatheredMatte[pixelIndex] =
+      compositeBaseMatte[pixelIndex] > 0 ? Math.min(compositeBaseMatte[pixelIndex] ?? 0, featheredMatte[pixelIndex] ?? 0) : 0;
   }
 
   return {
     data: innerFeatheredMatte,
-    sourceMatte: matte,
+    sourceMatte: lockedBoundaryMatte,
     featherMode: "inside_only",
+    providerDilatePx: settings.providerDilatePx,
+    compositeDilatePx,
+    compositeShrinkPx,
+    innerFeatherPx: settings.innerFeatherPx,
+    lockedDiffBoundary: settings.lockedDiffBoundary,
     channelsBeforeBlur: 1,
-    channelsAfterBlur: info.channels,
+    channelsAfterBlur: 1,
     channelsForComposite: 1,
   } satisfies EditedWeightMatte;
 }
@@ -305,8 +603,8 @@ export async function composeInpaintResult(input: ComposeInpaintResultInput): Pr
   assertSameSize("edited", editedFinalSize, originalSize);
 
   const outputFormat = input.outputFormat ?? "png";
-  const featherRadius = clampFeatherRadius(input.featherRadius ?? Number.NaN, original.width, original.height);
-  const matte = await createEditedWeightMatte(mask, input.maskSemantics, featherRadius);
+  const settings = resolveMaskPipelineSettings(original.width, original.height, input);
+  const matte = await createEditedWeightMatte(mask, input.maskSemantics, settings);
   const outputRaw = blendImages(original, edited, matte.data);
   const lockedOutsideDiff = computeLockedOutsideDiff(original, outputRaw, matte.sourceMatte);
   const pipeline = sharp(outputRaw, {
@@ -327,9 +625,15 @@ export async function composeInpaintResult(input: ComposeInpaintResultInput): Pr
       savedImageKind: "composite",
       providerReturnedFullImage: true,
       usedEditedRawResult: false,
+      redrawCompositeProfile: settings.redrawCompositeProfile,
       maskSemantics: input.maskSemantics,
-      featherRadius,
+      featherRadius: matte.innerFeatherPx,
       featherMode: matte.featherMode,
+      providerDilatePx: matte.providerDilatePx,
+      compositeDilatePx: matte.compositeDilatePx,
+      compositeShrinkPx: matte.compositeShrinkPx,
+      innerFeatherPx: matte.innerFeatherPx,
+      lockedDiffBoundary: matte.lockedDiffBoundary,
       compositeOutputFormat: outputFormat,
       originalSize,
       maskSize,
@@ -349,6 +653,29 @@ export async function composeInpaintResult(input: ComposeInpaintResultInput): Pr
             editedFinalSize,
           }
         : {}),
+    },
+  };
+}
+
+export async function createProviderInpaintMask(input: CreateProviderInpaintMaskInput): Promise<CreateProviderInpaintMaskOutput> {
+  const mask = await decodeRgbaImage(input.maskImageBuffer, "mask image");
+  const maskSize = { width: mask.width, height: mask.height };
+  const settings = resolveMaskPipelineSettings(mask.width, mask.height, {
+    providerDilatePx: input.providerDilatePx,
+    redrawCompositeProfile: input.redrawCompositeProfile,
+  });
+  const userMatte = createUserEditableMatte(mask, input.maskSemantics);
+  const providerMatte = await applyMatteMorphology(userMatte, mask.width, mask.height, "dilate", settings.providerDilatePx);
+  const buffer = await encodeOpenAiTransparentEditableMask(providerMatte, mask.width, mask.height);
+
+  return {
+    buffer,
+    mimeType: "image/png",
+    metadata: {
+      redrawCompositeProfile: settings.redrawCompositeProfile,
+      providerDilatePx: settings.providerDilatePx,
+      maskSize,
+      maskSemantics: input.maskSemantics,
     },
   };
 }

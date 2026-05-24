@@ -4,13 +4,17 @@ import { ArrowUp, ChevronDown, LoaderCircle, Sparkles, SlidersHorizontal } from 
 import { useEffect, useRef, useState } from "react";
 import type { WorkflowImageParams } from "../workflow-types";
 
+export type RedrawProcessMode = "auto" | "manual";
+
 type ImageRedrawPromptBarProps = {
   prompt: string;
   error: string | null;
   imageParams: WorkflowImageParams;
+  processMode: RedrawProcessMode;
   isSubmitting: boolean;
   onPromptChange: (prompt: string) => void;
   onUpdateParams: (params: Partial<WorkflowImageParams>) => void;
+  onProcessModeChange: (mode: RedrawProcessMode) => void;
   onSubmit: () => void;
 };
 
@@ -32,9 +36,11 @@ export default function ImageRedrawPromptBar({
   prompt,
   error,
   imageParams,
+  processMode,
   isSubmitting,
   onPromptChange,
   onUpdateParams,
+  onProcessModeChange,
   onSubmit,
 }: ImageRedrawPromptBarProps) {
   const settingsRef = useRef<HTMLDivElement | null>(null);
@@ -60,7 +66,7 @@ export default function ImageRedrawPromptBar({
   }, [countOpen, settingsOpen]);
 
   return (
-    <div className="mf-node-redraw-prompt nodrag nopan absolute left-1/2 top-full z-40 mt-3 w-[min(700px,calc(100vw-96px))] -translate-x-1/2 rounded-2xl border border-white/10 bg-[#202123]/96 text-zinc-200 shadow-[0_24px_80px_rgba(0,0,0,0.5)] backdrop-blur-xl">
+    <div className="mf-node-redraw-prompt nodrag nopan absolute left-1/2 top-full z-40 mt-3 w-[min(780px,calc(100vw-96px))] -translate-x-1/2 rounded-2xl border border-white/10 bg-[#202123]/96 text-zinc-200 shadow-[0_24px_80px_rgba(0,0,0,0.5)] backdrop-blur-xl">
       <div className="min-h-[88px] px-3 py-3">
         <textarea
           value={prompt}
@@ -170,6 +176,28 @@ export default function ImageRedrawPromptBar({
               ))}
             </div>
           ) : null}
+        </div>
+        <div className="flex shrink-0 rounded-xl bg-white/8 p-0.5 text-[13px] font-semibold">
+          {(
+            [
+              { value: "auto", label: "自动" },
+              { value: "manual", label: "手动" },
+            ] as const
+          ).map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => onProcessModeChange(option.value)}
+              disabled={isSubmitting}
+              className={`rounded-[10px] px-2.5 py-1.5 transition disabled:cursor-wait disabled:opacity-70 ${
+                processMode === option.value
+                  ? "bg-[#52ffd5] text-zinc-950 shadow-[0_0_18px_rgba(82,255,213,0.2)]"
+                  : "text-zinc-400 hover:bg-white/8 hover:text-zinc-100"
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <button

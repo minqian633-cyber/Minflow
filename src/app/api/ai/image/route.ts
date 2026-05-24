@@ -15,7 +15,12 @@ import {
   summarizeImageUrl,
   toAbsoluteImageUrl,
 } from "@/lib/image-url-diagnostics";
-import { composeInpaintResult, ImageCompositeError } from "@/lib/ai/image-composite";
+import {
+  composeInpaintResult,
+  createProviderInpaintMask,
+  ImageCompositeError,
+  type RedrawCompositeProfile,
+} from "@/lib/ai/image-composite";
 
 export const runtime = "nodejs";
 
@@ -276,6 +281,57 @@ async function maybeSaveRawEditDebugImage(buffer: Buffer, index: number) {
   });
 }
 
+type RedrawCompositeProfileSelection = {
+  profile: RedrawCompositeProfile;
+  reason: string;
+};
+type RedrawProcessMode = "auto" | "manual";
+
+function selectRedrawCompositeProfile(userPrompt: string): RedrawCompositeProfileSelection {
+  const prompt = userPrompt.trim().toLowerCase();
+  if (!prompt) {
+    return { profile: "precision", reason: "empty_prompt" };
+  }
+
+  const strongStructurePatterns = [
+    "换脸",
+    "換臉",
+    "欧美人脸",
+    "歐美人臉",
+    "改脸",
+    "改臉",
+    "换头",
+    "換頭",
+    "换发型",
+    "換髮型",
+    "换髮型",
+    "发型",
+    "髮型",
+  ];
+  const matchedStrongPattern = strongStructurePatterns.find((pattern) => prompt.includes(pattern));
+  if (matchedStrongPattern) {
+    return { profile: "structure", reason: `matched:${matchedStrongPattern}` };
+  }
+
+  const mentionsHair = prompt.includes("头发") || prompt.includes("頭髮") || prompt.includes("头髮") || prompt.includes("頭发");
+  const hasHairChangeVerb = /换|換|改|变|變|重绘|重繪|修复|修復|增加|减少|減少|移除|去掉|替换|替換/.test(prompt);
+  if (mentionsHair && hasHairChangeVerb) {
+    return { profile: "structure", reason: "matched:hair_change" };
+  }
+
+  return { profile: "precision", reason: "default_precision" };
+}
+
+async function createProviderMaskDataUrl(maskDataUrl: string, redrawCompositeProfile: RedrawCompositeProfile) {
+  const providerMask = await createProviderInpaintMask({
+    maskImageBuffer: parseImageDataUrlToBuffer(maskDataUrl, "mask image").buffer,
+    maskSemantics: "transparent_is_editable",
+    redrawCompositeProfile,
+  });
+
+  return imageBufferToDataUrl(providerMask.buffer, providerMask.mimeType);
+}
+
 function logImageRouteDiagnostics(input: {
   promptLength: number;
   imageUrls: string[];
@@ -337,8 +393,12 @@ type ImageGenerationRouteInput = {
   imageUrls: string[];
   model?: string;
   maskDataUrl?: string;
+  compositeMaskDataUrl?: string;
   lockUnmaskedPixels?: boolean;
   pixelLockSourceImageUrl?: string;
+  redrawProcessMode?: RedrawProcessMode;
+  redrawCompositeProfile?: RedrawCompositeProfile;
+  redrawCompositeProfileReason?: string;
 };
 
 type ImageGenerationRouteResult = {
@@ -507,7 +567,8 @@ async function applyPixelLockedComposite(input: ImageGenerationRouteInput, resul
 
   try {
     const originalImageBuffer = await readImageBufferFromUrl(originalImageUrl, "original image");
-    const maskImageBuffer = parseImageDataUrlToBuffer(input.maskDataUrl, "mask image").buffer;
+    const compositeMaskDataUrl = input.compositeMaskDataUrl || input.maskDataUrl;
+    const maskImageBuffer = parseImageDataUrlToBuffer(compositeMaskDataUrl, "mask image").buffer;
 
     const images = await Promise.all(
       result.images.map(async (image, index) => {
@@ -518,6 +579,7 @@ async function applyPixelLockedComposite(input: ImageGenerationRouteInput, resul
           editedImageBuffer,
           maskImageBuffer,
           maskSemantics: "transparent_is_editable",
+          redrawCompositeProfile: input.redrawCompositeProfile,
           outputFormat: "png",
         });
 
@@ -527,6 +589,9 @@ async function applyPixelLockedComposite(input: ImageGenerationRouteInput, resul
           metadata: {
             ...(image.metadata ?? {}),
             ...composite.metadata,
+            ...(input.redrawCompositeProfileReason
+              ? { redrawCompositeProfileReason: input.redrawCompositeProfileReason }
+              : {}),
           },
         };
       })
@@ -557,6 +622,28 @@ async function applyPixelLockedComposite(input: ImageGenerationRouteInput, resul
   }
 }
 
+function applyRedrawProcessMetadata(input: ImageGenerationRouteInput, result: ImageGenerationRouteResult) {
+  if (!input.maskDataUrl || !input.redrawProcessMode) return result;
+
+  return {
+    ...result,
+    images: result.images.map((image) => ({
+      ...image,
+      metadata: {
+        ...(image.metadata ?? {}),
+        redrawProcessMode: input.redrawProcessMode,
+        lockUnmaskedPixels: input.lockUnmaskedPixels === true,
+        ...(input.redrawProcessMode === "manual"
+          ? {
+              savedImageKind: "raw_edit",
+              usedEditedRawResult: true,
+            }
+          : {}),
+      },
+    })),
+  };
+}
+
 export async function GET() {
   try {
     const { imageModel } = getComflyConfig();
@@ -581,7 +668,14 @@ export async function POST(request: NextRequest) {
     const requestOrigin = getRequestOrigin(request);
     const imageUrls = normalizeImageUrls(body.imageUrls, requestOrigin);
     const maskDataUrl = normalizeMaskDataUrl(body.maskDataUrl);
-    const lockUnmaskedPixels = Boolean(maskDataUrl) && body.lockUnmaskedPixels !== false;
+    const requestedRedrawProcessMode: RedrawProcessMode = body.redrawProcessMode === "manual" ? "manual" : "auto";
+    const lockUnmaskedPixels = Boolean(maskDataUrl) && requestedRedrawProcessMode !== "manual" && body.lockUnmaskedPixels !== false;
+    const redrawProcessMode: RedrawProcessMode | undefined = maskDataUrl ? (lockUnmaskedPixels ? "auto" : "manual") : undefined;
+    const redrawCompositeProfileSelection = maskDataUrl && lockUnmaskedPixels
+      ? selectRedrawCompositeProfile(prompt)
+      : ({ profile: "precision", reason: maskDataUrl ? "manual_raw_edit" : "no_mask" } satisfies RedrawCompositeProfileSelection);
+    const providerMaskDataUrl =
+      maskDataUrl && lockUnmaskedPixels ? await createProviderMaskDataUrl(maskDataUrl, redrawCompositeProfileSelection.profile) : maskDataUrl;
     const pixelLockSourceImageUrl = normalizePixelLockSourceImageUrl(body.pixelLockSourceImageUrl, requestOrigin);
     const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
     if (!prompt && !maskDataUrl) {
@@ -597,9 +691,13 @@ export async function POST(request: NextRequest) {
       count,
       imageUrls,
       model,
-      maskDataUrl,
+      maskDataUrl: providerMaskDataUrl,
+      compositeMaskDataUrl: maskDataUrl,
       lockUnmaskedPixels,
       pixelLockSourceImageUrl,
+      redrawProcessMode,
+      redrawCompositeProfile: redrawCompositeProfileSelection.profile,
+      redrawCompositeProfileReason: redrawCompositeProfileSelection.reason,
     };
     const generationResult =
       count > 1 && imageUrls.length > 0
@@ -610,7 +708,7 @@ export async function POST(request: NextRequest) {
               ? fillMissingGeneratedImages(generationInput, initialResult)
               : initialResult;
           })();
-    const result = await applyPixelLockedComposite(generationInput, generationResult);
+    const result = applyRedrawProcessMetadata(generationInput, await applyPixelLockedComposite(generationInput, generationResult));
 
     return NextResponse.json(result);
   } catch (error) {

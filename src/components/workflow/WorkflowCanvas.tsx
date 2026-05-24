@@ -272,12 +272,14 @@ type NodeImagePreviewState = {
   width?: number;
   height?: number;
 };
+type RedrawProcessMode = "auto" | "manual";
 type RedrawSubmitEventDetail = {
   nodeId?: string;
   prompt?: string;
   maskDataUrl?: string;
   maskWidth?: number;
   maskHeight?: number;
+  processMode?: RedrawProcessMode;
   onComplete?: (result: { ok: boolean; error?: string }) => void;
 };
 const DEFAULT_VISUAL_REVERSE_PROMPT =
@@ -5598,7 +5600,14 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   );
 
   const runImageRedraw = useCallback(
-    async (input: { nodeId: string; prompt: string; maskDataUrl: string; maskWidth: number; maskHeight: number }) => {
+    async (input: {
+      nodeId: string;
+      prompt: string;
+      maskDataUrl: string;
+      maskWidth: number;
+      maskHeight: number;
+      processMode?: RedrawProcessMode;
+    }) => {
       const generationBeforeSnapshot = getCurrentCanvasSnapshot();
       const generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
       if (!generationTargetNode || generationTargetNode.data.kind !== "image") {
@@ -5622,6 +5631,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       const runId = `run-${generationTargetNode.id}-redraw-${Date.now()}`;
       const startedAt = new Date().toISOString();
       const prompt = input.prompt.trim() || "根据周围内容自然修复/补全选中区域";
+      const redrawProcessMode: RedrawProcessMode = input.processMode === "manual" ? "manual" : "auto";
+      const lockUnmaskedPixels = redrawProcessMode === "auto";
       const inputArtifactIds = [imageParams.sourceImageArtifactId || generationTargetNode.id].filter((id): id is string => Boolean(id));
       const resultBaseNode = createWorkflowNode(
         "image",
@@ -5630,8 +5641,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       );
       const historyParams = {
         editMode: "redraw",
-        composeMode: "pixel_locked",
-        lockUnmaskedPixels: true,
+        redrawProcessMode,
+        ...(lockUnmaskedPixels ? { composeMode: "pixel_locked", lockUnmaskedPixels: true } : { lockUnmaskedPixels: false }),
         hasMask: true,
         sourceNodeId: generationTargetNode.id,
         resultNodeId: resultBaseNode.id,
@@ -5721,7 +5732,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       try {
         const [modelImageUrl, pixelLockSourceImageUrl] = await Promise.all([
           resolveModelImageUrl(sourceImageUrl, { preserveDimensions: true }),
-          resolvePixelLockSourceImageUrl(sourceImageUrl),
+          lockUnmaskedPixels ? resolvePixelLockSourceImageUrl(sourceImageUrl) : Promise.resolve(undefined),
         ]);
         const response = await fetch("/api/ai/image", {
           method: "POST",
@@ -5737,7 +5748,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             count: getImageCountForRequest(imageParams.multiplier),
             imageUrls: [modelImageUrl],
             maskDataUrl: input.maskDataUrl,
-            lockUnmaskedPixels: true,
+            redrawProcessMode,
+            lockUnmaskedPixels,
             pixelLockSourceImageUrl,
             model: getImageModelId(imageParams.model),
           }),
@@ -5804,6 +5816,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
                 ...(generatedImage.metadata ?? {}),
                 sourceKind: "generated",
                 editMode: "redraw",
+                redrawProcessMode,
+                lockUnmaskedPixels,
+                ...(lockUnmaskedPixels ? { composeMode: "pixel_locked" } : {}),
                 hasMask: true,
                 sourceNodeId: generationTargetNode.id,
                 resultNodeId: resultBaseNode.id,
@@ -6584,6 +6599,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         maskDataUrl: detail.maskDataUrl,
         maskWidth: Number(detail.maskWidth) || 0,
         maskHeight: Number(detail.maskHeight) || 0,
+        processMode: detail.processMode,
       }).then(
         () => {
           setActiveRedrawNodeId((current) => (current === detail.nodeId ? null : current));
