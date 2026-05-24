@@ -2,13 +2,14 @@
 
 import { createContext, useContext } from "react";
 
-export type WorkflowImageEditMode = "redraw" | "expand";
+export type WorkflowImageEditMode = "redraw" | "expand" | "crop";
 
 type WorkflowRedrawContextValue = {
   activeNodeId: string | null;
   activeMode: WorkflowImageEditMode | null;
   startRedraw: (nodeId: string) => void;
   startExpand: (nodeId: string) => void;
+  startCrop: (nodeId: string) => void;
 };
 
 const WorkflowRedrawContext = createContext<WorkflowRedrawContextValue>({
@@ -16,6 +17,7 @@ const WorkflowRedrawContext = createContext<WorkflowRedrawContextValue>({
   activeMode: null,
   startRedraw: () => undefined,
   startExpand: () => undefined,
+  startCrop: () => undefined,
 });
 
 export const WorkflowRedrawProvider = WorkflowRedrawContext.Provider;

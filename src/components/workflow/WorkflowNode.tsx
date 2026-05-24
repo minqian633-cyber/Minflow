@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import type { NodeProps } from "@xyflow/react";
 import { Handle, Position, useReactFlow } from "@xyflow/react";
 import { Brush, ChevronDown, ChevronRight, Crop, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, Plus, Scissors, Sparkles } from "lucide-react";
+import ImageCropOverlay from "./crop/ImageCropOverlay";
 import ImageExpandOverlay from "./expand/ImageExpandOverlay";
 import ImageRedrawOverlay from "./redraw/ImageRedrawOverlay";
 import { useWorkflowRedrawContext } from "./redraw/redraw-context";
@@ -21,6 +22,10 @@ const NODE_IMAGE_REDRAW_SUBMIT_EVENT = "minflow:workflow-node-image-redraw-submi
 const NODE_IMAGE_REDRAW_EXIT_EVENT = "minflow:workflow-node-redraw-exit";
 const NODE_IMAGE_EXPAND_SUBMIT_EVENT = "minflow:workflow-node-image-expand-submit";
 const NODE_IMAGE_EXPAND_EXIT_EVENT = "minflow:workflow-node-expand-exit";
+const NODE_IMAGE_CROP_SUBMIT_EVENT = "minflow:workflow-node-image-crop-submit";
+const NODE_IMAGE_CROP_EXIT_EVENT = "minflow:workflow-node-crop-exit";
+const IMAGE_FRAME_MIN_RATIO = 9 / 16;
+const IMAGE_FRAME_MAX_RATIO = 2.15;
 
 const imageToolbarActions: Array<{
   key: string;
@@ -73,7 +78,7 @@ function getAspectRatioValue(aspectRatio?: string) {
 
 function getImageFrameSize(width?: number, height?: number, fallbackRatio = 16 / 9) {
   const rawRatio = width && height ? width / height : fallbackRatio;
-  const ratio = Math.min(Math.max(rawRatio, 0.58), 2.15);
+  const ratio = Math.min(Math.max(rawRatio, IMAGE_FRAME_MIN_RATIO), IMAGE_FRAME_MAX_RATIO);
 
   if (ratio < 1) {
     const frameHeight = 320;
@@ -88,6 +93,11 @@ function getImageFrameSize(width?: number, height?: number, fallbackRatio = 16 /
     width: frameWidth,
     height: Math.round(frameWidth / ratio),
   };
+}
+
+function getImageFrameRatio(width?: number, height?: number, fallbackRatio = 16 / 9) {
+  const rawRatio = width && height ? width / height : fallbackRatio;
+  return Math.min(Math.max(rawRatio, IMAGE_FRAME_MIN_RATIO), IMAGE_FRAME_MAX_RATIO);
 }
 
 function constrainImageFrameWidth(width: number, ratio: number) {
@@ -136,7 +146,7 @@ function ImageToolbar({
   onDownload: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   onPreview: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
-  const { startRedraw, startExpand } = useWorkflowRedrawContext();
+  const { startRedraw, startExpand, startCrop } = useWorkflowRedrawContext();
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const [selectedRedrawOption, setSelectedRedrawOption] = useState(redrawMenuOptions[0].label);
   const toolActions: Array<{
@@ -185,6 +195,11 @@ function ImageToolbar({
                   setOpenMenuKey(null);
                   return;
                 }
+                if (selectedRedrawOption === "裁剪") {
+                  startCrop(nodeId);
+                  setOpenMenuKey(null);
+                  return;
+                }
                 setOpenMenuKey((current) => (current === action.key ? null : action.key));
               }}
               className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-zinc-100 transition hover:bg-white/8"
@@ -213,6 +228,8 @@ function ImageToolbar({
                             startRedraw(nodeId);
                           } else if (option.label === "扩图") {
                             startExpand(nodeId);
+                          } else if (option.label === "裁剪") {
+                            startCrop(nodeId);
                           }
                         }}
                         className={`flex w-full items-center gap-2 px-3 py-2 text-left transition ${
@@ -282,17 +299,14 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
       const displayHeight = imageParams.displayImageHeight;
       const fallbackRatio = getAspectRatioValue(imageParams.aspectRatio);
       if (displayWidth && displayHeight) {
-        const resizeRatio =
-          !sourceImageUrl && !(sourceImageWidth && sourceImageHeight)
-            ? fallbackRatio
-            : displayWidth / displayHeight;
+        const resizeRatio = getImageFrameRatio(sourceImageWidth, sourceImageHeight, fallbackRatio);
 
         return constrainImageFrameWidth(displayWidth, resizeRatio);
       }
 
       return getImageFrameSize(sourceImageWidth, sourceImageHeight, fallbackRatio);
     },
-    [imageParams, sourceImageHeight, sourceImageUrl, sourceImageWidth]
+    [imageParams, sourceImageHeight, sourceImageWidth]
   );
   const isCompactImagePlaceholder = data.kind === "image" && !sourceImageUrl && (imageFrameSize?.width ?? 0) < 250;
   const isShortImagePlaceholder = data.kind === "image" && !sourceImageUrl && (imageFrameSize?.height ?? 0) < 190;
@@ -302,7 +316,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
   const isRedrawActive =
     data.kind === "image" &&
     activeNodeId === id &&
-    activeMode !== "expand" &&
+    activeMode === "redraw" &&
     selected &&
     Boolean(sourceImageUrl) &&
     !isImageGenerating &&
@@ -312,6 +326,15 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
     data.kind === "image" &&
     activeNodeId === id &&
     activeMode === "expand" &&
+    selected &&
+    Boolean(sourceImageUrl) &&
+    !isImageGenerating &&
+    !isLongImageStitchNode &&
+    !hasImageBatch;
+  const isCropActive =
+    data.kind === "image" &&
+    activeNodeId === id &&
+    activeMode === "crop" &&
     selected &&
     Boolean(sourceImageUrl) &&
     !isImageGenerating &&
@@ -686,6 +709,34 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
     [id]
   );
 
+  const submitImageCrop = useCallback(
+    (payload: {
+      sourceFrameSize: { width: number; height: number };
+      sourceNaturalSize: { width: number; height: number };
+      cropFrameRect: { x: number; y: number; width: number; height: number };
+      cropPixelRect: { x: number; y: number; width: number; height: number };
+      aspectRatioPreset: string;
+    }) =>
+      new Promise<void>((resolve, reject) => {
+        window.dispatchEvent(
+          new CustomEvent(NODE_IMAGE_CROP_SUBMIT_EVENT, {
+            detail: {
+              nodeId: id,
+              ...payload,
+              onComplete: (result: { ok: boolean; error?: string }) => {
+                if (result.ok) {
+                  resolve();
+                  return;
+                }
+                reject(new Error(result.error || "裁剪失败"));
+              },
+            },
+          })
+        );
+      }),
+    [id]
+  );
+
   const toggleImageBatchExpanded = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     event.stopPropagation();
@@ -699,7 +750,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
         <span>{displayTitle}</span>
         {data.kind === "image" && !isLongImageStitchNode ? <span className="ml-auto pr-2 text-xs text-zinc-400">上传</span> : null}
       </div>
-      {data.kind === "image" && sourceImageUrl && selected && !isImageGenerating && !isLongImageStitchNode && !hasImageBatch && !isRedrawActive && !isExpandActive ? (
+      {data.kind === "image" && sourceImageUrl && selected && !isImageGenerating && !isLongImageStitchNode && (!hasImageBatch || !isImageBatchExpanded) && !isRedrawActive && !isExpandActive && !isCropActive ? (
         <ImageToolbar nodeId={id} onDownload={requestImageDownload} onPreview={requestImagePreview} />
       ) : null}
 
@@ -862,13 +913,23 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
                 onSubmit={submitImageExpand}
               />
             ) : null}
-            {!hasImageBatch && !isRedrawActive && !isExpandActive ? (
+            {isCropActive && imageFrameSize && sourceImageWidth && sourceImageHeight ? (
+              <ImageCropOverlay
+                frameSize={imageFrameSize}
+                naturalSize={{ width: sourceImageWidth, height: sourceImageHeight }}
+                onExit={() => {
+                  window.dispatchEvent(new CustomEvent(NODE_IMAGE_CROP_EXIT_EVENT, { detail: { nodeId: id } }));
+                }}
+                onSubmit={submitImageCrop}
+              />
+            ) : null}
+            {!hasImageBatch && !isRedrawActive && !isExpandActive && !isCropActive ? (
             <div className="absolute bottom-5 left-5 right-5 flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/45 px-2.5 py-1.5 text-[11px] text-zinc-200 backdrop-blur">
               <ImageIcon className="h-3.5 w-3.5 shrink-0 text-[#52ffd5]" />
               <span className="min-w-0 truncate">{sourceImageName || "已加载图片"}</span>
             </div>
             ) : null}
-            {imageFrameSize && !isRedrawActive && !isExpandActive ? (
+            {imageFrameSize && !isRedrawActive && !isExpandActive && !isCropActive ? (
               <>
                 <button
                   type="button"

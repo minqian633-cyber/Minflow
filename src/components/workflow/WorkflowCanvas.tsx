@@ -43,6 +43,7 @@ import {
   Play,
   Redo2,
   Scan,
+  Send,
   Share2,
   Sun,
   Type,
@@ -57,6 +58,8 @@ import WorkflowNode from "./WorkflowNode";
 import LeftDock from "./LeftDock";
 import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
 import BottomPromptBar from "./BottomPromptBar";
+import { exportImageCropToBlob } from "./crop/crop-export";
+import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "./crop/crop-geometry";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import type { ExpandAspectPreset, ExpandMargins, ExpandRect, ExpandSize } from "./expand/expand-geometry";
 import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
@@ -86,7 +89,7 @@ import {
   saveProjectDocument,
   stripVolatileHistoryForLocalStorage,
 } from "./project-storage";
-import { createWorkflowAssetObjectUrl, getWorkflowAsset, loadWorkflowAssetObjectUrl, storeWorkflowImageFile, storeWorkflowImageUrl } from "./workflow-storage";
+import { createWorkflowAssetObjectUrl, getWorkflowAsset, loadWorkflowAssetObjectUrl, storeWorkflowImageBlob, storeWorkflowImageFile, storeWorkflowImageUrl } from "./workflow-storage";
 import {
   cloneCanvasSnapshot,
   commitCanvasHistoryAction,
@@ -250,6 +253,8 @@ const NODE_IMAGE_REDRAW_SUBMIT_EVENT = "minflow:workflow-node-image-redraw-submi
 const NODE_IMAGE_REDRAW_EXIT_EVENT = "minflow:workflow-node-redraw-exit";
 const NODE_IMAGE_EXPAND_SUBMIT_EVENT = "minflow:workflow-node-image-expand-submit";
 const NODE_IMAGE_EXPAND_EXIT_EVENT = "minflow:workflow-node-expand-exit";
+const NODE_IMAGE_CROP_SUBMIT_EVENT = "minflow:workflow-node-image-crop-submit";
+const NODE_IMAGE_CROP_EXIT_EVENT = "minflow:workflow-node-crop-exit";
 const CANVAS_GROUP_PADDING = 28;
 const CANVAS_GROUP_TOOLBAR_OFFSET = 18;
 const CANVAS_FLOATING_TOOLBAR_MIN_VISUAL_ZOOM = 0.88;
@@ -260,6 +265,8 @@ const MODEL_REFERENCE_IMAGE_TARGET_BYTES = 2 * 1024 * 1024;
 const MODEL_REFERENCE_DATA_URL_MAX_CHARS = Math.ceil((MODEL_REFERENCE_IMAGE_TARGET_BYTES * 4) / 3) + 256_000;
 const MODEL_REFERENCE_IMAGE_QUALITY_STEPS = [0.9, 0.82, 0.74, 0.66];
 const REDRAW_PIXEL_LOCK_SOURCE_DATA_URL_MAX_CHARS = 18 * 1024 * 1024;
+const IMAGE_FRAME_MIN_RATIO = 9 / 16;
+const IMAGE_FRAME_MAX_RATIO = 2.15;
 const CANVAS_MIN_ZOOM = 0.25;
 const CANVAS_MAX_ZOOM = 1.8;
 const IMAGE_PROMPT_BOX_MIN_HEIGHT = 48;
@@ -298,6 +305,15 @@ type ExpandSubmitEventDetail = {
   model?: string;
   resolution?: WorkflowImageParams["resolution"];
   count?: number;
+  onComplete?: (result: { ok: boolean; error?: string }) => void;
+};
+type CropSubmitEventDetail = {
+  nodeId?: string;
+  sourceFrameSize?: CropSize;
+  sourceNaturalSize?: CropSize;
+  cropFrameRect?: CropRect;
+  cropPixelRect?: CropPixelRect;
+  aspectRatioPreset?: CropAspectPreset;
   onComplete?: (result: { ok: boolean; error?: string }) => void;
 };
 type OutpaintGeneratedImageResponse = {
@@ -523,9 +539,15 @@ function getFallbackImageNodeSnapSize(params: WorkflowImageParams) {
   const displayWidth = params.displayImageWidth;
   const displayHeight = params.displayImageHeight;
   if (displayWidth && displayHeight) {
+    const rawRatio =
+      params.sourceImageWidth && params.sourceImageHeight
+        ? params.sourceImageWidth / params.sourceImageHeight
+        : displayWidth / displayHeight;
+    const ratio = Math.min(Math.max(rawRatio, IMAGE_FRAME_MIN_RATIO), IMAGE_FRAME_MAX_RATIO);
+
     return {
       width: displayWidth,
-      height: displayHeight,
+      height: Math.round(displayWidth / ratio),
     };
   }
 
@@ -533,7 +555,7 @@ function getFallbackImageNodeSnapSize(params: WorkflowImageParams) {
     params.sourceImageWidth && params.sourceImageHeight
       ? params.sourceImageWidth / params.sourceImageHeight
       : getAspectRatioValue(params.aspectRatio);
-  const ratio = Math.min(Math.max(rawRatio, 0.58), 2.15);
+  const ratio = Math.min(Math.max(rawRatio, IMAGE_FRAME_MIN_RATIO), IMAGE_FRAME_MAX_RATIO);
 
   if (ratio < 1) {
     const height = 320;
@@ -2008,6 +2030,17 @@ function getOutpaintAspectRatioLabel(targetFrameRect: ExpandRect, aspectRatioPre
   return `${Math.round(roundedWidth / divisor)}:${Math.round(roundedHeight / divisor)}`;
 }
 
+function getCropAspectRatioLabel(cropPixelRect: CropPixelRect, aspectRatioPreset: CropAspectPreset, fallback: string) {
+  if (aspectRatioPreset !== "custom" && aspectRatioPreset !== "original") return aspectRatioPreset;
+  if (cropPixelRect.width <= 0 || cropPixelRect.height <= 0) return fallback;
+
+  const gcd = (left: number, right: number): number => (right === 0 ? left : gcd(right, left % right));
+  const roundedWidth = Math.max(1, Math.round(cropPixelRect.width));
+  const roundedHeight = Math.max(1, Math.round(cropPixelRect.height));
+  const divisor = gcd(roundedWidth, roundedHeight);
+  return `${Math.round(roundedWidth / divisor)}:${Math.round(roundedHeight / divisor)}`;
+}
+
 function getSafeMetadataImageUrl(url: string | undefined) {
   if (!url || url.startsWith("blob:") || url.startsWith("data:")) return undefined;
   return url;
@@ -2152,11 +2185,13 @@ function ImageNodeContextMenu({
   position,
   highlighted,
   onToggleHighlight,
+  onSendToCanvas,
   onAddAsset,
 }: {
   position: { x: number; y: number };
   highlighted: boolean;
   onToggleHighlight: () => void;
+  onSendToCanvas: () => void;
   onAddAsset: () => void;
 }) {
   return (
@@ -2177,6 +2212,14 @@ function ImageNodeContextMenu({
       >
         <WandSparkles className="h-4 w-4 shrink-0" />
         <span>{highlighted ? "取消高亮" : "高亮显示"}</span>
+      </button>
+      <button
+        type="button"
+        className="mf-image-context-menu-item flex h-11 w-full items-center gap-3 rounded-lg px-3 text-left transition"
+        onClick={onSendToCanvas}
+      >
+        <Send className="h-4 w-4 shrink-0" />
+        <span>发送画布</span>
       </button>
       <button
         type="button"
@@ -2205,6 +2248,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [activeRedrawNodeId, setActiveRedrawNodeId] = useState<string | null>(null);
   const [activeExpandNodeId, setActiveExpandNodeId] = useState<string | null>(null);
+  const [activeCropNodeId, setActiveCropNodeId] = useState<string | null>(null);
   const [assetCreationDialog, setAssetCreationDialog] = useState<AddCanvasAssetsDialogState | null>(null);
   const [assetCreationGroup, setAssetCreationGroup] = useState<CanvasAssetGroup | "all">("other");
   const [assetCreationSaving, setAssetCreationSaving] = useState(false);
@@ -2557,6 +2601,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       setSelectedGroupId(null);
       setActiveRedrawNodeId(node.id);
       setActiveExpandNodeId(null);
+      setActiveCropNodeId(null);
       setImageContextMenu(null);
       setActiveModal(null);
     },
@@ -2580,6 +2625,31 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       setSelectedGroupId(null);
       setActiveRedrawNodeId(null);
       setActiveExpandNodeId(node.id);
+      setActiveCropNodeId(null);
+      setImageContextMenu(null);
+      setActiveModal(null);
+    },
+    [nodes, showNotice]
+  );
+
+  const startImageCrop = useCallback(
+    (nodeId: string) => {
+      const node = nodes.find((currentNode) => currentNode.id === nodeId);
+      if (!node || node.data.kind !== "image") return;
+
+      const imageParams = node.data.params as WorkflowImageParams;
+      if (!imageParams.sourceImageUrl) {
+        showNotice("这个图片节点还没有可裁剪的图片。");
+        return;
+      }
+
+      setSelectedNodeId(node.id);
+      setSelectedNodeIds([node.id]);
+      setSelectedEdgeIds([]);
+      setSelectedGroupId(null);
+      setActiveRedrawNodeId(null);
+      setActiveExpandNodeId(null);
+      setActiveCropNodeId(node.id);
       setImageContextMenu(null);
       setActiveModal(null);
     },
@@ -2588,12 +2658,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
   const redrawContextValue = useMemo(
     () => ({
-      activeNodeId: activeRedrawNodeId ?? activeExpandNodeId,
-      activeMode: activeRedrawNodeId ? "redraw" as const : activeExpandNodeId ? "expand" as const : null,
+      activeNodeId: activeRedrawNodeId ?? activeExpandNodeId ?? activeCropNodeId,
+      activeMode: activeRedrawNodeId ? "redraw" as const : activeExpandNodeId ? "expand" as const : activeCropNodeId ? "crop" as const : null,
       startRedraw: startImageRedraw,
       startExpand: startImageExpand,
+      startCrop: startImageCrop,
     }),
-    [activeExpandNodeId, activeRedrawNodeId, startImageExpand, startImageRedraw]
+    [activeCropNodeId, activeExpandNodeId, activeRedrawNodeId, startImageCrop, startImageExpand, startImageRedraw]
   );
 
   useEffect(() => {
@@ -2629,6 +2700,23 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [activeExpandNodeId, nodes, selectedNodeIds]);
+
+  useEffect(() => {
+    if (!activeCropNodeId) return;
+
+    const activeNode = nodes.find((node) => node.id === activeCropNodeId);
+    const shouldExitCrop =
+      !activeNode ||
+      activeNode.data.kind !== "image" ||
+      activeNode.data.status === "running" ||
+      !selectedNodeIds.includes(activeCropNodeId);
+    if (!shouldExitCrop) return;
+
+    const timer = window.setTimeout(() => {
+      setActiveCropNodeId((current) => (current === activeCropNodeId ? null : current));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeCropNodeId, nodes, selectedNodeIds]);
 
   const selectedNodesBounds = useMemo(
     () => (selectedNodeIds.length >= 2 && !selectedGroupId ? getSelectedNodesBounds(nodes, selectedNodeIds) : null),
@@ -6171,6 +6259,228 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     ]
   );
 
+  const runImageCrop = useCallback(
+    async (input: {
+      nodeId: string;
+      sourceFrameSize: CropSize;
+      sourceNaturalSize: CropSize;
+      cropFrameRect: CropRect;
+      cropPixelRect: CropPixelRect;
+      aspectRatioPreset: CropAspectPreset;
+    }) => {
+      const generationBeforeSnapshot = getCurrentCanvasSnapshot();
+      const generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
+      if (!generationTargetNode || generationTargetNode.data.kind !== "image") {
+        throw new Error("没有找到可裁剪的图片节点。");
+      }
+
+      const imageParams = generationTargetNode.data.params as WorkflowImageParams;
+      const sourceImageUrl = imageParams.sourceImageUrl;
+      if (!sourceImageUrl) {
+        throw new Error("这个图片节点没有可裁剪的原图。");
+      }
+
+      const cropPixelRect = {
+        x: Math.max(0, Math.round(input.cropPixelRect.x)),
+        y: Math.max(0, Math.round(input.cropPixelRect.y)),
+        width: Math.max(1, Math.round(input.cropPixelRect.width)),
+        height: Math.max(1, Math.round(input.cropPixelRect.height)),
+      };
+      const sourceNaturalWidth = Math.round(input.sourceNaturalSize?.width || imageParams.sourceImageWidth || 0);
+      const sourceNaturalHeight = Math.round(input.sourceNaturalSize?.height || imageParams.sourceImageHeight || 0);
+      if (sourceNaturalWidth <= 0 || sourceNaturalHeight <= 0) {
+        throw new Error("无法读取原图尺寸，请重新生成或保存为画布资产后再裁剪。");
+      }
+      if (cropPixelRect.x >= sourceNaturalWidth || cropPixelRect.y >= sourceNaturalHeight) {
+        throw new Error("裁剪区域超出原图范围，请重新选择裁剪框。");
+      }
+
+      cropPixelRect.width = Math.min(cropPixelRect.width, sourceNaturalWidth - cropPixelRect.x);
+      cropPixelRect.height = Math.min(cropPixelRect.height, sourceNaturalHeight - cropPixelRect.y);
+      if (cropPixelRect.width <= 0 || cropPixelRect.height <= 0) {
+        throw new Error("裁剪区域太小，请重新选择裁剪框。");
+      }
+
+      const generatedAt = Date.now();
+      const runId = `run-${generationTargetNode.id}-crop-${generatedAt}`;
+      const startedAt = new Date().toISOString();
+      const imageName = `crop-${generatedAt}.png`;
+      const prompt = "本地裁剪";
+      const aspectRatio = getCropAspectRatioLabel(cropPixelRect, input.aspectRatioPreset, imageParams.aspectRatio);
+      const inputArtifactIds = [imageParams.sourceImageArtifactId || generationTargetNode.id].filter((id): id is string => Boolean(id));
+      const displayWidth = Math.min(720, Math.max(140, Math.round(input.cropFrameRect.width || Math.min(cropPixelRect.width, 360))));
+      const displayHeight = Math.max(1, Math.round((displayWidth * cropPixelRect.height) / cropPixelRect.width));
+
+      try {
+        const cropBlob = await exportImageCropToBlob({
+          imageUrl: sourceImageUrl,
+          cropPixelRect,
+          outputMimeType: "image/png",
+        });
+        const cropAsset = await storeWorkflowImageBlob(
+          cropBlob,
+          imageName,
+          { width: cropPixelRect.width, height: cropPixelRect.height },
+          "generated"
+        );
+        const displayUrl = trackAssetObjectUrl(createWorkflowAssetObjectUrl(cropAsset));
+        const resultNode = createWorkflowNode("image", getRedrawResultNodePosition(generationTargetNode, imageParams), generationBeforeSnapshot.nodes.length);
+        const completedAt = new Date().toISOString();
+        const artifact: WorkflowArtifact = {
+          id: cropAsset.id,
+          kind: "image",
+          label: imageName,
+          createdAt: completedAt,
+          sourceNodeId: resultNode.id,
+          sourceOutputId: "image",
+          url: displayUrl,
+          width: cropPixelRect.width,
+          height: cropPixelRect.height,
+          metadata: {
+            storage: "indexeddb",
+            sourceKind: "generated",
+            editMode: "crop",
+            sourceNodeId: generationTargetNode.id,
+            resultNodeId: resultNode.id,
+            sourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
+            sourceImageArtifactId: imageParams.sourceImageArtifactId,
+            sourceFrameSize: input.sourceFrameSize,
+            sourceNaturalSize: { width: sourceNaturalWidth, height: sourceNaturalHeight },
+            cropFrameRect: input.cropFrameRect,
+            cropPixelRect,
+            aspectRatioPreset: input.aspectRatioPreset,
+            targetAspectRatio: aspectRatio,
+          },
+        };
+        const historyEntry: WorkflowNodeRunHistoryEntry = {
+          id: runId,
+          status: "success",
+          startedAt,
+          completedAt,
+          inputArtifactIds,
+          outputArtifactIds: [artifact.id],
+          message: "裁剪完成",
+        };
+        const resultParams: WorkflowImageParams = {
+          ...(resultNode.data.params as WorkflowImageParams),
+          prompt,
+          model: "local-crop",
+          sourceKind: "generated",
+          sourcePrompt: prompt,
+          sourceModelName: "local-crop",
+          sourceImageUrl: displayUrl,
+          sourceImageName: imageName,
+          sourceImageArtifactId: cropAsset.id,
+          sourceImageWidth: cropPixelRect.width,
+          sourceImageHeight: cropPixelRect.height,
+          aspectRatio,
+          quality: imageParams.quality,
+          resolution: imageParams.resolution,
+          multiplier: "1x",
+          price: imageParams.price,
+          displayImageWidth: displayWidth,
+          displayImageHeight: displayHeight,
+        };
+        const cropNode: WorkflowCanvasNode = {
+          ...resultNode,
+          selected: true,
+          data: {
+            ...resultNode.data,
+            title: "裁剪",
+            eyebrow: "图片",
+            status: "success",
+            runningStartedAt: undefined,
+            canCancelGeneration: false,
+            params: resultParams,
+            artifacts: [artifact],
+            history: [historyEntry],
+            outputs: updateNodeOutputArtifacts(resultNode.data.outputs, "image", [artifact.id]),
+            error: undefined,
+            visualOperation: "crop",
+            sourceNodeId: generationTargetNode.id,
+            sourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
+            cropPixelRect,
+          },
+        };
+        const cropEdge: WorkflowCanvasEdge = {
+          id: `edge-${generationTargetNode.id}-${resultNode.id}-crop-${generatedAt}`,
+          source: generationTargetNode.id,
+          sourceHandle: "right",
+          target: resultNode.id,
+          targetHandle: "left",
+          type: "workflow",
+          animated: false,
+        };
+        const nextEdges = addEdge(cropEdge, generationBeforeSnapshot.edges);
+        const nextNodes = ensureReferenceForEdge(
+          [
+            ...generationBeforeSnapshot.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })),
+            cropNode,
+          ],
+          cropEdge
+        );
+        const historyAfterSnapshot = createCanvasSnapshotRef.current(nextNodes, nextEdges, {
+          selectedNodeId: cropNode.id,
+          selectedNodeIds: [cropNode.id],
+          selectedEdgeIds: [],
+        });
+
+        applyCanvasStateChange("裁剪图片", historyAfterSnapshot, generationBeforeSnapshot);
+        showNotice("裁剪完成，已从原图接出新图片节点。");
+
+        void historyService
+          .createHistoryItem({
+            canvasId: activeCanvasId,
+            mediaType: "image",
+            status: "success",
+            source: "image_to_image",
+            title: imageName,
+            url: displayUrl,
+            thumbnailUrl: displayUrl,
+            previewUrl: displayUrl,
+            nodeId: resultNode.id,
+            runId,
+            assetId: cropAsset.id,
+            prompt,
+            modelName: "local-crop",
+            params: {
+              editMode: "crop",
+              sourceNodeId: generationTargetNode.id,
+              resultNodeId: resultNode.id,
+              sourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
+              sourceImageArtifactId: imageParams.sourceImageArtifactId,
+              sourceFrameSize: input.sourceFrameSize,
+              sourceNaturalSize: { width: sourceNaturalWidth, height: sourceNaturalHeight },
+              cropFrameRect: input.cropFrameRect,
+              cropPixelRect,
+              aspectRatioPreset: input.aspectRatioPreset,
+              targetAspectRatio: aspectRatio,
+            },
+            width: cropPixelRect.width,
+            height: cropPixelRect.height,
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            historyListCacheRef.current.clear();
+            if (activeModal === "history") void refreshHistory({ force: true });
+          });
+      } catch (error) {
+        const message = normalizeWorkflowRunErrorMessage(error, "裁剪失败");
+        showNotice(message);
+        throw error instanceof Error ? error : new Error(message);
+      }
+    },
+    [
+      activeCanvasId,
+      activeModal,
+      applyCanvasStateChange,
+      getCurrentCanvasSnapshot,
+      refreshHistory,
+      showNotice,
+      trackAssetObjectUrl,
+    ]
+  );
+
   const runImageExpand = useCallback(
     async (input: {
       nodeId: string;
@@ -7104,6 +7414,47 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     };
   }, [runImageExpand]);
 
+  useEffect(() => {
+    const handleNodeImageCropExit = (event: Event) => {
+      const detail = (event as CustomEvent<{ nodeId?: string }>).detail;
+      if (!detail?.nodeId) return;
+      setActiveCropNodeId((current) => (current === detail.nodeId ? null : current));
+    };
+
+    const handleNodeImageCropSubmit = (event: Event) => {
+      const detail = (event as CustomEvent<CropSubmitEventDetail>).detail;
+      if (!detail?.nodeId || !detail.sourceFrameSize || !detail.sourceNaturalSize || !detail.cropFrameRect || !detail.cropPixelRect) {
+        detail?.onComplete?.({ ok: false, error: "缺少裁剪范围。" });
+        return;
+      }
+
+      setActiveCropNodeId((current) => (current === detail.nodeId ? null : current));
+      void runImageCrop({
+        nodeId: detail.nodeId,
+        sourceFrameSize: detail.sourceFrameSize,
+        sourceNaturalSize: detail.sourceNaturalSize,
+        cropFrameRect: detail.cropFrameRect,
+        cropPixelRect: detail.cropPixelRect,
+        aspectRatioPreset: detail.aspectRatioPreset ?? "custom",
+      }).then(
+        () => {
+          setActiveCropNodeId((current) => (current === detail.nodeId ? null : current));
+          detail.onComplete?.({ ok: true });
+        },
+        (error) => {
+          detail.onComplete?.({ ok: false, error: error instanceof Error ? error.message : "裁剪失败" });
+        }
+      );
+    };
+
+    window.addEventListener(NODE_IMAGE_CROP_EXIT_EVENT, handleNodeImageCropExit as EventListener);
+    window.addEventListener(NODE_IMAGE_CROP_SUBMIT_EVENT, handleNodeImageCropSubmit as EventListener);
+    return () => {
+      window.removeEventListener(NODE_IMAGE_CROP_EXIT_EVENT, handleNodeImageCropExit as EventListener);
+      window.removeEventListener(NODE_IMAGE_CROP_SUBMIT_EVENT, handleNodeImageCropSubmit as EventListener);
+    };
+  }, [runImageCrop]);
+
   const runWorkflowCheck = useCallback(() => {
     const selectedNodeSnapshot = selectedNodeId ? nodes.find((node) => node.id === selectedNodeId) : null;
     const shouldRunImageGeneration = selectedNodeSnapshot?.data.kind === "image";
@@ -7641,7 +7992,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           onAddNode={(kind) => addNodeAtScreenPoint(kind, referenceMenu.position, referenceMenu.sourceNodeId)}
         />
       ) : null}
-      {selectedNode && selectedNode.id !== activeRedrawNodeId && selectedNode.id !== activeExpandNodeId ? (
+      {selectedNode && selectedNode.id !== activeRedrawNodeId && selectedNode.id !== activeExpandNodeId && selectedNode.id !== activeCropNodeId ? (
         <PromptPanelAnchor
           selectedNode={selectedNode}
           onUpdateParams={updateSelectedNodeParams}

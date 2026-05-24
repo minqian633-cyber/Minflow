@@ -158,6 +158,28 @@ export async function storeWorkflowImageFile(file: File, dimensions: WorkflowAss
   });
 }
 
+export async function storeWorkflowImageBlob(
+  blob: Blob,
+  fileName: string,
+  dimensions: WorkflowAssetDimensions = {},
+  source: WorkflowAssetSource = "generated"
+) {
+  const now = new Date().toISOString();
+
+  return putWorkflowAsset({
+    id: createAssetId(source),
+    kind: "image",
+    blob,
+    mimeType: blob.type || "application/octet-stream",
+    fileName,
+    width: dimensions.width,
+    height: dimensions.height,
+    source,
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
 export async function storeWorkflowImageUrl(
   url: string,
   fileName: string,
