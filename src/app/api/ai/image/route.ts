@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import {
   generateImage,
@@ -246,6 +248,34 @@ function imageBufferToDataUrl(buffer: Buffer, mimeType: string) {
   return `data:${mimeType};base64,${buffer.toString("base64")}`;
 }
 
+function inferImageExtension(buffer: Buffer) {
+  if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return "png";
+  }
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return "jpg";
+  }
+  if (buffer.length >= 12 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") {
+    return "webp";
+  }
+
+  return "img";
+}
+
+async function maybeSaveRawEditDebugImage(buffer: Buffer, index: number) {
+  if (process.env.MINFLOW_REDRAW_SAVE_RAW_EDIT_DEBUG !== "1") return;
+
+  const debugDir = join(process.cwd(), ".codex-runlogs", "redraw-raw-edit-debug");
+  await mkdir(debugDir, { recursive: true });
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const filePath = join(debugDir, `raw-edit-${timestamp}-${index + 1}.${inferImageExtension(buffer)}`);
+  await writeFile(filePath, buffer);
+  console.info("[api/ai/image] saved raw redraw edit debug image", {
+    filePath,
+    bytes: buffer.byteLength,
+  });
+}
+
 function logImageRouteDiagnostics(input: {
   promptLength: number;
   imageUrls: string[];
@@ -480,8 +510,9 @@ async function applyPixelLockedComposite(input: ImageGenerationRouteInput, resul
     const maskImageBuffer = parseImageDataUrlToBuffer(input.maskDataUrl, "mask image").buffer;
 
     const images = await Promise.all(
-      result.images.map(async (image) => {
+      result.images.map(async (image, index) => {
         const editedImageBuffer = await readImageBufferFromUrl(image.url, "edited image");
+        await maybeSaveRawEditDebugImage(editedImageBuffer, index);
         const composite = await composeInpaintResult({
           originalImageBuffer,
           editedImageBuffer,

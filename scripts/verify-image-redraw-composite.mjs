@@ -75,6 +75,10 @@ async function readPixel(buffer, x, y) {
   return [data[index], data[index + 1], data[index + 2], data[index + 3]];
 }
 
+function samePixel(left, right) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
 async function testTransparentMaskHardComposite(composeInpaintResult) {
   const original = await pngFromRgba(4, 4, [255, 0, 0, 255]);
   const edited = await pngFromRgba(4, 4, [0, 0, 255, 255]);
@@ -93,9 +97,16 @@ async function testTransparentMaskHardComposite(composeInpaintResult) {
 
   assert(result.mimeType === "image/png", "composite should output png");
   assert(result.metadata.composeMode === "pixel_locked", "metadata should mark pixel lock");
+  assert(result.metadata.savedImageKind === "composite", "metadata should record composite as saved image");
   assert(result.metadata.featherRadius === 0, "metadata should keep explicit feather radius");
-  assert(JSON.stringify(await readPixel(result.buffer, 0, 0)) === JSON.stringify([255, 0, 0, 255]), "mask outside should use original pixels");
-  assert(JSON.stringify(await readPixel(result.buffer, 1, 1)) === JSON.stringify([0, 0, 255, 255]), "mask inside should use edited pixels");
+  assert(result.metadata.matteChannelsBeforeBlur === 1, "matte should start as one channel");
+  assert(result.metadata.matteChannelsAfterBlur === 1, "hard matte should stay one channel");
+  assert(result.metadata.matteChannelsForComposite === 1, "composite should read one matte channel");
+  assert(result.metadata.lockedOutsideDiffMax === 0, "hard composite should preserve all outside pixels");
+  assert(result.metadata.lockedOutsideDiffPixelCount === 0, "hard composite should report no outside pixel changes");
+  assert(result.metadata.compositeAddedTextureRisk === false, "hard composite should not flag texture risk");
+  assert(samePixel(await readPixel(result.buffer, 0, 0), [255, 0, 0, 255]), "mask outside should use original pixels");
+  assert(samePixel(await readPixel(result.buffer, 1, 1), [0, 0, 255, 255]), "mask inside should use edited pixels");
 }
 
 async function testFeatheredComposite(composeInpaintResult) {
@@ -118,8 +129,122 @@ async function testFeatheredComposite(composeInpaintResult) {
     featherRadius: 2,
   });
 
-  const edgePixel = await readPixel(result.buffer, 2, 4);
-  assert(edgePixel[0] > 0 && edgePixel[0] < 255, "feather should create a blended edge pixel");
+  const outsidePixel = await readPixel(result.buffer, 2, 4);
+  const oppositeOutsidePixel = await readPixel(result.buffer, 6, 4);
+  const topOutsidePixel = await readPixel(result.buffer, 4, 2);
+  const bottomOutsidePixel = await readPixel(result.buffer, 4, 6);
+  const insideEdgePixel = await readPixel(result.buffer, 3, 4);
+  const centerPixel = await readPixel(result.buffer, 4, 4);
+  assert(result.metadata.featherMode === "inside_only", "feather should stay inside the user mask");
+  assert(result.metadata.matteChannelsBeforeBlur === 1, "feather matte should start as one channel");
+  assert(result.metadata.matteChannelsAfterBlur === 1, "feather matte should be converted back to one channel");
+  assert(result.metadata.matteChannelsForComposite === 1, "feather composite should read one matte channel");
+  assert(result.metadata.lockedOutsideDiffMax === 0, "inner feather should preserve outside pixels");
+  assert(result.metadata.lockedOutsideDiffPixelCount === 0, "inner feather should report no outside pixel changes");
+  assert(result.metadata.compositeAddedTextureRisk === false, "inner feather should not flag texture risk");
+  assert(samePixel(outsidePixel, [0, 0, 0, 255]), "left mask outside should stay original");
+  assert(samePixel(oppositeOutsidePixel, [0, 0, 0, 255]), "right mask outside should stay original");
+  assert(samePixel(topOutsidePixel, [0, 0, 0, 255]), "top mask outside should stay original");
+  assert(samePixel(bottomOutsidePixel, [0, 0, 0, 255]), "bottom mask outside should stay original");
+  assert(insideEdgePixel[0] > 0 && insideEdgePixel[0] < 255, "inner feather should blend inside-edge pixels");
+  assert(centerPixel[0] > insideEdgePixel[0], "feather center should stay stronger than inside edge");
+}
+
+async function testMaskSemanticsSingleChannel(composeInpaintResult) {
+  const cases = [
+    {
+      semantics: "transparent_is_editable",
+      editable: [0, 0, 0, 0],
+      locked: [0, 0, 0, 255],
+    },
+    {
+      semantics: "white_is_editable",
+      editable: [255, 255, 255, 255],
+      locked: [0, 0, 0, 255],
+    },
+    {
+      semantics: "black_is_editable",
+      editable: [0, 0, 0, 255],
+      locked: [255, 255, 255, 255],
+    },
+  ];
+
+  for (const testCase of cases) {
+    const original = await pngFromRgba(5, 5, [40, 50, 60, 255]);
+    const edited = await pngFromRgba(5, 5, [200, 210, 220, 255]);
+    const maskRaw = rgbaBuffer(5, 5, testCase.locked);
+    const editableIndex = (2 * 5 + 2) * 4;
+    maskRaw[editableIndex] = testCase.editable[0];
+    maskRaw[editableIndex + 1] = testCase.editable[1];
+    maskRaw[editableIndex + 2] = testCase.editable[2];
+    maskRaw[editableIndex + 3] = testCase.editable[3];
+    const mask = await pngFromRaw(5, 5, maskRaw);
+    const result = await composeInpaintResult({
+      originalImageBuffer: original,
+      editedImageBuffer: edited,
+      maskImageBuffer: mask,
+      maskSemantics: testCase.semantics,
+      featherRadius: 1,
+    });
+
+    assert(result.metadata.matteChannelsBeforeBlur === 1, `${testCase.semantics} matte should start as one channel`);
+    assert(result.metadata.matteChannelsAfterBlur === 1, `${testCase.semantics} matte should stay one channel after blur`);
+    assert(result.metadata.matteChannelsForComposite === 1, `${testCase.semantics} composite matte should be one channel`);
+    assert(result.metadata.lockedOutsideDiffMax === 0, `${testCase.semantics} should preserve outside pixels`);
+    assert(result.metadata.lockedOutsideDiffPixelCount === 0, `${testCase.semantics} should report no outside pixel changes`);
+  }
+}
+
+async function testHorizontalStripeRegression(composeInpaintResult) {
+  const width = 32;
+  const height = 16;
+  const originalRaw = Buffer.alloc(width * height * 4);
+  const editedRaw = Buffer.alloc(width * height * 4);
+  const maskRaw = rgbaBuffer(width, height, [0, 0, 0, 255]);
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4;
+      originalRaw[index] = x % 2 === 0 ? 20 : 80;
+      originalRaw[index + 1] = y % 2 === 0 ? 30 : 90;
+      originalRaw[index + 2] = 120;
+      originalRaw[index + 3] = 255;
+
+      editedRaw[index] = 230;
+      editedRaw[index + 1] = x % 2 === 0 ? 180 : 40;
+      editedRaw[index + 2] = y % 2 === 0 ? 30 : 210;
+      editedRaw[index + 3] = 255;
+
+      if (x >= 10 && x < 22 && y >= 4 && y < 12) {
+        maskRaw[index + 3] = 0;
+      }
+    }
+  }
+
+  const original = await pngFromRaw(width, height, originalRaw);
+  const edited = await pngFromRaw(width, height, editedRaw);
+  const mask = await pngFromRaw(width, height, maskRaw);
+  const result = await composeInpaintResult({
+    originalImageBuffer: original,
+    editedImageBuffer: edited,
+    maskImageBuffer: mask,
+    maskSemantics: "transparent_is_editable",
+    featherRadius: 3,
+  });
+  const { data } = await sharp(result.buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (x >= 10 && x < 22 && y >= 4 && y < 12) continue;
+      const index = (y * width + x) * 4;
+      assert(data[index] === originalRaw[index], `outside red channel changed at ${x},${y}`);
+      assert(data[index + 1] === originalRaw[index + 1], `outside green channel changed at ${x},${y}`);
+      assert(data[index + 2] === originalRaw[index + 2], `outside blue channel changed at ${x},${y}`);
+      assert(data[index + 3] === originalRaw[index + 3], `outside alpha channel changed at ${x},${y}`);
+    }
+  }
+  assert(result.metadata.lockedOutsideDiffMax === 0, "stripe regression should preserve outside pixels");
+  assert(result.metadata.lockedOutsideDiffPixelCount === 0, "stripe regression should report zero outside diff pixels");
 }
 
 async function testMaskSizeMismatch(composeInpaintResult) {
@@ -168,6 +293,8 @@ async function main() {
 
   await testTransparentMaskHardComposite(composeInpaintResult);
   await testFeatheredComposite(composeInpaintResult);
+  await testMaskSemanticsSingleChannel(composeInpaintResult);
+  await testHorizontalStripeRegression(composeInpaintResult);
   await testMaskSizeMismatch(composeInpaintResult);
   await testEditedResize(composeInpaintResult);
 
@@ -177,6 +304,8 @@ async function main() {
   assertIncludes(route, "lockUnmaskedPixels", "image route pixel lock flag");
   assertIncludes(route, "pixelLockSourceImageUrl", "image route original source field");
   assertIncludes(route, "transparent_is_editable", "image route mask semantics");
+  assertIncludes(route, "MINFLOW_REDRAW_SAVE_RAW_EDIT_DEBUG", "raw edit debug switch");
+  assertIncludes(route, ".codex-runlogs", "raw edit debug stays outside persisted project data");
 
   const workflowCanvas = readFileSync(workflowCanvasPath, "utf8");
   assertIncludes(workflowCanvas, "lockUnmaskedPixels: true", "redraw frontend pixel lock flag");

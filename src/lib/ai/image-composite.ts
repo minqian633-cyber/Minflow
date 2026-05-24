@@ -11,17 +11,27 @@ export type ImageCompositeSize = {
 export type InpaintCompositeMetadata = {
   editMode: "inpaint";
   composeMode: "pixel_locked";
+  savedImageKind: "composite";
   providerReturnedFullImage: true;
   usedEditedRawResult: false;
   maskSemantics: MaskSemantics;
   featherRadius: number;
+  featherMode: "none" | "inside_only";
   compositeOutputFormat: CompositeOutputFormat;
   originalSize: ImageCompositeSize;
   maskSize: ImageCompositeSize;
   editedSize: ImageCompositeSize;
+  finalCompositeSize: ImageCompositeSize;
   editedResizedForComposite: boolean;
   editedOriginalSize?: ImageCompositeSize;
   editedFinalSize?: ImageCompositeSize;
+  matteChannelsBeforeBlur: number;
+  matteChannelsAfterBlur: number;
+  matteChannelsForComposite: 1;
+  lockedOutsideDiffMax: number;
+  lockedOutsideDiffPixelCount: number;
+  rawEditAvailableForDebug: false;
+  compositeAddedTextureRisk: boolean;
 };
 
 export class ImageCompositeError extends Error {
@@ -40,6 +50,20 @@ type DecodedImage = {
   data: Buffer;
   width: number;
   height: number;
+};
+
+type EditedWeightMatte = {
+  data: Buffer;
+  sourceMatte: Buffer;
+  featherMode: "none" | "inside_only";
+  channelsBeforeBlur: number;
+  channelsAfterBlur: number;
+  channelsForComposite: 1;
+};
+
+type LockedOutsideDiff = {
+  max: number;
+  pixelCount: number;
 };
 
 type ComposeInpaintResultInput = {
@@ -76,6 +100,10 @@ async function decodeRgbaImage(buffer: Buffer, label: string): Promise<DecodedIm
 
     if (!info.width || !info.height || info.channels !== 4) {
       throw new Error(`${label} has invalid image dimensions`);
+    }
+
+    if (data.length !== info.width * info.height * 4) {
+      throw new Error(`${label} has invalid raw buffer length`);
     }
 
     return {
@@ -123,9 +151,26 @@ async function createEditedWeightMatte(mask: DecodedImage, semantics: MaskSemant
     }
   }
 
-  if (featherRadius <= 0) return matte;
+  if (matte.length !== pixelCount) {
+    throw new ImageCompositeError("mask_matte_failed", "Mask matte has invalid buffer length", {
+      width: mask.width,
+      height: mask.height,
+      byteLength: matte.length,
+    });
+  }
 
-  return sharp(matte, {
+  if (featherRadius <= 0) {
+    return {
+      data: matte,
+      sourceMatte: matte,
+      featherMode: "none",
+      channelsBeforeBlur: 1,
+      channelsAfterBlur: 1,
+      channelsForComposite: 1,
+    } satisfies EditedWeightMatte;
+  }
+
+  const { data, info } = await sharp(matte, {
     raw: {
       width: mask.width,
       height: mask.height,
@@ -133,8 +178,33 @@ async function createEditedWeightMatte(mask: DecodedImage, semantics: MaskSemant
     },
   })
     .blur(featherRadius)
+    .greyscale()
     .raw()
-    .toBuffer();
+    .toBuffer({ resolveWithObject: true });
+
+  if (info.channels !== 1 || data.length !== pixelCount) {
+    throw new ImageCompositeError("mask_feather_failed", "Feathered mask matte has invalid channel layout", {
+      width: mask.width,
+      height: mask.height,
+      channels: info.channels,
+      byteLength: data.length,
+    });
+  }
+
+  const innerFeatheredMatte = Buffer.alloc(pixelCount);
+  for (let pixelIndex = 0; pixelIndex < pixelCount; pixelIndex += 1) {
+    // Pixel locking means the user-mask exterior must remain exact original pixels.
+    innerFeatheredMatte[pixelIndex] = matte[pixelIndex] > 0 ? Math.min(matte[pixelIndex], data[pixelIndex] ?? 0) : 0;
+  }
+
+  return {
+    data: innerFeatheredMatte,
+    sourceMatte: matte,
+    featherMode: "inside_only",
+    channelsBeforeBlur: 1,
+    channelsAfterBlur: info.channels,
+    channelsForComposite: 1,
+  } satisfies EditedWeightMatte;
 }
 
 async function resizeEditedImageToOriginal(edited: DecodedImage, original: ImageCompositeSize): Promise<DecodedImage> {
@@ -159,6 +229,19 @@ async function resizeEditedImageToOriginal(edited: DecodedImage, original: Image
 function blendImages(original: DecodedImage, edited: DecodedImage, matte: Buffer) {
   const output = Buffer.alloc(original.data.length);
   const pixelCount = original.width * original.height;
+  if (original.data.length !== pixelCount * 4 || edited.data.length !== pixelCount * 4) {
+    throw new ImageCompositeError("raw_buffer_size_mismatch", "Image raw buffer length does not match dimensions", {
+      originalByteLength: original.data.length,
+      editedByteLength: edited.data.length,
+      expectedByteLength: pixelCount * 4,
+    });
+  }
+  if (matte.length !== pixelCount) {
+    throw new ImageCompositeError("matte_size_mismatch", "Matte buffer length does not match dimensions", {
+      matteByteLength: matte.length,
+      expectedByteLength: pixelCount,
+    });
+  }
 
   for (let pixelIndex = 0; pixelIndex < pixelCount; pixelIndex += 1) {
     const weight = (matte[pixelIndex] ?? 0) / 255;
@@ -172,6 +255,38 @@ function blendImages(original: DecodedImage, edited: DecodedImage, matte: Buffer
   }
 
   return output;
+}
+
+function computeLockedOutsideDiff(original: DecodedImage, output: Buffer, sourceMatte: Buffer): LockedOutsideDiff {
+  const pixelCount = original.width * original.height;
+  if (sourceMatte.length !== pixelCount || output.length !== pixelCount * 4) {
+    throw new ImageCompositeError("diff_size_mismatch", "Diff buffers do not match image dimensions", {
+      sourceMatteByteLength: sourceMatte.length,
+      outputByteLength: output.length,
+      expectedMatteByteLength: pixelCount,
+      expectedOutputByteLength: pixelCount * 4,
+    });
+  }
+
+  let max = 0;
+  let pixelCountWithDiff = 0;
+  for (let pixelIndex = 0; pixelIndex < pixelCount; pixelIndex += 1) {
+    if ((sourceMatte[pixelIndex] ?? 0) > 0) continue;
+    const sourceIndex = pixelIndex * 4;
+    let pixelMax = 0;
+    for (let channel = 0; channel < 4; channel += 1) {
+      pixelMax = Math.max(pixelMax, Math.abs((original.data[sourceIndex + channel] ?? 0) - (output[sourceIndex + channel] ?? 0)));
+    }
+    if (pixelMax > 0) {
+      pixelCountWithDiff += 1;
+      max = Math.max(max, pixelMax);
+    }
+  }
+
+  return {
+    max,
+    pixelCount: pixelCountWithDiff,
+  };
 }
 
 export async function composeInpaintResult(input: ComposeInpaintResultInput): Promise<ComposeInpaintResultOutput> {
@@ -192,7 +307,8 @@ export async function composeInpaintResult(input: ComposeInpaintResultInput): Pr
   const outputFormat = input.outputFormat ?? "png";
   const featherRadius = clampFeatherRadius(input.featherRadius ?? Number.NaN, original.width, original.height);
   const matte = await createEditedWeightMatte(mask, input.maskSemantics, featherRadius);
-  const outputRaw = blendImages(original, edited, matte);
+  const outputRaw = blendImages(original, edited, matte.data);
+  const lockedOutsideDiff = computeLockedOutsideDiff(original, outputRaw, matte.sourceMatte);
   const pipeline = sharp(outputRaw, {
     raw: {
       width: original.width,
@@ -208,15 +324,25 @@ export async function composeInpaintResult(input: ComposeInpaintResultInput): Pr
     metadata: {
       editMode: "inpaint",
       composeMode: "pixel_locked",
+      savedImageKind: "composite",
       providerReturnedFullImage: true,
       usedEditedRawResult: false,
       maskSemantics: input.maskSemantics,
       featherRadius,
+      featherMode: matte.featherMode,
       compositeOutputFormat: outputFormat,
       originalSize,
       maskSize,
       editedSize: editedOriginalSize,
+      finalCompositeSize: originalSize,
       editedResizedForComposite,
+      matteChannelsBeforeBlur: matte.channelsBeforeBlur,
+      matteChannelsAfterBlur: matte.channelsAfterBlur,
+      matteChannelsForComposite: matte.channelsForComposite,
+      lockedOutsideDiffMax: lockedOutsideDiff.max,
+      lockedOutsideDiffPixelCount: lockedOutsideDiff.pixelCount,
+      rawEditAvailableForDebug: false,
+      compositeAddedTextureRisk: lockedOutsideDiff.max > 0 || lockedOutsideDiff.pixelCount > 0,
       ...(editedResizedForComposite
         ? {
             editedOriginalSize,
