@@ -3040,7 +3040,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       setImageContextMenu({
         nodeId: node.id,
-        position: getFloatingMenuPosition({ x: event.clientX, y: event.clientY }, { width: 224, height: 96 }),
+        position: getFloatingMenuPosition({ x: event.clientX, y: event.clientY }, { width: 224, height: 140 }),
       });
     },
     []
@@ -3487,6 +3487,123 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
     return url;
   }, []);
+
+  const sendImageNodeToCanvas = useCallback(
+    async (nodeId: string) => {
+      setImageContextMenu(null);
+
+      const sourceNode = nodesRef.current.find((currentNode) => currentNode.id === nodeId);
+      if (!sourceNode || sourceNode.data.kind !== "image") return;
+
+      const sourceParams = sourceNode.data.params as WorkflowImageParams;
+      const sourceArtifact = sourceParams.sourceImageArtifactId
+        ? (sourceNode.data.artifacts ?? []).find(
+            (artifact) => artifact.id === sourceParams.sourceImageArtifactId && artifact.kind === "image"
+          )
+        : undefined;
+
+      let imageUrl = sourceParams.sourceImageUrl || (typeof sourceArtifact?.url === "string" ? sourceArtifact.url : "");
+      let imageWidth = sourceParams.sourceImageWidth || sourceArtifact?.width;
+      let imageHeight = sourceParams.sourceImageHeight || sourceArtifact?.height;
+
+      if ((!imageUrl || !imageWidth || !imageHeight) && sourceParams.sourceImageArtifactId) {
+        const asset = await loadWorkflowAssetObjectUrl(sourceParams.sourceImageArtifactId).catch(() => null);
+        if (asset) {
+          imageUrl = imageUrl || trackAssetObjectUrl(asset.url);
+          imageWidth = imageWidth || asset.asset.width;
+          imageHeight = imageHeight || asset.asset.height;
+        }
+      }
+
+      if (!imageUrl) {
+        showNotice("这个图片节点还没有可发送到画布的图片。");
+        return;
+      }
+
+      trackAssetObjectUrl(imageUrl);
+
+      const before = getCurrentCanvasSnapshot();
+      const currentSourceNode = before.nodes.find((currentNode) => currentNode.id === nodeId);
+      if (!currentSourceNode || currentSourceNode.data.kind !== "image") return;
+
+      const currentSourceParams = currentSourceNode.data.params as WorkflowImageParams;
+      const currentSourceArtifact = currentSourceParams.sourceImageArtifactId
+        ? (currentSourceNode.data.artifacts ?? []).find(
+            (artifact) => artifact.id === currentSourceParams.sourceImageArtifactId && artifact.kind === "image"
+          )
+        : undefined;
+      const nextImageUrl = currentSourceParams.sourceImageUrl || (typeof currentSourceArtifact?.url === "string" ? currentSourceArtifact.url : "") || imageUrl;
+      const nextImageWidth = currentSourceParams.sourceImageWidth || currentSourceArtifact?.width || imageWidth;
+      const nextImageHeight = currentSourceParams.sourceImageHeight || currentSourceArtifact?.height || imageHeight;
+      trackAssetObjectUrl(nextImageUrl);
+
+      const node = createWorkflowNode(
+        "image",
+        getRedrawResultNodePosition(currentSourceNode, currentSourceParams),
+        before.nodes.length
+      );
+      const artifactId = currentSourceParams.sourceImageArtifactId || `artifact-${node.id}-image-current`;
+      const artifactLabel = currentSourceParams.sourceImageName || currentSourceArtifact?.label || sourceArtifact?.label || currentSourceNode.data.title || "Image";
+      const artifactMetadata: Record<string, unknown> = {
+        ...(currentSourceArtifact?.metadata ?? sourceArtifact?.metadata ?? {}),
+      };
+      if (currentSourceParams.sourceImageArtifactId) artifactMetadata.storage = "indexeddb";
+      if (currentSourceParams.sourceKind) artifactMetadata.sourceKind = currentSourceParams.sourceKind;
+      if (currentSourceParams.sourceId) artifactMetadata.sourceId = currentSourceParams.sourceId;
+      if (currentSourceParams.sourcePrompt) artifactMetadata.sourcePrompt = currentSourceParams.sourcePrompt;
+      if (currentSourceParams.sourceModelName) artifactMetadata.sourceModelName = currentSourceParams.sourceModelName;
+
+      const artifact: WorkflowArtifact = {
+        ...(currentSourceArtifact ?? sourceArtifact ?? {}),
+        id: artifactId,
+        kind: "image",
+        label: artifactLabel,
+        createdAt: currentSourceArtifact?.createdAt || sourceArtifact?.createdAt || new Date().toISOString(),
+        sourceNodeId: node.id,
+        sourceOutputId: "image",
+        url: nextImageUrl,
+        width: nextImageWidth,
+        height: nextImageHeight,
+        metadata: Object.keys(artifactMetadata).length > 0 ? artifactMetadata : undefined,
+      };
+      const nextParams: WorkflowImageParams = {
+        ...(node.data.params as WorkflowImageParams),
+        ...currentSourceParams,
+        sourceImageUrl: nextImageUrl,
+        sourceImageName: artifactLabel,
+        sourceImageArtifactId: currentSourceParams.sourceImageArtifactId,
+        sourceImageWidth: artifact.width,
+        sourceImageHeight: artifact.height,
+      };
+      const nextNode: WorkflowCanvasNode = {
+        ...node,
+        selected: true,
+        data: {
+          ...node.data,
+          status: "success",
+          params: nextParams,
+          artifacts: [artifact],
+          outputs: updateNodeOutputArtifacts(node.data.outputs, "image", [artifact.id]),
+        },
+      };
+
+      applyCanvasStateChange(
+        "发送图片到画布",
+        createCanvasSnapshotRef.current(
+          [...before.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })), nextNode],
+          before.edges,
+          {
+            selectedNodeId: nextNode.id,
+            selectedNodeIds: [nextNode.id],
+            selectedEdgeIds: [],
+          }
+        ),
+        before
+      );
+      showNotice("已发送到画布。");
+    },
+    [applyCanvasStateChange, getCurrentCanvasSnapshot, showNotice, trackAssetObjectUrl]
+  );
 
   useEffect(
     () => () => {
@@ -7914,6 +8031,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           position={imageContextMenu.position}
           highlighted={Boolean(imageContextMenuNode.data.highlighted)}
           onToggleHighlight={() => toggleImageNodeHighlight(imageContextMenuNode.id)}
+          onSendToCanvas={() => void sendImageNodeToCanvas(imageContextMenuNode.id)}
           onAddAsset={() => {
             const nodeId = imageContextMenuNode.id;
             setImageContextMenu(null);
