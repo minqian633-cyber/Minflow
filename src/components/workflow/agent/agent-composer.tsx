@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, BookOpen, Box, Image as ImageIcon, LoaderCircle, Sparkles, X } from "lucide-react";
+import { ArrowUp, BookOpen, Box, Globe2, Image as ImageIcon, LoaderCircle, Sparkles, X } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import AgentImageSettingsPopover, { DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS } from "./agent-image-settings-popover";
 import type { AgentImageGenerationSettings, AgentMessageAttachment } from "./agent-types";
@@ -82,6 +82,7 @@ export default function AgentComposer({
   const [draft, setDraft] = useState("");
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [selectedSkill, setSelectedSkill] = useState<ComposerSkill | null>(null);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   const [imageGenerationSettings, setImageGenerationSettings] = useState<AgentImageGenerationSettings>(
     DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS
   );
@@ -304,6 +305,21 @@ export default function AgentComposer({
               value={imageGenerationSettings}
               onChange={setImageGenerationSettings}
             />
+            <button
+              type="button"
+              onClick={() => setWebSearchEnabled((current) => !current)}
+              className="mf-agent-web-mode inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2 text-zinc-200 transition hover:bg-white/[0.08] hover:text-white"
+              role="switch"
+              aria-checked={webSearchEnabled}
+              aria-label="联网搜索"
+              data-enabled={webSearchEnabled ? "true" : "false"}
+            >
+              <Globe2 className="h-3 w-3" />
+              <span className="whitespace-nowrap">联网搜索</span>
+              <span className="mf-agent-web-mode-switch ml-0.5 flex h-[13px] w-[23px] items-center rounded-full bg-white/12 p-[2px] transition">
+                <span className="mf-agent-web-mode-knob h-[9px] w-[9px] rounded-full bg-zinc-400 shadow-[0_1px_3px_rgba(0,0,0,0.28)] transition" />
+              </span>
+            </button>
           </div>
 
           <button
