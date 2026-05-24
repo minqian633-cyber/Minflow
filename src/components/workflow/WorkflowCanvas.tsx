@@ -90,6 +90,7 @@ import {
   stripVolatileHistoryForLocalStorage,
 } from "./project-storage";
 import { createWorkflowAssetObjectUrl, getWorkflowAsset, loadWorkflowAssetObjectUrl, storeWorkflowImageBlob, storeWorkflowImageFile, storeWorkflowImageUrl } from "./workflow-storage";
+import { applyWorkflowImageStableSourceToNode, ensureWorkflowImageStableSourceUrl } from "./workflow-image-source";
 import {
   cloneCanvasSnapshot,
   commitCanvasHistoryAction,
@@ -830,32 +831,6 @@ async function resolvePixelLockSourceImageUrl(url: string) {
   }
 
   return dataUrl;
-}
-
-async function resolveOutpaintSourceImageUrl(url: string) {
-  if (url.startsWith("blob:")) {
-    const response = await fetch(url);
-    if (!response.ok) {
-      throw new Error("当前图片无法读取，请重新生成或保存为画布资产后再扩图。");
-    }
-
-    const dataUrl = await blobToDataUrl(await response.blob());
-    if (!dataUrl.startsWith("data:image/")) {
-      throw new Error("当前图片不是可扩图的图片格式。");
-    }
-
-    if (dataUrl.length > REDRAW_PIXEL_LOCK_SOURCE_DATA_URL_MAX_CHARS) {
-      throw new Error("原图数据过大，无法扩图。请先降低图片尺寸后再试。");
-    }
-
-    return dataUrl;
-  }
-
-  if (url.startsWith("data:image/") && url.length > REDRAW_PIXEL_LOCK_SOURCE_DATA_URL_MAX_CHARS) {
-    throw new Error("原图数据过大，无法扩图。请先降低图片尺寸后再试。");
-  }
-
-  return url;
 }
 
 function getImageInputKindForDiagnostics(url: string) {
@@ -3488,6 +3463,21 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     return url;
   }, []);
 
+  const stabilizeWorkflowImageNodeSource = useCallback(
+    async (node: WorkflowCanvasNode) => {
+      const stableSource = await ensureWorkflowImageStableSourceUrl(node);
+      if (!stableSource.changed) return stableSource;
+
+      const nextNodes = nodesRef.current.map((currentNode) =>
+        currentNode.id === node.id ? applyWorkflowImageStableSourceToNode(currentNode, stableSource) : currentNode
+      );
+      nodesRef.current = nextNodes;
+      setNodes(nextNodes);
+      return stableSource;
+    },
+    [setNodes]
+  );
+
   const sendImageNodeToCanvas = useCallback(
     async (nodeId: string) => {
       setImageContextMenu(null);
@@ -3495,32 +3485,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       const sourceNode = nodesRef.current.find((currentNode) => currentNode.id === nodeId);
       if (!sourceNode || sourceNode.data.kind !== "image") return;
 
-      const sourceParams = sourceNode.data.params as WorkflowImageParams;
-      const sourceArtifact = sourceParams.sourceImageArtifactId
-        ? (sourceNode.data.artifacts ?? []).find(
-            (artifact) => artifact.id === sourceParams.sourceImageArtifactId && artifact.kind === "image"
-          )
-        : undefined;
-
-      let imageUrl = sourceParams.sourceImageUrl || (typeof sourceArtifact?.url === "string" ? sourceArtifact.url : "");
-      let imageWidth = sourceParams.sourceImageWidth || sourceArtifact?.width;
-      let imageHeight = sourceParams.sourceImageHeight || sourceArtifact?.height;
-
-      if ((!imageUrl || !imageWidth || !imageHeight) && sourceParams.sourceImageArtifactId) {
-        const asset = await loadWorkflowAssetObjectUrl(sourceParams.sourceImageArtifactId).catch(() => null);
-        if (asset) {
-          imageUrl = imageUrl || trackAssetObjectUrl(asset.url);
-          imageWidth = imageWidth || asset.asset.width;
-          imageHeight = imageHeight || asset.asset.height;
-        }
-      }
-
-      if (!imageUrl) {
-        showNotice("这个图片节点还没有可发送到画布的图片。");
+      let stableSource: Awaited<ReturnType<typeof ensureWorkflowImageStableSourceUrl>>;
+      try {
+        stableSource = await stabilizeWorkflowImageNodeSource(sourceNode);
+      } catch (error) {
+        showNotice(normalizeWorkflowRunErrorMessage(error, "这个图片节点还没有可发送到画布的图片。"));
         return;
       }
-
-      trackAssetObjectUrl(imageUrl);
 
       const before = getCurrentCanvasSnapshot();
       const currentSourceNode = before.nodes.find((currentNode) => currentNode.id === nodeId);
@@ -3532,9 +3503,14 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             (artifact) => artifact.id === currentSourceParams.sourceImageArtifactId && artifact.kind === "image"
           )
         : undefined;
-      const nextImageUrl = currentSourceParams.sourceImageUrl || (typeof currentSourceArtifact?.url === "string" ? currentSourceArtifact.url : "") || imageUrl;
-      const nextImageWidth = currentSourceParams.sourceImageWidth || currentSourceArtifact?.width || imageWidth;
-      const nextImageHeight = currentSourceParams.sourceImageHeight || currentSourceArtifact?.height || imageHeight;
+      const nextImageUrl =
+        stableSource.imageUrl || currentSourceParams.sourceImageUrl || (typeof currentSourceArtifact?.url === "string" ? currentSourceArtifact.url : "");
+      const nextImageWidth = stableSource.sourceImageWidth || currentSourceParams.sourceImageWidth || currentSourceArtifact?.width;
+      const nextImageHeight = stableSource.sourceImageHeight || currentSourceParams.sourceImageHeight || currentSourceArtifact?.height;
+      if (!nextImageUrl) {
+        showNotice("这个图片节点还没有可发送到画布的图片。");
+        return;
+      }
       trackAssetObjectUrl(nextImageUrl);
 
       const node = createWorkflowNode(
@@ -3542,10 +3518,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         getRedrawResultNodePosition(currentSourceNode, currentSourceParams),
         before.nodes.length
       );
-      const artifactId = currentSourceParams.sourceImageArtifactId || `artifact-${node.id}-image-current`;
-      const artifactLabel = currentSourceParams.sourceImageName || currentSourceArtifact?.label || sourceArtifact?.label || currentSourceNode.data.title || "Image";
+      const artifactId = currentSourceParams.sourceImageArtifactId || stableSource.sourceImageArtifactId || `artifact-${node.id}-image-current`;
+      const artifactLabel =
+        currentSourceParams.sourceImageName || stableSource.sourceImageName || currentSourceArtifact?.label || currentSourceNode.data.title || "Image";
       const artifactMetadata: Record<string, unknown> = {
-        ...(currentSourceArtifact?.metadata ?? sourceArtifact?.metadata ?? {}),
+        ...(currentSourceArtifact?.metadata ?? {}),
       };
       if (currentSourceParams.sourceImageArtifactId) artifactMetadata.storage = "indexeddb";
       if (currentSourceParams.sourceKind) artifactMetadata.sourceKind = currentSourceParams.sourceKind;
@@ -3554,11 +3531,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       if (currentSourceParams.sourceModelName) artifactMetadata.sourceModelName = currentSourceParams.sourceModelName;
 
       const artifact: WorkflowArtifact = {
-        ...(currentSourceArtifact ?? sourceArtifact ?? {}),
+        ...(currentSourceArtifact ?? {}),
         id: artifactId,
         kind: "image",
         label: artifactLabel,
-        createdAt: currentSourceArtifact?.createdAt || sourceArtifact?.createdAt || new Date().toISOString(),
+        createdAt: currentSourceArtifact?.createdAt || new Date().toISOString(),
         sourceNodeId: node.id,
         sourceOutputId: "image",
         url: nextImageUrl,
@@ -3571,7 +3548,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         ...currentSourceParams,
         sourceImageUrl: nextImageUrl,
         sourceImageName: artifactLabel,
-        sourceImageArtifactId: currentSourceParams.sourceImageArtifactId,
+        sourceImageArtifactId: currentSourceParams.sourceImageArtifactId || stableSource.sourceImageArtifactId,
         sourceImageWidth: artifact.width,
         sourceImageHeight: artifact.height,
       };
@@ -3602,7 +3579,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       );
       showNotice("已发送到画布。");
     },
-    [applyCanvasStateChange, getCurrentCanvasSnapshot, showNotice, trackAssetObjectUrl]
+    [applyCanvasStateChange, getCurrentCanvasSnapshot, showNotice, stabilizeWorkflowImageNodeSource, trackAssetObjectUrl]
   );
 
   useEffect(
@@ -5936,8 +5913,15 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       multiplier?: string;
       processMode?: RedrawProcessMode;
     }) => {
-      const generationBeforeSnapshot = getCurrentCanvasSnapshot();
-      const generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
+      let generationBeforeSnapshot = getCurrentCanvasSnapshot();
+      let generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
+      if (!generationTargetNode || generationTargetNode.data.kind !== "image") {
+        throw new Error("没有找到可重绘的图片节点。");
+      }
+
+      await stabilizeWorkflowImageNodeSource(generationTargetNode);
+      generationBeforeSnapshot = getCurrentCanvasSnapshot();
+      generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
       if (!generationTargetNode || generationTargetNode.data.kind !== "image") {
         throw new Error("没有找到可重绘的图片节点。");
       }
@@ -6372,6 +6356,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       setEdges,
       setNodes,
       showNotice,
+      stabilizeWorkflowImageNodeSource,
       trackAssetObjectUrl,
     ]
   );
@@ -6385,8 +6370,15 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       cropPixelRect: CropPixelRect;
       aspectRatioPreset: CropAspectPreset;
     }) => {
-      const generationBeforeSnapshot = getCurrentCanvasSnapshot();
-      const generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
+      let generationBeforeSnapshot = getCurrentCanvasSnapshot();
+      let generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
+      if (!generationTargetNode || generationTargetNode.data.kind !== "image") {
+        throw new Error("没有找到可裁剪的图片节点。");
+      }
+
+      await stabilizeWorkflowImageNodeSource(generationTargetNode);
+      generationBeforeSnapshot = getCurrentCanvasSnapshot();
+      generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
       if (!generationTargetNode || generationTargetNode.data.kind !== "image") {
         throw new Error("没有找到可裁剪的图片节点。");
       }
@@ -6594,6 +6586,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       getCurrentCanvasSnapshot,
       refreshHistory,
       showNotice,
+      stabilizeWorkflowImageNodeSource,
       trackAssetObjectUrl,
     ]
   );
@@ -6611,8 +6604,15 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       resolution: WorkflowImageParams["resolution"];
       count: number;
     }) => {
-      const generationBeforeSnapshot = getCurrentCanvasSnapshot();
-      const generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
+      let generationBeforeSnapshot = getCurrentCanvasSnapshot();
+      let generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
+      if (!generationTargetNode || generationTargetNode.data.kind !== "image") {
+        throw new Error("没有找到可扩图的图片节点。");
+      }
+
+      await stabilizeWorkflowImageNodeSource(generationTargetNode);
+      generationBeforeSnapshot = getCurrentCanvasSnapshot();
+      generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
       if (!generationTargetNode || generationTargetNode.data.kind !== "image") {
         throw new Error("没有找到可扩图的图片节点。");
       }
@@ -6661,7 +6661,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       showNotice("扩图生成中，正在创建统一目标画布和合并 mask。");
 
       try {
-        const outpaintSourceImageUrl = await resolveOutpaintSourceImageUrl(sourceImageUrl);
         const response = await fetch("/api/ai/outpaint", {
           method: "POST",
           headers: {
@@ -6669,7 +6668,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           },
           body: JSON.stringify({
             sourceNodeId: generationTargetNode.id,
-            sourceImageUrl: outpaintSourceImageUrl,
+            sourceImageUrl,
             sourceNaturalWidth,
             sourceNaturalHeight,
             sourceCanvasRect: { x: 0, y: 0, width: input.sourceFrameSize.width, height: input.sourceFrameSize.height },
@@ -6907,6 +6906,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       getCurrentCanvasSnapshot,
       refreshHistory,
       showNotice,
+      stabilizeWorkflowImageNodeSource,
       trackAssetObjectUrl,
     ]
   );
