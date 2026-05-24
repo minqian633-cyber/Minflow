@@ -60,6 +60,7 @@ const workflowAgentIntentSchema = z.enum([
   "build_ecommerce_main_image_flow",
   "visual_brief_generate",
   "visual_brief_correction",
+  "web_assisted_chat",
   "explain_workflow",
   "destructive_request",
   "reject_request",
@@ -515,6 +516,24 @@ const workflowAgentPlanSchema = z
     }
   });
 
+const agentWebSearchDiagnosticsSchema = z.object({
+  webSearchEnabled: z.boolean(),
+  webSearchAttempted: z.boolean(),
+  webSearchUsed: z.boolean(),
+  webSearchRoute: z.enum(["disabled", "normal_chat", "web_assisted_chat"]),
+  webSearchProvider: z.string().trim().min(1).max(120).optional(),
+  webSearchFailureCategory: z
+    .enum(["disabled", "not_needed", "provider_unconfigured", "unsupported", "upstream_error", "timeout", "response_parse_failed"])
+    .optional(),
+  sourceCount: z.number().int().min(0).max(50).optional(),
+});
+
+const workflowAgentRunDiagnosticsSchema = z
+  .object({
+    webSearch: agentWebSearchDiagnosticsSchema.optional(),
+  })
+  .strict();
+
 const agentRunStepSchema = z.object({
   id: z.string().min(1),
   stepId: z.string().min(1),
@@ -566,6 +585,7 @@ const workflowAgentRunResponseSchema = z.object({
   patches: z.array(agentPatchSchema),
   toolCalls: z.array(agentToolCallSchema),
   requiresConfirmation: z.boolean(),
+  diagnostics: workflowAgentRunDiagnosticsSchema.optional(),
 });
 
 export function parseWorkflowAgentRunRequest(body: unknown): WorkflowAgentRunRequest {
@@ -594,6 +614,7 @@ export function parseWorkflowAgentRunRequest(body: unknown): WorkflowAgentRunReq
             visualBriefTask: workflowAgentVisualBriefTaskInputSchema.optional(),
             imageGenerationSettings: agentImageGenerationSettingsSchema.optional(),
             visualTaskContextPack: visualTaskContextPackSchema.optional(),
+            webSearchEnabled: z.boolean().optional(),
           })
           .optional(),
     })
@@ -621,6 +642,7 @@ export function serializeWorkflowAgentRunResponse(response: WorkflowAgentRunResp
     patches: response.patches,
     toolCalls: response.toolCalls,
     requiresConfirmation: response.requiresConfirmation,
+    diagnostics: response.diagnostics,
   });
 }
 

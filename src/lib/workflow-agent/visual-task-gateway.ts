@@ -14,6 +14,7 @@ export type VisualTaskRoute =
   | "reference_image_generation"
   | "current_image_delta"
   | "correction"
+  | "web_assisted_chat"
   | "clarification_needed"
   | "unsupported";
 
@@ -99,6 +100,13 @@ export type VisualTaskRuntimeDiagnostic = {
   existingGatewayRoute?: VisualTaskRoute;
   turnPlannerDisagreesWithGateway?: boolean;
   turnPlannerFailureReason?: string;
+  webSearchEnabled?: boolean;
+  webSearchAttempted?: boolean;
+  webSearchUsed?: boolean;
+  webSearchRoute?: "disabled" | "normal_chat" | "web_assisted_chat";
+  webSearchProvider?: string;
+  webSearchFailureCategory?: string;
+  sourceCount?: number;
 };
 
 export type VisualAgentTurnPlannerDryRunDiagnostic = Pick<

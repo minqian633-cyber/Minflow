@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowUp, BookOpen, Box, Globe2, Image as ImageIcon, LoaderCircle, Sparkles, X } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import AgentImageSettingsPopover, { DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS } from "./agent-image-settings-popover";
 import type { AgentImageGenerationSettings, AgentMessageAttachment } from "./agent-types";
 
@@ -34,9 +34,12 @@ type AgentComposerProps = {
       requestMessage?: string;
       attachments?: AgentMessageAttachment[];
       imageGenerationSettings?: AgentImageGenerationSettings;
+      webSearchEnabled?: boolean;
     }
   ) => Promise<void>;
 };
+
+const WEB_SEARCH_STORAGE_KEY = "minflow.agent.webSearchEnabled";
 
 export type AgentComposerImageReference = {
   nodeId: string;
@@ -82,7 +85,14 @@ export default function AgentComposer({
   const [draft, setDraft] = useState("");
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [selectedSkill, setSelectedSkill] = useState<ComposerSkill | null>(null);
-  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.localStorage.getItem(WEB_SEARCH_STORAGE_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
   const [imageGenerationSettings, setImageGenerationSettings] = useState<AgentImageGenerationSettings>(
     DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS
   );
@@ -136,6 +146,14 @@ export default function AgentComposer({
     textarea.style.overflowY = textarea.scrollHeight > TEXTAREA_MAX_HEIGHT ? "auto" : "hidden";
   }, [draft, selectedSkill, imageReferences.length]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WEB_SEARCH_STORAGE_KEY, webSearchEnabled ? "true" : "false");
+    } catch {
+      // Best effort only.
+    }
+  }, [webSearchEnabled]);
+
   const submit = async (message: string) => {
     const trimmed = message.trim();
     const hasImageReferences = imageReferences.length > 0;
@@ -168,6 +186,7 @@ export default function AgentComposer({
       requestMessage,
       attachments,
       imageGenerationSettings,
+      webSearchEnabled,
     });
     onClearImageReferences?.();
     await submitPromise;

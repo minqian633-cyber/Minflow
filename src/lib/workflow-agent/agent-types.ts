@@ -93,6 +93,7 @@ export type WorkflowAgentIntent =
   | "build_ecommerce_main_image_flow"
   | "visual_brief_generate"
   | "visual_brief_correction"
+  | "web_assisted_chat"
   | "explain_workflow"
   | "destructive_request"
   | "reject_request"
@@ -116,6 +117,36 @@ export type AgentImageGenerationSettings = {
   quality?: "low" | "medium" | "high";
   resolution?: "1k" | "2k" | "4k";
   multiplier?: "1x" | "2x" | "4x" | "8x";
+};
+
+export type AgentWebSearchSource = {
+  title?: string;
+  url?: string;
+  snippet?: string;
+  domain?: string;
+};
+
+export type AgentWebSearchFailureCategory =
+  | "disabled"
+  | "not_needed"
+  | "provider_unconfigured"
+  | "unsupported"
+  | "upstream_error"
+  | "timeout"
+  | "response_parse_failed";
+
+export type AgentWebSearchDiagnostics = {
+  webSearchEnabled: boolean;
+  webSearchAttempted: boolean;
+  webSearchUsed: boolean;
+  webSearchRoute: "disabled" | "normal_chat" | "web_assisted_chat";
+  webSearchProvider?: string;
+  webSearchFailureCategory?: AgentWebSearchFailureCategory;
+  sourceCount?: number;
+};
+
+export type WorkflowAgentRunDiagnostics = {
+  webSearch?: AgentWebSearchDiagnostics;
 };
 
 export type VisualBriefTaskIntent =
@@ -618,6 +649,7 @@ export type WorkflowAgentRunRequest = {
     visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
     imageGenerationSettings?: AgentImageGenerationSettings;
     visualTaskContextPack?: VisualTaskContextPack;
+    webSearchEnabled?: boolean;
   };
 };
 
@@ -628,4 +660,5 @@ export type WorkflowAgentRunResponse = {
   patches: AgentPatch[];
   toolCalls: AgentToolCall[];
   requiresConfirmation: boolean;
+  diagnostics?: WorkflowAgentRunDiagnostics;
 };

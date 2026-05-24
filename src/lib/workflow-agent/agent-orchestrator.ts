@@ -24,6 +24,8 @@ import { planTextToImage } from "./visual-text-to-image-planner";
 import { validateTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
 import { planImageQuestion, type ImageQuestionPlan } from "./image-question-planner";
 import { planNormalChatAnswer } from "./normal-chat-planner";
+import { planWebAssistedChatAnswer } from "./web-assisted-chat-planner";
+import { decideAgentWebSearch } from "./web-search-decision";
 import { planVisualAgentTurn } from "./visual-agent-turn-planner";
 import type { VisualAgentTurnPlan } from "./visual-agent-turn-schemas";
 import {
@@ -42,6 +44,7 @@ import type {
   AgentRunStatus,
   AgentRunStep,
   AgentToolCall,
+  AgentWebSearchDiagnostics,
   WorkflowAgentIntent,
   WorkflowAgentPlan,
   WorkflowAgentPlannerDraft,
@@ -309,6 +312,19 @@ function withAssistantMessageContent(response: WorkflowAgentRunResponse, content
   };
 }
 
+function withWebSearchDiagnostics(
+  response: WorkflowAgentRunResponse,
+  diagnostics: AgentWebSearchDiagnostics
+): WorkflowAgentRunResponse {
+  return {
+    ...response,
+    diagnostics: {
+      ...response.diagnostics,
+      webSearch: diagnostics,
+    },
+  };
+}
+
 function buildFallbackPlan(summary: string, detail: string): WorkflowAgentPlan {
   const safeSummary = clampText(summary, 400);
   const safeDetail = clampText(detail, 220);
@@ -325,6 +341,44 @@ function buildFallbackPlan(summary: string, detail: string): WorkflowAgentPlan {
     toolCalls: [],
     requiresConfirmation: false,
   };
+}
+
+function buildWebSearchMessagePlan(summary: string, detail: string): WorkflowAgentPlan {
+  return {
+    source: LLM_PLAN_SOURCE,
+    intent: "web_assisted_chat",
+    summary: clampText(summary, 400),
+    steps: [
+      makePlanStep("analysis", "检查联网搜索开关", detail),
+      makePlanStep("message", "返回联网问答结果", "只返回 assistant 文本，不执行画布操作。"),
+    ],
+    actions: [],
+    patches: [],
+    toolCalls: [],
+    requiresConfirmation: false,
+  };
+}
+
+function buildWebSearchDisabledResponse(message: string): WorkflowAgentRunResponse {
+  const diagnostics: AgentWebSearchDiagnostics = {
+    webSearchEnabled: false,
+    webSearchAttempted: false,
+    webSearchUsed: false,
+    webSearchRoute: "disabled",
+    webSearchFailureCategory: "disabled",
+    sourceCount: 0,
+  };
+  const content = "当前联网搜索已关闭。你可以打开联网搜索后再让我查询最新信息。";
+  return withWebSearchDiagnostics(
+    withAssistantMessageContent(
+      buildResponse(
+        message,
+        buildWebSearchMessagePlan(content, "这轮请求需要外部或最新资料，但前端联网开关未开启。")
+      ),
+      content
+    ),
+    diagnostics
+  );
 }
 
 function buildMissingSelectionPlan(detail: string): WorkflowAgentPlan {
@@ -3707,6 +3761,115 @@ async function buildGatewayNormalChatPlan(
     (visualTaskContextPack?.messageImages.length ?? 0) > 0 ||
     (visualTaskContextPack?.selectedImages.length ?? 0) > 0;
   const hasCurrentImageCandidate = (visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0;
+  const webSearchEnabled = input.options?.webSearchEnabled === true;
+  const webSearchDecision = decideAgentWebSearch({
+    message: input.message,
+    webSearchEnabled,
+  });
+
+  if (!webSearchEnabled && webSearchDecision.shouldDenyWhenDisabled) {
+    logPlannerEvent("web_search_disabled_hard_deny", {
+      route: "disabled",
+      reason: webSearchDecision.reason,
+    });
+    logVisualTaskRuntimeDiagnostic({
+      gatewayRoute: gatewayDecision?.route ?? "normal_chat",
+      executedRoute: "normal_chat",
+      plannerUsed: "web_search_guard",
+      createdImageNode: false,
+      calledRunImageGeneration: false,
+      imageUrlCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
+      hasReferenceImages,
+      hasCurrentImageCandidate,
+      hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
+      promptCleanlinessStatus: "not_checked",
+      fallbackOccurred: false,
+      webSearchEnabled: false,
+      webSearchAttempted: false,
+      webSearchUsed: false,
+      webSearchRoute: "disabled",
+      webSearchFailureCategory: "disabled",
+      sourceCount: 0,
+      ...getGatewayRuntimeDiagnosticFields(gatewayDecision),
+    });
+    return buildWebSearchDisabledResponse(input.message);
+  }
+
+  if (webSearchEnabled && webSearchDecision.shouldSearch && webSearchDecision.query) {
+    try {
+      logPlannerEvent("web_assisted_chat_planner_started", {
+        route: "web_assisted_chat",
+        reason: webSearchDecision.reason,
+      });
+      const webAnswer = await planWebAssistedChatAnswer({
+        userMessage: input.message,
+        query: webSearchDecision.query,
+        conversation: input.conversation,
+      });
+      const plan = buildWebSearchMessagePlan(
+        webAnswer.diagnostics.webSearchUsed ? "已联网检索并整理回答。" : "联网搜索未能完成。",
+        webAnswer.diagnostics.webSearchUsed
+          ? "联网搜索已启用，且这轮问题需要外部或最新资料。"
+          : "联网搜索已启用，但 provider 没有返回可用联网结果。"
+      );
+      logPlannerEvent("web_assisted_chat_planner_finished", {
+        route: "web_assisted_chat",
+        provider: webAnswer.diagnostics.webSearchProvider,
+        used: webAnswer.diagnostics.webSearchUsed,
+        failureCategory: webAnswer.diagnostics.webSearchFailureCategory,
+        sourceCount: webAnswer.diagnostics.sourceCount ?? 0,
+      });
+      logVisualTaskRuntimeDiagnostic({
+        gatewayRoute: gatewayDecision?.route ?? "normal_chat",
+        executedRoute: "web_assisted_chat",
+        plannerUsed: "web_assisted_chat_planner",
+        createdImageNode: false,
+        calledRunImageGeneration: false,
+        imageUrlCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
+        hasReferenceImages,
+        hasCurrentImageCandidate,
+        hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
+        promptCleanlinessStatus: "not_checked",
+        fallbackOccurred: !webAnswer.diagnostics.webSearchUsed,
+        failureCategory: webAnswer.diagnostics.webSearchFailureCategory,
+        webSearchEnabled: true,
+        webSearchAttempted: true,
+        webSearchUsed: webAnswer.diagnostics.webSearchUsed,
+        webSearchRoute: "web_assisted_chat",
+        webSearchProvider: webAnswer.diagnostics.webSearchProvider,
+        webSearchFailureCategory: webAnswer.diagnostics.webSearchFailureCategory,
+        sourceCount: webAnswer.diagnostics.sourceCount,
+        ...getGatewayRuntimeDiagnosticFields(gatewayDecision),
+      });
+      return withWebSearchDiagnostics(
+        withAssistantMessageContent(buildResponse(input.message, plan), webAnswer.answer),
+        webAnswer.diagnostics
+      );
+    } catch (error) {
+      const diagnostics: AgentWebSearchDiagnostics = {
+        webSearchEnabled: true,
+        webSearchAttempted: true,
+        webSearchUsed: false,
+        webSearchRoute: "web_assisted_chat",
+        webSearchFailureCategory: "upstream_error",
+        sourceCount: 0,
+      };
+      logPlannerEvent("web_assisted_chat_planner_failed", {
+        route: "web_assisted_chat",
+        reason: summarizeWorkflowAgentSchemaError(error),
+      });
+      return withWebSearchDiagnostics(
+        withAssistantMessageContent(
+          buildResponse(
+            input.message,
+            buildWebSearchMessagePlan("联网搜索服务暂时不可用。", "联网搜索执行失败，但不会执行任何画布操作。")
+          ),
+          "联网搜索服务暂时不可用，已保持普通回答模式。"
+        ),
+        diagnostics
+      );
+    }
+  }
 
   try {
     logPlannerEvent("visual_normal_chat_planner_started", {
@@ -3750,9 +3913,25 @@ async function buildGatewayNormalChatPlan(
       hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
       promptCleanlinessStatus: getPlanPromptCleanlinessStatus(plan),
       fallbackOccurred: false,
+      webSearchEnabled,
+      webSearchAttempted: false,
+      webSearchUsed: false,
+      webSearchRoute: "normal_chat",
+      webSearchFailureCategory: webSearchEnabled ? "not_needed" : undefined,
+      sourceCount: 0,
       ...getGatewayRuntimeDiagnosticFields(gatewayDecision),
     });
-    return withAssistantMessageContent(buildResponse(input.message, plan), normalChatAnswer.answer);
+    return withWebSearchDiagnostics(
+      withAssistantMessageContent(buildResponse(input.message, plan), normalChatAnswer.answer),
+      {
+        webSearchEnabled,
+        webSearchAttempted: false,
+        webSearchUsed: false,
+        webSearchRoute: "normal_chat",
+        ...(webSearchEnabled ? { webSearchFailureCategory: "not_needed" } : {}),
+        sourceCount: 0,
+      }
+    );
   } catch (error) {
     const rejectedReason = summarizeWorkflowAgentSchemaError(error);
     logPlannerEvent("plan_rejected", {

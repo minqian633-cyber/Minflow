@@ -194,6 +194,19 @@ function createHarness(scenario) {
         };
       },
     },
+    "./web-assisted-chat-planner": {
+      planWebAssistedChatAnswer: async () => {
+        throw new Error(`Unexpected web-assisted planner call in ${scenario}`);
+      },
+    },
+    "./web-search-decision": {
+      decideAgentWebSearch: () => ({
+        shouldSearch: false,
+        shouldDenyWhenDisabled: false,
+        explicitRequest: false,
+        reason: "E2E visual route harness keeps web search out of visual routes.",
+      }),
+    },
     "./agent-templates": {
       buildWorkflowAgentTemplatePlan: () => null,
       getWorkflowAgentTemplate: () => null,

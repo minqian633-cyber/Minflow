@@ -192,6 +192,7 @@ export type WorkflowAgentController = {
       requestMessage?: string;
       attachments?: AgentMessageAttachment[];
       imageGenerationSettings?: AgentImageGenerationSettings;
+      webSearchEnabled?: boolean;
     }
   ) => Promise<void>;
   retryRun: (runId: string) => Promise<void>;
@@ -3166,6 +3167,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       selectionOverride?: CanvasSelectionState;
       attachments?: AgentMessageAttachment[];
       imageGenerationSettings?: AgentImageGenerationSettings;
+      webSearchEnabled?: boolean;
     }) => {
       const displayMessage = args.displayMessage.trim();
       const requestMessage = (args.requestMessage ?? args.displayMessage).trim();
@@ -3398,6 +3400,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
               }
             : undefined;
         const requestOptions = {
+          webSearchEnabled: args.webSearchEnabled === true,
           ...(visualBriefInput.referenceImages.length > 0
             ? { visualBriefReferenceImages: visualBriefInput.referenceImages }
             : {}),
@@ -3521,6 +3524,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         requestMessage?: string;
         attachments?: AgentMessageAttachment[];
         imageGenerationSettings?: AgentImageGenerationSettings;
+        webSearchEnabled?: boolean;
       }
     ) => {
       await submitAgentMessage({
@@ -3528,6 +3532,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         requestMessage: options?.requestMessage ?? message,
         attachments: options?.attachments,
         imageGenerationSettings: options?.imageGenerationSettings,
+        webSearchEnabled: options?.webSearchEnabled,
       });
     },
     [submitAgentMessage]
