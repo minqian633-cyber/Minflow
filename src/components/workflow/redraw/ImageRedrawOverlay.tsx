@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { WorkflowImageParams } from "../workflow-types";
-import ImageRedrawPromptBar, { type RedrawProcessMode } from "./ImageRedrawPromptBar";
+import ImageRedrawPromptBar, { normalizeRedrawImageMultiplier, type RedrawProcessMode } from "./ImageRedrawPromptBar";
 import ImageRedrawToolbar from "./ImageRedrawToolbar";
 import {
   clampRedrawBrushSize,
@@ -24,6 +24,7 @@ type RedrawSubmitPayload = {
   maskDataUrl: string;
   maskWidth: number;
   maskHeight: number;
+  multiplier: string;
   processMode: RedrawProcessMode;
 };
 
@@ -96,7 +97,7 @@ export default function ImageRedrawOverlay({
   const [tool, setTool] = useState<RedrawTool>("brush");
   const [brushSize, setBrushSize] = useState(REDRAW_DEFAULT_BRUSH_SIZE);
   const [maskColor, setMaskColor] = useState(REDRAW_DEFAULT_MASK_COLOR);
-  const [processMode, setProcessMode] = useState<RedrawProcessMode>("auto");
+  const [processMode, setProcessMode] = useState<RedrawProcessMode>("manual");
   const [prompt, setPrompt] = useState("");
   const [history, setHistory] = useState<RedrawMaskSnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<RedrawMaskSnapshot[]>([]);
@@ -402,6 +403,7 @@ export default function ImageRedrawOverlay({
         maskDataUrl,
         maskWidth: maskCanvas.width,
         maskHeight: maskCanvas.height,
+        multiplier: normalizeRedrawImageMultiplier(imageParams.multiplier),
         processMode,
       });
     } catch (error) {

@@ -273,12 +273,14 @@ type NodeImagePreviewState = {
   height?: number;
 };
 type RedrawProcessMode = "auto" | "manual";
+type RedrawImageMultiplier = "1x" | "2x" | "4x" | "8x";
 type RedrawSubmitEventDetail = {
   nodeId?: string;
   prompt?: string;
   maskDataUrl?: string;
   maskWidth?: number;
   maskHeight?: number;
+  multiplier?: string;
   processMode?: RedrawProcessMode;
   onComplete?: (result: { ok: boolean; error?: string }) => void;
 };
@@ -1888,6 +1890,10 @@ function getImageCountForRequest(multiplier: string) {
   if (!Number.isFinite(count)) return 1;
 
   return Math.min(Math.max(count, 1), 8);
+}
+
+function normalizeRedrawImageMultiplier(multiplier: string | undefined): RedrawImageMultiplier {
+  return multiplier === "2x" || multiplier === "4x" || multiplier === "8x" ? multiplier : "1x";
 }
 
 function buildCancelledGenerationError() {
@@ -5606,6 +5612,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       maskDataUrl: string;
       maskWidth: number;
       maskHeight: number;
+      multiplier?: string;
       processMode?: RedrawProcessMode;
     }) => {
       const generationBeforeSnapshot = getCurrentCanvasSnapshot();
@@ -5633,6 +5640,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       const prompt = input.prompt.trim() || "根据周围内容自然修复/补全选中区域";
       const redrawProcessMode: RedrawProcessMode = input.processMode === "manual" ? "manual" : "auto";
       const lockUnmaskedPixels = redrawProcessMode === "auto";
+      const redrawMultiplier = normalizeRedrawImageMultiplier(input.multiplier ?? imageParams.multiplier);
       const inputArtifactIds = [imageParams.sourceImageArtifactId || generationTargetNode.id].filter((id): id is string => Boolean(id));
       const resultBaseNode = createWorkflowNode(
         "image",
@@ -5653,7 +5661,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         aspectRatio: imageParams.aspectRatio,
         quality: imageParams.quality,
         resolution: imageParams.resolution,
-        multiplier: imageParams.multiplier,
+        multiplier: redrawMultiplier,
       };
       let primaryHistoryId: string | null = null;
       let historyStartedAt = startedAt;
@@ -5672,7 +5680,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         aspectRatio: imageParams.aspectRatio,
         quality: imageParams.quality,
         resolution: imageParams.resolution,
-        multiplier: imageParams.multiplier,
+        multiplier: redrawMultiplier,
         price: imageParams.price,
       };
       const runningResultNode: WorkflowCanvasNode = {
@@ -5745,7 +5753,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             ratio: getImageRatioForRequest(imageParams),
             resolution: imageParams.resolution,
             quality: imageParams.quality,
-            count: getImageCountForRequest(imageParams.multiplier),
+            count: getImageCountForRequest(redrawMultiplier),
             imageUrls: [modelImageUrl],
             maskDataUrl: input.maskDataUrl,
             redrawProcessMode,
@@ -5932,7 +5940,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           aspectRatio: imageParams.aspectRatio,
           quality: imageParams.quality,
           resolution: imageParams.resolution,
-          multiplier: imageParams.multiplier,
+          multiplier: redrawMultiplier,
           price: imageParams.price,
           displayImageWidth: undefined,
           displayImageHeight: undefined,
@@ -6599,6 +6607,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         maskDataUrl: detail.maskDataUrl,
         maskWidth: Number(detail.maskWidth) || 0,
         maskHeight: Number(detail.maskHeight) || 0,
+        multiplier: detail.multiplier,
         processMode: detail.processMode,
       }).then(
         () => {

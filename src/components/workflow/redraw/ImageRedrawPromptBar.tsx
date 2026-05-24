@@ -32,6 +32,10 @@ const imageCountOptions = [
   { value: "8x", label: "8张" },
 ] as const;
 
+export function normalizeRedrawImageMultiplier(multiplier: string) {
+  return imageCountOptions.some((option) => option.value === multiplier) ? multiplier : "1x";
+}
+
 export default function ImageRedrawPromptBar({
   prompt,
   error,
@@ -48,8 +52,9 @@ export default function ImageRedrawPromptBar({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
   const selectedImageModel = imageModels.includes(imageParams.model) ? imageParams.model : "gpt-image-2";
+  const selectedImageCount = normalizeRedrawImageMultiplier(imageParams.multiplier);
   const qualityLabel = qualityOptions.find((option) => option.value === imageParams.quality)?.label ?? "中";
-  const imageCountLabel = imageCountOptions.find((option) => option.value === imageParams.multiplier)?.label ?? "1张";
+  const imageCountLabel = imageCountOptions.find((option) => option.value === selectedImageCount)?.label ?? "1张";
 
   useEffect(() => {
     if (!settingsOpen && !countOpen) return;
@@ -168,7 +173,7 @@ export default function ImageRedrawPromptBar({
                     setCountOpen(false);
                   }}
                   className={`block w-full px-3 py-2 transition ${
-                    imageParams.multiplier === option.value ? "bg-white/12 text-white" : "hover:bg-white/8 hover:text-white"
+                    selectedImageCount === option.value ? "bg-white/12 text-white" : "hover:bg-white/8 hover:text-white"
                   }`}
                 >
                   {option.label}

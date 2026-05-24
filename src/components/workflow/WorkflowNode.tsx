@@ -613,7 +613,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
   );
 
   const submitImageRedraw = useCallback(
-    (payload: { prompt: string; maskDataUrl: string; maskWidth: number; maskHeight: number }) =>
+    (payload: { prompt: string; maskDataUrl: string; maskWidth: number; maskHeight: number; multiplier?: string; processMode?: string }) =>
       new Promise<void>((resolve, reject) => {
         window.dispatchEvent(
           new CustomEvent(NODE_IMAGE_REDRAW_SUBMIT_EVENT, {
