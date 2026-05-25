@@ -200,12 +200,18 @@ function createHarness(scenario) {
       },
     },
     "./web-search-decision": {
+      decideWebAssistedChatEligibility: () => ({
+        eligible: false,
+        reason: "disabled",
+        explicitFreshIntent: false,
+      }),
       decideAgentWebSearch: () => ({
         shouldSearch: false,
         shouldDenyWhenDisabled: false,
         explicitRequest: false,
         reason: "E2E visual route harness keeps web search out of visual routes.",
       }),
+      hasExplicitFreshIntent: () => false,
     },
     "./agent-templates": {
       buildWorkflowAgentTemplatePlan: () => null,

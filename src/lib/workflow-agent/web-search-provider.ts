@@ -7,6 +7,8 @@ type WebSearchProviderResult =
       provider: string;
       answer: string;
       sources: AgentWebSearchSource[];
+      searchToolUsed: boolean;
+      attemptedProviderCall: true;
     }
   | {
       ok: false;
@@ -14,6 +16,8 @@ type WebSearchProviderResult =
       failureCategory: AgentWebSearchFailureCategory;
       userMessage: string;
       sources?: AgentWebSearchSource[];
+      searchToolUsed?: boolean;
+      attemptedProviderCall: boolean;
     };
 
 type WebSearchProviderInput = {
@@ -24,7 +28,52 @@ type WebSearchProviderInput = {
 
 const WEB_SEARCH_PROVIDER_NAME = "comfly_responses_web_search";
 const WEB_SEARCH_MODEL_ENV = process.env.COMFLY_WEB_SEARCH_MODEL?.trim();
-const DEFAULT_WEB_SEARCH_TIMEOUT_MS = 30_000;
+const DEFAULT_WEB_SEARCH_TIMEOUT_MS = readPositiveIntegerEnv("MINFLOW_WEB_SEARCH_TIMEOUT_MS", 20_000);
+const CIRCUIT_BREAKER_THRESHOLD = readPositiveIntegerEnv("MINFLOW_WEB_SEARCH_CIRCUIT_BREAKER_THRESHOLD", 2);
+const CIRCUIT_BREAKER_MS = readPositiveIntegerEnv("MINFLOW_WEB_SEARCH_CIRCUIT_BREAKER_MS", 300_000);
+
+const providerHealth = {
+  consecutiveTimeouts: 0,
+  lastTimeoutAt: 0,
+  circuitOpenUntil: 0,
+};
+
+function readPositiveIntegerEnv(name: string, fallback: number) {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number.parseInt(raw, 10);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+export function getWebSearchProviderHealth(now = Date.now()) {
+  return {
+    consecutiveTimeouts: providerHealth.consecutiveTimeouts,
+    lastTimeoutAt: providerHealth.lastTimeoutAt,
+    circuitOpenUntil: providerHealth.circuitOpenUntil,
+    circuitOpen: providerHealth.circuitOpenUntil > now,
+  };
+}
+
+export function resetWebSearchProviderHealthForTests() {
+  providerHealth.consecutiveTimeouts = 0;
+  providerHealth.lastTimeoutAt = 0;
+  providerHealth.circuitOpenUntil = 0;
+}
+
+function recordProviderSuccess() {
+  providerHealth.consecutiveTimeouts = 0;
+  providerHealth.lastTimeoutAt = 0;
+  providerHealth.circuitOpenUntil = 0;
+}
+
+function recordProviderFailure(failureCategory: AgentWebSearchFailureCategory) {
+  if (failureCategory !== "provider_timeout") return;
+  providerHealth.consecutiveTimeouts += 1;
+  providerHealth.lastTimeoutAt = Date.now();
+  if (providerHealth.consecutiveTimeouts >= CIRCUIT_BREAKER_THRESHOLD) {
+    providerHealth.circuitOpenUntil = Date.now() + CIRCUIT_BREAKER_MS;
+  }
+}
 
 function createTimeoutController(timeoutMs: number) {
   const controller = new AbortController();
@@ -194,6 +243,45 @@ function extractWebSearchSources(payload: unknown): AgentWebSearchSource[] {
   return sources;
 }
 
+function hasWebSearchToolUse(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object") return false;
+  const candidate = payload as {
+    type?: unknown;
+    output?: unknown;
+    content?: unknown;
+    annotations?: unknown;
+    sources?: unknown;
+    results?: unknown;
+    web_search_call?: unknown;
+  };
+
+  if (typeof candidate.type === "string" && candidate.type.toLowerCase().includes("web_search")) {
+    return true;
+  }
+  if (candidate.web_search_call) return true;
+  if (Array.isArray(candidate.sources) && candidate.sources.length > 0) return true;
+  if (Array.isArray(candidate.results) && candidate.results.length > 0) return true;
+  if (Array.isArray(candidate.annotations)) {
+    for (const annotation of candidate.annotations) {
+      if (!annotation || typeof annotation !== "object") continue;
+      const type = (annotation as { type?: unknown }).type;
+      if (
+        typeof type === "string" &&
+        (type === "url_citation" || type === "source" || type === "citation" || type.includes("web_search"))
+      ) {
+        return true;
+      }
+    }
+  }
+  if (Array.isArray(candidate.output)) {
+    return candidate.output.some((item) => hasWebSearchToolUse(item));
+  }
+  if (Array.isArray(candidate.content)) {
+    return candidate.content.some((item) => hasWebSearchToolUse(item));
+  }
+  return false;
+}
+
 function extractResponseText(payload: unknown) {
   if (!payload || typeof payload !== "object") return "";
   const candidate = payload as {
@@ -215,6 +303,18 @@ function extractResponseText(payload: unknown) {
 }
 
 export async function runWebSearchWithResponses(input: WebSearchProviderInput): Promise<WebSearchProviderResult> {
+  if (getWebSearchProviderHealth().circuitOpen) {
+    return {
+      ok: false,
+      provider: WEB_SEARCH_PROVIDER_NAME,
+      failureCategory: "provider_circuit_open",
+      userMessage: "联网搜索暂时不可用。上次搜索超时较多，请稍后再试。",
+      sources: [],
+      searchToolUsed: false,
+      attemptedProviderCall: false,
+    };
+  }
+
   let config: ReturnType<typeof getComflyConfig>;
   try {
     config = getComflyConfig();
@@ -222,8 +322,11 @@ export async function runWebSearchWithResponses(input: WebSearchProviderInput): 
     return {
       ok: false,
       provider: WEB_SEARCH_PROVIDER_NAME,
-      failureCategory: "provider_unconfigured",
+      failureCategory: "provider_not_configured",
       userMessage: "当前中转 API 未配置完成，暂时无法联网搜索。",
+      sources: [],
+      searchToolUsed: false,
+      attemptedProviderCall: false,
     };
   }
 
@@ -269,19 +372,27 @@ export async function runWebSearchWithResponses(input: WebSearchProviderInput): 
 
     const rawText = await response.text();
     if (!response.ok) {
+      const failureCategory = mapProviderHttpFailure(response.status, rawText);
+      recordProviderFailure(failureCategory);
       if (looksUnsupportedWebSearchError(response.status, rawText)) {
         return {
           ok: false,
           provider: WEB_SEARCH_PROVIDER_NAME,
-          failureCategory: "unsupported",
+          failureCategory: "provider_unsupported",
           userMessage: "当前中转 API 不支持联网搜索工具，已保持普通回答模式。",
+          sources: [],
+          searchToolUsed: false,
+          attemptedProviderCall: true,
         };
       }
       return {
         ok: false,
         provider: WEB_SEARCH_PROVIDER_NAME,
-        failureCategory: "upstream_error",
+        failureCategory,
         userMessage: "联网搜索服务暂时不可用，已保持普通回答模式。",
+        sources: [],
+        searchToolUsed: false,
+        attemptedProviderCall: true,
       };
     }
 
@@ -292,8 +403,11 @@ export async function runWebSearchWithResponses(input: WebSearchProviderInput): 
       return {
         ok: false,
         provider: WEB_SEARCH_PROVIDER_NAME,
-        failureCategory: "response_parse_failed",
+        failureCategory: "provider_bad_response",
         userMessage: "联网搜索结果解析失败，已保持普通回答模式。",
+        sources: [],
+        searchToolUsed: false,
+        attemptedProviderCall: true,
       };
     }
 
@@ -302,36 +416,58 @@ export async function runWebSearchWithResponses(input: WebSearchProviderInput): 
       return {
         ok: false,
         provider: WEB_SEARCH_PROVIDER_NAME,
-        failureCategory: "response_parse_failed",
+        failureCategory: "provider_bad_response",
         userMessage: "联网搜索没有返回可用内容，已保持普通回答模式。",
+        sources: [],
+        searchToolUsed: false,
+        attemptedProviderCall: true,
       };
     }
 
+    const sources = extractWebSearchSources(payload);
+    const searchToolUsed = sources.length > 0 || hasWebSearchToolUse(payload);
+    recordProviderSuccess();
     return {
       ok: true,
       provider: WEB_SEARCH_PROVIDER_NAME,
       answer,
-      sources: extractWebSearchSources(payload),
+      sources,
+      searchToolUsed,
+      attemptedProviderCall: true,
     };
   } catch (error) {
     const errorName =
       error && typeof error === "object" && "name" in error && typeof error.name === "string" ? error.name : "";
     if (errorName === "AbortError") {
+      recordProviderFailure("provider_timeout");
       return {
         ok: false,
         provider: WEB_SEARCH_PROVIDER_NAME,
-        failureCategory: "timeout",
+        failureCategory: "provider_timeout",
         userMessage: "联网搜索超时，已保持普通回答模式。",
+        sources: [],
+        searchToolUsed: false,
+        attemptedProviderCall: true,
       };
     }
 
     return {
       ok: false,
       provider: WEB_SEARCH_PROVIDER_NAME,
-      failureCategory: "upstream_error",
+      failureCategory: "unknown",
       userMessage: "联网搜索服务暂时不可用，已保持普通回答模式。",
+      sources: [],
+      searchToolUsed: false,
+      attemptedProviderCall: true,
     };
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+function mapProviderHttpFailure(status: number, rawText: string): AgentWebSearchFailureCategory {
+  if (looksUnsupportedWebSearchError(status, rawText)) return "provider_unsupported";
+  if (status === 401 || status === 403) return "provider_auth_failed";
+  if (status === 429) return "provider_rate_limited";
+  return "unknown";
 }

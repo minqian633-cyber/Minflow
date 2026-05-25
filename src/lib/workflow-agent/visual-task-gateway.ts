@@ -103,10 +103,15 @@ export type VisualTaskRuntimeDiagnostic = {
   webSearchEnabled?: boolean;
   webSearchAttempted?: boolean;
   webSearchUsed?: boolean;
+  webAssistedChatAttempted?: boolean;
+  webSearchToolUsed?: boolean;
   webSearchRoute?: "disabled" | "normal_chat" | "web_assisted_chat";
   webSearchProvider?: string;
   webSearchFailureCategory?: string;
   sourceCount?: number;
+  explicitFreshIntent?: boolean;
+  webSearchEligibilityReason?: string;
+  webSearchFallback?: "normal_chat";
 };
 
 export type VisualAgentTurnPlannerDryRunDiagnostic = Pick<

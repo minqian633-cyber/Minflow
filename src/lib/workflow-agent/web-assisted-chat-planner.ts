@@ -50,8 +50,10 @@ export async function planWebAssistedChatAnswer(input: {
       sources: result.sources ?? [],
       diagnostics: {
         webSearchEnabled: true,
-        webSearchAttempted: true,
+        webSearchAttempted: result.attemptedProviderCall,
+        webAssistedChatAttempted: result.attemptedProviderCall,
         webSearchUsed: false,
+        webSearchToolUsed: false,
         webSearchRoute: "web_assisted_chat",
         webSearchProvider: result.provider,
         webSearchFailureCategory: result.failureCategory,
@@ -67,7 +69,9 @@ export async function planWebAssistedChatAnswer(input: {
     diagnostics: {
       webSearchEnabled: true,
       webSearchAttempted: true,
-      webSearchUsed: true,
+      webAssistedChatAttempted: true,
+      webSearchUsed: result.searchToolUsed,
+      webSearchToolUsed: result.searchToolUsed,
       webSearchRoute: "web_assisted_chat",
       webSearchProvider: result.provider,
       sourceCount: sources.length,

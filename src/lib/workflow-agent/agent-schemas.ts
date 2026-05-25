@@ -521,11 +521,35 @@ const agentWebSearchDiagnosticsSchema = z.object({
   webSearchAttempted: z.boolean(),
   webSearchUsed: z.boolean(),
   webSearchRoute: z.enum(["disabled", "normal_chat", "web_assisted_chat"]),
+  webAssistedChatAttempted: z.boolean().optional(),
+  webSearchToolUsed: z.boolean().optional(),
   webSearchProvider: z.string().trim().min(1).max(120).optional(),
   webSearchFailureCategory: z
-    .enum(["disabled", "not_needed", "provider_unconfigured", "unsupported", "upstream_error", "timeout", "response_parse_failed"])
+    .enum([
+      "disabled",
+      "not_needed",
+      "visual_route",
+      "image_web_combo_unsupported",
+      "provider_not_configured",
+      "provider_unsupported",
+      "provider_auth_failed",
+      "provider_rate_limited",
+      "provider_timeout",
+      "provider_bad_response",
+      "provider_circuit_open",
+      "fallback_normal_chat",
+      "unknown",
+      "provider_unconfigured",
+      "unsupported",
+      "upstream_error",
+      "timeout",
+      "response_parse_failed",
+    ])
     .optional(),
   sourceCount: z.number().int().min(0).max(50).optional(),
+  explicitFreshIntent: z.boolean().optional(),
+  webSearchEligibilityReason: z.string().trim().min(1).max(120).optional(),
+  webSearchFallback: z.enum(["normal_chat"]).optional(),
 });
 
 const workflowAgentRunDiagnosticsSchema = z

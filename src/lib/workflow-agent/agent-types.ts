@@ -129,6 +129,17 @@ export type AgentWebSearchSource = {
 export type AgentWebSearchFailureCategory =
   | "disabled"
   | "not_needed"
+  | "visual_route"
+  | "image_web_combo_unsupported"
+  | "provider_not_configured"
+  | "provider_unsupported"
+  | "provider_auth_failed"
+  | "provider_rate_limited"
+  | "provider_timeout"
+  | "provider_bad_response"
+  | "provider_circuit_open"
+  | "fallback_normal_chat"
+  | "unknown"
   | "provider_unconfigured"
   | "unsupported"
   | "upstream_error"
@@ -140,9 +151,14 @@ export type AgentWebSearchDiagnostics = {
   webSearchAttempted: boolean;
   webSearchUsed: boolean;
   webSearchRoute: "disabled" | "normal_chat" | "web_assisted_chat";
+  webAssistedChatAttempted?: boolean;
+  webSearchToolUsed?: boolean;
   webSearchProvider?: string;
   webSearchFailureCategory?: AgentWebSearchFailureCategory;
   sourceCount?: number;
+  explicitFreshIntent?: boolean;
+  webSearchEligibilityReason?: string;
+  webSearchFallback?: "normal_chat";
 };
 
 export type WorkflowAgentRunDiagnostics = {

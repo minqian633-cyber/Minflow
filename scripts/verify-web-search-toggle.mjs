@@ -13,10 +13,7 @@ function read(path) {
 }
 
 function assertIncludes(source, needle, label) {
-  assert(
-    source.includes(needle),
-    `${label} missing expected text: ${needle}`
-  );
+  assert(source.includes(needle), `${label} missing expected text: ${needle}`);
 }
 
 function loadDecisionModule() {
@@ -54,14 +51,20 @@ assertIncludes(types, "webSearchEnabled?: boolean", "backend request type");
 
 assertIncludes(types, "| \"web_assisted_chat\"", "agent web-assisted intent");
 assertIncludes(gateway, "| \"web_assisted_chat\"", "gateway web-assisted route");
-assertIncludes(orchestrator, "buildWebSearchDisabledResponse", "disabled hard-deny response");
-assertIncludes(orchestrator, "web_search_disabled_hard_deny", "disabled hard-deny diagnostic");
+assertIncludes(orchestrator, "decideWebAssistedChatEligibility", "web-assisted eligibility decision");
+assertIncludes(orchestrator, "web_assisted_chat_fallback_normal_chat", "web-assisted fallback diagnostic");
+assertIncludes(orchestrator, "buildImageWebComboUnsupportedResponse", "image plus web limitation response");
 assertIncludes(orchestrator, "planWebAssistedChatAnswer", "web-assisted planner integration");
-assertIncludes(orchestrator, "webSearchAttempted: true", "web search attempted diagnostic");
-assertIncludes(orchestrator, "webSearchAttempted: false", "web search not-attempted diagnostic");
+assertIncludes(orchestrator, "webAssistedChatAttempted", "web-assisted attempted diagnostic");
+assertIncludes(orchestrator, "webSearchToolUsed", "web search tool-used diagnostic");
 assertIncludes(provider, "web_search_preview", "Responses API web search tool");
+assertIncludes(provider, "tool_choice: \"auto\"", "Responses API lets model decide tool usage");
+assertIncludes(provider, "getWebSearchProviderHealth", "provider health cache");
+assertIncludes(provider, "provider_circuit_open", "provider circuit breaker category");
+assertIncludes(provider, "MINFLOW_WEB_SEARCH_TIMEOUT_MS", "provider timeout override");
 assertIncludes(provider, "当前中转 API 不支持联网搜索工具", "unsupported friendly fallback");
 assertIncludes(planner, "formatSources", "sources formatting");
+assertIncludes(planner, "result.searchToolUsed", "planner distinguishes provider success from actual search");
 
 assert(
   !read("src/lib/workflow-agent/visual-task-planner.ts").includes("webSearch"),
@@ -72,43 +75,85 @@ assert(
   "visual-brief-planner should not receive web search context"
 );
 
-const { decideAgentWebSearch } = loadDecisionModule();
+const {
+  decideAgentWebSearch,
+  decideWebAssistedChatEligibility,
+} = loadDecisionModule();
 
-const disabledNews = decideAgentWebSearch({
-  message: "联网查一下今天 AI 新闻",
+const disabledCurrency = decideWebAssistedChatEligibility({
+  message: "人民币兑换美元汇率",
   webSearchEnabled: false,
 });
-assert.equal(disabledNews.shouldSearch, false, "disabled search should never search");
-assert.equal(disabledNews.shouldDenyWhenDisabled, true, "disabled latest-news request should hard deny");
+assert.equal(disabledCurrency.eligible, false, "disabled currency request should never enter web-assisted chat");
+assert.equal(disabledCurrency.reason, "disabled", "disabled currency request should be disabled");
+assert.equal(disabledCurrency.explicitFreshIntent, true, "currency request should be explicit fresh intent");
+assertIncludes(
+  orchestrator,
+  "normalChatWebDiagnostics",
+  "disabled fresh requests should fall through to ordinary normal chat diagnostics"
+);
+assert(
+  !orchestrator.includes("return buildWebSearchDisabledResponse(input.message);"),
+  "disabled web search must not hard-deny ordinary questions"
+);
 
-const enabledNews = decideAgentWebSearch({
-  message: "查一下今天 AI 新闻",
+const enabledCurrency = decideWebAssistedChatEligibility({
+  message: "人民币兑换美元汇率",
   webSearchEnabled: true,
 });
-assert.equal(enabledNews.shouldSearch, true, "enabled latest-news request should search");
+assert.equal(enabledCurrency.eligible, true, "enabled currency request should enter web-assisted chat");
+assert.equal(enabledCurrency.reason, "eligible_non_visual_chat", "currency request should be eligible non-visual chat");
 
-const greeting = decideAgentWebSearch({
+const greeting = decideWebAssistedChatEligibility({
   message: "你好",
   webSearchEnabled: true,
 });
-assert.equal(greeting.shouldSearch, false, "greeting should stay normal_chat");
+assert.equal(greeting.eligible, true, "enabled greeting should enter web-assisted chat");
+assert.equal(greeting.explicitFreshIntent, false, "greeting should not be explicit fresh intent");
 
-const poster = decideAgentWebSearch({
-  message: "生成一张海报",
+const copywriting = decideWebAssistedChatEligibility({
+  message: "帮我写一段产品文案",
   webSearchEnabled: true,
 });
-assert.equal(poster.shouldSearch, false, "text_to_image-like prompt should not search");
+assert.equal(copywriting.eligible, true, "enabled copywriting should enter web-assisted chat");
 
-const imageQuestion = decideAgentWebSearch({
+const poster = decideWebAssistedChatEligibility({
+  message: "今天帮我生成一张紫色风扇海报",
+  webSearchEnabled: true,
+  routeCandidate: "text_to_image",
+});
+assert.equal(poster.eligible, false, "text-to-image route should not enter web-assisted chat");
+assert.equal(poster.reason, "visual_route", "text-to-image route should be protected as visual route");
+
+const imageQuestion = decideWebAssistedChatEligibility({
   message: "分析下这张图",
   webSearchEnabled: true,
+  routeCandidate: "image_question",
 });
-assert.equal(imageQuestion.shouldSearch, false, "image question should not search by default");
+assert.equal(imageQuestion.eligible, false, "image question route should not enter web-assisted chat");
 
-const trend = decideAgentWebSearch({
-  message: "今年小红书海报趋势",
+const imageWebCombo = decideWebAssistedChatEligibility({
+  message: "查一下这张图里产品的官网价格",
+  webSearchEnabled: true,
+  hasImageContext: true,
+});
+assert.equal(imageWebCombo.eligible, false, "image plus external web query should be unsupported this phase");
+assert.equal(
+  imageWebCombo.reason,
+  "image_web_combo_unsupported",
+  "image plus web query should get explicit limitation"
+);
+
+const legacyGreeting = decideAgentWebSearch({
+  message: "你好",
   webSearchEnabled: true,
 });
-assert.equal(trend.shouldSearch, true, "external trend research should search");
+assert.equal(legacyGreeting.shouldSearch, true, "legacy decision now means web-assisted eligible");
+
+const legacyDisabledCurrency = decideAgentWebSearch({
+  message: "人民币兑换美元汇率",
+  webSearchEnabled: false,
+});
+assert.equal(legacyDisabledCurrency.shouldDenyWhenDisabled, false, "disabled web search should not block normal chat");
 
 console.log("verify-web-search-toggle passed");
