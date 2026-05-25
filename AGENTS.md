@@ -57,6 +57,37 @@
 - 除非 Min 明确要求严格阻断、不要 fallback、失败即停止，或者涉及安全、隐私、鉴权、破坏性操作、真实密钥、数据损坏等必须拦截的场景，否则不要硬拒绝。
 - 做功能修复时不要为了修一个问题，把其他正常场景也堵住；每次加限制都要反向检查：关闭/失败/不满足条件时，旧体验是否还能继续工作。
 
+### Project Graph Memory / 项目图谱记忆规则
+
+- 项目图谱是辅助理解工具，不是硬依赖。
+- 除非 Min 明确要求只基于图谱处理，否则不得因为 Graphify / project graph 不可用、缺失、过期或生成失败而阻断任务。
+- 图谱和源码冲突时，以当前源码、测试、`AGENTS.md` 和 Min 当前任务要求为准。
+- Graphify 原始输出默认视为生成物，不自动提交。
+- 只有经过 Min 确认需要长期保存的 `docs/project-graph/*.md` 才可以提交。
+- 图谱扫描必须遵守 Minflow 安全排除规则，不得读取、输出或提交：
+  - `.env.local`
+  - `.env*`
+  - `.minflow-data`
+  - `.next`
+  - `node_modules`
+  - `.codex-runlogs`
+  - `.playwright-cli`
+  - `logs`
+  - `public/minflow-*`
+  - 真实生成图片
+  - 用户私密素材
+- 高影响任务改代码前应先查项目图谱或项目关系文档。高影响任务包括：
+  - Agent / workflow-agent / VisualBrief / VisualTask / Gateway / Router
+  - 画布核心：节点、连线、历史、保存、导入、导出、图片编辑、裁剪、扩图
+  - API settings / runtime resolver / AI provider / model selection
+  - `/api/ai/image`、`/api/ai/reason`、`comfly.ts`
+  - web search / 联网模式 / normal_chat fallback
+  - 知识库 / RAG / MCP / Graphify / project graph / memory
+  - 跨 3 个以上文件的结构性修改
+  - 可能影响旧功能兼容性的任务
+- 小任务不强制查图谱，例如文案、简单样式、小范围修错。
+- 新工具只能增强执行路径，不能堵死原有正常路径。
+
 ---
 
 ## Planning Rule

@@ -38,6 +38,13 @@ public/minflow-jobs/
 logs/
 output/
 
+# graph/project memory generated outputs
+/graphify-out/
+/.graphify/
+/graph.html
+/graph.json
+/GRAPH_REPORT.md
+
 # debug
 npm-debug.log*
 yarn-debug.log*
