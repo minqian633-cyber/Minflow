@@ -1087,6 +1087,24 @@ function shouldSendVisualExecutionOptionsForRoute(
   return decision.route !== "normal_chat" && decision.route !== "image_question";
 }
 
+function mergeAgentImageGenerationSettings(input: {
+  composerSettings?: AgentImageGenerationSettings;
+  contextSettings?: AgentImageGenerationSettings;
+}): AgentImageGenerationSettings | undefined {
+  if (!input.composerSettings && !input.contextSettings) return undefined;
+
+  const merged: AgentImageGenerationSettings = {
+    ...(input.composerSettings ?? {}),
+    ...(input.contextSettings ?? {}),
+  };
+  const composerModel = input.composerSettings?.model?.trim();
+  if (composerModel) {
+    merged.model = composerModel;
+  }
+
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
 function hasRecentSuccessfulImageQuestionContext(messages: AgentMessage[]) {
   return messages.some(
     (message) =>
@@ -3393,11 +3411,11 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
               visualTaskContextPack.currentImageCandidates.find((candidate) => candidate.visualBriefTaskId)?.visualBriefTaskId
             : undefined;
         const imageGenerationSettings =
-          shouldSendVisualExecutionOptions && (args.imageGenerationSettings || visualBriefInput.imageGenerationSettings)
-            ? {
-                ...args.imageGenerationSettings,
-                ...visualBriefInput.imageGenerationSettings,
-              }
+          shouldSendVisualExecutionOptions
+            ? mergeAgentImageGenerationSettings({
+                composerSettings: args.imageGenerationSettings,
+                contextSettings: visualBriefInput.imageGenerationSettings,
+              })
             : undefined;
         const requestOptions = {
           webSearchEnabled: args.webSearchEnabled === true,

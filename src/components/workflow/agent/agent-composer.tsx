@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, BookOpen, Box, Globe2, Image as ImageIcon, LoaderCircle, Sparkles, X } from "lucide-react";
+import { ArrowUp, BookOpen, Box, ChevronDown, Globe2, Image as ImageIcon, LoaderCircle, Sparkles, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import AgentImageSettingsPopover, { DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS } from "./agent-image-settings-popover";
 import type { AgentImageGenerationSettings, AgentMessageAttachment } from "./agent-types";
@@ -56,6 +56,11 @@ type ComposerSkill = {
   icon: "template" | "quick";
 };
 
+const agentImageModelOptions = [
+  { value: "gpt-image-2", label: "GPT-image-2" },
+  { value: "nano banana pro", label: "Nano Banana Pro" },
+  { value: "nano banana 2", label: "Nano Banana 2" },
+];
 const skillCategories = ["Video", "Social Media", "E-Commerce", "Branding"] as const;
 const TEXTAREA_MIN_HEIGHT = 36;
 const TEXTAREA_MAX_HEIGHT = 120;
@@ -85,6 +90,7 @@ export default function AgentComposer({
   const [draft, setDraft] = useState("");
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [selectedSkill, setSelectedSkill] = useState<ComposerSkill | null>(null);
+  const [imageModelOpen, setImageModelOpen] = useState(false);
   const [webSearchEnabled, setWebSearchEnabled] = useState(() => {
     if (typeof window === "undefined") return false;
     try {
@@ -97,6 +103,7 @@ export default function AgentComposer({
     DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS
   );
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const imageModelRef = useRef<HTMLDivElement | null>(null);
 
   const safeQuickActions = useMemo(
     () => (Array.isArray(quickActions) ? quickActions.filter((action) => typeof action === "string" && action.trim()) : []),
@@ -136,6 +143,9 @@ export default function AgentComposer({
 
     return [...templateSkills, ...quickSkills];
   }, [safeQuickActions, safeTemplateActions]);
+  const selectedImageModelLabel =
+    agentImageModelOptions.find((option) => option.value === imageGenerationSettings.model)?.label ??
+    safeText(imageGenerationSettings.model, DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS.model);
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
@@ -145,6 +155,19 @@ export default function AgentComposer({
     textarea.style.height = `${nextHeight}px`;
     textarea.style.overflowY = textarea.scrollHeight > TEXTAREA_MAX_HEIGHT ? "auto" : "hidden";
   }, [draft, selectedSkill, imageReferences.length]);
+
+  useEffect(() => {
+    if (!imageModelOpen) return;
+
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return;
+      if (imageModelRef.current?.contains(event.target)) return;
+      setImageModelOpen(false);
+    };
+
+    document.addEventListener("pointerdown", closeOnOutsidePointer, true);
+    return () => document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+  }, [imageModelOpen]);
 
   useEffect(() => {
     try {
@@ -181,6 +204,7 @@ export default function AgentComposer({
     ];
     setDraft("");
     setSkillsOpen(false);
+    setImageModelOpen(false);
     setSelectedSkill(null);
     const submitPromise = onSubmit(displayMessage, {
       requestMessage,
@@ -339,6 +363,48 @@ export default function AgentComposer({
                 <span className="mf-agent-web-mode-knob h-[9px] w-[9px] rounded-full bg-zinc-400 shadow-[0_1px_3px_rgba(0,0,0,0.28)] transition" />
               </span>
             </button>
+            <div ref={imageModelRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setImageModelOpen((current) => !current);
+                  setSkillsOpen(false);
+                }}
+                className="mf-agent-image-model inline-flex h-[22px] max-w-[150px] items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2 text-zinc-200 transition hover:bg-white/[0.08] hover:text-white"
+                aria-haspopup="listbox"
+                aria-expanded={imageModelOpen}
+                aria-label="选择图片模型"
+              >
+                <Box className="h-3 w-3 shrink-0 text-[#60a5fa]" />
+                <span className="min-w-0 truncate">{selectedImageModelLabel}</span>
+                <ChevronDown className={["h-3 w-3 shrink-0 text-zinc-500 transition", imageModelOpen ? "rotate-180" : ""].join(" ")} />
+              </button>
+              {imageModelOpen ? (
+                <div
+                  className="mf-agent-image-model-menu absolute bottom-[calc(100%+8px)] left-0 z-[80] w-[190px] overflow-hidden rounded-xl border border-white/12 bg-[#202124]/98 py-1 text-xs font-medium text-zinc-200 shadow-[0_18px_56px_rgba(0,0,0,0.48)] backdrop-blur-xl"
+                  role="listbox"
+                >
+                  {agentImageModelOptions.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => {
+                        setImageGenerationSettings((current) => ({ ...current, model: option.value }));
+                        setImageModelOpen(false);
+                      }}
+                      className={[
+                        "block w-full px-3 py-2 text-left transition",
+                        imageGenerationSettings.model === option.value ? "bg-white/12 text-white" : "hover:bg-white/[0.08] hover:text-white",
+                      ].join(" ")}
+                      role="option"
+                      aria-selected={imageGenerationSettings.model === option.value}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
           </div>
 
           <button

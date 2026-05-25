@@ -23,7 +23,7 @@ type AssistantPanelProps = {
   onRemoveImageReference?: (nodeId: string) => void;
 };
 
-const AGENT_PANEL_MIN_WIDTH = 340;
+const AGENT_PANEL_MIN_WIDTH = 460;
 const AGENT_PANEL_STORAGE_KEY = "minflow.agentPanel.width";
 
 function clampAgentPanelWidth(width: number) {

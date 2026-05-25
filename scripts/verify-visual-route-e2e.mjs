@@ -122,7 +122,11 @@ function createReference(nodeId, order, label = `Image ${order}`) {
 }
 
 function getCreatedImagePatch(response) {
-  return response.patches.find((patch) => patch.op === "create_node" && patch.nodeKind === "image") ?? null;
+  return getCreatedImagePatches(response)[0] ?? null;
+}
+
+function getCreatedImagePatches(response) {
+  return response.patches.filter((patch) => patch.op === "create_node" && patch.nodeKind === "image");
 }
 
 function getPrompt(response) {
@@ -137,6 +141,18 @@ function getReferenceSourceIds(response) {
 
 function hasRunImageGeneration(response) {
   return response.toolCalls.some((toolCall) => toolCall.name === "run_image_generation");
+}
+
+function assertCreatedImageModel(response, expectedModel, label) {
+  const patches = getCreatedImagePatches(response);
+  assert(patches.length > 0, `${label}: should create image patches`);
+  patches.forEach((patch, index) => {
+    assert(patch.node?.model === expectedModel, `${label}: image node ${index + 1} should use selected model`);
+    assert(
+      patch.node?.imageGenerationSettings?.model === expectedModel,
+      `${label}: image node ${index + 1} settings should keep selected model`
+    );
+  });
 }
 
 function assertTextToImageCleanResult(result, label) {
@@ -750,7 +766,15 @@ const generatedNode = createImageNode("generated", {
 
 const textResult = await runScenario(
   "text_to_image",
-  baseInput("Generate an image of a purple fan outdoors, with a woman holding the fan.")
+  baseInput("Generate an image of a purple fan outdoors, with a woman holding the fan.", {
+    imageGenerationSettings: {
+      model: "nano banana pro",
+      aspectRatio: "1:1",
+      quality: "medium",
+      resolution: "1k",
+      multiplier: "1x",
+    },
+  })
 );
 assert(textResult.diagnostic.gatewayRoute === "text_to_image", "text_to_image gateway route");
 assert(textResult.diagnostic.executedRoute === "text_to_image", "text_to_image executed route");
@@ -764,6 +788,7 @@ assert(textResult.diagnostic.turnPlannerCount === 1, "text_to_image turn planner
 assert(textResult.diagnostic.existingGatewayRoute === "text_to_image", "text_to_image turn planner existing route");
 assert(textResult.diagnostic.turnPlannerDisagreesWithGateway === false, "text_to_image turn planner agrees with gateway");
 assert(hasRunImageGeneration(textResult.response), "text_to_image tool call");
+assertCreatedImageModel(textResult.response, "nano banana pro", "text_to_image selected agent image model");
 assert(getReferenceSourceIds(textResult.response).length === 0, "text_to_image should not bind references");
 assertPromptClean(getPrompt(textResult.response), "text_to_image prompt", [
   "Image 1",
@@ -780,7 +805,16 @@ const referenceResult = await runScenario(
   "reference_person_product",
   baseInput(
     "Make image2 woman holding image1 product.",
-    { visualBriefReferenceImages: [createReference("product", 1), createReference("person", 2)] },
+    {
+      visualBriefReferenceImages: [createReference("product", 1), createReference("person", 2)],
+      imageGenerationSettings: {
+        model: "nano banana 2",
+        aspectRatio: "1:1",
+        quality: "medium",
+        resolution: "1k",
+        multiplier: "1x",
+      },
+    },
     [productNode, personNode]
   )
 );
@@ -793,6 +827,7 @@ assert(referenceResult.diagnostic.calledRunImageGeneration, "reference should ca
 assert(referenceResult.diagnostic.imageUrlCount >= 2, "reference should count reference images");
 assert(referenceResult.diagnostic.turnPlannerReplyType === "reference_generation", "reference turn planner reply type");
 assert(referenceResult.diagnostic.turnPlannerDisagreesWithGateway === false, "reference turn planner agrees");
+assertCreatedImageModel(referenceResult.response, "nano banana 2", "reference selected agent image model");
 assert(getReferenceSourceIds(referenceResult.response).includes("product"), "reference should bind product image");
 assert(getReferenceSourceIds(referenceResult.response).includes("person"), "reference should bind person image");
 assertPromptClean(getPrompt(referenceResult.response), "reference prompt");
@@ -1095,7 +1130,15 @@ const analysisProductionResult = await runScenario("visual_agent_turn_generate_i
     focusedNodeId: null,
   }),
   conversation: [imageQuestionResult.response.assistantMessage],
-  options: {},
+  options: {
+    imageGenerationSettings: {
+      model: "nano banana 2",
+      aspectRatio: "1:1",
+      quality: "medium",
+      resolution: "1k",
+      multiplier: "1x",
+    },
+  },
 });
 assert(
   analysisProductionResult.diagnostic.turnPlannerReplyType === "generate_images",
@@ -1127,6 +1170,7 @@ assert(
   analysisProductionResult.response.patches.filter((patch) => patch.op === "create_node" && patch.nodeKind === "image").length === 3,
   "analysis production should create three image nodes"
 );
+assertCreatedImageModel(analysisProductionResult.response, "nano banana 2", "turn planner selected agent image model");
 assert(
   analysisProductionResult.response.toolCalls.filter((toolCall) => toolCall.name === "run_image_generation").length === 3,
   "analysis production should schedule three image generations"

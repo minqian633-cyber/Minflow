@@ -106,17 +106,26 @@ export default function BottomPromptBar({
   const references = selectedNode.data.references ?? [];
   const isLongImageStitchNode = isImage && selectedNode.data.workflowRole === DETAIL_PAGE_STITCH_WORKFLOW_ROLE;
   const hasImageReference = references.some((reference) => reference.sourceNodeKind === "image");
+  const modelRef = useRef<HTMLDivElement | null>(null);
   const settingsRef = useRef<HTMLDivElement | null>(null);
   const countRef = useRef<HTMLDivElement | null>(null);
   const imagePromptResizeRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null);
+  const [modelOpen, setModelOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
   const isRunning = selectedNode.data.status === "running";
   const selectedImageModel = imageModels.includes(imageParams.model) ? imageParams.model : "gpt-image-2";
+  const modelOptions = isImage ? imageModels : textModels;
+  const selectedModel = isImage ? selectedImageModel : textParams.model;
   const qualityLabel = qualityOptions.find((option) => option.value === imageParams.quality)?.label ?? "中";
   const imageCountLabel = imageCountOptions.find((option) => option.value === imageParams.multiplier)?.label ?? "1张";
   const imagePromptHeight = clampImagePromptHeight(imageParams.promptBoxHeight);
   const textModeLabel = hasImageReference ? "视觉反推" : "文本输入";
+  const closeModelFromPanel = (target: EventTarget | null) => {
+    if (!modelOpen || !(target instanceof Node)) return;
+    if (modelRef.current?.contains(target)) return;
+    setModelOpen(false);
+  };
   const closeSettingsFromPanel = (target: EventTarget | null) => {
     if (!settingsOpen || !(target instanceof Node)) return;
     if (settingsRef.current?.contains(target)) return;
@@ -129,6 +138,10 @@ export default function BottomPromptBar({
   };
   const updateImageSettings = (params: Partial<WorkflowImageParams>) => {
     onUpdateParams(params);
+  };
+  const updateModel = (model: string) => {
+    onUpdateParams({ model });
+    setModelOpen(false);
   };
   const startImagePromptResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (!isImage) return;
@@ -165,6 +178,19 @@ export default function BottomPromptBar({
     }
     onUpdatePromptHeight?.(nextHeight);
   };
+
+  useEffect(() => {
+    if (!modelOpen) return;
+
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return;
+      if (modelRef.current?.contains(event.target)) return;
+      setModelOpen(false);
+    };
+
+    document.addEventListener("pointerdown", closeOnOutsidePointer, true);
+    return () => document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+  }, [modelOpen]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -241,6 +267,7 @@ export default function BottomPromptBar({
     <div
       className="mf-prompt-bar pointer-events-auto w-full rounded-2xl border border-white/10 bg-[#202123]/96 text-zinc-200 shadow-[0_24px_80px_rgba(0,0,0,0.5)] backdrop-blur-xl"
       onPointerDownCapture={(event) => {
+        closeModelFromPanel(event.target);
         closeSettingsFromPanel(event.target);
         closeCountFromPanel(event.target);
       }}
@@ -309,21 +336,41 @@ export default function BottomPromptBar({
       </div>
 
       <div className="flex min-h-[46px] items-center gap-2 border-t border-white/8 px-3 py-1.5">
-        <label className="flex min-w-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-1.5 py-1.5 text-[13px] font-semibold hover:bg-white/7">
-          <Sparkles className="h-3.5 w-3.5" />
-          <select
-            value={isImage ? selectedImageModel : textParams.model}
-            onChange={(event) => onUpdateParams({ model: event.target.value })}
-            className="max-w-[188px] truncate bg-transparent outline-none"
+        <div ref={modelRef} className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setModelOpen((open) => !open);
+              setSettingsOpen(false);
+              setCountOpen(false);
+            }}
+            className="flex min-w-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 text-[13px] font-semibold outline-none transition hover:bg-white/7"
+            aria-haspopup="listbox"
+            aria-expanded={modelOpen}
           >
-            {(isImage ? imageModels : textModels).map((model) => (
-              <option key={model} value={model} className="bg-[#202123] text-zinc-100">
-                {model}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
-        </label>
+            <Sparkles className="h-3.5 w-3.5" />
+            <span className="max-w-[188px] truncate">{selectedModel}</span>
+            <ChevronDown className={["h-3.5 w-3.5 text-zinc-500 transition", modelOpen ? "rotate-180" : ""].join(" ")} />
+          </button>
+          {modelOpen ? (
+            <div className="absolute bottom-[calc(100%+8px)] left-0 z-40 min-w-full overflow-hidden rounded-xl border border-white/10 bg-[#242424]/98 py-1 text-sm font-semibold text-zinc-300 shadow-[0_20px_60px_rgba(0,0,0,0.45)] backdrop-blur-xl" role="listbox">
+              {modelOptions.map((model) => (
+                <button
+                  key={model}
+                  type="button"
+                  onClick={() => updateModel(model)}
+                  className={`block w-full whitespace-nowrap px-3 py-2 text-left transition ${
+                    selectedModel === model ? "bg-white/12 text-white" : "hover:bg-white/8 hover:text-white"
+                  }`}
+                  role="option"
+                  aria-selected={selectedModel === model}
+                >
+                  {model}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
 
         {isImage ? (
           <>

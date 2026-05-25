@@ -238,7 +238,11 @@ assertIncludes(hook, "getImageGenerationSettingsFromNode", "correction image set
 assertIncludes(hook, "isVisualBriefContinuationRequest", "visual brief continuation detection");
 assertIncludes(hook, "getRequestedVisualBriefMultiplier", "visual brief requested count parsing");
 assertIncludes(hook, "buildVisualBriefContinuationPlannerMessage", "visual brief continuation planner message");
-assertIncludes(hook, "...visualBriefInput.imageGenerationSettings", "visual brief requested count settings override");
+assertIncludes(hook, "mergeAgentImageGenerationSettings", "agent image settings merge helper");
+assertIncludes(hook, "contextSettings: visualBriefInput.imageGenerationSettings", "visual brief requested count settings passthrough");
+assertIncludes(hook, "merged.model = composerModel", "agent composer image model overrides inherited context model");
+assertIncludes(composer, "imageGenerationSettings,", "agent composer submits image generation settings");
+assertIncludes(composer, "setImageGenerationSettings((current) => ({ ...current, model: option.value }))", "agent composer image model selector updates settings");
 assertIncludes(hook, "sourceReferenceNodeIds", "visual brief correction original references");
 assertIncludes(hook, "nodeId !== targetResolution.targetNodeId", "frontend excludes task target from references");
 assertIncludes(visualTaskIr, "VisualTaskIR", "visual task ir type");
@@ -1792,11 +1796,16 @@ if (genericPosterCopyCheck.ok) {
 assertIncludes(composer, "AgentImageSettingsPopover", "agent settings UI");
 assertIncludes(settingsPopover, "DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS", "agent settings defaults");
 assertIncludes(settingsPopover, "gpt-image-2", "agent settings model option");
+assertIncludes(settingsPopover, "nano banana pro", "agent settings nano banana pro model option");
+assertIncludes(settingsPopover, "nano banana 2", "agent settings nano banana 2 model option");
 assertIncludes(hook, "label: `图${index + 1}`", "stable reference labels");
 assertIncludes(hook, "order: index + 1", "stable reference order");
 
 assertIncludes(canvas, "resolveModelImageUrl,", "canvas passes resolver to agent");
 assertIncludes(canvas, "generatedNodeIds,", "canvas returns generated node ids for task ledger completion");
+assertIncludes(canvas, "model: getImageModelId(imageParams.model)", "image node selected model is sent to image API");
+assertIncludes(canvas, "normalized === \"nano banana pro\"", "canvas image model resolver supports nano banana pro");
+assertIncludes(canvas, "normalized === \"nano banana 2\"", "canvas image model resolver supports nano banana 2");
 assertIncludes(workflowTypes, "visualBrief?: WorkflowVisualBriefMetadata", "workflow node metadata type");
 assertIncludes(comfly, "quality: input.quality || \"high\"", "chat image generation quality passthrough");
 assertIncludes(imageRoute, "fillMissingGeneratedImages", "image count fallback");

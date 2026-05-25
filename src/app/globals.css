@@ -284,6 +284,32 @@ body {
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18) !important;
 }
 
+.mf-agent-image-model {
+  color: var(--mf-text);
+}
+
+.mf-theme-root[data-theme="light"] .mf-agent-image-model {
+  background: rgba(255, 255, 255, 0.86) !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  color: #334155 !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-agent-image-model:hover {
+  background: #ffffff !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-agent-image-model-menu {
+  background: #ffffff !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  color: #334155 !important;
+  box-shadow: 0 18px 56px rgba(15, 23, 42, 0.16) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-agent-image-model-menu button[aria-selected="true"] {
+  background: rgba(37, 99, 235, 0.1) !important;
+  color: #1d4ed8 !important;
+}
+
 .mf-api-settings-dialog {
   background: #202123 !important;
 }
