@@ -25,3 +25,12 @@
 - 当前只尝试过 `docs/project-graph` 小范围 smoke test；因当前环境未配置可用 LLM backend，未完成图谱生成。
 - Graphify 原始输出不提交。
 - 全项目扫描仍需下一阶段确认排除规则后再做。
+
+## Pending Graphify backend setup
+
+- 当前 smoke test 未完成的原因是未配置可用 LLM backend。
+- 仓库内不保存密钥、token、私密 endpoint 或私密配置。
+- Codex 不读取 `.env.local` 来获取 Graphify backend 配置。
+- 后续需要 Min 通过安全方式配置 Graphify 所需环境变量或本机 backend。
+- 在 backend 配置完成前，Graphify 仍是可选辅助工具，Codex 应回退到 `rg`、源码阅读、docs 和测试脚本。
+- 全项目扫描前还要先确认 exclude 范围。
