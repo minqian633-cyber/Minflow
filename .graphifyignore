@@ -1,0 +1,35 @@
+# Secrets and local config
+.env
+.env.*
+
+# Runtime data and caches
+.minflow-data/
+.next/
+node_modules/
+.codex-runlogs/
+.playwright-cli/
+logs/
+release/
+Minflow-portable/
+
+# Generated Minflow assets and private/user media
+public/minflow-*/
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.mp4
+*.mov
+
+# Archives and large generated bundles
+*.zip
+*.7z
+*.rar
+
+# Graphify generated output
+graphify-out/
+.graphify/
+graph.html
+graph.json
+GRAPH_REPORT.md
