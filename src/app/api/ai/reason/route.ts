@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ComflyApiError, getComflyConfig, runReasoning } from "@/lib/comfly";
+import { ComflyApiError, runReasoning } from "@/lib/comfly";
+import { resolveApiSettingsRuntimeConfig, toApiSettingsRuntimeDiagnostics, type ApiSettingsRuntimeSource } from "@/lib/api-settings-resolver";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -54,6 +55,9 @@ type ReasonDebugDiagnostics = {
   upstreamErrorCode?: string;
   upstreamErrorSummary?: string;
   responseParsingPath?: string;
+  apiSettingsSource?: ApiSettingsRuntimeSource;
+  resolvedModelId?: string;
+  modelConfigId?: string;
 };
 
 class ReasonRouteError extends Error {
@@ -259,6 +263,9 @@ function buildRequestLog(details: ReasonDebugDiagnostics) {
   return {
     requestId: details.requestId,
     model: details.resolvedModel,
+    apiSettingsSource: details.apiSettingsSource,
+    resolvedModelId: details.resolvedModelId,
+    modelConfigId: details.modelConfigId,
     hasImages: details.hasImages,
     imageCount: details.imageCount,
     imageInputKind: details.imageInputKind,
@@ -351,10 +358,14 @@ function mapUpstreamError(error: unknown, diagnostics: Partial<ReasonDebugDiagno
 
 export async function GET() {
   try {
-    const { reasoningModel } = getComflyConfig();
+    const resolved = await resolveApiSettingsRuntimeConfig({ capability: "chat", allowEnvFallback: true });
+    if (!resolved.ok) {
+      throw new Error(resolved.message);
+    }
     return NextResponse.json({
       ok: true,
-      model: reasoningModel,
+      model: resolved.modelId,
+      apiSettingsSource: resolved.source,
       mockEnabled: isDevEnvironment() && isMockEnvEnabled(),
     });
   } catch (error) {
@@ -385,6 +396,7 @@ export async function POST(request: NextRequest) {
       ? [imageUrl]
       : [];
   const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
+  const modelConfigId = typeof body.modelConfigId === "string" && body.modelConfigId.trim() ? body.modelConfigId.trim() : undefined;
   const messages = Array.isArray(body.messages) ? body.messages : undefined;
   const debugRequested = body.debug === true;
   const requestId = createRequestId();
@@ -448,13 +460,26 @@ export async function POST(request: NextRequest) {
 
     const imagePrompt = prompt ? `${reverseImagePrompt}\n\n${prompt}` : reverseImagePrompt;
     const normalizedImages = await Promise.all(imageUrls.map((url) => normalizeReasonImageInput(url, request)));
-    const resolvedModel = resolveReasoningModel({
-      requestedModel: model,
-      hasImages: normalizedImages.length > 0,
+    const requestedModelForResolver = model
+      ? resolveReasoningModel({
+          requestedModel: model,
+          hasImages: normalizedImages.length > 0,
+        })
+      : undefined;
+    const runtimeConfig = await resolveApiSettingsRuntimeConfig({
+      capability: "chat",
+      modelConfigId,
+      requestedModelId: requestedModelForResolver,
+      allowEnvFallback: true,
     });
+    if (!runtimeConfig.ok) {
+      throw new ReasonRouteError(500, "internal_error", "internal", runtimeConfig.message, false, baseDiagnostics);
+    }
+    const resolvedModel = runtimeConfig.modelId;
     const diagnostics: ReasonDebugDiagnostics = {
       ...baseDiagnostics,
       resolvedModel: resolvedModel ?? null,
+      ...toApiSettingsRuntimeDiagnostics(runtimeConfig),
       normalizedImageInputKind: normalizedImages[0]?.normalizedKind ?? baseDiagnostics.normalizedImageInputKind,
     };
 
@@ -463,6 +488,8 @@ export async function POST(request: NextRequest) {
       result = await runReasoning({
         prompt,
         model: resolvedModel,
+        modelConfigId: runtimeConfig.modelConfigId,
+        runtimeConfig,
         messages:
           messages ||
           (normalizedImages.length > 0

@@ -2786,13 +2786,36 @@ function getPromptPanelScale(zoom: number) {
   return Math.min(1.24, Math.max(0.46, zoom * 1.1));
 }
 
+function findApiSettingsDefaultModel(tab: ApiSettingsTab, model: string) {
+  const normalized = model.trim().toLowerCase();
+  if (!normalized) return undefined;
+
+  return API_SETTINGS_DEFAULT_MODELS[tab].find((item) => {
+    return (
+      item.id.toLowerCase() === normalized ||
+      item.defaultModelId.toLowerCase() === normalized ||
+      item.displayName.toLowerCase() === normalized
+    );
+  });
+}
+
 function getReasoningModelId(model: string) {
   const trimmed = model.trim();
+  const defaultModel = findApiSettingsDefaultModel("chat", trimmed);
+  if (defaultModel) return defaultModel.defaultModelId;
+
   return /^gpt[-_.a-z0-9]+$/i.test(trimmed) ? trimmed : "gpt-5.5";
+}
+
+function getReasoningModelConfigId(model: string) {
+  return findApiSettingsDefaultModel("chat", model)?.id;
 }
 
 function getImageModelId(model: string) {
   const trimmed = model.trim();
+  const defaultModel = findApiSettingsDefaultModel("image", trimmed);
+  if (defaultModel) return defaultModel.defaultModelId;
+
   const normalized = trimmed.toLowerCase();
   if (normalized === "gpt image 2") return "gpt-image-2";
   if (normalized === "gpt-image-2") return "gpt-image-2";
@@ -2800,6 +2823,10 @@ function getImageModelId(model: string) {
   if (normalized === "nano banana 2") return "nano banana 2";
 
   return /^gpt[-_.a-z0-9]+$/i.test(trimmed) ? trimmed : "gpt-image-2";
+}
+
+function getImageModelConfigId(model: string) {
+  return findApiSettingsDefaultModel("image", getImageModelId(model))?.id ?? findApiSettingsDefaultModel("image", model)?.id;
 }
 
 function getImageRatioForRequest(params: WorkflowImageParams) {
@@ -6269,6 +6296,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             prompt: instruction,
             imageUrls: modelImageUrls,
             model: getReasoningModelId(textParams.model),
+            modelConfigId: getReasoningModelConfigId(textParams.model),
             agentToolCall: true,
             mock: process.env.NEXT_PUBLIC_MINFLOW_WORKFLOW_AGENT_MOCK_AI === "true",
           }),
@@ -6972,6 +7000,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             lockUnmaskedPixels,
             pixelLockSourceImageUrl,
             model: getImageModelId(imageParams.model),
+            modelConfigId: getImageModelConfigId(imageParams.model),
           }),
         });
         const payload = (await response.json()) as {
@@ -8020,6 +8049,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             count: getImageCountForRequest(imageParams.multiplier),
             imageUrls: modelImageUrls,
             model: getImageModelId(imageParams.model),
+            modelConfigId: getImageModelConfigId(imageParams.model),
           }),
         });
         const payload = (await response.json()) as { images?: Array<{ url?: unknown }>; error?: unknown };

@@ -5,10 +5,11 @@ import {
   generateImage,
   generateImageWithChat,
   generateImageWithEdit,
-  getComflyConfig,
   getDefaultComflyImageTimeoutMs,
+  type ComflyRuntimeConfig,
   type GeneratedImage,
 } from "@/lib/comfly";
+import { resolveApiSettingsRuntimeConfig } from "@/lib/api-settings-resolver";
 import {
   classifyImageUrl,
   isPotentiallyConsumableImageUrl,
@@ -382,7 +383,7 @@ function logImageRouteDiagnostics(input: {
 }
 
 function shouldUseImageEditEndpoint(model: string | undefined) {
-  return (model || getComflyConfig().imageModel).toLowerCase().startsWith("gpt-image");
+  return (model || "gpt-image-2").toLowerCase().startsWith("gpt-image");
 }
 
 type ImageGenerationRouteInput = {
@@ -392,6 +393,8 @@ type ImageGenerationRouteInput = {
   count: number;
   imageUrls: string[];
   model?: string;
+  modelConfigId?: string;
+  runtimeConfig?: ComflyRuntimeConfig;
   maskDataUrl?: string;
   compositeMaskDataUrl?: string;
   lockUnmaskedPixels?: boolean;
@@ -646,8 +649,11 @@ function applyRedrawProcessMetadata(input: ImageGenerationRouteInput, result: Im
 
 export async function GET() {
   try {
-    const { imageModel } = getComflyConfig();
-    return NextResponse.json({ ok: true, model: imageModel });
+    const resolved = await resolveApiSettingsRuntimeConfig({ capability: "image", allowEnvFallback: true });
+    if (!resolved.ok) {
+      throw new Error(resolved.message);
+    }
+    return NextResponse.json({ ok: true, model: resolved.modelId, apiSettingsSource: resolved.source });
   } catch (error) {
     return NextResponse.json(
       { ok: false, error: error instanceof Error ? error.message : "Comfly is not configured" },
@@ -678,11 +684,22 @@ export async function POST(request: NextRequest) {
       maskDataUrl && lockUnmaskedPixels ? await createProviderMaskDataUrl(maskDataUrl, redrawCompositeProfileSelection.profile) : maskDataUrl;
     const pixelLockSourceImageUrl = normalizePixelLockSourceImageUrl(body.pixelLockSourceImageUrl, requestOrigin);
     const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
+    const modelConfigId = typeof body.modelConfigId === "string" && body.modelConfigId.trim() ? body.modelConfigId.trim() : undefined;
     if (!prompt && !maskDataUrl) {
       return NextResponse.json({ error: "Prompt is required" }, { status: 400 });
     }
     assertImageUrlPayloadFitsRouteBudget(imageUrls);
-    logImageRouteDiagnostics({ promptLength: prompt.length, imageUrls, ratio, resolution, quality, size, model, hasMask: Boolean(maskDataUrl) });
+    const runtimeConfig = await resolveApiSettingsRuntimeConfig({
+      capability: "image",
+      modelConfigId,
+      requestedModelId: model,
+      allowEnvFallback: true,
+    });
+    if (!runtimeConfig.ok) {
+      return NextResponse.json({ error: runtimeConfig.message }, { status: runtimeConfig.status === "missing_model" ? 400 : 500 });
+    }
+    const resolvedModel = runtimeConfig.modelId;
+    logImageRouteDiagnostics({ promptLength: prompt.length, imageUrls, ratio, resolution, quality, size, model: resolvedModel, hasMask: Boolean(maskDataUrl) });
 
     const generationInput = {
       prompt: maskDataUrl ? buildImageEditPrompt(prompt) : prompt,
@@ -690,7 +707,9 @@ export async function POST(request: NextRequest) {
       quality,
       count,
       imageUrls,
-      model,
+      model: resolvedModel,
+      modelConfigId: runtimeConfig.modelConfigId,
+      runtimeConfig,
       maskDataUrl: providerMaskDataUrl,
       compositeMaskDataUrl: maskDataUrl,
       lockUnmaskedPixels,

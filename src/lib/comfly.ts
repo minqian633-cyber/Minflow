@@ -7,6 +7,8 @@ import {
   isPotentiallyConsumableImageUrl,
   summarizeImageUrl,
 } from "./image-url-diagnostics";
+import { type ApiSettingsTab } from "./api-settings-defaults";
+import { resolveApiSettingsRuntimeConfig, type ApiSettingsRuntimeConfig } from "./api-settings-resolver";
 
 type ComflyJson = Record<string, unknown>;
 const DEFAULT_COMFLY_IMAGE_TIMEOUT_MS = 12 * 60 * 1000;
@@ -42,6 +44,8 @@ export interface GenerateImageInput {
   quality?: "low" | "medium" | "high";
   count?: number;
   model?: string;
+  modelConfigId?: string;
+  runtimeConfig?: ApiSettingsRuntimeConfig;
   imageUrls?: string[];
   maskDataUrl?: string;
   timeoutMs?: number;
@@ -51,6 +55,8 @@ export interface ReasoningInput {
   prompt?: string;
   messages?: ReasoningMessage[];
   model?: string;
+  modelConfigId?: string;
+  runtimeConfig?: ApiSettingsRuntimeConfig;
   timeoutMs?: number;
 }
 
@@ -121,11 +127,39 @@ export function getComflyConfig() {
   return { baseUrl, apiKey, imageModel, reasoningModel };
 }
 
-function endpoint(path: string) {
-  const { baseUrl } = getComflyConfig();
+type ComflyProviderConfig = Pick<ApiSettingsRuntimeConfig, "baseUrl" | "apiKey">;
+export type ComflyRuntimeConfig = ApiSettingsRuntimeConfig;
+type ComflyRequestOptions = {
+  timeoutMs?: number;
+  runtimeConfig?: ComflyProviderConfig;
+};
+
+async function resolveComflyRuntimeConfig(input: {
+  capability: ApiSettingsTab;
+  model?: string;
+  modelConfigId?: string;
+  runtimeConfig?: ApiSettingsRuntimeConfig;
+}) {
+  if (input.runtimeConfig) return input.runtimeConfig;
+
+  const resolved = await resolveApiSettingsRuntimeConfig({
+    capability: input.capability,
+    modelConfigId: input.modelConfigId,
+    requestedModelId: input.model,
+    allowEnvFallback: true,
+  });
+
+  if (!resolved.ok) {
+    throw new Error(resolved.message);
+  }
+
+  return resolved;
+}
+
+function endpoint(path: string, config: ComflyProviderConfig) {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
 
-  return `${baseUrl}${normalizedPath}`;
+  return `${config.baseUrl}${normalizedPath}`;
 }
 
 async function parseResponse(response: Response) {
@@ -207,8 +241,8 @@ function repairMojibake(value: string) {
   }
 }
 
-async function comflyPost(path: string, body: ComflyJson, options?: { timeoutMs?: number }) {
-  const { apiKey } = getComflyConfig();
+async function comflyPost(path: string, body: ComflyJson, options?: ComflyRequestOptions) {
+  const config = options?.runtimeConfig ?? getComflyConfig();
   const timeoutMs =
     typeof options?.timeoutMs === "number" && Number.isFinite(options.timeoutMs)
       ? Math.max(1, Math.floor(options.timeoutMs))
@@ -223,10 +257,10 @@ async function comflyPost(path: string, body: ComflyJson, options?: { timeoutMs?
 
   let response: Response;
   try {
-    response = await fetch(endpoint(path), {
+    response = await fetch(endpoint(path, config), {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${config.apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
@@ -260,8 +294,8 @@ async function comflyPost(path: string, body: ComflyJson, options?: { timeoutMs?
   return payload;
 }
 
-async function comflyPostFormData(path: string, body: FormData, options?: { timeoutMs?: number }) {
-  const { apiKey } = getComflyConfig();
+async function comflyPostFormData(path: string, body: FormData, options?: ComflyRequestOptions) {
+  const config = options?.runtimeConfig ?? getComflyConfig();
   const timeoutMs =
     typeof options?.timeoutMs === "number" && Number.isFinite(options.timeoutMs)
       ? Math.max(1, Math.floor(options.timeoutMs))
@@ -276,10 +310,10 @@ async function comflyPostFormData(path: string, body: FormData, options?: { time
 
   let response: Response;
   try {
-    response = await fetch(endpoint(path), {
+    response = await fetch(endpoint(path, config), {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${config.apiKey}`,
       },
       body,
       signal: controller?.signal,
@@ -312,15 +346,15 @@ async function comflyPostFormData(path: string, body: FormData, options?: { time
   return payload;
 }
 
-async function comflyPostWithNodeRequest(path: string, body: ComflyJson, options?: { timeoutMs?: number }) {
-  const { apiKey } = getComflyConfig();
+async function comflyPostWithNodeRequest(path: string, body: ComflyJson, options?: ComflyRequestOptions) {
+  const config = options?.runtimeConfig ?? getComflyConfig();
   const timeoutMs =
     typeof options?.timeoutMs === "number" && Number.isFinite(options.timeoutMs)
       ? Math.max(1, Math.floor(options.timeoutMs))
       : null;
   const effectiveTimeoutMs = timeoutMs ?? 0;
   const bodyText = JSON.stringify(body);
-  const requestUrl = new URL(endpoint(path));
+  const requestUrl = new URL(endpoint(path, config));
   const requestImpl = requestUrl.protocol === "https:" ? httpsRequest : httpRequest;
 
   return await new Promise<ComflyJson>((resolve, reject) => {
@@ -336,7 +370,7 @@ async function comflyPostWithNodeRequest(path: string, body: ComflyJson, options
       {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${apiKey}`,
+          Authorization: `Bearer ${config.apiKey}`,
           "Content-Type": "application/json",
           "Content-Length": Buffer.byteLength(bodyText).toString(),
         },
@@ -500,15 +534,21 @@ function extractGeneratedImages(payload: ComflyJson) {
 }
 
 export async function generateImageWithEdit(input: GenerateImageInput) {
-  const { imageModel } = getComflyConfig();
   const imageUrls = prepareComflyImageUrlsForRequest(input.imageUrls);
 
   if (imageUrls.length === 0) {
     return generateImage(input);
   }
 
+  const runtimeConfig = await resolveComflyRuntimeConfig({
+    capability: "image",
+    model: input.model,
+    modelConfigId: input.modelConfigId,
+    runtimeConfig: input.runtimeConfig,
+  });
+  const model = runtimeConfig.modelId;
   const formData = new FormData();
-  formData.set("model", input.model || imageModel);
+  formData.set("model", model);
   formData.set("prompt", input.prompt);
   formData.set("size", input.size || "1024x1024");
   formData.set("quality", input.quality || "high");
@@ -525,7 +565,7 @@ export async function generateImageWithEdit(input: GenerateImageInput) {
 
   if (process.env.NODE_ENV === "development") {
     console.info("[image-debug] comfly edit request", {
-      model: input.model || imageModel,
+      model,
       size: input.size || "1024x1024",
       quality: input.quality || "high",
       n: input.count || 1,
@@ -539,6 +579,7 @@ export async function generateImageWithEdit(input: GenerateImageInput) {
 
   const payload = await comflyPostFormData("/v1/images/edits", formData, {
     timeoutMs: input.timeoutMs ?? DEFAULT_COMFLY_IMAGE_TIMEOUT_MS,
+    runtimeConfig,
   });
 
   return { images: extractGeneratedImages(payload), raw: payload };
@@ -552,8 +593,13 @@ export async function generateImageWithEdit(input: GenerateImageInput) {
  * but /v1/chat/completions correctly processes multimodal content with image_url parts.
  */
 export async function generateImageWithChat(input: GenerateImageWithChatInput) {
-  const { imageModel } = getComflyConfig();
-  const model = input.model || imageModel;
+  const runtimeConfig = await resolveComflyRuntimeConfig({
+    capability: "image",
+    model: input.model,
+    modelConfigId: input.modelConfigId,
+    runtimeConfig: input.runtimeConfig,
+  });
+  const model = runtimeConfig.modelId;
   const imageUrls = prepareComflyImageUrlsForRequest(input.imageUrls);
 
   const content: ComflyJson[] = [{ type: "text", text: input.prompt }];
@@ -596,6 +642,7 @@ export async function generateImageWithChat(input: GenerateImageWithChatInput) {
 
   const payload = await comflyPost("/v1/chat/completions", body, {
     timeoutMs: input.timeoutMs ?? DEFAULT_COMFLY_IMAGE_TIMEOUT_MS,
+    runtimeConfig,
   });
 
   const images: GeneratedImage[] = [];
@@ -649,10 +696,15 @@ export async function generateImageWithChat(input: GenerateImageWithChatInput) {
 }
 
 export async function generateImage(input: GenerateImageInput) {
-  const { imageModel } = getComflyConfig();
+  const runtimeConfig = await resolveComflyRuntimeConfig({
+    capability: "image",
+    model: input.model,
+    modelConfigId: input.modelConfigId,
+    runtimeConfig: input.runtimeConfig,
+  });
   const imageUrls = prepareComflyImageUrlsForRequest(input.imageUrls);
   const body: ComflyJson = {
-    model: input.model || imageModel,
+    model: runtimeConfig.modelId,
     prompt: input.prompt,
     size: input.size || "1:1",
     quality: input.quality || "high",
@@ -678,6 +730,7 @@ export async function generateImage(input: GenerateImageInput) {
 
   const payload = await comflyPostWithNodeRequest("/v1/images/generations", body, {
     timeoutMs: input.timeoutMs ?? DEFAULT_COMFLY_IMAGE_TIMEOUT_MS,
+    runtimeConfig,
   });
 
   return { images: extractGeneratedImages(payload), raw: payload };
@@ -688,16 +741,21 @@ export function getDefaultComflyImageTimeoutMs() {
 }
 
 export async function runReasoning(input: ReasoningInput) {
-  const { reasoningModel } = getComflyConfig();
+  const runtimeConfig = await resolveComflyRuntimeConfig({
+    capability: "chat",
+    model: input.model,
+    modelConfigId: input.modelConfigId,
+    runtimeConfig: input.runtimeConfig,
+  });
   const messages =
     input.messages && input.messages.length > 0
       ? input.messages
       : [{ role: "user" as const, content: input.prompt || "" }];
 
   const payload = await comflyPost("/v1/chat/completions", {
-    model: input.model || reasoningModel,
+    model: runtimeConfig.modelId,
     messages,
-  }, { timeoutMs: input.timeoutMs });
+  }, { timeoutMs: input.timeoutMs, runtimeConfig });
 
   const choices = Array.isArray(payload.choices) ? payload.choices : [];
   const firstChoice = choices[0];

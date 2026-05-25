@@ -33,15 +33,23 @@ function normalizeBaseUrl(value) {
 
 function resolveForTest(settings, tab, modelConfigId, env = {}) {
   const model = settings.models[tab][modelConfigId];
+  const modelBaseUrl = normalizeBaseUrl(model?.baseUrl);
+  const globalBaseUrl = normalizeBaseUrl(settings.global.baseUrl);
+  const envBaseUrl = normalizeBaseUrl(env.COMFLY_API_BASE_URL);
+  const modelApiKey = model?.apiKey?.trim() || "";
+  const globalApiKey = settings.global.apiKey.trim();
+  const envApiKey = env.COMFLY_API_KEY?.trim() || "";
   return {
-    baseUrl: normalizeBaseUrl(model?.baseUrl) || normalizeBaseUrl(settings.global.baseUrl) || normalizeBaseUrl(env.COMFLY_API_BASE_URL),
-    apiKey: model?.apiKey?.trim() || settings.global.apiKey.trim() || env.COMFLY_API_KEY?.trim() || "",
+    source: modelBaseUrl || modelApiKey ? "model" : globalBaseUrl || globalApiKey ? "global" : envBaseUrl || envApiKey ? "env" : "missing",
+    baseUrl: modelBaseUrl || globalBaseUrl || envBaseUrl,
+    apiKey: modelApiKey || globalApiKey || envApiKey,
     modelId: model?.modelId?.trim() || "",
   };
 }
 
 const defaultsSource = read("src/lib/api-settings-defaults.ts");
 const storeSource = read("src/lib/api-settings-store.ts");
+const resolverSource = read("src/lib/api-settings-resolver.ts");
 const settingsRouteSource = read("src/app/api/api-settings/route.ts");
 const testRouteSource = read("src/app/api/api-settings/test/route.ts");
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
@@ -65,6 +73,16 @@ assertIncludes(storeSource, "rename(tempFilePath, filePath)", "atomic settings w
 assertIncludes(storeSource, "COMFLY_API_BASE_URL", "env base url fallback for test resolver");
 assertIncludes(storeSource, "COMFLY_API_KEY", "env api key fallback for test resolver");
 assertNotIncludes(storeSource, "displayName", "server-side settings store");
+
+assertIncludes(resolverSource, "resolveApiSettingsRuntimeConfig", "runtime resolver export");
+assertIncludes(resolverSource, "readApiSettingsFile", "runtime resolver reads server-side settings");
+assertIncludes(resolverSource, "? \"model\" : \"global\"", "runtime resolver model/global source");
+assertIncludes(resolverSource, "source: \"env\"", "runtime resolver env source");
+assertIncludes(resolverSource, "COMFLY_API_BASE_URL", "runtime resolver env base url fallback");
+assertIncludes(resolverSource, "COMFLY_API_KEY", "runtime resolver env api key fallback");
+assertIncludes(resolverSource, "Video 模型运行时解析暂未实现", "runtime resolver video unsupported");
+assertIncludes(resolverSource, "toApiSettingsRuntimeDiagnostics", "runtime resolver diagnostics helper");
+assertNotIncludes(resolverSource, "testStates", "runtime resolver must ignore UI test state");
 
 assertIncludes(settingsRouteSource, "readApiSettingsFile", "settings GET route");
 assertIncludes(settingsRouteSource, "writeApiSettingsFile", "settings POST route");
@@ -90,9 +108,20 @@ assertIncludes(workflowCanvasSource, "displayName", "UI display name separation"
 assertIncludes(workflowCanvasSource, "modelId", "UI request model id separation");
 assertNotIncludes(workflowCanvasSource, "writeApiSettingsState(apiSettings)", "localStorage primary persistence effect");
 
-assertNotIncludes(comflySource, "api-settings-store", "comfly runtime settings resolver");
-assertNotIncludes(reasonRouteSource, "api-settings-store", "reason route runtime settings resolver");
-assertNotIncludes(imageRouteSource, "api-settings-store", "image route runtime settings resolver");
+assertIncludes(comflySource, "resolveApiSettingsRuntimeConfig", "comfly runtime settings resolver");
+assertIncludes(comflySource, "runtimeConfig?: ApiSettingsRuntimeConfig", "comfly runtime config threading");
+assertIncludes(comflySource, "options?.runtimeConfig ?? getComflyConfig()", "comfly env fallback preservation");
+assertIncludes(comflySource, "model: runtimeConfig.modelId", "comfly image generation resolved model");
+assertIncludes(comflySource, "model: runtimeConfig.modelId", "comfly reasoning resolved model");
+assertIncludes(reasonRouteSource, "resolveApiSettingsRuntimeConfig", "reason route runtime settings resolver");
+assertIncludes(reasonRouteSource, "toApiSettingsRuntimeDiagnostics", "reason route safe diagnostics");
+assertIncludes(reasonRouteSource, "modelConfigId", "reason route modelConfigId input");
+assertIncludes(reasonRouteSource, "runtimeConfig", "reason route runtime config threading");
+assertIncludes(imageRouteSource, "resolveApiSettingsRuntimeConfig", "image route runtime settings resolver");
+assertIncludes(imageRouteSource, "modelConfigId", "image route modelConfigId input");
+assertIncludes(imageRouteSource, "runtimeConfig", "image route runtime config threading");
+assertNotIncludes(reasonRouteSource, "apiKey", "reason route diagnostics should not expose api key");
+assertNotIncludes(imageRouteSource, "apiKey", "image route diagnostics should not expose api key");
 assertNotIncludes(projectStorageSource, "api-settings", "canvas project storage should not persist API settings");
 assertNotIncludes(workflowDataSource, "apiSettings", "workflow document should not persist API settings");
 
@@ -139,12 +168,14 @@ assert.equal(normalizeBaseUrl(" https://api.example/v1/ "), "https://api.example
 assert.equal(normalizeBaseUrl("https://api.example////"), "https://api.example");
 
 assert.deepEqual(resolveForTest(sampleSettings, "chat", "chat-gpt-5-4"), {
+  source: "global",
   baseUrl: "https://global.example",
   apiKey: "global-key",
   modelId: "gpt-5.4",
 });
 
 assert.deepEqual(resolveForTest(sampleSettings, "chat", "chat-gemini-3-1-pro"), {
+  source: "model",
   baseUrl: "https://model.example",
   apiKey: "model-key",
   modelId: "gemini-3.1-pro",
@@ -172,6 +203,7 @@ assert.deepEqual(
     { COMFLY_API_BASE_URL: "https://env.example/v1", COMFLY_API_KEY: "env-key" }
   ),
   {
+    source: "env",
     baseUrl: "https://env.example",
     apiKey: "env-key",
     modelId: "gpt-5.4",
@@ -179,5 +211,6 @@ assert.deepEqual(
 );
 
 assert.equal(JSON.stringify(sampleSettings).includes("displayName"), false);
+assert.equal(JSON.stringify({ apiSettingsSource: "model", resolvedModelId: "gpt-5.4" }).includes("apiKey"), false);
 
 console.log("API settings verification passed.");
