@@ -138,7 +138,7 @@ function getEnvModelId(capability: ApiSettingsTab) {
 
 function resolveEnvFallback(input: {
   capability: ApiSettingsTab;
-  modelId: string;
+  requestedModelId?: string;
   allowEnvFallback: boolean;
 }): ApiSettingsRuntimeResolveResult {
   if (!input.allowEnvFallback) {
@@ -151,7 +151,7 @@ function resolveEnvFallback(input: {
 
   const baseUrl = normalizeApiSettingsBaseUrl(process.env.COMFLY_API_BASE_URL);
   const apiKey = process.env.COMFLY_API_KEY?.trim() || "";
-  const modelId = input.modelId || getEnvModelId(input.capability);
+  const modelId = input.requestedModelId?.trim() || getEnvModelId(input.capability);
 
   if (!baseUrl || !apiKey || !modelId) {
     return {
@@ -225,7 +225,7 @@ export async function resolveApiSettingsRuntimeConfig(
 
   const envFallback = resolveEnvFallback({
     capability: input.capability,
-    modelId,
+    requestedModelId: input.modelConfigId ? undefined : normalizeModelId(input.requestedModelId),
     allowEnvFallback,
   });
 
