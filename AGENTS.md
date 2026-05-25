@@ -223,3 +223,16 @@ npm.cmd run verify:canvas-history
 - 是否还有需要 Min 手动检查的地方
 
 如果验证失败，不要假装通过；说明失败命令、关键错误和下一步建议。
+
+## Graphify integration
+
+Graphify may be used as an optional project graph tool for Minflow.
+
+Rules:
+- Graphify is an advisory tool, not a hard dependency.
+- Do not assume `graphify-out/` exists unless it is present in the working tree.
+- Do not run full-project Graphify scans unless Min explicitly approves the scope.
+- Do not run `graphify update .` automatically after every code change.
+- If Graphify is unavailable, missing, stale, or fails, fall back to `rg`, source reading, docs, `AGENTS.md`, and tests.
+- Graphify output such as `graphify-out/`, `graph.html`, `graph.json`, `GRAPH_REPORT.md`, and `.graphify/` is generated output and must not be committed unless Min explicitly approves.
+- The project-specific `project-graph-memory` Skill remains the primary workflow for deciding when and how to use project graph context.
