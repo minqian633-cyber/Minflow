@@ -179,6 +179,104 @@ function assertTextToImageCleanResult(result, label) {
   ]);
 }
 
+function createMockSemanticTurnPlan(overrides = {}) {
+  const { contextPolicy, ...rest } = overrides;
+  return {
+    userGoalType: "image_result",
+    executionIntent: "text_to_image",
+    requiresCanvasExecution: true,
+    assistantReply: "我会先理解你的目标。",
+    intentSummary: "Mock semantic dry-run plan.",
+    confidence: 0.9,
+    needsClarification: false,
+    ...rest,
+    contextPolicy: {
+      useMessageImages: false,
+      useSelectedImage: false,
+      useCurrentImage: false,
+      usePreviousImageAnalysis: false,
+      usePreviousGeneratedImage: false,
+      ignoreAmbientImages: true,
+      reason: "Mock semantic dry-run context policy.",
+      ...(contextPolicy ?? {}),
+    },
+  };
+}
+
+function createMockSemanticTurnResult(scenario, userMessage) {
+  const normalized = userMessage.replace(/\s+/g, "");
+  if (scenario === "semantic_brain_failed_text_to_image") {
+    return {
+      plan: createMockSemanticTurnPlan({
+        userGoalType: "normal_answer",
+        executionIntent: "none",
+        requiresCanvasExecution: false,
+        contextPolicy: { ignoreAmbientImages: true },
+        intentSummary: "Semantic brain failed open.",
+        confidence: 0,
+      }),
+      failureReason: "mock_semantic_turn_failure",
+    };
+  }
+  if (scenario === "semantic_disagrees_text_to_image") {
+    return {
+      plan: createMockSemanticTurnPlan({
+        userGoalType: "normal_answer",
+        executionIntent: "none",
+        requiresCanvasExecution: false,
+        contextPolicy: { ignoreAmbientImages: true },
+        intentSummary: "Mock disagreement with gateway.",
+        confidence: 0.8,
+      }),
+    };
+  }
+  if (scenario === "normal_chat" || normalized.includes("能做什么") || normalized.includes("支持什么")) {
+    return {
+      plan: createMockSemanticTurnPlan({
+        userGoalType: "normal_answer",
+        executionIntent: "none",
+        requiresCanvasExecution: false,
+        contextPolicy: { ignoreAmbientImages: true },
+        intentSummary: "Capability or ordinary chat question.",
+      }),
+    };
+  }
+  if (scenario === "image_question") {
+    return {
+      plan: createMockSemanticTurnPlan({
+        userGoalType: "image_analysis",
+        executionIntent: "image_question",
+        requiresCanvasExecution: false,
+        contextPolicy: { useSelectedImage: true, ignoreAmbientImages: false },
+        intentSummary: "Image analysis request.",
+      }),
+    };
+  }
+  if (scenario.startsWith("current_image_delta")) {
+    return {
+      plan: createMockSemanticTurnPlan({
+        userGoalType: "image_edit_result",
+        executionIntent: "current_image_delta",
+        requiresCanvasExecution: true,
+        contextPolicy: { useCurrentImage: true, useSelectedImage: true, ignoreAmbientImages: false },
+        intentSummary: "Current image edit request.",
+      }),
+    };
+  }
+  if (scenario.startsWith("reference") || normalized.includes("根据分析")) {
+    return {
+      plan: createMockSemanticTurnPlan({
+        userGoalType: "reference_image_result",
+        executionIntent: "reference_image_generation",
+        requiresCanvasExecution: true,
+        contextPolicy: { useMessageImages: true, usePreviousImageAnalysis: normalized.includes("根据分析"), ignoreAmbientImages: false },
+        intentSummary: "Reference-based image request.",
+      }),
+    };
+  }
+  return { plan: createMockSemanticTurnPlan() };
+}
+
 function createHarness(scenario) {
   const events = [];
   const switchingPolicyModule = loadTsModule("src/lib/workflow-agent/visual-task-switching-policy.ts");
@@ -228,6 +326,9 @@ function createHarness(scenario) {
         reason: "E2E visual route harness keeps web search out of visual routes.",
       }),
       hasExplicitFreshIntent: () => false,
+    },
+    "./agent-semantic-turn-planner": {
+      planSemanticTurn: async ({ userMessage }) => createMockSemanticTurnResult(scenario, userMessage),
     },
     "./agent-templates": {
       buildWorkflowAgentTemplatePlan: () => null,
@@ -683,7 +784,14 @@ function createHarness(scenario) {
     },
     "./visual-text-to-image-planner": {
       planTextToImage: async ({ userMessage }) => {
-        if (!["text_to_image", "visual_agent_turn_new_text_misuses_previous_analysis"].includes(scenario)) {
+        if (
+          ![
+            "text_to_image",
+            "semantic_brain_failed_text_to_image",
+            "semantic_disagrees_text_to_image",
+            "visual_agent_turn_new_text_misuses_previous_analysis",
+          ].includes(scenario)
+        ) {
           throw new Error(`Unexpected text-to-image planner call in ${scenario}`);
         }
         return {
@@ -800,6 +908,29 @@ assertPromptClean(getPrompt(textResult.response), "text_to_image prompt", [
   "preserve current image",
   "keep existing text/layout",
 ]);
+
+const semanticFailureTextResult = await runScenario(
+  "semantic_brain_failed_text_to_image",
+  baseInput("Generate an image of a purple fan outdoors.")
+);
+assert(semanticFailureTextResult.diagnostic.gatewayRoute === "text_to_image", "semantic failure keeps gateway route");
+assert(semanticFailureTextResult.diagnostic.executedRoute === "text_to_image", "semantic failure keeps executed route");
+assert(semanticFailureTextResult.diagnostic.plannerUsed === "text_to_image_planner", "semantic failure still uses old planner");
+assert(semanticFailureTextResult.diagnostic.semanticFailureReason === "mock_semantic_turn_failure", "semantic failure diagnostic");
+assert(semanticFailureTextResult.diagnostic.semanticDisagreesWithGateway === true, "semantic failure disagreement is diagnostic only");
+assert(semanticFailureTextResult.diagnostic.createdImageNode, "semantic failure old chain still creates image node");
+assert(semanticFailureTextResult.diagnostic.calledRunImageGeneration, "semantic failure old chain still schedules generation");
+assert(hasRunImageGeneration(semanticFailureTextResult.response), "semantic failure old chain tool call remains");
+
+const semanticDisagreeTextResult = await runScenario(
+  "semantic_disagrees_text_to_image",
+  baseInput("Generate an image of a purple fan outdoors.")
+);
+assert(semanticDisagreeTextResult.diagnostic.gatewayRoute === "text_to_image", "semantic disagreement keeps gateway route");
+assert(semanticDisagreeTextResult.diagnostic.executedRoute === "text_to_image", "semantic disagreement keeps executed route");
+assert(semanticDisagreeTextResult.diagnostic.semanticDisagreesWithGateway === true, "semantic disagreement recorded");
+assert(semanticDisagreeTextResult.diagnostic.plannerUsed === "text_to_image_planner", "semantic disagreement does not change planner");
+assert(hasRunImageGeneration(semanticDisagreeTextResult.response), "semantic disagreement old chain tool call remains");
 
 const referenceResult = await runScenario(
   "reference_person_product",

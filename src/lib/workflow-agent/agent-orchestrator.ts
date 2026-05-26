@@ -16,10 +16,13 @@ import { planVisualTaskWithGPT } from "./visual-task-planner";
 import { validateFinalImagePromptForImageGeneration } from "./final-image-prompt-validator";
 import {
   decideVisualTaskRoute,
+  type VisualAgentSemanticTurnDryRunDiagnostic,
   type VisualAgentTurnPlannerDryRunDiagnostic,
   type VisualTaskGatewayDecision,
   type VisualTaskRuntimeDiagnostic,
 } from "./visual-task-gateway";
+import { planSemanticTurn, type AgentSemanticTurnPlannerResult } from "./agent-semantic-turn-planner";
+import type { AgentSemanticExecutionIntent } from "./agent-semantic-turn-schemas";
 import { planTextToImage } from "./visual-text-to-image-planner";
 import { validateTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
 import { planImageQuestion, type ImageQuestionPlan } from "./image-question-planner";
@@ -1998,6 +2001,39 @@ function buildTurnPlannerDryRunDiagnostic(input: {
   };
 }
 
+function expectedGatewayRoutesForSemanticIntent(intent: AgentSemanticExecutionIntent): Set<VisualTaskGatewayDecision["route"]> {
+  if (intent === "none") return new Set(["normal_chat", "clarification_needed"]);
+  if (intent === "web_assisted_chat") return new Set(["normal_chat", "web_assisted_chat"]);
+  if (intent === "text_to_image") return new Set(["text_to_image", "reference_image_generation"]);
+  if (intent === "image_question") return new Set(["image_question", "clarification_needed"]);
+  if (intent === "current_image_delta") return new Set(["current_image_delta", "clarification_needed"]);
+  if (intent === "reference_image_generation") return new Set(["reference_image_generation", "text_to_image", "clarification_needed"]);
+  if (intent === "crop_image" || intent === "outpaint_image") return new Set(["unsupported", "clarification_needed"]);
+  return new Set(["unsupported"]);
+}
+
+function buildSemanticTurnDryRunDiagnostic(input: {
+  result: AgentSemanticTurnPlannerResult;
+  existingGatewayRoute: VisualTaskGatewayDecision["route"];
+}): VisualAgentSemanticTurnDryRunDiagnostic {
+  const plan = input.result.plan;
+  const expectedRoutes = expectedGatewayRoutesForSemanticIntent(plan.executionIntent);
+  return {
+    semanticUserGoalType: plan.userGoalType,
+    semanticExecutionIntent: plan.executionIntent,
+    semanticRequiresCanvasExecution: plan.requiresCanvasExecution,
+    semanticIgnoreAmbientImages: plan.contextPolicy.ignoreAmbientImages,
+    semanticUseSelectedImage: plan.contextPolicy.useSelectedImage,
+    semanticUseCurrentImage: plan.contextPolicy.useCurrentImage,
+    semanticUseMessageImages: plan.contextPolicy.useMessageImages,
+    semanticConfidence: plan.confidence,
+    semanticNeedsClarification: plan.needsClarification,
+    semanticFailureReason: input.result.failureReason ? clampText(input.result.failureReason, 160) : undefined,
+    existingGatewayRoute: input.existingGatewayRoute,
+    semanticDisagreesWithGateway: !expectedRoutes.has(input.existingGatewayRoute),
+  };
+}
+
 function parseRequestedImageCount(message: string) {
   const normalized = message.replace(/\s+/g, "");
   const digitMatch = normalized.match(/([1-4])(?:张|个|版|款|幅)?/);
@@ -2222,10 +2258,22 @@ function getGatewayRuntimeDiagnosticFields(
   | "existingGatewayRoute"
   | "turnPlannerDisagreesWithGateway"
   | "turnPlannerFailureReason"
+  | "semanticUserGoalType"
+  | "semanticExecutionIntent"
+  | "semanticRequiresCanvasExecution"
+  | "semanticIgnoreAmbientImages"
+  | "semanticUseSelectedImage"
+  | "semanticUseCurrentImage"
+  | "semanticUseMessageImages"
+  | "semanticConfidence"
+  | "semanticNeedsClarification"
+  | "semanticFailureReason"
+  | "semanticDisagreesWithGateway"
 > {
   return {
     ...getTaskSwitchingRuntimeDiagnosticFields(decision?.taskSwitchingDecision),
     ...(decision?.turnPlannerDryRunDiagnostic ?? {}),
+    ...(decision?.semanticTurnDryRunDiagnostic ?? {}),
   };
 }
 
@@ -4179,6 +4227,25 @@ export async function runWorkflowAgentOrchestrator(
     reason: visualTaskGatewayDecision.reason,
     shouldRunImageGeneration: visualTaskGatewayDecision.shouldRunImageGeneration,
     diagnostic: visualTaskGatewayDecision.diagnostic,
+  });
+
+  const semanticTurnResult = await planSemanticTurn({
+    userMessage: input.message,
+    conversation: input.conversation,
+    canvasContext: input.canvasContext,
+    visualTaskContextPack,
+    model: input.options?.plannerModel,
+  });
+  visualTaskGatewayDecision = {
+    ...visualTaskGatewayDecision,
+    semanticTurnDryRunDiagnostic: buildSemanticTurnDryRunDiagnostic({
+      result: semanticTurnResult,
+      existingGatewayRoute: visualTaskGatewayDecision.route,
+    }),
+  };
+  logPlannerEvent("semantic_turn_brain_diagnostic", {
+    ...visualTaskGatewayDecision.semanticTurnDryRunDiagnostic,
+    executorPhase: "planning_diagnostic",
   });
 
   const hasVisualTaskContextImages =

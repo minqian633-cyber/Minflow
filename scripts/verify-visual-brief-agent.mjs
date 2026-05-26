@@ -132,6 +132,8 @@ const visualAgentTurnSchemas = read("src/lib/workflow-agent/visual-agent-turn-sc
 const visualAgentTurnPlanner = read("src/lib/workflow-agent/visual-agent-turn-planner.ts");
 const visualTextToImageSchemas = read("src/lib/workflow-agent/visual-text-to-image-schemas.ts");
 const visualTextToImagePlanner = read("src/lib/workflow-agent/visual-text-to-image-planner.ts");
+const semanticTurnSchemas = read("src/lib/workflow-agent/agent-semantic-turn-schemas.ts");
+const semanticTurnPlanner = read("src/lib/workflow-agent/agent-semantic-turn-planner.ts");
 const imageQuestionPlanner = read("src/lib/workflow-agent/image-question-planner.ts");
 const normalChatPlanner = read("src/lib/workflow-agent/normal-chat-planner.ts");
 const workflowAgentRunRoute = read("src/app/api/workflow-agent/run/route.ts");
@@ -909,6 +911,29 @@ assertNotIncludes(normalChatPlanner, "aspectRatio", "normal chat planner must no
 assertIncludes(normalChatPlanner, "finalImagePrompt", "normal chat planner explicitly forbids image prompts");
 assertIncludes(normalChatPlanner, "run_image_generation", "normal chat planner explicitly forbids image generation internals");
 
+assertIncludes(semanticTurnSchemas, "AgentSemanticTurnPlan", "semantic turn schema exports plan type");
+assertIncludes(semanticTurnSchemas, "userGoalType", "semantic turn schema includes user goal type");
+assertIncludes(semanticTurnSchemas, "executionIntent", "semantic turn schema includes execution intent");
+assertIncludes(semanticTurnSchemas, "requiresCanvasExecution", "semantic turn schema includes canvas execution flag");
+assertIncludes(semanticTurnSchemas, "ignoreAmbientImages", "semantic turn schema includes ambient image policy");
+assertIncludes(semanticTurnSchemas, "createAgentSemanticTurnFallbackPlan", "semantic turn schema has fail-open fallback");
+assertIncludes(semanticTurnSchemas, "run_image_generation", "semantic turn schema forbids internal tool terms");
+assertIncludes(semanticTurnSchemas, "apiKey", "semantic turn schema forbids key leakage");
+assertIncludes(semanticTurnPlanner, "You are the Minflow semantic agent turn brain.", "semantic turn planner uses semantic brain system prompt");
+assertIncludes(semanticTurnPlanner, "real goal, not explicit tool words", "semantic turn planner prioritizes semantic intent");
+assertIncludes(semanticTurnPlanner, "does not need to say", "semantic turn planner does not require explicit canvas commands");
+assertIncludes(semanticTurnPlanner, "ignoreAmbientImages=true", "semantic turn planner protects fresh text-to-image from ambient images");
+assertIncludes(semanticTurnPlanner, "web failure must not block normal answer", "semantic turn planner keeps web fail-open");
+assertIncludes(semanticTurnPlanner, "runReasoning", "semantic turn planner reuses existing reasoning path");
+assertIncludes(orchestrator, "planSemanticTurn", "orchestrator runs semantic turn brain dry-run");
+assertIncludes(orchestrator, "semantic_turn_brain_diagnostic", "orchestrator logs semantic dry-run diagnostic");
+assertIncludes(orchestrator, "semanticTurnDryRunDiagnostic", "orchestrator stores semantic diagnostic on gateway decision");
+assertIncludes(orchestrator, "semanticDisagreesWithGateway", "orchestrator records semantic/gateway disagreement");
+assertIncludes(visualTaskGateway, "VisualAgentSemanticTurnDryRunDiagnostic", "visual task runtime diagnostic has semantic dry-run type");
+assertIncludes(visualTaskGateway, "semanticUserGoalType", "runtime diagnostic records semantic user goal");
+assertIncludes(visualTaskGateway, "semanticExecutionIntent", "runtime diagnostic records semantic execution intent");
+assertIncludes(visualTaskGateway, "semanticIgnoreAmbientImages", "runtime diagnostic records ambient image policy");
+
 let mockNormalChatContent = "";
 const { planNormalChatAnswer } = loadTsRuntime("src/lib/workflow-agent/normal-chat-planner.ts", {
   "@/lib/comfly": {
@@ -967,6 +992,337 @@ assertNotIncludes(
   "这次普通回答没有稳定返回",
   "empty normal chat fallback should still be a useful answer"
 );
+
+const semanticSchemasRuntime = loadTsRuntime("src/lib/workflow-agent/agent-semantic-turn-schemas.ts", {
+  zod: require("zod"),
+});
+let mockSemanticPlan = null;
+const semanticPlannerRuntime = loadTsRuntime("src/lib/workflow-agent/agent-semantic-turn-planner.ts", {
+  "@/lib/comfly": {
+    getComflyConfig: () => ({ reasoningModel: "mock-reasoning" }),
+    runReasoning: async () => ({ content: JSON.stringify(mockSemanticPlan) }),
+  },
+  "./agent-semantic-turn-schemas": semanticSchemasRuntime,
+});
+
+function semanticPlan(overrides) {
+  return {
+    userGoalType: "normal_answer",
+    executionIntent: "none",
+    requiresCanvasExecution: false,
+    contextPolicy: {
+      useMessageImages: false,
+      useSelectedImage: false,
+      useCurrentImage: false,
+      usePreviousImageAnalysis: false,
+      usePreviousGeneratedImage: false,
+      ignoreAmbientImages: true,
+      reason: "The user wants a normal answer.",
+    },
+    assistantReply: "我先理解你的目标。",
+    intentSummary: "Normal answer.",
+    confidence: 0.9,
+    needsClarification: false,
+    ...overrides,
+    contextPolicy: {
+      useMessageImages: false,
+      useSelectedImage: false,
+      useCurrentImage: false,
+      usePreviousImageAnalysis: false,
+      usePreviousGeneratedImage: false,
+      ignoreAmbientImages: true,
+      reason: "Semantic context policy.",
+      ...(overrides.contextPolicy ?? {}),
+    },
+  };
+}
+
+async function assertSemanticCase(label, input, plan, expected) {
+  mockSemanticPlan = plan;
+  const result = await semanticPlannerRuntime.planSemanticTurn({
+    userMessage: input.message,
+    canvasContext: input.canvasContext,
+    visualTaskContextPack: input.visualTaskContextPack,
+    conversation: input.conversation,
+    model: "mock-reasoning",
+  });
+  const actual = result.plan;
+  for (const [key, value] of Object.entries(expected)) {
+    const actualValue = key.startsWith("contextPolicy.")
+      ? actual.contextPolicy[key.slice("contextPolicy.".length)]
+      : actual[key];
+    if (actualValue !== value) {
+      throw new Error(`${label}: expected ${key}=${value}, got ${actualValue}`);
+    }
+  }
+}
+
+const selectedImageCanvasContext = {
+  selectedNodeIds: ["selected-image"],
+  selectedEdgeIds: [],
+  focusedNodeId: "selected-image",
+  viewport: { x: 0, y: 0, zoom: 1 },
+  nodes: [
+    {
+      id: "selected-image",
+      kind: "image",
+      title: "Selected image",
+      eyebrow: "",
+      status: "success",
+      position: { x: 0, y: 0 },
+      prompt: "",
+      model: "",
+      referenceCount: 0,
+      references: [],
+    },
+  ],
+  edges: [],
+};
+const selectedImageContextPack = {
+  messageImages: [],
+  selectedImages: [
+    {
+      imageId: "selected-image",
+      nodeId: "selected-image",
+      label: "Selected image",
+      source: "selected_node",
+      imageUrl: "https://mock.local/selected-image.png",
+      reason: "Selected image.",
+    },
+  ],
+  currentImageCandidates: [],
+  recentVisualBriefTasks: [],
+};
+const previousAnalysisConversation = [
+  {
+    id: "assistant-analysis",
+    role: "assistant",
+    content: "这张图可以优化主体层级。",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    imageQuestionContext: {
+      type: "image_question",
+      status: "success",
+      hasReadableImage: true,
+      answerSummary: "Main subject can be clearer.",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+  },
+];
+
+await assertSemanticCase(
+  "semantic lion image",
+  { message: "我需要一张狮子的图片" },
+  semanticPlan({
+    userGoalType: "image_result",
+    executionIntent: "text_to_image",
+    requiresCanvasExecution: true,
+    contextPolicy: { ignoreAmbientImages: true },
+    intentSummary: "User wants a new lion image.",
+  }),
+  {
+    userGoalType: "image_result",
+    executionIntent: "text_to_image",
+    requiresCanvasExecution: true,
+    "contextPolicy.ignoreAmbientImages": true,
+  }
+);
+
+await assertSemanticCase(
+  "semantic lion avatar",
+  { message: "来个狮子头像" },
+  semanticPlan({
+    userGoalType: "image_result",
+    executionIntent: "text_to_image",
+    requiresCanvasExecution: true,
+    intentSummary: "User wants a new lion avatar.",
+  }),
+  {
+    userGoalType: "image_result",
+    executionIntent: "text_to_image",
+    requiresCanvasExecution: true,
+  }
+);
+
+await assertSemanticCase(
+  "semantic lion prompt text",
+  { message: "帮我写一个狮子图片提示词" },
+  semanticPlan({
+    userGoalType: "prompt_text",
+    executionIntent: "none",
+    requiresCanvasExecution: false,
+    intentSummary: "User wants prompt text only.",
+  }),
+  {
+    userGoalType: "prompt_text",
+    executionIntent: "none",
+    requiresCanvasExecution: false,
+  }
+);
+
+await assertSemanticCase(
+  "semantic lion normal answer",
+  { message: "狮子是什么动物？" },
+  semanticPlan({
+    userGoalType: "normal_answer",
+    executionIntent: "none",
+    requiresCanvasExecution: false,
+    intentSummary: "User asks a factual explanation.",
+  }),
+  {
+    userGoalType: "normal_answer",
+    executionIntent: "none",
+    requiresCanvasExecution: false,
+  }
+);
+
+await assertSemanticCase(
+  "semantic selected image ignored for fresh lion image",
+  {
+    message: "我需要一张狮子的图片",
+    canvasContext: selectedImageCanvasContext,
+    visualTaskContextPack: selectedImageContextPack,
+  },
+  semanticPlan({
+    userGoalType: "image_result",
+    executionIntent: "text_to_image",
+    requiresCanvasExecution: true,
+    contextPolicy: { ignoreAmbientImages: true, useSelectedImage: false },
+    intentSummary: "Fresh text-to-image should ignore selected images.",
+  }),
+  {
+    userGoalType: "image_result",
+    executionIntent: "text_to_image",
+    "contextPolicy.ignoreAmbientImages": true,
+    "contextPolicy.useSelectedImage": false,
+  }
+);
+
+await assertSemanticCase(
+  "semantic selected image analysis",
+  {
+    message: "分析下这张图",
+    canvasContext: selectedImageCanvasContext,
+    visualTaskContextPack: selectedImageContextPack,
+  },
+  semanticPlan({
+    userGoalType: "image_analysis",
+    executionIntent: "image_question",
+    requiresCanvasExecution: false,
+    contextPolicy: { ignoreAmbientImages: false, useSelectedImage: true },
+    intentSummary: "User asks to analyze the selected image.",
+  }),
+  {
+    userGoalType: "image_analysis",
+    executionIntent: "image_question",
+    requiresCanvasExecution: false,
+    "contextPolicy.useSelectedImage": true,
+  }
+);
+
+await assertSemanticCase(
+  "semantic selected image night edit",
+  {
+    message: "把这张图改成夜晚",
+    canvasContext: selectedImageCanvasContext,
+    visualTaskContextPack: selectedImageContextPack,
+  },
+  semanticPlan({
+    userGoalType: "image_edit_result",
+    executionIntent: "current_image_delta",
+    requiresCanvasExecution: true,
+    contextPolicy: { ignoreAmbientImages: false, useSelectedImage: true },
+    intentSummary: "User wants to edit the selected image into night.",
+  }),
+  {
+    userGoalType: "image_edit_result",
+    executionIntent: "current_image_delta",
+    requiresCanvasExecution: true,
+    "contextPolicy.useSelectedImage": true,
+  }
+);
+
+await assertSemanticCase(
+  "semantic previous analysis regeneration",
+  {
+    message: "根据刚才分析重新生成一版",
+    conversation: previousAnalysisConversation,
+  },
+  semanticPlan({
+    userGoalType: "image_result",
+    executionIntent: "reference_image_generation",
+    requiresCanvasExecution: true,
+    contextPolicy: { usePreviousImageAnalysis: true, ignoreAmbientImages: false },
+    intentSummary: "User wants a new image from previous image analysis.",
+  }),
+  {
+    userGoalType: "image_result",
+    executionIntent: "reference_image_generation",
+    requiresCanvasExecution: true,
+    "contextPolicy.usePreviousImageAnalysis": true,
+  }
+);
+
+await assertSemanticCase(
+  "semantic realtime stock",
+  { message: "现在英伟达股价多少？" },
+  semanticPlan({
+    userGoalType: "realtime_answer",
+    executionIntent: "web_assisted_chat",
+    requiresCanvasExecution: false,
+    intentSummary: "User asks for a realtime stock price.",
+  }),
+  {
+    userGoalType: "realtime_answer",
+    executionIntent: "web_assisted_chat",
+    requiresCanvasExecution: false,
+  }
+);
+
+await assertSemanticCase(
+  "semantic capability question",
+  { message: "这个功能现在支持什么？" },
+  semanticPlan({
+    userGoalType: "normal_answer",
+    executionIntent: "none",
+    requiresCanvasExecution: false,
+    intentSummary: "User asks about current feature capabilities.",
+  }),
+  {
+    userGoalType: "normal_answer",
+    executionIntent: "none",
+    requiresCanvasExecution: false,
+  }
+);
+
+mockSemanticPlan = {
+  userGoalType: "image_result",
+  executionIntent: "text_to_image",
+  requiresCanvasExecution: true,
+  contextPolicy: {
+    useMessageImages: false,
+    useSelectedImage: false,
+    useCurrentImage: false,
+    usePreviousImageAnalysis: false,
+    usePreviousGeneratedImage: false,
+    ignoreAmbientImages: true,
+    reason: "unsafe VisualTaskIR leak",
+  },
+  assistantReply: "run_image_generation",
+  intentSummary: "unsafe",
+  confidence: 0.9,
+  needsClarification: false,
+};
+const unsafeSemanticResult = await semanticPlannerRuntime.planSemanticTurn({
+  userMessage: "我需要一张狮子的图片",
+  model: "mock-reasoning",
+});
+if (
+  unsafeSemanticResult.plan.requiresCanvasExecution !== false ||
+  unsafeSemanticResult.plan.executionIntent !== "none" ||
+  !unsafeSemanticResult.failureReason
+) {
+  throw new Error("Semantic turn planner should fail open when model output contains internal terms");
+}
 
 assertIncludes(imageQuestionHelperBody, "planImageQuestion", "image question helper uses image question planner");
 assertIncludes(imageQuestionHelperBody, "createdImageNode: false", "image question helper must not create image nodes");

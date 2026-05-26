@@ -32,10 +32,15 @@
 - Agent 产品方向硬约束：
   - GPT 对话优先，Agent 只是 GPT 的手和画布工具，不是规则机器人。
   - GPT-5.5 / 当前已接入的大模型是 Agent 的第一响应大脑；用户的普通聊天、问题、看图分析、创意讨论和需求判断，必须先交给大模型理解和自然回答。
-  - 没有明确执行需求时，工具、Gateway、route、task switching policy、模板 fallback 都不得介入用户可见回答。
+  - 没有语义执行需求时，工具、Gateway、route、task switching policy、模板 fallback 都不得介入用户可见回答。
   - 当大模型判断需要执行画布动作时，先形成自然回复和结构化 action plan，再由 Canvas Executor 校验并执行创建节点、引用图片、调用生图或改图工具。
   - Gateway、规则和校验层只能做安全兜底、缺上下文保护、参数校验和失败保护，不能抢在 GPT 前面决定正常对话体验。
   - 后续所有 Agent 改动都必须先检查是否符合“GPT-first, tools second”的方向；不符合时先停下来调整方案。
+  - Minflow Agent must be semantic-intent driven, not explicit-command driven.
+  - The user does not need to say canvas/node/tool/generate-on-canvas.
+  - If the user's natural-language goal implies the desired result is an image, edited image, cropped image, outpainted image, or canvas artifact, the Agent should route to the corresponding canvas execution chain.
+  - Tools/Gateway validate execution requirements; they must not replace semantic intent understanding.
+  - Tool failure should degrade only that tool, not block normal GPT answers.
 
 - 每次开始处理 Min 给出的新任务、规划、方案或执行清单前，先读取并遵守本项目 `AGENTS.md` 的最新规则。
 - Min 给出的方案不能无脑执行；必须先结合 Minflow 当前架构、代码状态、未提交改动、数据安全和核心画布体验做适配性分析。

@@ -1,4 +1,5 @@
 import type { VisualBriefReferenceImage } from "./visual-brief-types";
+import type { AgentSemanticExecutionIntent, AgentSemanticUserGoalType } from "./agent-semantic-turn-schemas";
 import type { VisualTaskContextPack } from "./visual-task-context-pack";
 import type { VisualAgentTurnGenerationMode, VisualAgentTurnReplyType } from "./visual-agent-turn-schemas";
 import {
@@ -112,7 +113,34 @@ export type VisualTaskRuntimeDiagnostic = {
   explicitFreshIntent?: boolean;
   webSearchEligibilityReason?: string;
   webSearchFallback?: "normal_chat";
+  semanticUserGoalType?: AgentSemanticUserGoalType;
+  semanticExecutionIntent?: AgentSemanticExecutionIntent;
+  semanticRequiresCanvasExecution?: boolean;
+  semanticIgnoreAmbientImages?: boolean;
+  semanticUseSelectedImage?: boolean;
+  semanticUseCurrentImage?: boolean;
+  semanticUseMessageImages?: boolean;
+  semanticConfidence?: number;
+  semanticNeedsClarification?: boolean;
+  semanticFailureReason?: string;
+  semanticDisagreesWithGateway?: boolean;
 };
+
+export type VisualAgentSemanticTurnDryRunDiagnostic = Pick<
+  VisualTaskRuntimeDiagnostic,
+  | "semanticUserGoalType"
+  | "semanticExecutionIntent"
+  | "semanticRequiresCanvasExecution"
+  | "semanticIgnoreAmbientImages"
+  | "semanticUseSelectedImage"
+  | "semanticUseCurrentImage"
+  | "semanticUseMessageImages"
+  | "semanticConfidence"
+  | "semanticNeedsClarification"
+  | "semanticFailureReason"
+  | "existingGatewayRoute"
+  | "semanticDisagreesWithGateway"
+>;
 
 export type VisualAgentTurnPlannerDryRunDiagnostic = Pick<
   VisualTaskRuntimeDiagnostic,
@@ -140,6 +168,7 @@ export type VisualTaskGatewayDecision = {
   diagnostic?: VisualTaskRouteDiagnostic;
   taskSwitchingDecision?: VisualTaskSwitchingDecision;
   turnPlannerDryRunDiagnostic?: VisualAgentTurnPlannerDryRunDiagnostic;
+  semanticTurnDryRunDiagnostic?: VisualAgentSemanticTurnDryRunDiagnostic;
 };
 
 export type DecideVisualTaskRouteInput = {
