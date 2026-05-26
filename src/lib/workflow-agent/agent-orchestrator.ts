@@ -3836,7 +3836,7 @@ async function buildGatewayNormalChatPlan(
         webSearchEligibilityReason: webSearchEligibility.reason,
       };
       const webAssistedFailed = Boolean(webDiagnostics.webSearchFailureCategory);
-      if (webAssistedFailed && !webSearchEligibility.explicitFreshIntent) {
+      if (webAssistedFailed) {
         normalChatWebDiagnostics = {
           ...webDiagnostics,
           webSearchRoute: "normal_chat",
@@ -3848,54 +3848,47 @@ async function buildGatewayNormalChatPlan(
           failureCategory: webDiagnostics.webSearchFailureCategory,
         });
       } else {
-      const plan = buildWebSearchMessagePlan(
-        webAssistedFailed
-          ? "联网搜索未能完成。"
-          : webDiagnostics.webSearchToolUsed
+        const plan = buildWebSearchMessagePlan(
+          webDiagnostics.webSearchToolUsed
             ? "已联网检索并整理回答。"
             : "已通过可联网模型整理回答。",
-        webAssistedFailed
-          ? "联网搜索已启用，但 provider 没有返回可用联网结果。"
-          : "联网搜索工具已提供给模型，由模型自行判断是否需要搜索。"
-      );
-      logPlannerEvent("web_assisted_chat_planner_finished", {
-        route: "web_assisted_chat",
-        provider: webDiagnostics.webSearchProvider,
-        used: webDiagnostics.webSearchUsed,
-        toolUsed: webDiagnostics.webSearchToolUsed,
-        failureCategory: webDiagnostics.webSearchFailureCategory,
-        sourceCount: webDiagnostics.sourceCount ?? 0,
-      });
-      logVisualTaskRuntimeDiagnostic({
-        gatewayRoute: gatewayDecision?.route ?? "normal_chat",
-        executedRoute: "web_assisted_chat",
-        plannerUsed: "web_assisted_chat_planner",
-        createdImageNode: false,
-        calledRunImageGeneration: false,
-        imageUrlCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
-        hasReferenceImages,
-        hasCurrentImageCandidate,
-        hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
-        promptCleanlinessStatus: "not_checked",
-        fallbackOccurred: webAssistedFailed,
-        failureCategory: webDiagnostics.webSearchFailureCategory,
-        webSearchEnabled: true,
-        webSearchAttempted: webDiagnostics.webSearchAttempted,
-        webAssistedChatAttempted: webDiagnostics.webAssistedChatAttempted,
-        webSearchUsed: webDiagnostics.webSearchUsed,
-        webSearchToolUsed: webDiagnostics.webSearchToolUsed,
-        webSearchRoute: "web_assisted_chat",
-        webSearchProvider: webDiagnostics.webSearchProvider,
-        webSearchFailureCategory: webDiagnostics.webSearchFailureCategory,
-        sourceCount: webDiagnostics.sourceCount,
-        explicitFreshIntent: webDiagnostics.explicitFreshIntent,
-        webSearchEligibilityReason: webDiagnostics.webSearchEligibilityReason,
-        ...getGatewayRuntimeDiagnosticFields(gatewayDecision),
-      });
-      return withWebSearchDiagnostics(
-        withAssistantMessageContent(buildResponse(input.message, plan), webAnswer.answer),
-        webDiagnostics
-      );
+          "联网搜索工具已提供给模型，由模型自行判断是否需要搜索。"
+        );
+        logPlannerEvent("web_assisted_chat_planner_finished", {
+          route: "web_assisted_chat",
+          provider: webDiagnostics.webSearchProvider,
+          used: webDiagnostics.webSearchUsed,
+          toolUsed: webDiagnostics.webSearchToolUsed,
+          sourceCount: webDiagnostics.sourceCount ?? 0,
+        });
+        logVisualTaskRuntimeDiagnostic({
+          gatewayRoute: gatewayDecision?.route ?? "normal_chat",
+          executedRoute: "web_assisted_chat",
+          plannerUsed: "web_assisted_chat_planner",
+          createdImageNode: false,
+          calledRunImageGeneration: false,
+          imageUrlCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
+          hasReferenceImages,
+          hasCurrentImageCandidate,
+          hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
+          promptCleanlinessStatus: "not_checked",
+          fallbackOccurred: false,
+          webSearchEnabled: true,
+          webSearchAttempted: webDiagnostics.webSearchAttempted,
+          webAssistedChatAttempted: webDiagnostics.webAssistedChatAttempted,
+          webSearchUsed: webDiagnostics.webSearchUsed,
+          webSearchToolUsed: webDiagnostics.webSearchToolUsed,
+          webSearchRoute: "web_assisted_chat",
+          webSearchProvider: webDiagnostics.webSearchProvider,
+          sourceCount: webDiagnostics.sourceCount,
+          explicitFreshIntent: webDiagnostics.explicitFreshIntent,
+          webSearchEligibilityReason: webDiagnostics.webSearchEligibilityReason,
+          ...getGatewayRuntimeDiagnosticFields(gatewayDecision),
+        });
+        return withWebSearchDiagnostics(
+          withAssistantMessageContent(buildResponse(input.message, plan), webAnswer.answer),
+          webDiagnostics
+        );
       }
     } catch (error) {
       const diagnostics: AgentWebSearchDiagnostics = {
@@ -3914,24 +3907,11 @@ async function buildGatewayNormalChatPlan(
         route: "web_assisted_chat",
         reason: summarizeWorkflowAgentSchemaError(error),
       });
-      if (!webSearchEligibility.explicitFreshIntent) {
-        normalChatWebDiagnostics = {
-          ...diagnostics,
-          webSearchRoute: "normal_chat",
-          webSearchFallback: "normal_chat",
-        };
-      } else {
-      return withWebSearchDiagnostics(
-        withAssistantMessageContent(
-          buildResponse(
-            input.message,
-            buildWebSearchMessagePlan("联网搜索服务暂时不可用。", "联网搜索执行失败，但不会执行任何画布操作。")
-          ),
-          "联网搜索服务暂时不可用，已保持普通回答模式。"
-        ),
-        diagnostics
-      );
-      }
+      normalChatWebDiagnostics = {
+        ...diagnostics,
+        webSearchRoute: "normal_chat",
+        webSearchFallback: "normal_chat",
+      };
     }
   }
 

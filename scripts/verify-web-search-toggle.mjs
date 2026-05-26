@@ -16,6 +16,10 @@ function assertIncludes(source, needle, label) {
   assert(source.includes(needle), `${label} missing expected text: ${needle}`);
 }
 
+function assertNotIncludes(source, needle, label) {
+  assert(!source.includes(needle), `${label} should not include text: ${needle}`);
+}
+
 function loadDecisionModule() {
   const source = read("src/lib/workflow-agent/web-search-decision.ts");
   const output = ts.transpileModule(source, {
@@ -57,6 +61,19 @@ assertIncludes(orchestrator, "buildImageWebComboUnsupportedResponse", "image plu
 assertIncludes(orchestrator, "planWebAssistedChatAnswer", "web-assisted planner integration");
 assertIncludes(orchestrator, "webAssistedChatAttempted", "web-assisted attempted diagnostic");
 assertIncludes(orchestrator, "webSearchToolUsed", "web search tool-used diagnostic");
+assertIncludes(orchestrator, "if (webAssistedFailed) {", "web-assisted failures fall back to normal chat");
+assertIncludes(orchestrator, "...webDiagnostics", "provider failure diagnostics preserved for fallback");
+assertIncludes(orchestrator, "...diagnostics", "thrown web-search failures preserve diagnostics for fallback");
+assertNotIncludes(
+  orchestrator,
+  "!webSearchEligibility.explicitFreshIntent",
+  "explicit fresh web-search failures must not bypass normal chat fallback"
+);
+assertNotIncludes(
+  orchestrator,
+  "联网搜索服务暂时不可用，已保持普通回答模式。",
+  "web-search failure notice must not be the final assistant answer"
+);
 assertIncludes(provider, "web_search_preview", "Responses API web search tool");
 assertIncludes(provider, "tool_choice: \"auto\"", "Responses API lets model decide tool usage");
 assertIncludes(provider, "getWebSearchProviderHealth", "provider health cache");
