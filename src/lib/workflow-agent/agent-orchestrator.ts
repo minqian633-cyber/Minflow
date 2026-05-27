@@ -20,9 +20,10 @@ import {
   type VisualAgentTurnPlannerDryRunDiagnostic,
   type VisualTaskGatewayDecision,
   type VisualTaskRuntimeDiagnostic,
+  type VisualTaskSemanticTakeoverRoute,
 } from "./visual-task-gateway";
 import { planSemanticTurn, type AgentSemanticTurnPlannerResult } from "./agent-semantic-turn-planner";
-import type { AgentSemanticExecutionIntent } from "./agent-semantic-turn-schemas";
+import type { AgentSemanticExecutionIntent, AgentSemanticTurnPlan } from "./agent-semantic-turn-schemas";
 import { planTextToImage } from "./visual-text-to-image-planner";
 import { validateTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
 import { planImageQuestion, type ImageQuestionPlan } from "./image-question-planner";
@@ -2014,7 +2015,8 @@ function expectedGatewayRoutesForSemanticIntent(intent: AgentSemanticExecutionIn
 
 function buildSemanticTurnDryRunDiagnostic(input: {
   result: AgentSemanticTurnPlannerResult;
-  existingGatewayRoute: VisualTaskGatewayDecision["route"];
+  existingGatewayRoute?: VisualTaskGatewayDecision["route"];
+  takeover?: SemanticTakeoverEvaluation;
 }): VisualAgentSemanticTurnDryRunDiagnostic {
   const plan = input.result.plan;
   const expectedRoutes = expectedGatewayRoutesForSemanticIntent(plan.executionIntent);
@@ -2030,7 +2032,109 @@ function buildSemanticTurnDryRunDiagnostic(input: {
     semanticNeedsClarification: plan.needsClarification,
     semanticFailureReason: input.result.failureReason ? clampText(input.result.failureReason, 160) : undefined,
     existingGatewayRoute: input.existingGatewayRoute,
-    semanticDisagreesWithGateway: !expectedRoutes.has(input.existingGatewayRoute),
+    semanticDisagreesWithGateway: input.existingGatewayRoute ? !expectedRoutes.has(input.existingGatewayRoute) : undefined,
+    semanticTakeoverAttempted: input.takeover?.attempted,
+    semanticTakeoverApplied: input.takeover?.applied,
+    semanticTakeoverRoute: input.takeover?.route,
+    semanticTakeoverSkippedReason: input.takeover?.skippedReason,
+  };
+}
+
+const SEMANTIC_TAKEOVER_CONFIDENCE_THRESHOLD = 0.75;
+
+type SemanticTakeoverEvaluation = {
+  attempted: true;
+  applied: boolean;
+  route?: VisualTaskSemanticTakeoverRoute;
+  skippedReason?: string;
+};
+
+function hasAmbientImageUse(plan: AgentSemanticTurnPlan) {
+  return (
+    plan.contextPolicy.useMessageImages ||
+    plan.contextPolicy.useSelectedImage ||
+    plan.contextPolicy.useCurrentImage ||
+    plan.contextPolicy.usePreviousImageAnalysis ||
+    plan.contextPolicy.usePreviousGeneratedImage
+  );
+}
+
+function evaluateSemanticTakeover(result: AgentSemanticTurnPlannerResult): SemanticTakeoverEvaluation {
+  const plan = result.plan;
+
+  if (result.failureReason) {
+    return { attempted: true, applied: false, skippedReason: "semantic_failure" };
+  }
+  if (plan.needsClarification) {
+    return { attempted: true, applied: false, skippedReason: "needs_clarification" };
+  }
+  if (plan.confidence < SEMANTIC_TAKEOVER_CONFIDENCE_THRESHOLD) {
+    return { attempted: true, applied: false, skippedReason: "low_confidence" };
+  }
+
+  if (plan.userGoalType === "normal_answer" || plan.userGoalType === "prompt_text") {
+    if (plan.executionIntent !== "none" || plan.requiresCanvasExecution) {
+      return { attempted: true, applied: false, skippedReason: "intent_conflict" };
+    }
+    if (hasAmbientImageUse(plan)) {
+      return { attempted: true, applied: false, skippedReason: "context_policy_conflict" };
+    }
+    return { attempted: true, applied: true, route: "normal_chat" };
+  }
+
+  if (plan.userGoalType === "image_result") {
+    if (plan.executionIntent !== "text_to_image") {
+      return { attempted: true, applied: false, skippedReason: "unsupported_execution_intent" };
+    }
+    if (!plan.requiresCanvasExecution) {
+      return { attempted: true, applied: false, skippedReason: "intent_conflict" };
+    }
+    if (!plan.contextPolicy.ignoreAmbientImages || hasAmbientImageUse(plan)) {
+      return { attempted: true, applied: false, skippedReason: "context_policy_conflict" };
+    }
+    return { attempted: true, applied: true, route: "text_to_image" };
+  }
+
+  return { attempted: true, applied: false, skippedReason: "unsupported_goal_type" };
+}
+
+function buildSemanticTakeoverGatewayDecision(input: {
+  route: VisualTaskSemanticTakeoverRoute;
+  confidence: number;
+  diagnostic: VisualAgentSemanticTurnDryRunDiagnostic;
+}): VisualTaskGatewayDecision {
+  return {
+    route: input.route,
+    confidence: input.confidence,
+    reason: "Semantic takeover selected a Phase 1B allowlisted route.",
+    shouldRunImageGeneration: input.route === "text_to_image",
+    requiresImages: false,
+    allowsNoReferenceImages: true,
+    shouldUseSelectedOrCurrentImage: false,
+    shouldUseReferenceImages: false,
+    semanticTurnDryRunDiagnostic: input.diagnostic,
+  };
+}
+
+function stripAmbientVisualContextForSemanticChat(
+  input: RunWorkflowAgentOrchestratorInput
+): RunWorkflowAgentOrchestratorInput {
+  return {
+    ...input,
+    canvasContext: {
+      ...input.canvasContext,
+      selectedNodeIds: [],
+      focusedNodeId: null,
+    },
+    options: input.options
+      ? {
+          ...input.options,
+          visualBriefReferenceImages: [],
+          visualBriefCorrection: undefined,
+          visualBriefTask: undefined,
+          visualTaskContextPack: undefined,
+        }
+      : input.options,
   };
 }
 
@@ -4065,6 +4169,79 @@ async function buildGatewayNormalChatPlan(
   }
 }
 
+async function buildGatewayTextToImageResponse(
+  input: RunWorkflowAgentOrchestratorInput,
+  gatewayDecision: VisualTaskGatewayDecision
+): Promise<WorkflowAgentRunResponse> {
+  try {
+    logPlannerEvent("visual_text_to_image_planner_started", {
+      route: gatewayDecision.route,
+      confidence: gatewayDecision.confidence,
+    });
+    const textToImagePlan = await planTextToImage({
+      userMessage: input.message,
+      imageGenerationSettings: input.options?.imageGenerationSettings,
+    });
+    const validation = validateTextToImagePlan(textToImagePlan);
+    if (!validation.ok || textToImagePlan.confidence < 0.55) {
+      throw new Error("Text-to-image planner returned an unsafe or low-confidence plan.");
+    }
+    logPlannerEvent("visual_text_to_image_planner_succeeded", {
+      route: textToImagePlan.route,
+      confidence: textToImagePlan.confidence,
+    });
+    const textToImageResponsePlan = buildTextToImageGeneratePlan({
+      message: input.message,
+      context: input.canvasContext,
+      textToImagePlan,
+      imageGenerationSettings: input.options?.imageGenerationSettings,
+    });
+    logVisualTaskRuntimeDiagnostic({
+      gatewayRoute: gatewayDecision.route,
+      executedRoute: "text_to_image",
+      plannerUsed: "text_to_image_planner",
+      createdImageNode: planCreatesImageNode(textToImageResponsePlan),
+      calledRunImageGeneration: planCallsRunImageGeneration(textToImageResponsePlan),
+      imageUrlCount: 0,
+      hasReferenceImages: false,
+      hasCurrentImageCandidate: false,
+      hasCorrectionContext: false,
+      promptCleanlinessStatus: getPlanPromptCleanlinessStatus(textToImageResponsePlan),
+      fallbackOccurred: false,
+      ...getGatewayRuntimeDiagnosticFields(gatewayDecision),
+    });
+    return buildResponse(input.message, textToImageResponsePlan);
+  } catch (error) {
+    logPlannerEvent("visual_text_to_image_planner_failed", {
+      route: "text_to_image",
+      rejectedReason: summarizeWorkflowAgentSchemaError(error),
+    });
+    logVisualTaskRuntimeDiagnostic({
+      gatewayRoute: gatewayDecision.route,
+      executedRoute: "text_to_image",
+      plannerUsed: "text_to_image_planner",
+      createdImageNode: false,
+      calledRunImageGeneration: false,
+      imageUrlCount: 0,
+      hasReferenceImages: false,
+      hasCurrentImageCandidate: false,
+      hasCorrectionContext: false,
+      promptCleanlinessStatus: "not_checked",
+      fallbackOccurred: true,
+      fallbackRoute: "text_to_image",
+      failureCategory: "text_to_image_planner_failed",
+      ...getGatewayRuntimeDiagnosticFields(gatewayDecision),
+    });
+    return buildResponse(
+      input.message,
+      buildFallbackPlan(
+        "这次没有创建生图节点。",
+        "GPT 没能稳定整理出可执行的文生图提示词，请重试或补充主体、场景、风格。"
+      )
+    );
+  }
+}
+
 async function buildGatewayImageQuestionPlan(
   input: RunWorkflowAgentOrchestratorInput,
   visualBriefReferenceImages: VisualBriefReferenceImage[],
@@ -4214,6 +4391,43 @@ export async function runWorkflowAgentOrchestrator(
   const visualBriefCorrection = input.options?.visualBriefCorrection;
   const visualTaskContextPack = normalizeCurrentImageDeltaContextPack(input.options?.visualTaskContextPack);
   const recentImageQuestionContext = getRecentSuccessfulImageQuestionContext(input.conversation);
+  const semanticTurnResult = await planSemanticTurn({
+    userMessage: input.message,
+    conversation: input.conversation,
+    canvasContext: input.canvasContext,
+    visualTaskContextPack,
+    model: input.options?.plannerModel,
+  });
+  const semanticTakeover = evaluateSemanticTakeover(semanticTurnResult);
+
+  if (semanticTakeover.applied && semanticTakeover.route) {
+    const semanticTakeoverDiagnostic = buildSemanticTurnDryRunDiagnostic({
+      result: semanticTurnResult,
+      existingGatewayRoute: semanticTakeover.route,
+      takeover: semanticTakeover,
+    });
+    const semanticGatewayDecision = buildSemanticTakeoverGatewayDecision({
+      route: semanticTakeover.route,
+      confidence: semanticTurnResult.plan.confidence,
+      diagnostic: semanticTakeoverDiagnostic,
+    });
+    logPlannerEvent("semantic_turn_brain_diagnostic", {
+      ...semanticGatewayDecision.semanticTurnDryRunDiagnostic,
+      executorPhase: "semantic_takeover",
+    });
+
+    if (semanticTakeover.route === "normal_chat") {
+      return buildGatewayNormalChatPlan(
+        stripAmbientVisualContextForSemanticChat(input),
+        [],
+        undefined,
+        semanticGatewayDecision
+      );
+    }
+
+    return buildGatewayTextToImageResponse(input, semanticGatewayDecision);
+  }
+
   let visualTaskGatewayDecision = decideVisualTaskRoute({
     userMessage: input.message,
     visualBriefReferenceImages,
@@ -4228,19 +4442,12 @@ export async function runWorkflowAgentOrchestrator(
     shouldRunImageGeneration: visualTaskGatewayDecision.shouldRunImageGeneration,
     diagnostic: visualTaskGatewayDecision.diagnostic,
   });
-
-  const semanticTurnResult = await planSemanticTurn({
-    userMessage: input.message,
-    conversation: input.conversation,
-    canvasContext: input.canvasContext,
-    visualTaskContextPack,
-    model: input.options?.plannerModel,
-  });
   visualTaskGatewayDecision = {
     ...visualTaskGatewayDecision,
     semanticTurnDryRunDiagnostic: buildSemanticTurnDryRunDiagnostic({
       result: semanticTurnResult,
       existingGatewayRoute: visualTaskGatewayDecision.route,
+      takeover: semanticTakeover,
     }),
   };
   logPlannerEvent("semantic_turn_brain_diagnostic", {
@@ -4456,73 +4663,7 @@ export async function runWorkflowAgentOrchestrator(
   }
 
   if (canRunIsolatedTextToImage) {
-    try {
-      logPlannerEvent("visual_text_to_image_planner_started", {
-        route: visualTaskGatewayDecision.route,
-        confidence: visualTaskGatewayDecision.confidence,
-      });
-      const textToImagePlan = await planTextToImage({
-        userMessage: input.message,
-        imageGenerationSettings: input.options?.imageGenerationSettings,
-      });
-      const validation = validateTextToImagePlan(textToImagePlan);
-      if (!validation.ok || textToImagePlan.confidence < 0.55) {
-        throw new Error("Text-to-image planner returned an unsafe or low-confidence plan.");
-      }
-      logPlannerEvent("visual_text_to_image_planner_succeeded", {
-        route: textToImagePlan.route,
-        confidence: textToImagePlan.confidence,
-      });
-      const textToImageResponsePlan = buildTextToImageGeneratePlan({
-        message: input.message,
-        context: input.canvasContext,
-        textToImagePlan,
-        imageGenerationSettings: input.options?.imageGenerationSettings,
-      });
-      logVisualTaskRuntimeDiagnostic({
-        gatewayRoute: visualTaskGatewayDecision.route,
-        executedRoute: "text_to_image",
-        plannerUsed: "text_to_image_planner",
-        createdImageNode: planCreatesImageNode(textToImageResponsePlan),
-        calledRunImageGeneration: planCallsRunImageGeneration(textToImageResponsePlan),
-        imageUrlCount: 0,
-        hasReferenceImages: false,
-        hasCurrentImageCandidate: false,
-        hasCorrectionContext: false,
-        promptCleanlinessStatus: getPlanPromptCleanlinessStatus(textToImageResponsePlan),
-        fallbackOccurred: false,
-        ...taskSwitchingRuntimeDiagnostic,
-      });
-      return buildResponse(input.message, textToImageResponsePlan);
-    } catch (error) {
-      logPlannerEvent("visual_text_to_image_planner_failed", {
-        route: "text_to_image",
-        rejectedReason: summarizeWorkflowAgentSchemaError(error),
-      });
-      logVisualTaskRuntimeDiagnostic({
-        gatewayRoute: visualTaskGatewayDecision.route,
-        executedRoute: "text_to_image",
-        plannerUsed: "text_to_image_planner",
-        createdImageNode: false,
-        calledRunImageGeneration: false,
-        imageUrlCount: 0,
-        hasReferenceImages: false,
-        hasCurrentImageCandidate: false,
-        hasCorrectionContext: false,
-        promptCleanlinessStatus: "not_checked",
-        fallbackOccurred: true,
-        fallbackRoute: "text_to_image",
-        failureCategory: "text_to_image_planner_failed",
-        ...taskSwitchingRuntimeDiagnostic,
-      });
-      return buildResponse(
-        input.message,
-        buildFallbackPlan(
-          "这次没有创建生图节点。",
-          "GPT 没能稳定整理出可执行的文生图提示词，请重试或补充主体、场景、风格。"
-        )
-      );
-    }
+    return buildGatewayTextToImageResponse(input, visualTaskGatewayDecision);
   }
 
   if (visualTaskGatewayDecision.taskSwitchingDecision?.explicitIntent === "image_question_to_generation") {

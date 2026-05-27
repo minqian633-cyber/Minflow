@@ -875,6 +875,12 @@ assertNotIncludes(referenceRouteBody, "looksLikeVisualModificationRequest", "ref
 const runBody = extractFunctionBody(orchestrator, "runWorkflowAgentOrchestrator");
 const normalChatHelperBody = extractFunctionBody(orchestrator, "buildGatewayNormalChatPlan");
 const imageQuestionHelperBody = extractFunctionBody(orchestrator, "buildGatewayImageQuestionPlan");
+if (runBody.indexOf("const semanticTurnResult = await planSemanticTurn") > runBody.indexOf("let visualTaskGatewayDecision = decideVisualTaskRoute")) {
+  throw new Error("Semantic turn brain must run before old visual gateway fallback");
+}
+if (runBody.indexOf("if (semanticTakeover.applied && semanticTakeover.route)") > runBody.indexOf("let visualTaskGatewayDecision = decideVisualTaskRoute")) {
+  throw new Error("Semantic takeover must short-circuit before old visual gateway fallback");
+}
 if (runBody.indexOf("if (canRunGatewayCorrection") > runBody.indexOf("if (visualTaskGatewayDecision.route === \"clarification_needed\")")) {
   throw new Error("Correction route must be handled before gateway clarification fallback");
 }
@@ -929,10 +935,28 @@ assertIncludes(orchestrator, "planSemanticTurn", "orchestrator runs semantic tur
 assertIncludes(orchestrator, "semantic_turn_brain_diagnostic", "orchestrator logs semantic dry-run diagnostic");
 assertIncludes(orchestrator, "semanticTurnDryRunDiagnostic", "orchestrator stores semantic diagnostic on gateway decision");
 assertIncludes(orchestrator, "semanticDisagreesWithGateway", "orchestrator records semantic/gateway disagreement");
+assertIncludes(orchestrator, "SEMANTIC_TAKEOVER_CONFIDENCE_THRESHOLD = 0.75", "semantic takeover uses confidence threshold");
+assertIncludes(orchestrator, "evaluateSemanticTakeover", "orchestrator evaluates Phase 1B semantic takeover allowlist");
+assertIncludes(orchestrator, "semanticTakeover.applied && semanticTakeover.route", "semantic takeover is gated before old routes");
+assertIncludes(orchestrator, "stripAmbientVisualContextForSemanticChat", "semantic normal/prompt takeover strips ambient visual context");
+assertIncludes(orchestrator, "return buildGatewayTextToImageResponse(input, semanticGatewayDecision)", "semantic text-to-image takeover reuses existing chain");
+assertIncludes(orchestrator, "buildSemanticTakeoverGatewayDecision", "semantic takeover builds safe diagnostic decision");
 assertIncludes(visualTaskGateway, "VisualAgentSemanticTurnDryRunDiagnostic", "visual task runtime diagnostic has semantic dry-run type");
 assertIncludes(visualTaskGateway, "semanticUserGoalType", "runtime diagnostic records semantic user goal");
 assertIncludes(visualTaskGateway, "semanticExecutionIntent", "runtime diagnostic records semantic execution intent");
 assertIncludes(visualTaskGateway, "semanticIgnoreAmbientImages", "runtime diagnostic records ambient image policy");
+assertIncludes(visualTaskGateway, "semanticTakeoverApplied", "runtime diagnostic records semantic takeover application");
+assertIncludes(visualTaskGateway, "semanticTakeoverSkippedReason", "runtime diagnostic records semantic takeover skip reason");
+const semanticTakeoverBody = extractFunctionBody(orchestrator, "evaluateSemanticTakeover");
+assertIncludes(semanticTakeoverBody, "plan.userGoalType === \"normal_answer\"", "Phase 1B takeover includes normal answer");
+assertIncludes(semanticTakeoverBody, "plan.userGoalType === \"prompt_text\"", "Phase 1B takeover includes prompt text");
+assertIncludes(semanticTakeoverBody, "plan.userGoalType === \"image_result\"", "Phase 1B takeover includes fresh image result");
+assertIncludes(semanticTakeoverBody, "plan.executionIntent !== \"text_to_image\"", "Phase 1B image takeover is text-to-image only");
+assertNotIncludes(semanticTakeoverBody, "\"image_question\"", "Phase 1B takeover must not include image question");
+assertNotIncludes(semanticTakeoverBody, "\"current_image_delta\"", "Phase 1B takeover must not include current image delta");
+assertNotIncludes(semanticTakeoverBody, "\"reference_image_generation\"", "Phase 1B takeover must not include reference generation");
+assertNotIncludes(semanticTakeoverBody, "\"crop_image\"", "Phase 1B takeover must not include crop");
+assertNotIncludes(semanticTakeoverBody, "\"outpaint_image\"", "Phase 1B takeover must not include outpaint");
 
 let mockNormalChatContent = "";
 const { planNormalChatAnswer } = loadTsRuntime("src/lib/workflow-agent/normal-chat-planner.ts", {

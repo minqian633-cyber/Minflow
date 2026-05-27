@@ -162,9 +162,18 @@ function assertTextToImageCleanResult(result, label) {
   assert(result.diagnostic.createdImageNode, `${label}: should create image node`);
   assert(result.diagnostic.calledRunImageGeneration, `${label}: should call run_image_generation`);
   assert(result.diagnostic.imageUrlCount === 0, `${label}: should not use image urls`);
-  assert(result.diagnostic.taskSwitchingExplicitIntent === "text_to_image", `${label}: task switching intent`);
-  assert(result.diagnostic.isNewTask === true, `${label}: should be new task`);
-  assert(result.diagnostic.ignoredHistoricalVisualContext === true, `${label}: should ignore visual history`);
+  if (result.diagnostic.semanticTakeoverApplied) {
+    assert(result.diagnostic.semanticTakeoverRoute === "text_to_image", `${label}: semantic takeover route`);
+    assert(result.diagnostic.semanticUserGoalType === "image_result", `${label}: semantic goal`);
+    assert(result.diagnostic.semanticExecutionIntent === "text_to_image", `${label}: semantic execution intent`);
+    assert(result.diagnostic.semanticIgnoreAmbientImages === true, `${label}: semantic ignores ambient images`);
+    assert(result.diagnostic.semanticUseSelectedImage === false, `${label}: semantic does not use selected image`);
+    assert(result.diagnostic.semanticUseCurrentImage === false, `${label}: semantic does not use current image`);
+  } else {
+    assert(result.diagnostic.taskSwitchingExplicitIntent === "text_to_image", `${label}: task switching intent`);
+    assert(result.diagnostic.isNewTask === true, `${label}: should be new task`);
+    assert(result.diagnostic.ignoredHistoricalVisualContext === true, `${label}: should ignore visual history`);
+  }
   assert(hasRunImageGeneration(result.response), `${label}: tool call`);
   assert(getReferenceSourceIds(result.response).length === 0, `${label}: should not bind references`);
   assertPromptClean(getPrompt(result.response), `${label}: prompt`, [
@@ -177,6 +186,40 @@ function assertTextToImageCleanResult(result, label) {
     "preserve current image",
     "keep existing text/layout",
   ]);
+}
+
+const semanticNormalTakeoverScenarios = new Set([
+  "normal_chat",
+  "semantic_takeover_normal_answer",
+  "semantic_takeover_selected_normal_answer",
+  "semantic_takeover_prompt_text",
+  "semantic_takeover_selected_prompt_text",
+]);
+
+const semanticTextToImageTakeoverScenarios = new Set([
+  "text_to_image",
+  "semantic_takeover_text_to_image",
+  "semantic_takeover_selected_text_to_image",
+  "semantic_takeover_lion_avatar",
+  "visual_agent_turn_new_text_misuses_previous_analysis",
+]);
+
+function assertSemanticNormalTakeover(result, label, userGoalType = "normal_answer") {
+  assert(result.diagnostic.semanticTakeoverApplied === true, `${label}: semantic takeover applied`);
+  assert(result.diagnostic.semanticTakeoverRoute === "normal_chat", `${label}: semantic takeover route`);
+  assert(result.diagnostic.semanticUserGoalType === userGoalType, `${label}: semantic goal type`);
+  assert(result.diagnostic.semanticExecutionIntent === "none", `${label}: semantic execution intent`);
+  assert(!result.diagnostic.createdImageNode, `${label}: should not create image node`);
+  assert(!result.diagnostic.calledRunImageGeneration, `${label}: should not call run_image_generation`);
+  assert(!hasRunImageGeneration(result.response), `${label}: should not call image generation tool`);
+  assert(result.response.patches.every((patch) => patch.op !== "create_node"), `${label}: should not create nodes`);
+}
+
+function assertNoGatewayDecisionEvent(result, label) {
+  assert(
+    !result.events.some((event) => event?.event === "visual_task_gateway_decision"),
+    `${label}: should not enter visual gateway`
+  );
 }
 
 function createMockSemanticTurnPlan(overrides = {}) {
@@ -205,7 +248,7 @@ function createMockSemanticTurnPlan(overrides = {}) {
 
 function createMockSemanticTurnResult(scenario, userMessage) {
   const normalized = userMessage.replace(/\s+/g, "");
-  if (scenario === "semantic_brain_failed_text_to_image") {
+  if (scenario === "semantic_brain_failed_text_to_image" || scenario === "semantic_failure_old_text_to_image") {
     return {
       plan: createMockSemanticTurnPlan({
         userGoalType: "normal_answer",
@@ -226,22 +269,55 @@ function createMockSemanticTurnResult(scenario, userMessage) {
         requiresCanvasExecution: false,
         contextPolicy: { ignoreAmbientImages: true },
         intentSummary: "Mock disagreement with gateway.",
-        confidence: 0.8,
+        confidence: 0.7,
       }),
     };
   }
-  if (scenario === "normal_chat" || normalized.includes("能做什么") || normalized.includes("支持什么")) {
+  if (scenario === "ambiguous_continuation") {
     return {
       plan: createMockSemanticTurnPlan({
-        userGoalType: "normal_answer",
+        userGoalType: "clarification",
         executionIntent: "none",
         requiresCanvasExecution: false,
         contextPolicy: { ignoreAmbientImages: true },
-        intentSummary: "Capability or ordinary chat question.",
+        intentSummary: "Ambiguous continuation.",
+        confidence: 0.62,
+        needsClarification: true,
+        clarificationQuestion: "Which direction should continue?",
       }),
     };
   }
-  if (scenario === "image_question") {
+  if (scenario === "clarification_needed") {
+    return {
+      plan: createMockSemanticTurnPlan({
+        userGoalType: "clarification",
+        executionIntent: "none",
+        requiresCanvasExecution: false,
+        contextPolicy: { ignoreAmbientImages: true },
+        intentSummary: "Needs old route clarification.",
+        confidence: 0.82,
+        needsClarification: true,
+        clarificationQuestion: "Please clarify the target image or requested action.",
+      }),
+    };
+  }
+  if (semanticNormalTakeoverScenarios.has(scenario) || normalized.includes("能做什么") || normalized.includes("支持什么")) {
+    const promptText = scenario === "semantic_takeover_prompt_text" || scenario === "semantic_takeover_selected_prompt_text";
+    return {
+      plan: createMockSemanticTurnPlan({
+        userGoalType: promptText ? "prompt_text" : "normal_answer",
+        executionIntent: "none",
+        requiresCanvasExecution: false,
+        contextPolicy: { ignoreAmbientImages: true },
+        intentSummary: promptText ? "Prompt writing request." : "Capability or ordinary chat question.",
+      }),
+    };
+  }
+  if (
+    scenario === "semantic_image_analysis_no_takeover" ||
+    scenario === "image_question" ||
+    scenario === "image_question_empty_url"
+  ) {
     return {
       plan: createMockSemanticTurnPlan({
         userGoalType: "image_analysis",
@@ -252,7 +328,7 @@ function createMockSemanticTurnResult(scenario, userMessage) {
       }),
     };
   }
-  if (scenario.startsWith("current_image_delta")) {
+  if (scenario === "semantic_current_delta_no_takeover" || scenario === "correction" || scenario.startsWith("current_image_delta")) {
     return {
       plan: createMockSemanticTurnPlan({
         userGoalType: "image_edit_result",
@@ -263,7 +339,12 @@ function createMockSemanticTurnResult(scenario, userMessage) {
       }),
     };
   }
-  if (scenario.startsWith("reference") || normalized.includes("根据分析")) {
+  if (
+    scenario.startsWith("reference") ||
+    scenario === "image_question_to_generation" ||
+    scenario === "image_question_continuation_missing" ||
+    normalized.includes("根据分析")
+  ) {
     return {
       plan: createMockSemanticTurnPlan({
         userGoalType: "reference_image_result",
@@ -273,6 +354,9 @@ function createMockSemanticTurnResult(scenario, userMessage) {
         intentSummary: "Reference-based image request.",
       }),
     };
+  }
+  if (semanticTextToImageTakeoverScenarios.has(scenario)) {
+    return { plan: createMockSemanticTurnPlan() };
   }
   return { plan: createMockSemanticTurnPlan() };
 }
@@ -297,7 +381,7 @@ function createHarness(scenario) {
     },
     "./normal-chat-planner": {
       planNormalChatAnswer: async ({ userMessage }) => {
-        if (scenario !== "normal_chat") {
+        if (!semanticNormalTakeoverScenarios.has(scenario) && scenario !== "ambiguous_continuation") {
           throw new Error(`Unexpected normal chat planner call in ${scenario}`);
         }
         return {
@@ -408,6 +492,7 @@ function createHarness(scenario) {
         if (
           ![
             "current_image_delta",
+            "semantic_current_delta_no_takeover",
             "current_image_delta_real_ui",
             "current_image_delta_selected_only",
             "current_image_delta_id_mismatch",
@@ -752,7 +837,7 @@ function createHarness(scenario) {
     },
     "./image-question-planner": {
       planImageQuestion: async ({ userMessage, visualTaskContextPack, referenceImages }) => {
-        if (scenario !== "image_question") {
+        if (scenario !== "image_question" && scenario !== "semantic_image_analysis_no_takeover") {
           throw new Error(`Unexpected image-question planner call in ${scenario}`);
         }
         const primaryImage =
@@ -785,11 +870,11 @@ function createHarness(scenario) {
     "./visual-text-to-image-planner": {
       planTextToImage: async ({ userMessage }) => {
         if (
+          !semanticTextToImageTakeoverScenarios.has(scenario) &&
           ![
-            "text_to_image",
             "semantic_brain_failed_text_to_image",
+            "semantic_failure_old_text_to_image",
             "semantic_disagrees_text_to_image",
-            "visual_agent_turn_new_text_misuses_previous_analysis",
           ].includes(scenario)
         ) {
           throw new Error(`Unexpected text-to-image planner call in ${scenario}`);
@@ -890,11 +975,10 @@ assert(textResult.diagnostic.plannerUsed === "text_to_image_planner", "text_to_i
 assert(textResult.diagnostic.createdImageNode, "text_to_image should create image node");
 assert(textResult.diagnostic.calledRunImageGeneration, "text_to_image should call run_image_generation");
 assert(textResult.diagnostic.imageUrlCount === 0, "text_to_image should not use image urls");
-assert(textResult.diagnostic.turnPlannerReplyType === "generate_images", "text_to_image turn planner reply type");
-assert(textResult.diagnostic.turnPlannerMode === "new_images", "text_to_image turn planner mode");
-assert(textResult.diagnostic.turnPlannerCount === 1, "text_to_image turn planner count");
-assert(textResult.diagnostic.existingGatewayRoute === "text_to_image", "text_to_image turn planner existing route");
-assert(textResult.diagnostic.turnPlannerDisagreesWithGateway === false, "text_to_image turn planner agrees with gateway");
+assert(textResult.diagnostic.semanticTakeoverApplied === true, "text_to_image semantic takeover applied");
+assert(textResult.diagnostic.semanticTakeoverRoute === "text_to_image", "text_to_image semantic takeover route");
+assert(textResult.diagnostic.semanticIgnoreAmbientImages === true, "text_to_image semantic ignores ambient images");
+assert(textResult.diagnostic.existingGatewayRoute === "text_to_image", "text_to_image semantic existing route");
 assert(hasRunImageGeneration(textResult.response), "text_to_image tool call");
 assertCreatedImageModel(textResult.response, "nano banana pro", "text_to_image selected agent image model");
 assert(getReferenceSourceIds(textResult.response).length === 0, "text_to_image should not bind references");
@@ -909,6 +993,34 @@ assertPromptClean(getPrompt(textResult.response), "text_to_image prompt", [
   "keep existing text/layout",
 ]);
 
+const semanticNormalTakeoverResult = await runScenario(
+  "semantic_takeover_normal_answer",
+  baseInput("狮子是什么动物？")
+);
+assertSemanticNormalTakeover(semanticNormalTakeoverResult, "semantic normal answer takeover");
+assertNoGatewayDecisionEvent(semanticNormalTakeoverResult, "semantic normal answer takeover");
+
+const semanticPromptTextTakeoverResult = await runScenario(
+  "semantic_takeover_prompt_text",
+  baseInput("帮我写一个狮子图片提示词")
+);
+assertSemanticNormalTakeover(semanticPromptTextTakeoverResult, "semantic prompt_text takeover", "prompt_text");
+assertNoGatewayDecisionEvent(semanticPromptTextTakeoverResult, "semantic prompt_text takeover");
+
+const semanticLionImageTakeoverResult = await runScenario(
+  "semantic_takeover_text_to_image",
+  baseInput("我需要一张狮子的图片")
+);
+assertTextToImageCleanResult(semanticLionImageTakeoverResult, "semantic lion text_to_image takeover");
+assertNoGatewayDecisionEvent(semanticLionImageTakeoverResult, "semantic lion text_to_image takeover");
+
+const semanticLionAvatarTakeoverResult = await runScenario(
+  "semantic_takeover_lion_avatar",
+  baseInput("来个狮子头像")
+);
+assertTextToImageCleanResult(semanticLionAvatarTakeoverResult, "semantic lion avatar takeover");
+assertNoGatewayDecisionEvent(semanticLionAvatarTakeoverResult, "semantic lion avatar takeover");
+
 const semanticFailureTextResult = await runScenario(
   "semantic_brain_failed_text_to_image",
   baseInput("Generate an image of a purple fan outdoors.")
@@ -918,9 +1030,21 @@ assert(semanticFailureTextResult.diagnostic.executedRoute === "text_to_image", "
 assert(semanticFailureTextResult.diagnostic.plannerUsed === "text_to_image_planner", "semantic failure still uses old planner");
 assert(semanticFailureTextResult.diagnostic.semanticFailureReason === "mock_semantic_turn_failure", "semantic failure diagnostic");
 assert(semanticFailureTextResult.diagnostic.semanticDisagreesWithGateway === true, "semantic failure disagreement is diagnostic only");
+assert(semanticFailureTextResult.diagnostic.semanticTakeoverApplied === false, "semantic failure does not takeover");
+assert(semanticFailureTextResult.diagnostic.semanticTakeoverSkippedReason === "semantic_failure", "semantic failure skipped reason");
 assert(semanticFailureTextResult.diagnostic.createdImageNode, "semantic failure old chain still creates image node");
 assert(semanticFailureTextResult.diagnostic.calledRunImageGeneration, "semantic failure old chain still schedules generation");
 assert(hasRunImageGeneration(semanticFailureTextResult.response), "semantic failure old chain tool call remains");
+
+const semanticFailureChineseTextResult = await runScenario(
+  "semantic_failure_old_text_to_image",
+  baseInput("生成一个女人")
+);
+assert(semanticFailureChineseTextResult.diagnostic.gatewayRoute === "text_to_image", "semantic Chinese failure keeps gateway route");
+assert(semanticFailureChineseTextResult.diagnostic.executedRoute === "text_to_image", "semantic Chinese failure keeps executed route");
+assert(semanticFailureChineseTextResult.diagnostic.semanticTakeoverApplied === false, "semantic Chinese failure does not takeover");
+assert(semanticFailureChineseTextResult.diagnostic.createdImageNode, "semantic Chinese failure old chain creates image node");
+assert(semanticFailureChineseTextResult.diagnostic.calledRunImageGeneration, "semantic Chinese failure old chain schedules generation");
 
 const semanticDisagreeTextResult = await runScenario(
   "semantic_disagrees_text_to_image",
@@ -929,6 +1053,7 @@ const semanticDisagreeTextResult = await runScenario(
 assert(semanticDisagreeTextResult.diagnostic.gatewayRoute === "text_to_image", "semantic disagreement keeps gateway route");
 assert(semanticDisagreeTextResult.diagnostic.executedRoute === "text_to_image", "semantic disagreement keeps executed route");
 assert(semanticDisagreeTextResult.diagnostic.semanticDisagreesWithGateway === true, "semantic disagreement recorded");
+assert(semanticDisagreeTextResult.diagnostic.semanticTakeoverApplied === false, "semantic disagreement low-confidence skip");
 assert(semanticDisagreeTextResult.diagnostic.plannerUsed === "text_to_image_planner", "semantic disagreement does not change planner");
 assert(hasRunImageGeneration(semanticDisagreeTextResult.response), "semantic disagreement old chain tool call remains");
 
@@ -1065,6 +1190,63 @@ const recentGeneratedOnlyContextPack = {
   ],
 };
 
+const semanticSelectedImageNewTextResult = await runScenario("semantic_takeover_selected_text_to_image", {
+  message: "我需要一张狮子的图片",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: ["current"],
+    focusedNodeId: "current",
+  }),
+  conversation: [],
+  options: {
+    visualTaskContextPack: selectedCurrentContextPack,
+  },
+});
+assertTextToImageCleanResult(semanticSelectedImageNewTextResult, "selected image exists -> semantic text_to_image");
+assertNoGatewayDecisionEvent(semanticSelectedImageNewTextResult, "selected image exists -> semantic text_to_image");
+assert(
+  semanticSelectedImageNewTextResult.diagnostic.semanticUseSelectedImage === false,
+  "semantic text_to_image should ignore selected image"
+);
+assert(
+  semanticSelectedImageNewTextResult.diagnostic.hasCurrentImageCandidate === false,
+  "semantic text_to_image should not expose current image candidate"
+);
+assert(
+  getReferenceSourceIds(semanticSelectedImageNewTextResult.response).length === 0,
+  "semantic text_to_image should not use reference image"
+);
+
+const semanticSelectedPromptTextResult = await runScenario("semantic_takeover_selected_prompt_text", {
+  message: "帮我写一个狮子图片提示词",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: ["current"],
+    focusedNodeId: "current",
+  }),
+  conversation: [],
+  options: {
+    visualTaskContextPack: selectedCurrentContextPack,
+  },
+});
+assertSemanticNormalTakeover(semanticSelectedPromptTextResult, "selected image exists -> semantic prompt_text", "prompt_text");
+assertNoGatewayDecisionEvent(semanticSelectedPromptTextResult, "selected image exists -> semantic prompt_text");
+
+const semanticSelectedNormalAnswerResult = await runScenario("semantic_takeover_selected_normal_answer", {
+  message: "狮子是什么动物？",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: ["current"],
+    focusedNodeId: "current",
+  }),
+  conversation: [],
+  options: {
+    visualTaskContextPack: selectedCurrentContextPack,
+  },
+});
+assertSemanticNormalTakeover(semanticSelectedNormalAnswerResult, "selected image exists -> semantic normal_answer");
+assertNoGatewayDecisionEvent(semanticSelectedNormalAnswerResult, "selected image exists -> semantic normal_answer");
+
 const selectedImageNewTextResult = await runScenario("text_to_image", {
   message: "生成一个手上拿着扇子的女人。",
   canvasContext: createCanvasContext({
@@ -1144,6 +1326,8 @@ const imageQuestionResult = await runScenario(
 assert(imageQuestionResult.diagnostic.gatewayRoute === "image_question", "image question gateway route");
 assert(imageQuestionResult.diagnostic.executedRoute === "image_question", "image question executed route");
 assert(imageQuestionResult.diagnostic.plannerUsed === "image_question_planner", "image question planner marker");
+assert(imageQuestionResult.diagnostic.semanticTakeoverApplied === false, "image question should not be Phase 1B takeover");
+assert(imageQuestionResult.diagnostic.semanticExecutionIntent === "image_question", "image question semantic intent is diagnostic only");
 assert(!imageQuestionResult.diagnostic.createdImageNode, "image question should not create image node");
 assert(!imageQuestionResult.diagnostic.calledRunImageGeneration, "image question should not call run_image_generation");
 assert(imageQuestionResult.diagnostic.imageUrlCount >= 1, "image question should count readable image context");
@@ -1423,10 +1607,17 @@ assertTextToImageCleanResult(
   newTextAfterAnalysisMisuseResult,
   "turn planner previous-analysis mistake -> clean new text_to_image"
 );
-assert(
-  newTextAfterAnalysisMisuseResult.diagnostic.turnPlannerUsesPreviousImageAnalysis === false,
-  "new text-to-image should clear mistaken previous analysis usage"
-);
+if (newTextAfterAnalysisMisuseResult.diagnostic.semanticTakeoverApplied) {
+  assert(
+    newTextAfterAnalysisMisuseResult.diagnostic.semanticIgnoreAmbientImages === true,
+    "new text-to-image semantic takeover should ignore previous analysis usage"
+  );
+} else {
+  assert(
+    newTextAfterAnalysisMisuseResult.diagnostic.turnPlannerUsesPreviousImageAnalysis === false,
+    "new text-to-image should clear mistaken previous analysis usage"
+  );
+}
 assert(
   !getPrompt(newTextAfterAnalysisMisuseResult.response).includes("Previous visual analysis guidance") &&
     !getPrompt(newTextAfterAnalysisMisuseResult.response).includes("Use the previous visual analysis"),
@@ -1792,6 +1983,8 @@ const currentResult = await runScenario(
 assert(currentResult.diagnostic.gatewayRoute === "current_image_delta", "current delta gateway route");
 assert(currentResult.diagnostic.executedRoute === "current_image_delta", "current delta executed route");
 assert(currentResult.diagnostic.plannerUsed === "gated_visual_task_planner", "current delta planner marker");
+assert(currentResult.diagnostic.semanticTakeoverApplied === false, "current delta should not be Phase 1B takeover");
+assert(currentResult.diagnostic.semanticExecutionIntent === "current_image_delta", "current delta semantic intent is diagnostic only");
 assert(currentResult.diagnostic.imageUrlCount >= 1, "current delta should count current image");
 assert(currentResult.diagnostic.turnPlannerReplyType === "edit_current_image", "current delta turn planner reply type");
 assert(currentResult.diagnostic.turnPlannerDisagreesWithGateway === false, "current delta turn planner agrees");
@@ -2125,8 +2318,8 @@ assert(normalChatResult.diagnostic.executedRoute === "normal_chat", "normal chat
 assert(normalChatResult.diagnostic.plannerUsed === "normal_chat_answer", "normal chat uses direct answer planner");
 assert(!normalChatResult.diagnostic.createdImageNode, "normal chat should not create image node");
 assert(!normalChatResult.diagnostic.calledRunImageGeneration, "normal chat should not call run_image_generation");
-assert(normalChatResult.diagnostic.turnPlannerReplyType === "answer_only", "normal chat turn planner reply type");
-assert(normalChatResult.diagnostic.turnPlannerDisagreesWithGateway === false, "normal chat turn planner agrees");
+assertSemanticNormalTakeover(normalChatResult, "normal chat semantic takeover");
+assertNoGatewayDecisionEvent(normalChatResult, "normal chat semantic takeover");
 assert(!hasRunImageGeneration(normalChatResult.response), "normal chat should not call tool");
 assert(normalChatResult.response.patches.every((patch) => patch.op !== "create_node"), "normal chat should not create nodes");
 assertNotIncludes(
@@ -2135,7 +2328,7 @@ assertNotIncludes(
   "normal chat should not expose executable action schema errors"
 );
 
-const ambiguousContinuationDryRunResult = await runScenario("normal_chat", baseInput("再来一版"));
+const ambiguousContinuationDryRunResult = await runScenario("ambiguous_continuation", baseInput("再来一版"));
 assert(
   ambiguousContinuationDryRunResult.diagnostic.turnPlannerReplyType === "clarification",
   "ambiguous continuation dry-run should ask for clarification"
@@ -2193,10 +2386,9 @@ const normalChatWithImageContextResult = await runScenario(
 );
 assert(normalChatWithImageContextResult.diagnostic.gatewayRoute === "normal_chat", "normal chat with image context gateway route");
 assert(normalChatWithImageContextResult.diagnostic.executedRoute === "normal_chat", "normal chat with image context executed route");
-assert(
-  normalChatWithImageContextResult.diagnostic.ignoredHistoricalVisualContext === true,
-  "normal chat with image context should ignore visual history"
-);
+assertSemanticNormalTakeover(normalChatWithImageContextResult, "normal chat with image context semantic takeover");
+assertNoGatewayDecisionEvent(normalChatWithImageContextResult, "normal chat with image context semantic takeover");
+assert(normalChatWithImageContextResult.diagnostic.imageUrlCount === 0, "normal chat with image context should ignore image urls");
 assert(
   normalChatWithImageContextResult.diagnostic.plannerUsed === "normal_chat_answer",
   "normal chat with image context uses direct answer planner"
