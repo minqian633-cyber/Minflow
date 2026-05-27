@@ -953,16 +953,24 @@ assertIncludes(visualTaskGateway, "semanticTakeoverSkippedReason", "runtime diag
 assertIncludes(visualTaskGateway, "semanticSchemaIssueCodes", "runtime diagnostic records semantic schema issue codes");
 assertIncludes(visualTaskGateway, "semanticRawShape", "runtime diagnostic records semantic raw shape");
 assertIncludes(visualTaskGateway, "semanticRecoveredByNormalizer", "runtime diagnostic records semantic normalizer recovery");
+assertIncludes(visualTaskGateway, "semanticCurrentDeltaBaseImageAvailable", "runtime diagnostic records semantic current-delta base availability");
+assertIncludes(visualTaskGateway, "semanticCurrentDeltaFailureReason", "runtime diagnostic records semantic current-delta guard failures");
 const semanticTakeoverBody = extractFunctionBody(orchestrator, "evaluateSemanticTakeover");
 assertIncludes(semanticTakeoverBody, "plan.userGoalType === \"normal_answer\"", "Phase 1B takeover includes normal answer");
 assertIncludes(semanticTakeoverBody, "plan.userGoalType === \"prompt_text\"", "Phase 1B takeover includes prompt text");
 assertIncludes(semanticTakeoverBody, "plan.userGoalType === \"image_result\"", "Phase 1B takeover includes fresh image result");
 assertIncludes(semanticTakeoverBody, "plan.executionIntent !== \"text_to_image\"", "Phase 1B image takeover is text-to-image only");
-assertNotIncludes(semanticTakeoverBody, "\"image_question\"", "Phase 1B takeover must not include image question");
-assertNotIncludes(semanticTakeoverBody, "\"current_image_delta\"", "Phase 1B takeover must not include current image delta");
+assertIncludes(semanticTakeoverBody, "plan.userGoalType === \"image_edit_result\"", "Phase 1C.1 takeover includes current image edit goal");
+assertIncludes(semanticTakeoverBody, "plan.executionIntent !== \"current_image_delta\"", "Phase 1C.1 current image edit is current-delta only");
+assertIncludes(semanticTakeoverBody, "selectCurrentImageDeltaBaseCandidate", "Phase 1C.1 current-delta takeover requires a readable base image");
+assertIncludes(semanticTakeoverBody, "reference_context_conflict", "Phase 1C.1 current-delta takeover rejects reference-generation-like context");
+assertIncludes(semanticTakeoverBody, "destructive_overwrite_intent", "Phase 1C.1 current-delta takeover rejects destructive overwrite intent");
+assertNotIncludes(semanticTakeoverBody, "\"image_question\"", "semantic takeover must not include image question");
 assertNotIncludes(semanticTakeoverBody, "\"reference_image_generation\"", "Phase 1B takeover must not include reference generation");
 assertNotIncludes(semanticTakeoverBody, "\"crop_image\"", "Phase 1B takeover must not include crop");
 assertNotIncludes(semanticTakeoverBody, "\"outpaint_image\"", "Phase 1B takeover must not include outpaint");
+assertNotIncludes(visualTaskGateway, "改成夜晚", "Phase 1C.1 must not patch gateway current-delta keyword list");
+assertNotIncludes(visualTaskSwitchingPolicy, "改成夜晚", "Phase 1C.1 must not patch task-switching current-delta keyword list");
 
 let mockNormalChatContent = "";
 const { planNormalChatAnswer } = loadTsRuntime("src/lib/workflow-agent/normal-chat-planner.ts", {

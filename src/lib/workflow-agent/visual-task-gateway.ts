@@ -19,7 +19,10 @@ export type VisualTaskRoute =
   | "clarification_needed"
   | "unsupported";
 
-export type VisualTaskSemanticTakeoverRoute = Extract<VisualTaskRoute, "normal_chat" | "text_to_image">;
+export type VisualTaskSemanticTakeoverRoute = Extract<
+  VisualTaskRoute,
+  "normal_chat" | "text_to_image" | "current_image_delta"
+>;
 
 export type VisualTaskRouteDiagnostic = {
   route: VisualTaskRoute;
@@ -133,6 +136,8 @@ export type VisualTaskRuntimeDiagnostic = {
   semanticTakeoverApplied?: boolean;
   semanticTakeoverRoute?: VisualTaskSemanticTakeoverRoute;
   semanticTakeoverSkippedReason?: string;
+  semanticCurrentDeltaBaseImageAvailable?: boolean;
+  semanticCurrentDeltaFailureReason?: string;
 };
 
 export type VisualAgentSemanticTurnDryRunDiagnostic = Pick<
@@ -156,6 +161,8 @@ export type VisualAgentSemanticTurnDryRunDiagnostic = Pick<
   | "semanticTakeoverApplied"
   | "semanticTakeoverRoute"
   | "semanticTakeoverSkippedReason"
+  | "semanticCurrentDeltaBaseImageAvailable"
+  | "semanticCurrentDeltaFailureReason"
 >;
 
 export type VisualAgentTurnPlannerDryRunDiagnostic = Pick<

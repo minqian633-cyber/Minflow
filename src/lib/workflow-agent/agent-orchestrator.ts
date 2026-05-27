@@ -1283,6 +1283,19 @@ type GatedVisualTaskPlannerResult = {
 
 const CURRENT_IMAGE_DELTA_MAX_IMAGE_URL_LENGTH = 8 * 1024 * 1024;
 
+function isCurrentImageDeltaFailureCategory(value: string): value is CurrentImageDeltaFailureCategory {
+  return (
+    value === "missing_base_image" ||
+    value === "empty_image_url" ||
+    value === "unsupported_image_url" ||
+    value === "oversized_data_url" ||
+    value === "planner_schema_failed" ||
+    value === "prompt_validator_rejected" ||
+    value === "image_payload_missing_base" ||
+    value === "unknown_current_delta_failure"
+  );
+}
+
 function getCurrentImageUrlFailureCategory(
   image: CurrentImageDeltaBaseCandidate
 ): CurrentImageDeltaFailureCategory | null {
@@ -2040,6 +2053,8 @@ function buildSemanticTurnDryRunDiagnostic(input: {
     semanticTakeoverApplied: input.takeover?.applied,
     semanticTakeoverRoute: input.takeover?.route,
     semanticTakeoverSkippedReason: input.takeover?.skippedReason,
+    semanticCurrentDeltaBaseImageAvailable: input.takeover?.currentDeltaBaseImageAvailable,
+    semanticCurrentDeltaFailureReason: input.takeover?.currentDeltaFailureReason,
   };
 }
 
@@ -2050,6 +2065,16 @@ type SemanticTakeoverEvaluation = {
   applied: boolean;
   route?: VisualTaskSemanticTakeoverRoute;
   skippedReason?: string;
+  currentDeltaBaseImageAvailable?: boolean;
+  currentDeltaFailureReason?: CurrentImageDeltaFailureCategory | "reference_context_conflict" | "destructive_overwrite_intent";
+};
+
+type SemanticTakeoverInput = {
+  result: AgentSemanticTurnPlannerResult;
+  visualTaskContextPack?: VisualTaskContextPack;
+  visualBriefReferenceImages: VisualBriefReferenceImage[];
+  visualBriefCorrection?: unknown;
+  userMessage: string;
 };
 
 function hasAmbientImageUse(plan: AgentSemanticTurnPlan) {
@@ -2062,7 +2087,19 @@ function hasAmbientImageUse(plan: AgentSemanticTurnPlan) {
   );
 }
 
-function evaluateSemanticTakeover(result: AgentSemanticTurnPlannerResult): SemanticTakeoverEvaluation {
+function hasDestructiveOverwriteIntent(message: string) {
+  const normalized = message.toLowerCase().replace(/\s+/g, "");
+  return (
+    normalized.includes("覆盖原图") ||
+    normalized.includes("替换原图") ||
+    normalized.includes("直接覆盖") ||
+    normalized.includes("overwriteoriginal") ||
+    normalized.includes("replaceoriginal")
+  );
+}
+
+function evaluateSemanticTakeover(input: SemanticTakeoverInput): SemanticTakeoverEvaluation {
+  const result = input.result;
   const plan = result.plan;
 
   if (result.failureReason) {
@@ -2098,6 +2135,58 @@ function evaluateSemanticTakeover(result: AgentSemanticTurnPlannerResult): Seman
     return { attempted: true, applied: true, route: "text_to_image" };
   }
 
+  if (plan.userGoalType === "image_edit_result") {
+    if (plan.executionIntent !== "current_image_delta") {
+      return { attempted: true, applied: false, skippedReason: "unsupported_execution_intent" };
+    }
+    if (!plan.requiresCanvasExecution) {
+      return { attempted: true, applied: false, skippedReason: "intent_conflict" };
+    }
+    if (!plan.contextPolicy.useSelectedImage && !plan.contextPolicy.useCurrentImage) {
+      return { attempted: true, applied: false, skippedReason: "context_policy_conflict" };
+    }
+    if (
+      plan.contextPolicy.usePreviousImageAnalysis ||
+      plan.contextPolicy.usePreviousGeneratedImage ||
+      input.visualBriefReferenceImages.length > 1
+    ) {
+      return {
+        attempted: true,
+        applied: false,
+        skippedReason: "reference_context_conflict",
+      };
+    }
+    if (input.visualBriefCorrection) {
+      return { attempted: true, applied: false, skippedReason: "correction_context_present" };
+    }
+    if (hasDestructiveOverwriteIntent(input.userMessage)) {
+      return {
+        attempted: true,
+        applied: false,
+        skippedReason: "destructive_overwrite_intent",
+      };
+    }
+
+    const baseSelection = selectCurrentImageDeltaBaseCandidate(input.visualTaskContextPack);
+    if (!baseSelection.candidate) {
+      const failureReason = baseSelection.failureCategory ?? "missing_base_image";
+      return {
+        attempted: true,
+        applied: false,
+        skippedReason: failureReason,
+        currentDeltaBaseImageAvailable: false,
+        currentDeltaFailureReason: failureReason,
+      };
+    }
+
+    return {
+      attempted: true,
+      applied: true,
+      route: "current_image_delta",
+      currentDeltaBaseImageAvailable: true,
+    };
+  }
+
   return { attempted: true, applied: false, skippedReason: "unsupported_goal_type" };
 }
 
@@ -2109,11 +2198,11 @@ function buildSemanticTakeoverGatewayDecision(input: {
   return {
     route: input.route,
     confidence: input.confidence,
-    reason: "Semantic takeover selected a Phase 1B allowlisted route.",
-    shouldRunImageGeneration: input.route === "text_to_image",
-    requiresImages: false,
-    allowsNoReferenceImages: true,
-    shouldUseSelectedOrCurrentImage: false,
+    reason: "Semantic takeover selected an allowlisted route.",
+    shouldRunImageGeneration: input.route !== "normal_chat",
+    requiresImages: input.route === "current_image_delta",
+    allowsNoReferenceImages: input.route !== "current_image_delta",
+    shouldUseSelectedOrCurrentImage: input.route === "current_image_delta",
     shouldUseReferenceImages: false,
     semanticTurnDryRunDiagnostic: input.diagnostic,
   };
@@ -2376,6 +2465,8 @@ function getGatewayRuntimeDiagnosticFields(
   | "semanticNeedsClarification"
   | "semanticFailureReason"
   | "semanticDisagreesWithGateway"
+  | "semanticCurrentDeltaBaseImageAvailable"
+  | "semanticCurrentDeltaFailureReason"
 > {
   return {
     ...getTaskSwitchingRuntimeDiagnosticFields(decision?.taskSwitchingDecision),
@@ -4401,7 +4492,13 @@ export async function runWorkflowAgentOrchestrator(
     visualTaskContextPack,
     model: input.options?.plannerModel,
   });
-  const semanticTakeover = evaluateSemanticTakeover(semanticTurnResult);
+  const semanticTakeover = evaluateSemanticTakeover({
+    result: semanticTurnResult,
+    visualTaskContextPack,
+    visualBriefReferenceImages,
+    visualBriefCorrection,
+    userMessage: input.message,
+  });
 
   if (semanticTakeover.applied && semanticTakeover.route) {
     const semanticTakeoverDiagnostic = buildSemanticTurnDryRunDiagnostic({
@@ -4428,7 +4525,67 @@ export async function runWorkflowAgentOrchestrator(
       );
     }
 
+    if (semanticTakeover.route === "current_image_delta" && visualTaskContextPack) {
+      return buildResponse(
+        input.message,
+        await buildGatewayCurrentImageDeltaPlan({
+          message: input.message,
+          context: input.canvasContext,
+          imageGenerationSettings: input.options?.imageGenerationSettings,
+          visualBriefTask: input.options?.visualBriefTask,
+          visualTaskContextPack,
+          gatewayDecision: semanticGatewayDecision,
+        })
+      );
+    }
+
     return buildGatewayTextToImageResponse(input, semanticGatewayDecision);
+  }
+
+  if (semanticTakeover.currentDeltaFailureReason) {
+    const semanticTakeoverDiagnostic = buildSemanticTurnDryRunDiagnostic({
+      result: semanticTurnResult,
+      existingGatewayRoute: "clarification_needed",
+      takeover: semanticTakeover,
+    });
+    const currentDeltaFallbackDecision: VisualTaskGatewayDecision = {
+      route: "clarification_needed",
+      confidence: semanticTurnResult.plan.confidence,
+      reason: "Semantic current image edit requires a readable base image.",
+      shouldRunImageGeneration: false,
+      requiresImages: true,
+      allowsNoReferenceImages: false,
+      shouldUseSelectedOrCurrentImage: true,
+      shouldUseReferenceImages: false,
+      fallbackRoute: "current_image_delta",
+      semanticTurnDryRunDiagnostic: semanticTakeoverDiagnostic,
+    };
+    logPlannerEvent("semantic_turn_brain_diagnostic", {
+      ...currentDeltaFallbackDecision.semanticTurnDryRunDiagnostic,
+      executorPhase: "semantic_current_delta_clarification",
+    });
+    logVisualTaskRuntimeDiagnostic({
+      gatewayRoute: "clarification_needed",
+      executedRoute: "clarification_needed",
+      plannerUsed: "semantic_current_delta_guard",
+      createdImageNode: false,
+      calledRunImageGeneration: false,
+      imageUrlCount: visualTaskContextPack?.currentImageCandidates.length ?? 0,
+      hasReferenceImages: false,
+      hasCurrentImageCandidate: (visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0,
+      hasCorrectionContext: Boolean(visualBriefCorrection),
+      promptCleanlinessStatus: "not_checked",
+      fallbackOccurred: true,
+      fallbackRoute: "current_image_delta",
+      failureCategory: semanticTakeover.currentDeltaFailureReason,
+      ...getGatewayRuntimeDiagnosticFields(currentDeltaFallbackDecision),
+    });
+    const fallbackCopy = getCurrentImageDeltaFailureCopy(
+      isCurrentImageDeltaFailureCategory(semanticTakeover.currentDeltaFailureReason)
+        ? semanticTakeover.currentDeltaFailureReason
+        : "missing_base_image"
+    );
+    return buildResponse(input.message, buildFallbackPlan(fallbackCopy.summary, fallbackCopy.detail));
   }
 
   let visualTaskGatewayDecision = decideVisualTaskRoute({

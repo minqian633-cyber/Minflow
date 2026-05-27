@@ -204,6 +204,12 @@ const semanticTextToImageTakeoverScenarios = new Set([
   "visual_agent_turn_new_text_misuses_previous_analysis",
 ]);
 
+const semanticCurrentDeltaTakeoverScenarios = new Set([
+  "semantic_current_delta_night",
+  "semantic_current_delta_day",
+  "semantic_current_delta_missing_base",
+]);
+
 function assertSemanticNormalTakeover(result, label, userGoalType = "normal_answer") {
   assert(result.diagnostic.semanticTakeoverApplied === true, `${label}: semantic takeover applied`);
   assert(result.diagnostic.semanticTakeoverRoute === "normal_chat", `${label}: semantic takeover route`);
@@ -213,6 +219,25 @@ function assertSemanticNormalTakeover(result, label, userGoalType = "normal_answ
   assert(!result.diagnostic.calledRunImageGeneration, `${label}: should not call run_image_generation`);
   assert(!hasRunImageGeneration(result.response), `${label}: should not call image generation tool`);
   assert(result.response.patches.every((patch) => patch.op !== "create_node"), `${label}: should not create nodes`);
+}
+
+function assertSemanticCurrentDeltaTakeover(result, label) {
+  assert(result.diagnostic.gatewayRoute === "current_image_delta", `${label}: gateway route`);
+  assert(result.diagnostic.executedRoute === "current_image_delta", `${label}: executed route`);
+  assert(result.diagnostic.plannerUsed === "gated_visual_task_planner", `${label}: planner marker`);
+  assert(result.diagnostic.semanticTakeoverApplied === true, `${label}: semantic takeover applied`);
+  assert(result.diagnostic.semanticTakeoverRoute === "current_image_delta", `${label}: semantic takeover route`);
+  assert(result.diagnostic.semanticUserGoalType === "image_edit_result", `${label}: semantic goal`);
+  assert(result.diagnostic.semanticExecutionIntent === "current_image_delta", `${label}: semantic execution intent`);
+  assert(result.diagnostic.semanticUseSelectedImage === true, `${label}: semantic uses selected image`);
+  assert(result.diagnostic.semanticCurrentDeltaBaseImageAvailable === true, `${label}: base image available`);
+  assert(!result.diagnostic.semanticCurrentDeltaFailureReason, `${label}: no semantic current delta failure`);
+  assert(result.diagnostic.createdImageNode, `${label}: should create image node`);
+  assert(result.diagnostic.calledRunImageGeneration, `${label}: should call run_image_generation`);
+  assert(result.diagnostic.imageUrlCount >= 1, `${label}: should count base image`);
+  assert(hasRunImageGeneration(result.response), `${label}: tool call`);
+  assert(getReferenceSourceIds(result.response).includes("current"), `${label}: should bind current image as base`);
+  assertUserVisibleDiagnosticSafe(result.response.assistantMessage.content, `${label}: user visible message`);
 }
 
 function assertNoGatewayDecisionEvent(result, label) {
@@ -261,6 +286,21 @@ function createMockSemanticTurnResult(scenario, userMessage) {
       failureReason: "mock_semantic_turn_failure",
     };
   }
+  if (scenario === "semantic_current_delta_malformed") {
+    return {
+      plan: createMockSemanticTurnPlan({
+        userGoalType: "clarification",
+        executionIntent: "none",
+        requiresCanvasExecution: false,
+        contextPolicy: { ignoreAmbientImages: true },
+        intentSummary: "Malformed semantic current-delta output failed open.",
+        confidence: 0,
+      }),
+      failureReason: "mock_malformed_semantic_turn_output",
+      schemaIssueCodes: ["invalid_json"],
+      rawShape: "text",
+    };
+  }
   if (scenario === "semantic_disagrees_text_to_image") {
     return {
       plan: createMockSemanticTurnPlan({
@@ -270,6 +310,18 @@ function createMockSemanticTurnResult(scenario, userMessage) {
         contextPolicy: { ignoreAmbientImages: true },
         intentSummary: "Mock disagreement with gateway.",
         confidence: 0.7,
+      }),
+    };
+  }
+  if (scenario === "semantic_current_delta_low_confidence") {
+    return {
+      plan: createMockSemanticTurnPlan({
+        userGoalType: "image_edit_result",
+        executionIntent: "current_image_delta",
+        requiresCanvasExecution: true,
+        contextPolicy: { useCurrentImage: true, useSelectedImage: true, ignoreAmbientImages: false },
+        intentSummary: "Low-confidence current image edit request.",
+        confidence: 0.6,
       }),
     };
   }
@@ -339,6 +391,18 @@ function createMockSemanticTurnResult(scenario, userMessage) {
       }),
     };
   }
+  if (semanticCurrentDeltaTakeoverScenarios.has(scenario)) {
+    return {
+      plan: createMockSemanticTurnPlan({
+        userGoalType: "image_edit_result",
+        executionIntent: "current_image_delta",
+        requiresCanvasExecution: true,
+        contextPolicy: { useCurrentImage: true, useSelectedImage: true, ignoreAmbientImages: false },
+        intentSummary: "Current image edit request.",
+        confidence: 0.92,
+      }),
+    };
+  }
   if (
     scenario.startsWith("reference") ||
     scenario === "image_question_to_generation" ||
@@ -381,7 +445,12 @@ function createHarness(scenario) {
     },
     "./normal-chat-planner": {
       planNormalChatAnswer: async ({ userMessage }) => {
-        if (!semanticNormalTakeoverScenarios.has(scenario) && scenario !== "ambiguous_continuation") {
+        if (
+          !semanticNormalTakeoverScenarios.has(scenario) &&
+          scenario !== "ambiguous_continuation" &&
+          scenario !== "semantic_current_delta_low_confidence" &&
+          scenario !== "semantic_current_delta_malformed"
+        ) {
           throw new Error(`Unexpected normal chat planner call in ${scenario}`);
         }
         return {
@@ -501,6 +570,8 @@ function createHarness(scenario) {
             "current_image_delta_no_node_id",
             "current_image_delta_planner_schema_failed",
             "current_image_delta_validator_rejected",
+            "semantic_current_delta_night",
+            "semantic_current_delta_day",
           ].includes(scenario)
         ) {
           throw new Error(`Unexpected VisualTaskPlanner call in ${scenario}`);
@@ -1083,6 +1154,8 @@ assert(referenceResult.diagnostic.calledRunImageGeneration, "reference should ca
 assert(referenceResult.diagnostic.imageUrlCount >= 2, "reference should count reference images");
 assert(referenceResult.diagnostic.turnPlannerReplyType === "reference_generation", "reference turn planner reply type");
 assert(referenceResult.diagnostic.turnPlannerDisagreesWithGateway === false, "reference turn planner agrees");
+assert(referenceResult.diagnostic.semanticTakeoverApplied === false, "reference should not be current_delta semantic takeover");
+assert(referenceResult.diagnostic.semanticExecutionIntent === "reference_image_generation", "reference semantic intent remains diagnostic");
 assertCreatedImageModel(referenceResult.response, "nano banana 2", "reference selected agent image model");
 assert(getReferenceSourceIds(referenceResult.response).includes("product"), "reference should bind product image");
 assert(getReferenceSourceIds(referenceResult.response).includes("person"), "reference should bind person image");
@@ -1246,6 +1319,107 @@ const semanticSelectedNormalAnswerResult = await runScenario("semantic_takeover_
 });
 assertSemanticNormalTakeover(semanticSelectedNormalAnswerResult, "selected image exists -> semantic normal_answer");
 assertNoGatewayDecisionEvent(semanticSelectedNormalAnswerResult, "selected image exists -> semantic normal_answer");
+
+const semanticCurrentDeltaNightResult = await runScenario("semantic_current_delta_night", {
+  message: "把这张图改成夜晚",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: ["current"],
+    focusedNodeId: "current",
+  }),
+  conversation: [],
+  options: {
+    visualTaskContextPack: selectedCurrentContextPack,
+  },
+});
+assertSemanticCurrentDeltaTakeover(semanticCurrentDeltaNightResult, "semantic current_delta night takeover");
+assertNoGatewayDecisionEvent(semanticCurrentDeltaNightResult, "semantic current_delta night takeover");
+
+const semanticCurrentDeltaDayResult = await runScenario("semantic_current_delta_day", {
+  message: "把当前图调成白天",
+  canvasContext: createCanvasContext({
+    nodes: [currentNode],
+    selectedNodeIds: ["current"],
+    focusedNodeId: "current",
+  }),
+  conversation: [],
+  options: {
+    visualTaskContextPack: selectedCurrentContextPack,
+  },
+});
+assertSemanticCurrentDeltaTakeover(semanticCurrentDeltaDayResult, "semantic current_delta day takeover");
+assertNoGatewayDecisionEvent(semanticCurrentDeltaDayResult, "semantic current_delta day takeover");
+
+const semanticCurrentDeltaMissingBaseResult = await runScenario(
+  "semantic_current_delta_missing_base",
+  baseInput("把这张图改成夜晚")
+);
+assert(
+  semanticCurrentDeltaMissingBaseResult.diagnostic.gatewayRoute === "clarification_needed",
+  "semantic current_delta missing base gateway route"
+);
+assert(
+  semanticCurrentDeltaMissingBaseResult.diagnostic.executedRoute === "clarification_needed",
+  "semantic current_delta missing base executed route"
+);
+assert(
+  semanticCurrentDeltaMissingBaseResult.diagnostic.plannerUsed === "semantic_current_delta_guard",
+  "semantic current_delta missing base guard planner"
+);
+assert(semanticCurrentDeltaMissingBaseResult.diagnostic.semanticTakeoverApplied === false, "missing base should not apply takeover");
+assert(
+  semanticCurrentDeltaMissingBaseResult.diagnostic.semanticTakeoverSkippedReason === "missing_base_image",
+  "missing base skip reason"
+);
+assert(
+  semanticCurrentDeltaMissingBaseResult.diagnostic.semanticCurrentDeltaBaseImageAvailable === false,
+  "missing base availability diagnostic"
+);
+assert(
+  semanticCurrentDeltaMissingBaseResult.diagnostic.semanticCurrentDeltaFailureReason === "missing_base_image",
+  "missing base failure diagnostic"
+);
+assert(!semanticCurrentDeltaMissingBaseResult.diagnostic.createdImageNode, "missing base should not create image node");
+assert(!semanticCurrentDeltaMissingBaseResult.diagnostic.calledRunImageGeneration, "missing base should not call run_image_generation");
+assert(!hasRunImageGeneration(semanticCurrentDeltaMissingBaseResult.response), "missing base should not call tool");
+
+const semanticCurrentDeltaLowConfidenceResult = await runScenario(
+  "semantic_current_delta_low_confidence",
+  baseInput("请把它调整一下")
+);
+assert(
+  semanticCurrentDeltaLowConfidenceResult.diagnostic.semanticTakeoverApplied === false,
+  "low confidence current_delta should not takeover"
+);
+assert(
+  semanticCurrentDeltaLowConfidenceResult.diagnostic.semanticTakeoverSkippedReason === "low_confidence",
+  "low confidence current_delta skip reason"
+);
+assert(
+  semanticCurrentDeltaLowConfidenceResult.diagnostic.executedRoute !== "current_image_delta",
+  "low confidence should not enter current_delta through semantic takeover"
+);
+
+const semanticCurrentDeltaMalformedResult = await runScenario(
+  "semantic_current_delta_malformed",
+  baseInput("请把它调整一下")
+);
+assert(
+  semanticCurrentDeltaMalformedResult.diagnostic.semanticTakeoverApplied === false,
+  "malformed semantic current_delta should not takeover"
+);
+assert(
+  semanticCurrentDeltaMalformedResult.diagnostic.semanticTakeoverSkippedReason === "semantic_failure",
+  "malformed semantic current_delta skip reason"
+);
+assert(
+  semanticCurrentDeltaMalformedResult.diagnostic.semanticFailureReason === "mock_malformed_semantic_turn_output",
+  "malformed semantic current_delta failure reason"
+);
+assert(
+  semanticCurrentDeltaMalformedResult.diagnostic.executedRoute !== "current_image_delta",
+  "malformed semantic output should not enter current_delta"
+);
 
 const selectedImageNewTextResult = await runScenario("text_to_image", {
   message: "生成一个手上拿着扇子的女人。",
@@ -2088,7 +2262,11 @@ const chineseCurrentDeltaResult = await runScenario(
 );
 assert(chineseCurrentDeltaResult.diagnostic.gatewayRoute === "current_image_delta", "Chinese current delta route");
 assert(chineseCurrentDeltaResult.diagnostic.executedRoute === "current_image_delta", "Chinese current delta execution");
-assert(chineseCurrentDeltaResult.diagnostic.usedSelectedImage === true, "Chinese current delta keeps selected image base");
+assert(
+  chineseCurrentDeltaResult.diagnostic.usedSelectedImage === true ||
+    chineseCurrentDeltaResult.diagnostic.semanticUseSelectedImage === true,
+  "Chinese current delta keeps selected image base"
+);
 assert(getReferenceSourceIds(chineseCurrentDeltaResult.response).includes("current"), "Chinese current delta uses selected base");
 
 const textAfterCurrentDeltaResult = await runScenario("text_to_image", {
@@ -2168,7 +2346,8 @@ const emptyUrlResult = await runScenario(
     visualTaskContextPack: emptyUrlContextPack,
   }, [currentNode])
 );
-assert(emptyUrlResult.diagnostic.gatewayRoute === "current_image_delta", "empty image url current delta route");
+assert(emptyUrlResult.diagnostic.gatewayRoute === "clarification_needed", "empty image url current delta route");
+assert(emptyUrlResult.diagnostic.executedRoute === "clarification_needed", "empty image url current delta execution");
 assert(emptyUrlResult.diagnostic.failureCategory === "empty_image_url", "empty image url failure category");
 assert(!emptyUrlResult.diagnostic.createdImageNode, "empty image url should not create image node");
 assert(!hasRunImageGeneration(emptyUrlResult.response), "empty image url should not call tool");
@@ -2195,7 +2374,8 @@ const blobUrlResult = await runScenario(
     visualTaskContextPack: blobUrlContextPack,
   }, [currentNode])
 );
-assert(blobUrlResult.diagnostic.gatewayRoute === "current_image_delta", "blob current delta route");
+assert(blobUrlResult.diagnostic.gatewayRoute === "clarification_needed", "blob current delta route");
+assert(blobUrlResult.diagnostic.executedRoute === "clarification_needed", "blob current delta execution");
 assert(blobUrlResult.diagnostic.failureCategory === "unsupported_image_url", "blob failure category");
 assert(!blobUrlResult.diagnostic.createdImageNode, "blob url should not create image node");
 assert(!hasRunImageGeneration(blobUrlResult.response), "blob url should not call tool");
