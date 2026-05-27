@@ -923,6 +923,9 @@ assertIncludes(semanticTurnSchemas, "executionIntent", "semantic turn schema inc
 assertIncludes(semanticTurnSchemas, "requiresCanvasExecution", "semantic turn schema includes canvas execution flag");
 assertIncludes(semanticTurnSchemas, "ignoreAmbientImages", "semantic turn schema includes ambient image policy");
 assertIncludes(semanticTurnSchemas, "createAgentSemanticTurnFallbackPlan", "semantic turn schema has fail-open fallback");
+assertIncludes(semanticTurnSchemas, "recoveredByNormalizer", "semantic turn schema records normalizer recovery");
+assertIncludes(semanticTurnSchemas, "rawShape", "semantic turn schema records raw shape diagnostics");
+assertIncludes(semanticTurnSchemas, "schemaIssueCodes", "semantic turn schema records safe schema issue codes");
 assertIncludes(semanticTurnSchemas, "run_image_generation", "semantic turn schema forbids internal tool terms");
 assertIncludes(semanticTurnSchemas, "apiKey", "semantic turn schema forbids key leakage");
 assertIncludes(semanticTurnPlanner, "You are the Minflow semantic agent turn brain.", "semantic turn planner uses semantic brain system prompt");
@@ -947,6 +950,9 @@ assertIncludes(visualTaskGateway, "semanticExecutionIntent", "runtime diagnostic
 assertIncludes(visualTaskGateway, "semanticIgnoreAmbientImages", "runtime diagnostic records ambient image policy");
 assertIncludes(visualTaskGateway, "semanticTakeoverApplied", "runtime diagnostic records semantic takeover application");
 assertIncludes(visualTaskGateway, "semanticTakeoverSkippedReason", "runtime diagnostic records semantic takeover skip reason");
+assertIncludes(visualTaskGateway, "semanticSchemaIssueCodes", "runtime diagnostic records semantic schema issue codes");
+assertIncludes(visualTaskGateway, "semanticRawShape", "runtime diagnostic records semantic raw shape");
+assertIncludes(visualTaskGateway, "semanticRecoveredByNormalizer", "runtime diagnostic records semantic normalizer recovery");
 const semanticTakeoverBody = extractFunctionBody(orchestrator, "evaluateSemanticTakeover");
 assertIncludes(semanticTakeoverBody, "plan.userGoalType === \"normal_answer\"", "Phase 1B takeover includes normal answer");
 assertIncludes(semanticTakeoverBody, "plan.userGoalType === \"prompt_text\"", "Phase 1B takeover includes prompt text");
@@ -1024,7 +1030,9 @@ let mockSemanticPlan = null;
 const semanticPlannerRuntime = loadTsRuntime("src/lib/workflow-agent/agent-semantic-turn-planner.ts", {
   "@/lib/comfly": {
     getComflyConfig: () => ({ reasoningModel: "mock-reasoning" }),
-    runReasoning: async () => ({ content: JSON.stringify(mockSemanticPlan) }),
+    runReasoning: async () => ({
+      content: typeof mockSemanticPlan === "string" ? mockSemanticPlan : JSON.stringify(mockSemanticPlan),
+    }),
   },
   "./agent-semantic-turn-schemas": semanticSchemasRuntime,
 });
@@ -1070,6 +1078,35 @@ async function assertSemanticCase(label, input, plan, expected) {
     conversation: input.conversation,
     model: "mock-reasoning",
   });
+  const actual = result.plan;
+  for (const [key, value] of Object.entries(expected)) {
+    const actualValue = key.startsWith("contextPolicy.")
+      ? actual.contextPolicy[key.slice("contextPolicy.".length)]
+      : actual[key];
+    if (actualValue !== value) {
+      throw new Error(`${label}: expected ${key}=${value}, got ${actualValue}`);
+    }
+  }
+}
+
+async function assertMalformedSemanticCase(label, input, content, expected) {
+  mockSemanticPlan = content;
+  const result = await semanticPlannerRuntime.planSemanticTurn({
+    userMessage: input.message,
+    canvasContext: input.canvasContext,
+    visualTaskContextPack: input.visualTaskContextPack,
+    conversation: input.conversation,
+    model: "mock-reasoning",
+  });
+  if (result.failureReason) {
+    throw new Error(`${label}: expected recovered semantic output, got ${result.failureReason}`);
+  }
+  if (result.recoveredByNormalizer !== true) {
+    throw new Error(`${label}: expected normalizer recovery`);
+  }
+  if (!Array.isArray(result.schemaIssueCodes) || result.schemaIssueCodes.length === 0) {
+    throw new Error(`${label}: expected safe schema issue codes`);
+  }
   const actual = result.plan;
   for (const [key, value] of Object.entries(expected)) {
     const actualValue = key.startsWith("contextPolicy.")
@@ -1317,6 +1354,164 @@ await assertSemanticCase(
     requiresCanvasExecution: false,
   }
 );
+
+await assertMalformedSemanticCase(
+  "semantic malformed fenced lion image",
+  { message: "I need a lion image" },
+  "```json\n" +
+    JSON.stringify({
+      userGoalType: "image_generation",
+      executionIntent: "image_generation",
+      requiresCanvasExecution: "true",
+      contextPolicy: {
+        useMessageImages: "false",
+        useSelectedImage: "false",
+        useCurrentImage: "false",
+        usePreviousImageAnalysis: false,
+        usePreviousGeneratedImage: false,
+        ignoreAmbientImages: "true",
+        reason: "Fresh image request.",
+      },
+      assistantReply: "I will prepare a new image.",
+      intentSummary: "Fresh lion image.",
+      confidence: "0.92",
+      needsClarification: "false",
+    }) +
+    "\n```",
+  {
+    userGoalType: "image_result",
+    executionIntent: "text_to_image",
+    requiresCanvasExecution: true,
+    "contextPolicy.ignoreAmbientImages": true,
+    "contextPolicy.useSelectedImage": false,
+    "contextPolicy.useCurrentImage": false,
+    confidence: 0.92,
+  }
+);
+
+await assertMalformedSemanticCase(
+  "semantic malformed selected image ignored",
+  {
+    message: "I need a lion image",
+    canvasContext: selectedImageCanvasContext,
+    visualTaskContextPack: selectedImageContextPack,
+  },
+  {
+    userGoalType: "image_generation",
+    executionIntent: "create_image",
+    requiresCanvasExecution: "true",
+    contextPolicy: {
+      useMessageImages: false,
+      useSelectedImage: "false",
+      useCurrentImage: "false",
+      usePreviousImageAnalysis: false,
+      usePreviousGeneratedImage: false,
+      ignoreAmbientImages: "true",
+    },
+    assistantReply: "I will create a new lion image.",
+    intentSummary: "Fresh image should ignore ambient image.",
+    confidence: "0.91",
+    needsClarification: false,
+  },
+  {
+    userGoalType: "image_result",
+    executionIntent: "text_to_image",
+    requiresCanvasExecution: true,
+    "contextPolicy.ignoreAmbientImages": true,
+    "contextPolicy.useSelectedImage": false,
+    "contextPolicy.useCurrentImage": false,
+  }
+);
+
+await assertMalformedSemanticCase(
+  "semantic malformed lion avatar",
+  { message: "Lion avatar please" },
+  {
+    userGoalType: "image",
+    executionIntent: "text2image",
+    requiresCanvasExecution: true,
+    contextPolicy: {
+      useMessageImages: false,
+      useSelectedImage: false,
+      useCurrentImage: false,
+      usePreviousImageAnalysis: false,
+      usePreviousGeneratedImage: false,
+      ignoreAmbientImages: true,
+      reason: "Fresh avatar image.",
+    },
+    assistantReply: "I will create a lion avatar.",
+    intentSummary: "Lion avatar image.",
+    confidence: "0.89",
+    needsClarification: false,
+  },
+  {
+    userGoalType: "image_result",
+    executionIntent: "text_to_image",
+    requiresCanvasExecution: true,
+  }
+);
+
+await assertMalformedSemanticCase(
+  "semantic malformed prompt text",
+  { message: "Write a lion image prompt" },
+  {
+    userGoalType: "prompt_generation",
+    executionIntent: "no_canvas",
+    requiresCanvasExecution: "false",
+    assistantReply: "I can write the prompt.",
+    intentSummary: "Prompt writing only.",
+    confidence: "0.9",
+    needsClarification: "false",
+  },
+  {
+    userGoalType: "prompt_text",
+    executionIntent: "none",
+    requiresCanvasExecution: false,
+    "contextPolicy.ignoreAmbientImages": true,
+  }
+);
+
+await assertMalformedSemanticCase(
+  "semantic malformed normal answer",
+  { message: "What animal is a lion?" },
+  {
+    userGoalType: "normal_chat",
+    executionIntent: "none",
+    requiresCanvasExecution: "false",
+    contextPolicy: {
+      useMessageImages: "false",
+      useSelectedImage: "false",
+      useCurrentImage: "false",
+      usePreviousImageAnalysis: "false",
+      usePreviousGeneratedImage: "false",
+      ignoreAmbientImages: "true",
+      reason: "Normal factual answer.",
+    },
+    assistantReply: "I can answer normally.",
+    intentSummary: "Normal answer.",
+    confidence: "0.88",
+    needsClarification: "false",
+  },
+  {
+    userGoalType: "normal_answer",
+    executionIntent: "none",
+    requiresCanvasExecution: false,
+  }
+);
+
+mockSemanticPlan = "not valid semantic JSON";
+const invalidSemanticResult = await semanticPlannerRuntime.planSemanticTurn({
+  userMessage: "I need a lion image",
+  model: "mock-reasoning",
+});
+if (
+  !invalidSemanticResult.failureReason ||
+  invalidSemanticResult.plan.requiresCanvasExecution !== false ||
+  invalidSemanticResult.plan.executionIntent !== "none" ||
+  invalidSemanticResult.recoveredByNormalizer === true
+) {
+  throw new Error("Semantic turn planner should fail open for unrecoverable malformed output");
+}
 
 mockSemanticPlan = {
   userGoalType: "image_result",

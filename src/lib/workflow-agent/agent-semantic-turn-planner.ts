@@ -3,6 +3,7 @@ import type { AgentCanvasContext, AgentMessage } from "./agent-types";
 import {
   createAgentSemanticTurnFallbackPlan,
   parseAgentSemanticTurnPlan,
+  type AgentSemanticRawShape,
   type AgentSemanticTurnParseResult,
 } from "./agent-semantic-turn-schemas";
 import type { VisualTaskContextPack } from "./visual-task-context-pack";
@@ -23,6 +24,12 @@ const SEMANTIC_TURN_SYSTEM_PROMPT = [
   "Never include toolCalls, patches, run_image_generation, imageUrl, dataUrl, apiKey, raw URLs, Zod, Gateway, VisualBrief, VisualTaskIR, schema names, node ids, or backend implementation terms.",
   "assistantReply must be a short user-friendly natural-language reply and must not mention internal execution terms.",
   "Return JSON only.",
+  "Do not wrap JSON in markdown fences. Do not return arrays. Do not return nested objects.",
+  "userGoalType must be exactly one of: normal_answer, realtime_answer, prompt_text, image_result, image_analysis, image_edit_result, reference_image_result, crop_result, outpaint_result, clarification.",
+  "executionIntent must be exactly one of: none, web_assisted_chat, text_to_image, image_question, current_image_delta, reference_image_generation, crop_image, outpaint_image.",
+  "requiresCanvasExecution and needsClarification must be booleans, not strings.",
+  "confidence must be a number from 0 to 1, not a percentage string.",
+  "contextPolicy is required and every contextPolicy flag must be a boolean. Include contextPolicy.reason as a short safe explanation.",
   "JSON shape: { userGoalType, executionIntent, requiresCanvasExecution, contextPolicy, assistantReply, intentSummary, confidence, needsClarification, clarificationQuestion }.",
 ].join("\n");
 
@@ -30,20 +37,37 @@ function getSemanticTurnModel(model?: string) {
   return model?.trim() || process.env.COMFLY_SEMANTIC_TURN_MODEL?.trim() || getComflyConfig().reasoningModel;
 }
 
-function extractJsonObject(raw: string) {
+function rawShapeOf(value: unknown): AgentSemanticRawShape {
+  if (value == null) return "empty";
+  if (typeof value === "string") return value.trim() ? "text" : "empty";
+  if (Array.isArray(value)) return "array";
+  if (typeof value === "object") return "object";
+  return "primitive";
+}
+
+function extractJsonObject(raw: string): { value: unknown; rawShape: AgentSemanticRawShape; schemaIssueCodes: string[] } {
   const trimmed = raw.trim();
   if (!trimmed) throw new Error("Semantic turn brain returned an empty response.");
-  const withoutFence = trimmed.replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim();
+  const schemaIssueCodes: string[] = [];
+  const hasFence = /^```(?:json)?\s*/i.test(trimmed) || /\s*```$/i.test(trimmed);
+  const withoutFence = trimmed.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  if (hasFence) schemaIssueCodes.push("stripped_markdown_fence");
 
   try {
-    return JSON.parse(withoutFence) as unknown;
+    const value = JSON.parse(withoutFence) as unknown;
+    return { value, rawShape: rawShapeOf(value), schemaIssueCodes };
   } catch {
     const start = withoutFence.indexOf("{");
     const end = withoutFence.lastIndexOf("}");
     if (start === -1 || end === -1 || end <= start) {
       throw new Error("Semantic turn brain did not return valid JSON.");
     }
-    return JSON.parse(withoutFence.slice(start, end + 1)) as unknown;
+    const value = JSON.parse(withoutFence.slice(start, end + 1)) as unknown;
+    return {
+      value,
+      rawShape: rawShapeOf(value),
+      schemaIssueCodes: [...schemaIssueCodes, "extracted_json_object"],
+    };
   }
 }
 
@@ -147,12 +171,24 @@ export async function planSemanticTurn(input: {
       ],
     });
 
-    return parseAgentSemanticTurnPlan(extractJsonObject(result.content));
+    const extracted = extractJsonObject(result.content);
+    return parseAgentSemanticTurnPlan(extracted.value, {
+      rawShape: extracted.rawShape,
+      schemaIssueCodes: extracted.schemaIssueCodes,
+    });
   } catch (error) {
     const failureReason = error instanceof Error ? sanitizeSummaryText(error.message, 160) : "unknown_semantic_turn_failure";
+    const schemaIssueCode = failureReason.includes("empty response")
+      ? "empty_response"
+      : failureReason.includes("valid JSON")
+        ? "invalid_json"
+        : "planner_exception";
     return {
       plan: createAgentSemanticTurnFallbackPlan(failureReason),
       failureReason,
+      schemaIssueCodes: [schemaIssueCode],
+      rawShape: schemaIssueCode === "empty_response" ? "empty" : "text",
+      recoveredByNormalizer: false,
     };
   }
 }

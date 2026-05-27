@@ -1,5 +1,5 @@
 import type { VisualBriefReferenceImage } from "./visual-brief-types";
-import type { AgentSemanticExecutionIntent, AgentSemanticUserGoalType } from "./agent-semantic-turn-schemas";
+import type { AgentSemanticExecutionIntent, AgentSemanticRawShape, AgentSemanticUserGoalType } from "./agent-semantic-turn-schemas";
 import type { VisualTaskContextPack } from "./visual-task-context-pack";
 import type { VisualAgentTurnGenerationMode, VisualAgentTurnReplyType } from "./visual-agent-turn-schemas";
 import {
@@ -125,6 +125,9 @@ export type VisualTaskRuntimeDiagnostic = {
   semanticConfidence?: number;
   semanticNeedsClarification?: boolean;
   semanticFailureReason?: string;
+  semanticSchemaIssueCodes?: string[];
+  semanticRawShape?: AgentSemanticRawShape;
+  semanticRecoveredByNormalizer?: boolean;
   semanticDisagreesWithGateway?: boolean;
   semanticTakeoverAttempted?: boolean;
   semanticTakeoverApplied?: boolean;
@@ -144,6 +147,9 @@ export type VisualAgentSemanticTurnDryRunDiagnostic = Pick<
   | "semanticConfidence"
   | "semanticNeedsClarification"
   | "semanticFailureReason"
+  | "semanticSchemaIssueCodes"
+  | "semanticRawShape"
+  | "semanticRecoveredByNormalizer"
   | "existingGatewayRoute"
   | "semanticDisagreesWithGateway"
   | "semanticTakeoverAttempted"
