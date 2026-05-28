@@ -100,6 +100,18 @@ body {
   --mf-callout-border: rgba(255, 255, 255, 0.1);
   --mf-callout-title: #b6e5df;
   --mf-callout-text: #c1c7d0;
+  --mf-agent-chip-bg: rgba(255, 255, 255, 0.07);
+  --mf-agent-chip-hover: rgba(255, 255, 255, 0.11);
+  --mf-agent-chip-shadow: 0 6px 22px rgba(0, 0, 0, 0.24);
+  --mf-agent-menu-bg: rgba(31, 32, 35, 0.98);
+  --mf-agent-session-active: rgba(255, 255, 255, 0.1);
+  --mf-agent-session-hover: rgba(255, 255, 255, 0.06);
+  --mf-agent-native-icon-bg: rgba(154, 255, 117, 0.12);
+  --mf-agent-native-icon-text: #befa9f;
+  --mf-agent-codex-icon-bg: rgba(96, 165, 250, 0.14);
+  --mf-agent-codex-icon-text: #93c5fd;
+  --mf-agent-selected-bg: rgba(59, 130, 246, 0.14);
+  --mf-agent-selected-border: rgba(96, 165, 250, 0.66);
   background: var(--mf-canvas-bg);
   color: var(--mf-text);
 }
@@ -125,6 +137,18 @@ body {
   --mf-callout-border: rgba(100, 116, 139, 0.18);
   --mf-callout-title: #31555f;
   --mf-callout-text: #475569;
+  --mf-agent-chip-bg: rgba(255, 255, 255, 0.92);
+  --mf-agent-chip-hover: #ffffff;
+  --mf-agent-chip-shadow: 0 6px 22px rgba(15, 23, 42, 0.08);
+  --mf-agent-menu-bg: rgba(255, 255, 255, 0.98);
+  --mf-agent-session-active: rgba(15, 23, 42, 0.06);
+  --mf-agent-session-hover: rgba(15, 23, 42, 0.04);
+  --mf-agent-native-icon-bg: rgba(101, 163, 13, 0.1);
+  --mf-agent-native-icon-text: #4d7c0f;
+  --mf-agent-codex-icon-bg: rgba(37, 99, 235, 0.1);
+  --mf-agent-codex-icon-text: #2563eb;
+  --mf-agent-selected-bg: rgba(37, 99, 235, 0.08);
+  --mf-agent-selected-border: rgba(37, 99, 235, 0.42);
 }
 
 .mf-workflow-canvas {
@@ -219,6 +243,84 @@ body {
 .mf-agent-input {
   background: var(--mf-panel-bg-strong) !important;
   border-color: var(--mf-panel-border) !important;
+  color: var(--mf-text) !important;
+}
+
+.mf-theme-root .mf-agent-engine-button,
+.mf-theme-root .mf-codex-connection-button {
+  background: var(--mf-agent-chip-bg) !important;
+  border-color: var(--mf-panel-border) !important;
+  color: var(--mf-text) !important;
+  box-shadow: var(--mf-agent-chip-shadow) !important;
+}
+
+.mf-theme-root .mf-agent-engine-button:hover,
+.mf-theme-root .mf-codex-connection-button:hover {
+  background: var(--mf-agent-chip-hover) !important;
+}
+
+.mf-theme-root .mf-agent-engine-status,
+.mf-theme-root .mf-agent-engine-button .text-zinc-500,
+.mf-theme-root .mf-codex-connection-button .text-zinc-500 {
+  color: var(--mf-text-muted) !important;
+}
+
+.mf-theme-root .mf-agent-engine-icon.text-lime-500 {
+  background: var(--mf-agent-native-icon-bg) !important;
+  color: var(--mf-agent-native-icon-text) !important;
+}
+
+.mf-theme-root .mf-agent-engine-icon.text-blue-600,
+.mf-theme-root .mf-codex-connection-icon {
+  background: var(--mf-agent-codex-icon-bg) !important;
+  color: var(--mf-agent-codex-icon-text) !important;
+}
+
+.mf-theme-root .mf-agent-engine-menu,
+.mf-theme-root .mf-codex-connection-menu,
+.mf-theme-root .mf-agent-history-drawer {
+  background: var(--mf-agent-menu-bg) !important;
+  border-color: var(--mf-panel-border) !important;
+  color: var(--mf-text) !important;
+  box-shadow: var(--mf-panel-shadow) !important;
+}
+
+.mf-theme-root .mf-agent-popover-arrow {
+  background: var(--mf-agent-menu-bg) !important;
+  border-color: var(--mf-panel-border) !important;
+}
+
+.mf-theme-root .mf-agent-engine-option {
+  background: var(--mf-agent-menu-bg) !important;
+  border-color: var(--mf-panel-border) !important;
+  color: var(--mf-text) !important;
+}
+
+.mf-theme-root .mf-agent-engine-option.border-blue-500,
+.mf-theme-root .mf-agent-engine-option.dark\:border-blue-400\/80 {
+  background: var(--mf-agent-selected-bg) !important;
+  border-color: var(--mf-agent-selected-border) !important;
+}
+
+.mf-theme-root .mf-agent-engine-option .text-zinc-900,
+.mf-theme-root .mf-agent-engine-option .text-zinc-100,
+.mf-theme-root .mf-codex-connection-menu .text-zinc-800,
+.mf-theme-root .mf-codex-connection-menu .text-zinc-100 {
+  color: var(--mf-text) !important;
+}
+
+.mf-theme-root .mf-agent-engine-option:hover,
+.mf-theme-root .mf-agent-history-session:hover {
+  background: var(--mf-agent-session-hover) !important;
+  color: var(--mf-text) !important;
+}
+
+.mf-theme-root .mf-agent-history-session {
+  color: var(--mf-text-muted) !important;
+}
+
+.mf-theme-root .mf-agent-history-session.bg-white\/10 {
+  background: var(--mf-agent-session-active) !important;
   color: var(--mf-text) !important;
 }
 

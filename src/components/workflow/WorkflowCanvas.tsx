@@ -9156,6 +9156,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       <AssistantPanel
         open={assistantOpen}
         onToggle={() => setAssistantOpen((open) => !open)}
+        projectId={projectId}
         agent={agent}
         imageReferences={agentImageReferences}
         onEditWithImageReferences={() => setAgentImageReferencesPinned(true)}
