@@ -6,12 +6,21 @@ import { runWorkflowAgentOrchestrator } from "@/lib/workflow-agent/agent-orchest
 export const runtime = "nodejs";
 const DEV_LOG_ENABLED = process.env.NODE_ENV === "development";
 
+function getRequestOrigin(request: NextRequest) {
+  const proto = request.headers.get("x-forwarded-proto") || "http";
+  const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+  return host ? `${proto}://${host}` : request.nextUrl.origin;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const input = parseWorkflowAgentRunRequest(body);
 
-    const response = await runWorkflowAgentOrchestrator(input);
+    const response = await runWorkflowAgentOrchestrator({
+      ...input,
+      requestOrigin: getRequestOrigin(request),
+    });
     return NextResponse.json(serializeWorkflowAgentRunResponse(response));
   } catch (error) {
     if (DEV_LOG_ENABLED) {

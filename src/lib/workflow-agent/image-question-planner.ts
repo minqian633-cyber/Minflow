@@ -1,5 +1,10 @@
 import { getComflyConfig, runReasoning } from "@/lib/comfly";
 import type { ReasoningMessageContent } from "@/lib/comfly";
+import { assetMediaUrlToRef, readAssetMediaFile } from "@/lib/asset-media-store";
+import { historyMediaUrlToRef, readHistoryMediaFile } from "@/lib/history-media-store";
+import { Buffer } from "node:buffer";
+import { readFile, stat } from "node:fs/promises";
+import { extname, resolve, sep } from "node:path";
 import type { VisualBriefReferenceImage } from "./visual-brief-types";
 import type { VisualTaskContextImage, VisualTaskContextPack } from "./visual-task-context-pack";
 
@@ -7,6 +12,19 @@ export type ImageQuestionPlan = {
   answer: string;
   imageCount: number;
   imageSources: VisualTaskContextImage["source"][];
+  imageUrlKinds: ImageQuestionImageUrlKind[];
+  imageQuestionPreparedImageCount: number;
+  imageQuestionDedupedImageCount: number;
+  imageQuestionProviderPayloadCount: number;
+  imageQuestionDroppedDuplicateCount: number;
+  imageQuestionSingleImageDefaultApplied: boolean;
+  imageQuestionMultiImageRequested: boolean;
+  imageQuestionSelectedInputSourceKind?: VisualTaskContextImage["source"];
+  imageQuestionTransportAttempted: boolean;
+  imageQuestionTransportSucceeded: boolean;
+  imageQuestionTransportInputKinds: ImageQuestionImageUrlKind[];
+  imageQuestionTransportOutputKinds: ImageQuestionTransportOutputKind[];
+  imageQuestionTransportFailureReason?: ImageQuestionTransportFailureReason;
   primaryImage?: {
     imageId: string;
     nodeId?: string;
@@ -14,6 +32,64 @@ export type ImageQuestionPlan = {
   };
   runReasoningReceivedImageUrl: boolean;
 };
+
+export type ImageQuestionImageUrlKind =
+  | "empty"
+  | "blob"
+  | "data"
+  | "asset_media"
+  | "history_media"
+  | "minflow_assets"
+  | "http"
+  | "invalid";
+
+export type ImageQuestionTransportOutputKind = "remote_url" | "server_data_url" | "provider_image_payload";
+
+export type ImageQuestionTransportFailureReason =
+  | "unsupported_kind"
+  | "fetch_failed"
+  | "non_image_content_type"
+  | "too_large"
+  | "provider_rejected";
+
+type CollectedImageQuestionImage = VisualTaskContextImage & {
+  imageUrl: string;
+  imageUrlKind: ImageQuestionImageUrlKind;
+};
+
+type PreparedImageQuestionImage = CollectedImageQuestionImage & {
+  providerImageUrl: string;
+  transportOutputKind: ImageQuestionTransportOutputKind;
+};
+
+type ImageQuestionTransportDiagnostics = {
+  imageQuestionPreparedImageCount: number;
+  imageQuestionDedupedImageCount: number;
+  imageQuestionProviderPayloadCount: number;
+  imageQuestionDroppedDuplicateCount: number;
+  imageQuestionSingleImageDefaultApplied: boolean;
+  imageQuestionMultiImageRequested: boolean;
+  imageQuestionSelectedInputSourceKind?: VisualTaskContextImage["source"];
+  imageQuestionTransportAttempted: boolean;
+  imageQuestionTransportSucceeded: boolean;
+  imageQuestionTransportInputKinds: ImageQuestionImageUrlKind[];
+  imageQuestionTransportOutputKinds: ImageQuestionTransportOutputKind[];
+  imageQuestionTransportFailureReason?: ImageQuestionTransportFailureReason;
+};
+
+export class ImageQuestionTransportError extends Error {
+  diagnostics: ImageQuestionTransportDiagnostics;
+
+  constructor(reason: ImageQuestionTransportFailureReason, diagnostics: Omit<ImageQuestionTransportDiagnostics, "imageQuestionTransportFailureReason">) {
+    super(`Image question image transport failed: ${reason}`);
+    this.name = "ImageQuestionTransportError";
+    this.diagnostics = {
+      ...diagnostics,
+      imageQuestionTransportSucceeded: false,
+      imageQuestionTransportFailureReason: reason,
+    };
+  }
+}
 
 const IMAGE_QUESTION_SYSTEM_PROMPT = [
   "You are the Minflow Canvas image question assistant.",
@@ -47,17 +123,115 @@ const INTERNAL_USER_VISIBLE_TERMS = [
   "finalImagePrompt",
 ];
 
+const MAX_IMAGE_QUESTION_TRANSPORT_BYTES = 8 * 1024 * 1024;
+const MINFLOW_ASSETS_PREFIX = "/minflow-assets/";
+const MAX_IMAGE_QUESTION_IMAGES = 8;
+const SAFE_IMAGE_CONTENT_TYPES: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".avif": "image/avif",
+};
+
 function getImageQuestionModel() {
   return process.env.COMFLY_IMAGE_QUESTION_MODEL?.trim() || getComflyConfig().reasoningModel;
 }
 
-function isReadableReasoningImageUrl(value: string | undefined) {
-  const normalized = value?.trim();
-  return Boolean(normalized) && !normalized?.toLowerCase().startsWith("blob:");
+function readImageQuestionImageUrl(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : "";
 }
 
-function imageIdentity(image: Pick<VisualTaskContextImage, "imageId" | "nodeId" | "imageUrl">) {
-  return image.nodeId || image.imageId || image.imageUrl || "";
+export function classifyImageQuestionImageUrlKind(value: unknown): ImageQuestionImageUrlKind {
+  const normalized = readImageQuestionImageUrl(value);
+  if (!normalized) return "empty";
+  const lower = normalized.toLowerCase();
+  if (lower.startsWith("blob:")) return "blob";
+  if (lower.startsWith("data:image/")) return "data";
+  if (/^https?:\/\//i.test(normalized)) return "http";
+  if (normalized.startsWith("/api/asset-media/")) return "asset_media";
+  if (normalized.startsWith("/api/history-media/")) return "history_media";
+  if (normalized.startsWith("/minflow-assets/")) return "minflow_assets";
+  return "invalid";
+}
+
+function classifyImageQuestionLocalPathKind(pathname: string): ImageQuestionImageUrlKind {
+  if (pathname.startsWith("/api/asset-media/")) return "asset_media";
+  if (pathname.startsWith("/api/history-media/")) return "history_media";
+  if (pathname.startsWith(MINFLOW_ASSETS_PREFIX)) return "minflow_assets";
+  return "invalid";
+}
+
+function normalizeImageQuestionImageUrl(value: unknown, requestOrigin?: string) {
+  const normalized = readImageQuestionImageUrl(value);
+  const kind = classifyImageQuestionImageUrlKind(normalized);
+  if (kind === "http") {
+    try {
+      const parsed = new URL(normalized);
+      if (requestOrigin && parsed.origin === new URL(requestOrigin).origin) {
+        const localKind = classifyImageQuestionLocalPathKind(parsed.pathname);
+        if (localKind !== "invalid") return { url: parsed.toString(), kind: localKind };
+      }
+    } catch {
+      return null;
+    }
+    return { url: normalized, kind };
+  }
+  if (kind === "asset_media" || kind === "history_media" || kind === "minflow_assets") {
+    if (!requestOrigin) return null;
+    try {
+      return { url: new URL(normalized, requestOrigin).toString(), kind };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function isReadableReasoningImageUrl(value: string | undefined, requestOrigin?: string) {
+  const normalized = value?.trim();
+  if (!normalized) return false;
+  const lower = normalized.toLowerCase();
+  if (lower.startsWith("blob:") || lower.startsWith("data:image/")) return false;
+  return Boolean(normalizeImageQuestionImageUrl(normalized, requestOrigin));
+}
+
+function getImageQuestionImageKeys(image: Pick<CollectedImageQuestionImage, "imageUrl" | "imageUrlKind" | "nodeId" | "imageId">) {
+  const keys: string[] = [];
+  try {
+    const parsed = new URL(image.imageUrl);
+    keys.push(`url:${image.imageUrlKind}:${parsed.origin.toLowerCase()}${parsed.pathname.toLowerCase()}`);
+  } catch {
+    if (image.imageUrl.startsWith("/")) keys.push(`url:${image.imageUrlKind}:${image.imageUrl.toLowerCase()}`);
+  }
+  if (image.nodeId) keys.push(`node:${image.nodeId}`);
+  if (image.imageId) keys.push(`image:${image.imageId}`);
+  if (keys.length === 0 && image.imageUrl) keys.push(`url:${image.imageUrlKind}:opaque`);
+  return keys;
+}
+
+function hasExplicitMultiImageQuestionIntent(userMessage: string) {
+  const normalized = userMessage.toLowerCase();
+  const compact = normalized.replace(/\s+/g, "");
+  return (
+    /\b(compare|both images|two images|these images|multiple images|side by side)\b/i.test(normalized) ||
+    compact.includes("\u5bf9\u6bd4") ||
+    compact.includes("\u4e24\u5f20") ||
+    compact.includes("\u591a\u5f20") ||
+    compact.includes("\u8fd9\u51e0\u5f20") ||
+    compact.includes("\u5206\u522b") ||
+    compact.includes("\u56fe1\u548c\u56fe2") ||
+    (compact.includes("\u56fe1") && compact.includes("\u56fe2"))
+  );
+}
+
+function rankImageQuestionSource(source: VisualTaskContextImage["source"], priority = 0) {
+  if (source === "selected_node") return 4000 + priority;
+  if (source === "message_chip") return 3000 + priority;
+  if (source === "recent_generated" || source === "visual_brief_task") return 1000 + priority;
+  return 2000 + priority;
 }
 
 function contextImageSummary(image: VisualTaskContextImage) {
@@ -88,24 +262,287 @@ function referenceToContextImage(image: VisualBriefReferenceImage): VisualTaskCo
 export function collectImageQuestionImages(input: {
   visualTaskContextPack?: VisualTaskContextPack;
   referenceImages?: VisualBriefReferenceImage[];
-}) {
+  requestOrigin?: string;
+  userMessage?: string;
+}): CollectedImageQuestionImage[] {
+  return selectImageQuestionImages(input).images;
+}
+
+export function selectImageQuestionImages(input: {
+  visualTaskContextPack?: VisualTaskContextPack;
+  referenceImages?: VisualBriefReferenceImage[];
+  requestOrigin?: string;
+  userMessage?: string;
+}): {
+  images: CollectedImageQuestionImage[];
+  diagnostics: Pick<
+    ImageQuestionTransportDiagnostics,
+    | "imageQuestionPreparedImageCount"
+    | "imageQuestionDedupedImageCount"
+    | "imageQuestionProviderPayloadCount"
+    | "imageQuestionDroppedDuplicateCount"
+    | "imageQuestionSingleImageDefaultApplied"
+    | "imageQuestionMultiImageRequested"
+    | "imageQuestionSelectedInputSourceKind"
+  >;
+} {
   const contextPack = input.visualTaskContextPack;
-  const candidates: VisualTaskContextImage[] = [
-    ...(contextPack?.messageImages ?? []),
-    ...(contextPack?.selectedImages ?? []),
-    ...(contextPack?.currentImageCandidates ?? []),
-    ...(input.referenceImages ?? []).map(referenceToContextImage),
+  const candidates: Array<VisualTaskContextImage & { selectionRank: number }> = [
+    ...(contextPack?.selectedImages ?? []).map((image, index) => ({
+      ...image,
+      selectionRank: rankImageQuestionSource(image.source, 100 - index),
+    })),
+    ...(contextPack?.currentImageCandidates ?? []).map((image, index) => ({
+      ...image,
+      selectionRank: rankImageQuestionSource(image.source, (image.priority ?? 0) - index),
+    })),
+    ...(contextPack?.messageImages ?? []).map((image, index) => ({
+      ...image,
+      selectionRank: rankImageQuestionSource(image.source, 100 - index),
+    })),
+    ...(input.referenceImages ?? []).map((image, index) => ({
+      ...referenceToContextImage(image),
+      selectionRank: rankImageQuestionSource("message_chip", 50 - index),
+    })),
   ];
   const seen = new Set<string>();
-  return candidates
-    .filter((image) => isReadableReasoningImageUrl(image.imageUrl))
+  const preparedImages = candidates
+    .flatMap((image) => {
+      const normalized = normalizeImageQuestionImageUrl(image.imageUrl, input.requestOrigin);
+      return normalized ? [{ ...image, imageUrl: normalized.url, imageUrlKind: normalized.kind }] : [];
+    })
+    .sort((left, right) => right.selectionRank - left.selectionRank);
+  const dedupedImages = preparedImages
     .filter((image) => {
-      const key = imageIdentity(image);
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
+      const keys = getImageQuestionImageKeys(image);
+      if (keys.length === 0 || keys.some((key) => seen.has(key))) return false;
+      keys.forEach((key) => seen.add(key));
       return true;
     })
-    .slice(0, 8);
+    .slice(0, MAX_IMAGE_QUESTION_IMAGES);
+  const multiImageRequested = hasExplicitMultiImageQuestionIntent(input.userMessage ?? contextPack?.userMessage ?? "");
+  const singleImageDefaultApplied = !multiImageRequested && dedupedImages.length > 1;
+  const images = (singleImageDefaultApplied ? dedupedImages.slice(0, 1) : dedupedImages).slice(0, MAX_IMAGE_QUESTION_IMAGES);
+
+  return {
+    images,
+    diagnostics: {
+      imageQuestionPreparedImageCount: preparedImages.length,
+      imageQuestionDedupedImageCount: dedupedImages.length,
+      imageQuestionProviderPayloadCount: images.length,
+      imageQuestionDroppedDuplicateCount: Math.max(0, preparedImages.length - dedupedImages.length),
+      imageQuestionSingleImageDefaultApplied: singleImageDefaultApplied,
+      imageQuestionMultiImageRequested: multiImageRequested,
+      imageQuestionSelectedInputSourceKind: images[0]?.source,
+    },
+  };
+}
+
+function uniqueImageQuestionKinds<T extends string>(values: T[]) {
+  return Array.from(new Set(values));
+}
+
+function pathnameFromImageQuestionUrl(value: string, requestOrigin?: string) {
+  try {
+    if (/^https?:\/\//i.test(value)) {
+      const parsed = new URL(value);
+      if (!requestOrigin || parsed.origin !== new URL(requestOrigin).origin) return null;
+      return parsed.pathname;
+    }
+    if (value.startsWith("/")) return new URL(value, requestOrigin ?? "http://127.0.0.1").pathname;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function toProviderDataUrl(bytes: Buffer | Uint8Array, contentType: string) {
+  const normalizedContentType = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (!normalizedContentType.startsWith("image/")) return null;
+  if (bytes.byteLength > MAX_IMAGE_QUESTION_TRANSPORT_BYTES) {
+    throw new Error("image-too-large");
+  }
+  return `data:${normalizedContentType};base64,${Buffer.from(bytes).toString("base64")}`;
+}
+
+function publicMinflowAssetPathFromPathname(pathname: string) {
+  if (!pathname.startsWith(MINFLOW_ASSETS_PREFIX)) return null;
+  const rawRef = pathname.slice(MINFLOW_ASSETS_PREFIX.length);
+  const segments: string[] = [];
+  for (const rawSegment of rawRef.split("/")) {
+    let segment: string;
+    try {
+      segment = decodeURIComponent(rawSegment);
+    } catch {
+      return null;
+    }
+    if (!segment || segment === "." || segment === ".." || segment.includes("/") || segment.includes("\\") || segment.includes("\0")) {
+      return null;
+    }
+    if (/^[a-zA-Z]:/.test(segment)) return null;
+    segments.push(segment);
+  }
+  const root = resolve(process.cwd(), "public", "minflow-assets");
+  const mediaPath = resolve(root, ...segments);
+  if (mediaPath !== root && mediaPath.startsWith(root + sep)) return mediaPath;
+  return null;
+}
+
+async function readPublicMinflowAssetImage(pathname: string) {
+  const mediaPath = publicMinflowAssetPathFromPathname(pathname);
+  if (!mediaPath) return null;
+  const contentType = SAFE_IMAGE_CONTENT_TYPES[extname(mediaPath).toLowerCase()];
+  if (!contentType) {
+    throw new ImageQuestionTransportError("non_image_content_type", {
+      imageQuestionPreparedImageCount: 1,
+      imageQuestionDedupedImageCount: 1,
+      imageQuestionProviderPayloadCount: 0,
+      imageQuestionDroppedDuplicateCount: 0,
+      imageQuestionSingleImageDefaultApplied: false,
+      imageQuestionMultiImageRequested: false,
+      imageQuestionTransportAttempted: true,
+      imageQuestionTransportSucceeded: false,
+      imageQuestionTransportInputKinds: ["minflow_assets"],
+      imageQuestionTransportOutputKinds: [],
+    });
+  }
+  const info = await stat(mediaPath).catch(() => null);
+  if (!info?.isFile()) return null;
+  if (info.size > MAX_IMAGE_QUESTION_TRANSPORT_BYTES) {
+    throw new ImageQuestionTransportError("too_large", {
+      imageQuestionPreparedImageCount: 1,
+      imageQuestionDedupedImageCount: 1,
+      imageQuestionProviderPayloadCount: 0,
+      imageQuestionDroppedDuplicateCount: 0,
+      imageQuestionSingleImageDefaultApplied: false,
+      imageQuestionMultiImageRequested: false,
+      imageQuestionTransportAttempted: true,
+      imageQuestionTransportSucceeded: false,
+      imageQuestionTransportInputKinds: ["minflow_assets"],
+      imageQuestionTransportOutputKinds: [],
+    });
+  }
+  const bytes = await readFile(mediaPath).catch(() => null);
+  if (!bytes) return null;
+  return { bytes, contentType };
+}
+
+async function prepareLocalImageQuestionImageForReasoning(
+  image: CollectedImageQuestionImage,
+  requestOrigin: string | undefined,
+  diagnostics: Omit<ImageQuestionTransportDiagnostics, "imageQuestionTransportFailureReason">
+): Promise<PreparedImageQuestionImage> {
+  const pathname = pathnameFromImageQuestionUrl(image.imageUrl, requestOrigin);
+  if (!pathname) {
+    throw new ImageQuestionTransportError("unsupported_kind", diagnostics);
+  }
+
+  try {
+    let dataUrl: string | null = null;
+
+    if (image.imageUrlKind === "asset_media") {
+      const ref = assetMediaUrlToRef(pathname);
+      const file = ref ? await readAssetMediaFile(ref) : null;
+      if (!file) throw new ImageQuestionTransportError("fetch_failed", diagnostics);
+      dataUrl = toProviderDataUrl(file.bytes, file.contentType);
+    } else if (image.imageUrlKind === "history_media") {
+      const ref = historyMediaUrlToRef(pathname);
+      const file = ref ? await readHistoryMediaFile(ref, { imageOnly: true }) : null;
+      if (!file) throw new ImageQuestionTransportError("fetch_failed", diagnostics);
+      dataUrl = toProviderDataUrl(file.bytes, file.contentType);
+    } else if (image.imageUrlKind === "minflow_assets") {
+      const file = await readPublicMinflowAssetImage(pathname);
+      if (!file) throw new ImageQuestionTransportError("fetch_failed", diagnostics);
+      dataUrl = toProviderDataUrl(file.bytes, file.contentType);
+    }
+
+    if (!dataUrl) {
+      throw new ImageQuestionTransportError("non_image_content_type", diagnostics);
+    }
+
+    return {
+      ...image,
+      providerImageUrl: dataUrl,
+      transportOutputKind: "server_data_url",
+    };
+  } catch (error) {
+    if (error instanceof ImageQuestionTransportError) throw error;
+    if (error instanceof Error && error.message === "image-too-large") {
+      throw new ImageQuestionTransportError("too_large", diagnostics);
+    }
+    throw new ImageQuestionTransportError("fetch_failed", diagnostics);
+  }
+}
+
+export async function prepareImageQuestionImagesForReasoning(input: {
+  images: CollectedImageQuestionImage[];
+  requestOrigin?: string;
+  selectionDiagnostics?: Pick<
+    ImageQuestionTransportDiagnostics,
+    | "imageQuestionPreparedImageCount"
+    | "imageQuestionDedupedImageCount"
+    | "imageQuestionProviderPayloadCount"
+    | "imageQuestionDroppedDuplicateCount"
+    | "imageQuestionSingleImageDefaultApplied"
+    | "imageQuestionMultiImageRequested"
+    | "imageQuestionSelectedInputSourceKind"
+  >;
+}): Promise<{ images: PreparedImageQuestionImage[]; diagnostics: ImageQuestionTransportDiagnostics }> {
+  const inputKinds = uniqueImageQuestionKinds(input.images.map((image) => image.imageUrlKind));
+  const diagnostics: Omit<ImageQuestionTransportDiagnostics, "imageQuestionTransportFailureReason"> = {
+    imageQuestionPreparedImageCount: input.selectionDiagnostics?.imageQuestionPreparedImageCount ?? input.images.length,
+    imageQuestionDedupedImageCount: input.selectionDiagnostics?.imageQuestionDedupedImageCount ?? input.images.length,
+    imageQuestionProviderPayloadCount: input.selectionDiagnostics?.imageQuestionProviderPayloadCount ?? input.images.length,
+    imageQuestionDroppedDuplicateCount: input.selectionDiagnostics?.imageQuestionDroppedDuplicateCount ?? 0,
+    imageQuestionSingleImageDefaultApplied: input.selectionDiagnostics?.imageQuestionSingleImageDefaultApplied ?? false,
+    imageQuestionMultiImageRequested: input.selectionDiagnostics?.imageQuestionMultiImageRequested ?? false,
+    imageQuestionSelectedInputSourceKind: input.selectionDiagnostics?.imageQuestionSelectedInputSourceKind ?? input.images[0]?.source,
+    imageQuestionTransportAttempted: input.images.length > 0,
+    imageQuestionTransportSucceeded: false,
+    imageQuestionTransportInputKinds: inputKinds,
+    imageQuestionTransportOutputKinds: [],
+  };
+  const preparedImages: PreparedImageQuestionImage[] = [];
+
+  for (const image of input.images) {
+    if (image.imageUrlKind === "http") {
+      preparedImages.push({
+        ...image,
+        providerImageUrl: image.imageUrl,
+        transportOutputKind: "remote_url",
+      });
+      diagnostics.imageQuestionTransportOutputKinds = uniqueImageQuestionKinds([
+        ...diagnostics.imageQuestionTransportOutputKinds,
+        "remote_url",
+      ]);
+      continue;
+    }
+
+    if (image.imageUrlKind !== "asset_media" && image.imageUrlKind !== "history_media" && image.imageUrlKind !== "minflow_assets") {
+      throw new ImageQuestionTransportError("unsupported_kind", diagnostics);
+    }
+
+    const prepared = await prepareLocalImageQuestionImageForReasoning(image, input.requestOrigin, diagnostics);
+    preparedImages.push(prepared);
+    diagnostics.imageQuestionTransportOutputKinds = uniqueImageQuestionKinds([
+      ...diagnostics.imageQuestionTransportOutputKinds,
+      prepared.transportOutputKind,
+      "provider_image_payload",
+    ]);
+  }
+
+  return {
+    images: preparedImages,
+    diagnostics: {
+      ...diagnostics,
+      imageQuestionTransportSucceeded: preparedImages.length > 0,
+      imageQuestionTransportOutputKinds: uniqueImageQuestionKinds(diagnostics.imageQuestionTransportOutputKinds),
+    },
+  };
+}
+
+export function getImageQuestionTransportFailureDiagnostics(error: unknown): ImageQuestionTransportDiagnostics | undefined {
+  return error instanceof ImageQuestionTransportError ? error.diagnostics : undefined;
 }
 
 function sanitizeImageQuestionAnswer(answer: string) {
@@ -180,15 +617,24 @@ export async function planImageQuestion(input: {
   userMessage: string;
   visualTaskContextPack?: VisualTaskContextPack;
   referenceImages?: VisualBriefReferenceImage[];
+  requestOrigin?: string;
   model?: string;
 }): Promise<ImageQuestionPlan> {
-  const images = collectImageQuestionImages({
+  const selectedImages = selectImageQuestionImages({
     visualTaskContextPack: input.visualTaskContextPack,
     referenceImages: input.referenceImages,
+    requestOrigin: input.requestOrigin,
+    userMessage: input.userMessage,
   });
+  const images = selectedImages.images;
   if (images.length === 0) {
     throw new Error("Image question requires at least one readable image.");
   }
+  const transport = await prepareImageQuestionImagesForReasoning({
+    images,
+    requestOrigin: input.requestOrigin,
+    selectionDiagnostics: selectedImages.diagnostics,
+  });
 
   const content: ReasoningMessageContent = [
     {
@@ -204,7 +650,7 @@ export async function planImageQuestion(input: {
         "When the question asks for analysis or suggestions, structure the answer with readable line breaks and short bullet/numbered lists.",
       ].join("\n"),
     },
-    ...images.flatMap((image) => [
+    ...transport.images.flatMap((image) => [
       {
         type: "text" as const,
         text: `Image: imageId=${image.imageId}; nodeId=${image.nodeId ?? "none"}; label=${image.label ?? ""}; source=${image.source}`,
@@ -212,25 +658,42 @@ export async function planImageQuestion(input: {
       {
         type: "image_url" as const,
         image_url: {
-          url: image.imageUrl as string,
+          url: image.providerImageUrl,
         },
       },
     ]),
   ];
 
-  const result = await runReasoning({
-    model: input.model || getImageQuestionModel(),
-    messages: [
-      {
-        role: "system",
-        content: IMAGE_QUESTION_SYSTEM_PROMPT,
-      },
-      {
-        role: "user",
-        content,
-      },
-    ],
-  });
+  let result: Awaited<ReturnType<typeof runReasoning>>;
+  try {
+    result = await runReasoning({
+      model: input.model || getImageQuestionModel(),
+      messages: [
+        {
+          role: "system",
+          content: IMAGE_QUESTION_SYSTEM_PROMPT,
+        },
+        {
+          role: "user",
+          content,
+        },
+      ],
+    });
+  } catch {
+    throw new ImageQuestionTransportError("provider_rejected", {
+      imageQuestionPreparedImageCount: transport.diagnostics.imageQuestionPreparedImageCount,
+      imageQuestionDedupedImageCount: transport.diagnostics.imageQuestionDedupedImageCount,
+      imageQuestionProviderPayloadCount: transport.diagnostics.imageQuestionProviderPayloadCount,
+      imageQuestionDroppedDuplicateCount: transport.diagnostics.imageQuestionDroppedDuplicateCount,
+      imageQuestionSingleImageDefaultApplied: transport.diagnostics.imageQuestionSingleImageDefaultApplied,
+      imageQuestionMultiImageRequested: transport.diagnostics.imageQuestionMultiImageRequested,
+      imageQuestionSelectedInputSourceKind: transport.diagnostics.imageQuestionSelectedInputSourceKind,
+      imageQuestionTransportAttempted: transport.diagnostics.imageQuestionTransportAttempted,
+      imageQuestionTransportSucceeded: false,
+      imageQuestionTransportInputKinds: transport.diagnostics.imageQuestionTransportInputKinds,
+      imageQuestionTransportOutputKinds: transport.diagnostics.imageQuestionTransportOutputKinds,
+    });
+  }
 
   const answer = sanitizeImageQuestionAnswer(result.content);
   if (!answer) {
@@ -241,6 +704,8 @@ export async function planImageQuestion(input: {
     answer,
     imageCount: images.length,
     imageSources: Array.from(new Set(images.map((image) => image.source))),
+    imageUrlKinds: Array.from(new Set(images.map((image) => image.imageUrlKind))),
+    ...transport.diagnostics,
     primaryImage: images[0]
       ? {
           imageId: images[0].imageId,

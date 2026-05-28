@@ -76,6 +76,7 @@ import {
   createVisualTaskImageId,
   summarizeVisualBriefTaskRef,
   truncateVisualTaskContextText,
+  type ImageQuestionStableSourceDiagnostics,
   type VisualBriefImageSummary,
   type VisualTaskContextImage,
   type VisualTaskContextPack,
@@ -87,6 +88,7 @@ import {
   type VisualTaskSwitchingDecision,
 } from "@/lib/workflow-agent/visual-task-switching-policy";
 import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
+import { applyWorkflowImageStableSourceToNode, ensureWorkflowImageStableSourceUrl } from "../workflow-image-source";
 
 const MAX_AGENT_RUN_HISTORY = 20;
 const MAX_AGENT_SNAPSHOT_HISTORY = 5;
@@ -644,6 +646,149 @@ async function buildVisualTaskContextPack(input: {
       canUseInPlaceEdit: false,
       overwritesExistingImage: false,
       executionMode: "controlled_regenerate_new_node",
+    },
+  };
+}
+
+type ImageQuestionStableSourcePreparation = Pick<
+  ImageQuestionStableSourceDiagnostics,
+  "attempted" | "succeeded" | "failureReason"
+>;
+
+function isStableImageQuestionContextUrl(value: unknown) {
+  if (typeof value !== "string") return false;
+  const normalized = value.trim();
+  if (!normalized) return false;
+  if (normalized.toLowerCase().startsWith("blob:")) return false;
+  if (/^data:image\//i.test(normalized)) return false;
+  return /^https?:\/\//i.test(normalized) || normalized.startsWith("/");
+}
+
+function countReadableImageQuestionContextImages(contextPack: VisualTaskContextPack) {
+  return [
+    ...contextPack.messageImages,
+    ...contextPack.selectedImages,
+    ...contextPack.currentImageCandidates,
+  ].filter((image) => isStableImageQuestionContextUrl(image.imageUrl)).length;
+}
+
+function getImageQuestionStableSourceNodeIds(input: {
+  contextPack: VisualTaskContextPack;
+  selectedNodeIds?: string[];
+  focusedNodeId?: string | null;
+}) {
+  const nodeIds = new Set<string>();
+  for (const nodeId of input.selectedNodeIds ?? []) {
+    if (nodeId) nodeIds.add(nodeId);
+  }
+  if (input.focusedNodeId) nodeIds.add(input.focusedNodeId);
+
+  for (const image of [
+    ...input.contextPack.selectedImages,
+    ...input.contextPack.currentImageCandidates.filter(
+      (candidate) => candidate.source === "selected_node" || candidate.source === "message_chip"
+    ),
+    ...input.contextPack.messageImages,
+  ]) {
+    if (image.nodeId) nodeIds.add(image.nodeId);
+  }
+
+  return [...nodeIds];
+}
+
+function shouldPrepareImageQuestionStableSource(input: {
+  decision: ReturnType<typeof decideVisualTaskRoute>;
+  taskSwitchingDecision: VisualTaskSwitchingDecision;
+}) {
+  return input.decision.route === "image_question" || input.taskSwitchingDecision.explicitIntent === "image_question";
+}
+
+function classifyImageQuestionStableSourceFailure(error: unknown) {
+  const message = error instanceof Error ? error.message.toLowerCase() : "";
+  if (message.includes("large") || message.includes("oversize") || message.includes("too big")) {
+    return "stable_source_too_large";
+  }
+  if (message.includes("fetch") || message.includes("read") || message.includes("unavailable")) {
+    return "stable_source_unavailable";
+  }
+  return "stable_source_failed";
+}
+
+async function prepareImageQuestionStableSourceContext(input: {
+  nodes: WorkflowCanvasNode[];
+  contextPack: VisualTaskContextPack;
+  selectedNodeIds?: string[];
+  focusedNodeId?: string | null;
+}): Promise<{ nodes: WorkflowCanvasNode[]; preparation: ImageQuestionStableSourcePreparation }> {
+  const nodeIds = getImageQuestionStableSourceNodeIds({
+    contextPack: input.contextPack,
+    selectedNodeIds: input.selectedNodeIds,
+    focusedNodeId: input.focusedNodeId,
+  });
+  if (nodeIds.length === 0) {
+    return {
+      nodes: input.nodes,
+      preparation: { attempted: false, succeeded: countReadableImageQuestionContextImages(input.contextPack) > 0 },
+    };
+  }
+
+  let attempted = false;
+  let succeeded = false;
+  let changed = false;
+  let failureReason: string | undefined;
+  const nodesById = new Map(input.nodes.map((node) => [node.id, node]));
+
+  for (const nodeId of nodeIds) {
+    const node = nodesById.get(nodeId);
+    if (!node || node.data.kind !== "image") continue;
+
+    const currentImageUrl = resolveAgentUsableImage(node)?.imageUrl;
+    if (isStableImageQuestionContextUrl(currentImageUrl)) {
+      succeeded = true;
+      continue;
+    }
+
+    attempted = true;
+    try {
+      const resolution = await ensureWorkflowImageStableSourceUrl(node);
+      if (!isStableImageQuestionContextUrl(resolution.imageUrl)) {
+        failureReason = failureReason ?? "stable_source_unavailable";
+        continue;
+      }
+      succeeded = true;
+      if (resolution.changed) {
+        changed = true;
+        nodesById.set(node.id, applyWorkflowImageStableSourceToNode(node, resolution));
+      }
+    } catch (error) {
+      failureReason = failureReason ?? classifyImageQuestionStableSourceFailure(error);
+    }
+  }
+
+  return {
+    nodes: changed ? input.nodes.map((node) => nodesById.get(node.id) ?? node) : input.nodes,
+    preparation: {
+      attempted,
+      succeeded,
+      failureReason: succeeded ? undefined : failureReason,
+    },
+  };
+}
+
+function withImageQuestionStableSourceDiagnostics(
+  contextPack: VisualTaskContextPack,
+  preparation: ImageQuestionStableSourcePreparation
+): VisualTaskContextPack {
+  const readableImageCount = countReadableImageQuestionContextImages(contextPack);
+  return {
+    ...contextPack,
+    imageQuestionStableSource: {
+      attempted: preparation.attempted,
+      succeeded: preparation.succeeded || readableImageCount > 0,
+      selectedImageCount: contextPack.selectedImages.length,
+      readableImageCount,
+      contextHasImageUrl: readableImageCount > 0,
+      ...(preparation.failureReason && readableImageCount === 0 ? { failureReason: preparation.failureReason } : {}),
     },
   };
 }
@@ -3336,25 +3481,18 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       }
 
       try {
-        const canvasContext = collectAgentCanvasContext({
-          nodes: config.nodes,
-          edges: config.edges,
-          selectedNodeIds: selectedNodeIdsForRun,
-          selectedEdgeIds: selectedEdgeIdsForRun,
-          focusedNodeId: focusedNodeIdForRun,
-          viewport: config.viewport,
-        });
-        const rawVisualTaskContextPack = await buildVisualTaskContextPack({
+        let nodesForRequest = config.nodes;
+        let rawVisualTaskContextPack = await buildVisualTaskContextPack({
           userMessage: requestMessage,
           attachments: args.attachments,
           selectedNodeIds: selectedNodeIdsForRun,
           focusedNodeId: focusedNodeIdForRun,
-          nodes: config.nodes,
+          nodes: nodesForRequest,
           messages,
           resolveModelImageUrl: config.resolveModelImageUrl,
         });
         const hasImageQuestionContext = hasRecentSuccessfulImageQuestionContext(messages);
-        const taskSwitchingDecision = decideTaskContextPolicy({
+        let taskSwitchingDecision = decideTaskContextPolicy({
           userMessage: requestMessage,
           messageImageCount: rawVisualTaskContextPack.messageImages.length,
           selectedImageCount: rawVisualTaskContextPack.selectedImages.length,
@@ -3364,15 +3502,64 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           hasImageGenerationSettings: Boolean(args.imageGenerationSettings),
           hasImageQuestionContext,
         });
-        const visualTaskContextPack = pruneVisualTaskContextPackForSwitching(
+        let visualTaskContextPack = pruneVisualTaskContextPackForSwitching(
           rawVisualTaskContextPack,
           taskSwitchingDecision
         );
-        const visualTaskGatewayPreview = decideVisualTaskRoute({
+        let visualTaskGatewayPreview = decideVisualTaskRoute({
           userMessage: requestMessage,
           visualBriefReferenceImages: [],
           hasImageQuestionContext,
           visualTaskContextPack,
+        });
+        if (shouldPrepareImageQuestionStableSource({ decision: visualTaskGatewayPreview, taskSwitchingDecision })) {
+          const stableSourcePreparation = await prepareImageQuestionStableSourceContext({
+            nodes: nodesForRequest,
+            contextPack: visualTaskContextPack,
+            selectedNodeIds: selectedNodeIdsForRun,
+            focusedNodeId: focusedNodeIdForRun,
+          });
+          nodesForRequest = stableSourcePreparation.nodes;
+          if (stableSourcePreparation.nodes !== config.nodes) {
+            config.setNodes(stableSourcePreparation.nodes);
+          }
+          rawVisualTaskContextPack = await buildVisualTaskContextPack({
+            userMessage: requestMessage,
+            attachments: args.attachments,
+            selectedNodeIds: selectedNodeIdsForRun,
+            focusedNodeId: focusedNodeIdForRun,
+            nodes: nodesForRequest,
+            messages,
+            resolveModelImageUrl: config.resolveModelImageUrl,
+          });
+          taskSwitchingDecision = decideTaskContextPolicy({
+            userMessage: requestMessage,
+            messageImageCount: rawVisualTaskContextPack.messageImages.length,
+            selectedImageCount: rawVisualTaskContextPack.selectedImages.length,
+            currentImageCandidateCount: rawVisualTaskContextPack.currentImageCandidates.length,
+            recentVisualBriefTaskCount: rawVisualTaskContextPack.recentVisualBriefTasks.length,
+            hasSourceReferenceNodeIds: hasVisualTaskContextPackSourceReferences(rawVisualTaskContextPack),
+            hasImageGenerationSettings: Boolean(args.imageGenerationSettings),
+            hasImageQuestionContext,
+          });
+          visualTaskContextPack = withImageQuestionStableSourceDiagnostics(
+            pruneVisualTaskContextPackForSwitching(rawVisualTaskContextPack, taskSwitchingDecision),
+            stableSourcePreparation.preparation
+          );
+          visualTaskGatewayPreview = decideVisualTaskRoute({
+            userMessage: requestMessage,
+            visualBriefReferenceImages: [],
+            hasImageQuestionContext,
+            visualTaskContextPack,
+          });
+        }
+        const canvasContext = collectAgentCanvasContext({
+          nodes: nodesForRequest,
+          edges: config.edges,
+          selectedNodeIds: selectedNodeIdsForRun,
+          selectedEdgeIds: selectedEdgeIdsForRun,
+          focusedNodeId: focusedNodeIdForRun,
+          viewport: config.viewport,
         });
         const visualBriefInput: VisualBriefReferenceImageBuildResult =
           shouldSkipVisualBriefReferenceResolutionForRoute(visualTaskGatewayPreview, taskSwitchingDecision)
@@ -3383,7 +3570,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
                 attachments: args.attachments,
                 selectedNodeIds: selectedNodeIdsForRun,
                 focusedNodeId: focusedNodeIdForRun,
-                nodes: config.nodes,
+                nodes: nodesForRequest,
                 messages,
                 resolveModelImageUrl: config.resolveModelImageUrl,
               });

@@ -114,6 +114,7 @@ const agentNodeAdapters = read("src/lib/workflow-agent/agent-node-adapters.ts");
 const orchestrator = read("src/lib/workflow-agent/agent-orchestrator.ts");
 const patches = read("src/components/workflow/agent/apply-agent-patches.ts");
 const hook = read("src/components/workflow/agent/use-workflow-agent.ts");
+const workflowImageSource = read("src/components/workflow/workflow-image-source.ts");
 const taskResolver = read("src/components/workflow/agent/visual-brief-task-resolver.ts");
 const visualTaskIr = read("src/lib/workflow-agent/visual-task-ir.ts");
 const visualTaskIrBuilder = read("src/lib/workflow-agent/visual-task-ir-builder.ts");
@@ -553,6 +554,8 @@ assertIncludes(visualTaskContextPack, "currentImageCandidates", "visual task con
 assertIncludes(visualTaskContextPack, "recent_generated", "visual task context recent generated source");
 assertIncludes(visualTaskContextPack, "finalImagePromptSummary", "visual task context prompt summary");
 assertIncludes(visualTaskContextPack, "VISUAL_TASK_CONTEXT_MAX_IMAGE_URL_LENGTH = 8 * 1024 * 1024", "visual task context accepts model-readable data URLs");
+assertIncludes(visualTaskContextPack, "ImageQuestionStableSourceDiagnostics", "visual task context carries safe image-question stable source diagnostics");
+assertIncludes(visualTaskContextPack, "imageQuestionStableSource", "visual task context can report image-question stable source preparation");
 assertNotIncludes(visualTaskContextPack, "max(20000)", "visual task context imageUrl should not reject normal data URLs");
 assertNotIncludes(visualTaskContextPack, "finalImagePrompt: string", "visual task context must not carry full prompt as required field");
 assertIncludes(agentTypes, "visualTaskContextPack?: VisualTaskContextPack", "agent request carries visual task context pack");
@@ -583,36 +586,61 @@ assertIncludes(hook, "image_question_to_generation", "frontend keeps analysis-to
 assertIncludes(hook, "isCurrentImageDeltaRequest", "frontend detects current image delta requests before source reference fallback");
 assertIncludes(hook, "currentImageDeltaReferenceNodes", "current image delta keeps current image references");
 assertIncludes(hook, "resolveNodeModelReadableImageUrl", "frontend resolves model-readable image URLs for context candidates");
+assertIncludes(hook, "ensureWorkflowImageStableSourceUrl", "frontend can stabilize selected/current image sources for image questions");
+assertIncludes(hook, "applyWorkflowImageStableSourceToNode", "frontend patches stabilized image source back into node context");
+assertIncludes(hook, "shouldPrepareImageQuestionStableSource", "frontend gates image-question stable source preparation");
+assertIncludes(hook, "prepareImageQuestionStableSourceContext", "frontend prepares stable selected/current image URLs for image questions");
+assertIncludes(hook, "withImageQuestionStableSourceDiagnostics", "frontend attaches safe stable-source diagnostics");
 assertIncludes(hook, "source: \"selected_node\"", "selected images enter visual task context");
 assertIncludes(hook, "source: \"recent_generated\"", "recent generated images enter visual task context");
 assertIncludes(hook, "currentImageCandidates", "current image candidates are sent to the orchestrator");
+assertIncludes(workflowImageSource, "ensureWorkflowImageStableSourceUrl", "workflow image source exposes stable source resolver");
+assertIncludes(workflowImageSource, "STABLE_IMAGE_SOURCE_UPLOAD_ENDPOINT", "stable source resolver uses project upload endpoint");
 assertIncludes(agentNodeAdapters, "getImageUrlFromNodeData", "agent node adapter resolves readable URLs from node data");
 assertIncludes(agentNodeAdapters, "source: \"node\"", "agent node adapter marks node-level image URL fallback");
 assertIncludes(agentNodeAdapters, "[\"visualBrief\", \"resultImageUrl\"]", "agent node adapter checks visual brief result URL fallback");
 const frontendRequestAssembly = hook.slice(
-  hook.indexOf("const canvasContext = collectAgentCanvasContext"),
+  hook.indexOf("let nodesForRequest = config.nodes"),
   hook.indexOf("const response = await fetch")
 );
 if (
-  frontendRequestAssembly.indexOf("const rawVisualTaskContextPack = await buildVisualTaskContextPack") >
-  frontendRequestAssembly.indexOf("const taskSwitchingDecision = decideTaskContextPolicy")
+  frontendRequestAssembly.indexOf("let rawVisualTaskContextPack = await buildVisualTaskContextPack") >
+  frontendRequestAssembly.indexOf("let taskSwitchingDecision = decideTaskContextPolicy")
 ) {
   throw new Error("frontend should build raw visual task context before deciding task switching policy");
 }
 if (
-  frontendRequestAssembly.indexOf("const taskSwitchingDecision = decideTaskContextPolicy") >
-  frontendRequestAssembly.indexOf("const visualTaskContextPack = pruneVisualTaskContextPackForSwitching")
+  frontendRequestAssembly.indexOf("let taskSwitchingDecision = decideTaskContextPolicy") >
+  frontendRequestAssembly.indexOf("let visualTaskContextPack = pruneVisualTaskContextPackForSwitching")
 ) {
   throw new Error("frontend should decide task switching policy before pruning visual task context");
 }
 if (
-  frontendRequestAssembly.indexOf("const visualTaskContextPack = pruneVisualTaskContextPackForSwitching") >
-  frontendRequestAssembly.indexOf("const visualTaskGatewayPreview = decideVisualTaskRoute")
+  frontendRequestAssembly.indexOf("let visualTaskContextPack = pruneVisualTaskContextPackForSwitching") >
+  frontendRequestAssembly.indexOf("let visualTaskGatewayPreview = decideVisualTaskRoute")
 ) {
   throw new Error("frontend should prune visual task context before previewing the gateway route");
 }
 if (
-  frontendRequestAssembly.indexOf("const visualTaskGatewayPreview = decideVisualTaskRoute") >
+  frontendRequestAssembly.indexOf("let visualTaskGatewayPreview = decideVisualTaskRoute") >
+  frontendRequestAssembly.indexOf("shouldPrepareImageQuestionStableSource")
+) {
+  throw new Error("frontend should preview image-question route before stable source preparation");
+}
+if (
+  frontendRequestAssembly.indexOf("shouldPrepareImageQuestionStableSource") >
+  frontendRequestAssembly.indexOf("prepareImageQuestionStableSourceContext")
+) {
+  throw new Error("frontend should gate stable source preparation before attempting it");
+}
+if (
+  frontendRequestAssembly.indexOf("withImageQuestionStableSourceDiagnostics") >
+  frontendRequestAssembly.indexOf("const canvasContext = collectAgentCanvasContext")
+) {
+  throw new Error("frontend should attach stable image diagnostics before collecting final request context");
+}
+if (
+  frontendRequestAssembly.indexOf("let visualTaskGatewayPreview = decideVisualTaskRoute") >
   frontendRequestAssembly.indexOf("const visualBriefInput")
 ) {
   throw new Error("frontend should preview gateway route before resolving VisualBrief reference images");
@@ -695,6 +723,29 @@ assertIncludes(imageQuestionPlanner, "image_url", "image question planner sends 
 assertIncludes(imageQuestionPlanner, "runReasoningReceivedImageUrl", "image question planner records image_url delivery");
 assertIncludes(imageQuestionPlanner, "primaryImage", "image question planner exposes safe primary image identity");
 assertIncludes(imageQuestionPlanner, "normalizeAssistantDisplayText", "image question planner preserves readable answer layout");
+assertIncludes(imageQuestionPlanner, "lower.startsWith(\"data:image/\")", "image question planner rejects raw data URLs and requires stable sources");
+assertIncludes(imageQuestionPlanner, "classifyImageQuestionImageUrlKind", "image question planner classifies safe URL kinds");
+assertIncludes(imageQuestionPlanner, "\"/api/asset-media/\"", "image question planner accepts stable asset media routes");
+assertIncludes(imageQuestionPlanner, "\"/api/history-media/\"", "image question planner accepts stable history media routes");
+assertIncludes(imageQuestionPlanner, "\"/minflow-assets/\"", "image question planner accepts stable minflow asset routes");
+assertIncludes(imageQuestionPlanner, "requestOrigin", "image question planner normalizes safe relative URLs with request origin");
+assertIncludes(imageQuestionPlanner, "prepareImageQuestionImagesForReasoning", "image question planner prepares provider-readable image inputs");
+assertIncludes(imageQuestionPlanner, "readAssetMediaFile", "image question transport reads asset media server-side");
+assertIncludes(imageQuestionPlanner, "readHistoryMediaFile", "image question transport reads history media server-side");
+assertIncludes(imageQuestionPlanner, "server_data_url", "image question transport converts local media to server data URL payloads");
+assertIncludes(imageQuestionPlanner, "provider_image_payload", "image question transport marks provider-ready image payloads safely");
+assertIncludes(imageQuestionPlanner, "MAX_IMAGE_QUESTION_TRANSPORT_BYTES", "image question transport has image size guard");
+assertIncludes(imageQuestionPlanner, "selectImageQuestionImages", "image question planner centralizes image input selection");
+assertIncludes(imageQuestionPlanner, "getImageQuestionImageKeys", "image question planner dedupes repeated image inputs");
+assertIncludes(imageQuestionPlanner, "imageQuestionProviderPayloadCount", "image question planner records provider image payload count");
+assertIncludes(imageQuestionPlanner, "imageQuestionDroppedDuplicateCount", "image question planner records dropped duplicate count");
+assertIncludes(imageQuestionPlanner, "imageQuestionSingleImageDefaultApplied", "image question planner records default single-image policy");
+assertIncludes(imageQuestionPlanner, "imageQuestionMultiImageRequested", "image question planner records explicit multi-image intent");
+assertIncludes(orchestrator, "imageQuestionImageUrlKinds", "image question runtime diagnostics record safe URL kinds");
+assertIncludes(orchestrator, "imageQuestionTransportAttempted", "image question runtime diagnostics record transport attempts");
+assertIncludes(orchestrator, "imageQuestionTransportOutputKinds", "image question runtime diagnostics record transport output kinds");
+assertIncludes(orchestrator, "imageQuestionProviderPayloadCount", "image question runtime diagnostics record provider payload count");
+assertIncludes(visualTaskGateway, "imageQuestionSingleImageDefaultApplied", "gateway diagnostics include image-question single-image policy");
 assertIncludes(imageQuestionPlanner, "compact plain-text formatting", "image question prompt asks GPT for compact readable formatting");
 assertIncludes(imageQuestionPlanner, "horizontal rules like ---", "image question prompt blocks spacious markdown dividers");
 assertIncludes(imageQuestionPlanner, "visual Q&A only", "image question planner is not an execution route");
@@ -747,6 +798,9 @@ assertIncludes(orchestrator, "visual_image_question_planner_succeeded", "image q
 assertIncludes(orchestrator, "visual_image_question_planner_failed", "image question route has private planner failure diagnostic");
 assertIncludes(orchestrator, "imageQuestionHasReadableImage", "image question records readable image diagnostic");
 assertIncludes(orchestrator, "runReasoningReceivedImageUrl", "image question records reasoning image_url delivery diagnostic");
+assertIncludes(orchestrator, "getImageQuestionStableSourceRuntimeDiagnosticFields", "image question records stable-source preparation diagnostics");
+assertIncludes(visualTaskGateway, "imageQuestionStableSourceAttempted", "runtime diagnostic tracks image-question stable source attempts");
+assertIncludes(visualTaskGateway, "imageQuestionReadableImageCount", "runtime diagnostic tracks image-question readable image count");
 assertIncludes(orchestrator, "imageQuestionContinuationUsed", "image question continuation runtime diagnostic");
 assertIncludes(orchestrator, "visual_text_to_image_planner_failed", "text-to-image planner has private failure log");
 assertIncludes(orchestrator, "GPT 没能稳定整理出可执行的文生图提示词", "text-to-image failure uses friendly user message");
@@ -2203,6 +2257,13 @@ visualTaskContextPackSchema.parse({
     canUseInPlaceEdit: false,
     overwritesExistingImage: false,
     executionMode: "controlled_regenerate_new_node",
+  },
+  imageQuestionStableSource: {
+    attempted: true,
+    succeeded: true,
+    selectedImageCount: 1,
+    readableImageCount: 1,
+    contextHasImageUrl: true,
   },
 });
 const invalidCurrentDelta = parseVisualTaskPlan({

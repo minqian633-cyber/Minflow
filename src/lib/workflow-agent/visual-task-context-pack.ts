@@ -36,6 +36,15 @@ export type VisualTaskContextImage = {
   visualBriefSummary?: VisualBriefImageSummary;
 };
 
+export type ImageQuestionStableSourceDiagnostics = {
+  attempted: boolean;
+  succeeded: boolean;
+  selectedImageCount: number;
+  readableImageCount: number;
+  contextHasImageUrl: boolean;
+  failureReason?: string;
+};
+
 export type VisualTaskContextPack = {
   userMessage: string;
   messageImages: Array<VisualTaskContextImage & { source: "message_chip"; isUserAttached: boolean }>;
@@ -58,6 +67,7 @@ export type VisualTaskContextPack = {
     overwritesExistingImage: false;
     executionMode: "controlled_regenerate_new_node";
   };
+  imageQuestionStableSource?: ImageQuestionStableSourceDiagnostics;
 };
 
 export function createVisualTaskImageId(nodeId: string | undefined, fallback: string) {
@@ -126,6 +136,17 @@ const visualTaskContextImageSchema = z
   })
   .strict();
 
+const imageQuestionStableSourceDiagnosticsSchema = z
+  .object({
+    attempted: z.boolean(),
+    succeeded: z.boolean(),
+    selectedImageCount: z.number().int().min(0).max(24),
+    readableImageCount: z.number().int().min(0).max(24),
+    contextHasImageUrl: z.boolean(),
+    failureReason: z.string().trim().min(1).max(120).optional(),
+  })
+  .strict();
+
 export const visualTaskContextPackSchema = z
   .object({
     userMessage: z.string().trim().min(1).max(4000),
@@ -182,5 +203,6 @@ export const visualTaskContextPackSchema = z
         executionMode: z.literal("controlled_regenerate_new_node"),
       })
       .strict(),
+    imageQuestionStableSource: imageQuestionStableSourceDiagnosticsSchema.optional(),
   })
   .strict();

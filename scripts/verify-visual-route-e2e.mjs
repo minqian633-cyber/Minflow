@@ -32,8 +32,10 @@ function loadTsModule(relativePath, requireMap = {}, extraSandbox = {}) {
       if (id in requireMap) return requireMap[id];
       return require(id);
     },
-    process: { env: { NODE_ENV: "development" } },
+    process: { env: { NODE_ENV: "development" }, cwd: () => repoRoot },
     console,
+    URL,
+    Buffer,
     ...extraSandbox,
   };
   vm.runInNewContext(output, sandbox, { filename: relativePath });
@@ -89,6 +91,54 @@ function assertUserVisibleDiagnosticSafe(message, label) {
     assertNotIncludes(message, forbidden, label);
   }
 }
+
+const workflowAgentHookSource = read("src/components/workflow/agent/use-workflow-agent.ts");
+const visualTaskGatewaySource = read("src/lib/workflow-agent/visual-task-gateway.ts");
+const imageQuestionPlannerSource = read("src/lib/workflow-agent/image-question-planner.ts");
+const workflowAgentRequestAssembly = workflowAgentHookSource.slice(
+  workflowAgentHookSource.indexOf("let nodesForRequest = config.nodes"),
+  workflowAgentHookSource.indexOf("const response = await fetch")
+);
+
+assert(
+  workflowAgentHookSource.includes("shouldPrepareImageQuestionStableSource") &&
+    workflowAgentHookSource.includes("prepareImageQuestionStableSourceContext") &&
+    workflowAgentHookSource.includes("withImageQuestionStableSourceDiagnostics"),
+  "frontend should prepare stable selected/current image URLs for image_question before request"
+);
+assert(
+  workflowAgentRequestAssembly.indexOf("let visualTaskGatewayPreview = decideVisualTaskRoute") <
+    workflowAgentRequestAssembly.indexOf("shouldPrepareImageQuestionStableSource"),
+  "frontend should preview image_question route before stable source preparation"
+);
+assert(
+  workflowAgentHookSource.includes("ensureWorkflowImageStableSourceUrl") &&
+    workflowAgentHookSource.includes("applyWorkflowImageStableSourceToNode"),
+  "frontend image_question preparation should reuse existing stable source helpers"
+);
+assert(
+  visualTaskGatewaySource.includes("imageQuestionStableSourceAttempted") &&
+    visualTaskGatewaySource.includes("imageQuestionReadableImageCount"),
+  "runtime diagnostics should include image_question stable source fields"
+);
+assert(
+  imageQuestionPlannerSource.includes('lower.startsWith("data:image/")'),
+  "image question planner should reject raw data URLs and require stable image sources"
+);
+assert(
+  imageQuestionPlannerSource.includes('"/api/asset-media/"') &&
+    imageQuestionPlannerSource.includes('"/api/history-media/"') &&
+    imageQuestionPlannerSource.includes('"/minflow-assets/"') &&
+    imageQuestionPlannerSource.includes("requestOrigin"),
+  "image question planner should normalize safe local stable URLs before reasoning"
+);
+assert(
+  imageQuestionPlannerSource.includes("prepareImageQuestionImagesForReasoning") &&
+    imageQuestionPlannerSource.includes("readAssetMediaFile") &&
+    imageQuestionPlannerSource.includes("readHistoryMediaFile") &&
+    imageQuestionPlannerSource.includes("server_data_url"),
+  "image question planner should transport safe local media as provider-readable server payloads"
+);
 
 function createImageNode(id, overrides = {}) {
   return {
@@ -423,6 +473,121 @@ function createMockSemanticTurnResult(scenario, userMessage) {
     return { plan: createMockSemanticTurnPlan() };
   }
   return { plan: createMockSemanticTurnPlan() };
+}
+
+function classifyMockImageQuestionUrlKind(value) {
+  const normalized = typeof value === "string" ? value.trim() : "";
+  if (!normalized) return "empty";
+  const lower = normalized.toLowerCase();
+  if (lower.startsWith("blob:")) return "blob";
+  if (lower.startsWith("data:image/")) return "data";
+  if (/^https?:\/\//i.test(normalized)) return "http";
+  if (normalized.startsWith("/api/asset-media/")) return "asset_media";
+  if (normalized.startsWith("/api/history-media/")) return "history_media";
+  if (normalized.startsWith("/minflow-assets/")) return "minflow_assets";
+  return "invalid";
+}
+
+function hasMockMultiImageQuestionIntent(userMessage = "") {
+  const normalized = userMessage.toLowerCase();
+  const compact = normalized.replace(/\s+/g, "");
+  return (
+    /\b(compare|both images|two images|these images|multiple images|side by side)\b/i.test(normalized) ||
+    compact.includes("对比") ||
+    compact.includes("两张") ||
+    compact.includes("多张") ||
+    compact.includes("这几张") ||
+    compact.includes("分别") ||
+    compact.includes("图1和图2") ||
+    (compact.includes("图1") && compact.includes("图2"))
+  );
+}
+
+function rankMockImageQuestionSource(source, priority = 0) {
+  if (source === "selected_node") return 4000 + priority;
+  if (source === "message_chip") return 3000 + priority;
+  if (source === "recent_generated" || source === "visual_brief_task") return 1000 + priority;
+  return 2000 + priority;
+}
+
+function mockImageQuestionKeys(image) {
+  const keys = [];
+  try {
+    const parsed = new URL(image.imageUrl);
+    keys.push(`url:${image.imageUrlKind}:${parsed.origin.toLowerCase()}${parsed.pathname.toLowerCase()}`);
+  } catch {
+    if (typeof image.imageUrl === "string" && image.imageUrl.startsWith("/")) {
+      keys.push(`url:${image.imageUrlKind}:${image.imageUrl.toLowerCase()}`);
+    }
+  }
+  if (image.nodeId) keys.push(`node:${image.nodeId}`);
+  if (image.imageId) keys.push(`image:${image.imageId}`);
+  return keys;
+}
+
+function selectMockImageQuestionImages({ visualTaskContextPack, referenceImages = [], requestOrigin, userMessage } = {}) {
+  const candidates = [
+    ...(visualTaskContextPack?.selectedImages ?? []).map((image, index) => ({
+      ...image,
+      selectionRank: rankMockImageQuestionSource(image.source, 100 - index),
+    })),
+    ...(visualTaskContextPack?.currentImageCandidates ?? []).map((image, index) => ({
+      ...image,
+      selectionRank: rankMockImageQuestionSource(image.source, (image.priority ?? 0) - index),
+    })),
+    ...(visualTaskContextPack?.messageImages ?? []).map((image, index) => ({
+      ...image,
+      selectionRank: rankMockImageQuestionSource(image.source, 100 - index),
+    })),
+    ...referenceImages.map((image, index) => ({
+      imageId: image.nodeId ? `node:${image.nodeId}` : `reference:${image.order}`,
+      nodeId: image.nodeId,
+      label: image.label,
+      imageUrl: image.imageUrl,
+      source: "message_chip",
+      isUserAttached: true,
+      selectionRank: rankMockImageQuestionSource("message_chip", 50 - index),
+    })),
+  ];
+  const preparedImages = candidates.flatMap((image) => {
+    const kind = classifyMockImageQuestionUrlKind(image.imageUrl);
+    if (kind === "http") return [{ ...image, imageUrlKind: kind }];
+    if (["asset_media", "history_media", "minflow_assets"].includes(kind) && requestOrigin) {
+      try {
+        return [{ ...image, imageUrl: new URL(image.imageUrl, requestOrigin).toString(), imageUrlKind: kind }];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  }).sort((left, right) => right.selectionRank - left.selectionRank);
+  const seen = new Set();
+  const dedupedImages = preparedImages.filter((image) => {
+    const keys = mockImageQuestionKeys(image);
+    if (keys.length === 0 || keys.some((key) => seen.has(key))) return false;
+    keys.forEach((key) => seen.add(key));
+    return true;
+  });
+  const multiImageRequested = hasMockMultiImageQuestionIntent(userMessage ?? visualTaskContextPack?.userMessage ?? "");
+  const singleImageDefaultApplied = !multiImageRequested && dedupedImages.length > 1;
+  const images = singleImageDefaultApplied ? dedupedImages.slice(0, 1) : dedupedImages;
+
+  return {
+    images,
+    diagnostics: {
+      imageQuestionPreparedImageCount: preparedImages.length,
+      imageQuestionDedupedImageCount: dedupedImages.length,
+      imageQuestionProviderPayloadCount: images.length,
+      imageQuestionDroppedDuplicateCount: Math.max(0, preparedImages.length - dedupedImages.length),
+      imageQuestionSingleImageDefaultApplied: singleImageDefaultApplied,
+      imageQuestionMultiImageRequested: multiImageRequested,
+      imageQuestionSelectedInputSourceKind: images[0]?.source,
+    },
+  };
+}
+
+function collectMockImageQuestionImages(input = {}) {
+  return selectMockImageQuestionImages(input).images;
 }
 
 function createHarness(scenario) {
@@ -907,26 +1072,32 @@ function createHarness(scenario) {
       },
     },
     "./image-question-planner": {
+      classifyImageQuestionImageUrlKind: classifyMockImageQuestionUrlKind,
+      collectImageQuestionImages: collectMockImageQuestionImages,
+      getImageQuestionTransportFailureDiagnostics: () => undefined,
       planImageQuestion: async ({ userMessage, visualTaskContextPack, referenceImages }) => {
         if (scenario !== "image_question" && scenario !== "semantic_image_analysis_no_takeover") {
           throw new Error(`Unexpected image-question planner call in ${scenario}`);
         }
-        const primaryImage =
-          visualTaskContextPack?.selectedImages?.[0] ??
-          visualTaskContextPack?.messageImages?.[0] ??
-          visualTaskContextPack?.currentImageCandidates?.[0] ??
-          referenceImages?.[0];
-        const imageCount =
-          (visualTaskContextPack?.messageImages.length ?? 0) +
-          (visualTaskContextPack?.selectedImages.length ?? 0) +
-          (visualTaskContextPack?.currentImageCandidates.length ?? 0) +
-          (referenceImages?.length ?? 0);
+        const selectedImages = selectMockImageQuestionImages({
+          visualTaskContextPack,
+          referenceImages,
+          requestOrigin: "http://127.0.0.1:3020",
+          userMessage,
+        });
+        const primaryImage = selectedImages.images[0];
         return {
           answer: userMessage.includes("海报")
             ? "这张图可以做电商海报，但建议强化主体层级、产品卖点和文字可读性。"
             : "这张图主要可以优化主体突出度、构图层次、光线一致性和产品展示清晰度。",
-          imageCount: Math.max(1, imageCount),
-          imageSources: ["selected_node"],
+          imageCount: Math.max(1, selectedImages.images.length),
+          imageSources: Array.from(new Set(selectedImages.images.map((image) => image.source))),
+          imageUrlKinds: Array.from(new Set(selectedImages.images.map((image) => image.imageUrlKind))),
+          ...selectedImages.diagnostics,
+          imageQuestionTransportAttempted: true,
+          imageQuestionTransportSucceeded: true,
+          imageQuestionTransportInputKinds: Array.from(new Set(selectedImages.images.map((image) => image.imageUrlKind))),
+          imageQuestionTransportOutputKinds: ["remote_url"],
           primaryImage: primaryImage
             ? {
                 imageId: primaryImage.imageId ?? `node:${primaryImage.nodeId}`,
@@ -1493,6 +1664,13 @@ const imageQuestionResult = await runScenario(
             isGenerated: true,
           },
         ],
+        imageQuestionStableSource: {
+          attempted: true,
+          succeeded: true,
+          selectedImageCount: 1,
+          readableImageCount: 1,
+          contextHasImageUrl: true,
+        },
       },
     },
   }
@@ -1520,6 +1698,21 @@ assert(imageQuestionResult.diagnostic.imageQuestionHasReadableImage === true, "i
 assert(
   imageQuestionResult.diagnostic.runReasoningReceivedImageUrl === true,
   "image question should record reasoning image_url delivery"
+);
+assert(imageQuestionResult.diagnostic.imageQuestionStableSourceAttempted === true, "image question stable source attempt diagnostic");
+assert(imageQuestionResult.diagnostic.imageQuestionStableSourceSucceeded === true, "image question stable source success diagnostic");
+assert(imageQuestionResult.diagnostic.imageQuestionSelectedImageCount === 1, "image question selected image count diagnostic");
+assert(imageQuestionResult.diagnostic.imageQuestionReadableImageCount >= 1, "image question readable image count diagnostic");
+assert(imageQuestionResult.diagnostic.imageQuestionContextHasImageUrl === true, "image question context image URL diagnostic");
+assert(imageQuestionResult.diagnostic.imageQuestionTransportAttempted === true, "image question transport attempt diagnostic");
+assert(imageQuestionResult.diagnostic.imageQuestionTransportSucceeded === true, "image question transport success diagnostic");
+assert(
+  Array.isArray(imageQuestionResult.diagnostic.imageQuestionTransportInputKinds),
+  "image question transport input kind diagnostic"
+);
+assert(
+  Array.isArray(imageQuestionResult.diagnostic.imageQuestionTransportOutputKinds),
+  "image question transport output kind diagnostic"
 );
 assert(imageQuestionResult.diagnostic.turnPlannerReplyType === "analyze_image", "image question turn planner reply type");
 assert(imageQuestionResult.diagnostic.existingGatewayRoute === "image_question", "image question turn planner gateway route");
@@ -1907,7 +2100,35 @@ assert(!productAnalysisResult.diagnostic.createdImageNode, "product analysis sho
 assert(!productAnalysisResult.diagnostic.calledRunImageGeneration, "product analysis should not generate image");
 
 let capturedImageQuestionReasoningInput = null;
+const tinyPngBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=", "base64");
+const imageQuestionTransportRequireMap = {
+  "@/lib/asset-media-store": {
+    assetMediaUrlToRef: (url) => (url.startsWith("/api/asset-media/") ? url.slice("/api/asset-media/".length) : null),
+    readAssetMediaFile: async (ref) => {
+      if (ref.includes("too-large")) {
+        return { bytes: Buffer.alloc(8 * 1024 * 1024 + 1), contentType: "image/png" };
+      }
+      if (ref.includes("non-image")) return { bytes: Buffer.from("not image"), contentType: "text/plain" };
+      return { bytes: tinyPngBytes, contentType: "image/png" };
+    },
+  },
+  "@/lib/history-media-store": {
+    historyMediaUrlToRef: (url) => (url.startsWith("/api/history-media/") ? url.slice("/api/history-media/".length) : null),
+    readHistoryMediaFile: async () => ({ bytes: tinyPngBytes, contentType: "image/png" }),
+  },
+  "node:fs/promises": {
+    readFile: async (filePath) => {
+      if (String(filePath).includes("missing")) throw new Error("missing");
+      return tinyPngBytes;
+    },
+    stat: async (filePath) => ({
+      isFile: () => true,
+      size: String(filePath).includes("too-large") ? 8 * 1024 * 1024 + 1 : tinyPngBytes.length,
+    }),
+  },
+};
 const directImageQuestionPlanner = loadTsModule("src/lib/workflow-agent/image-question-planner.ts", {
+  ...imageQuestionTransportRequireMap,
   "@/lib/comfly": {
     getComflyConfig: () => ({ reasoningModel: "mock-reasoning-model" }),
     runReasoning: async (input) => {
@@ -1952,8 +2173,343 @@ assert(
 );
 assert(directImageQuestionPlan.runReasoningReceivedImageUrl === true, "direct image question plan records image_url delivery");
 assert(directImageQuestionPlan.primaryImage?.nodeId === "chip", "direct image question plan records primary image node identity");
+assert(directImageQuestionPlan.imageUrlKinds.includes("http"), "direct image question plan records http URL kind");
+
+const stableImageQuestionUrlCases = [
+  {
+    label: "asset_media",
+    url: "/api/asset-media/assets/originals/current.png",
+    expectedKind: "server_data_url",
+  },
+  {
+    label: "history_media",
+    url: "/api/history-media/history/originals/current.png",
+    expectedKind: "server_data_url",
+  },
+  {
+    label: "minflow_assets",
+    url: "/minflow-assets/current.png",
+    expectedKind: "server_data_url",
+  },
+  {
+    label: "http",
+    url: "https://mock.local/current.png",
+    expectedKind: "remote_url",
+  },
+];
+
+for (const stableCase of stableImageQuestionUrlCases) {
+  capturedImageQuestionReasoningInput = null;
+  const plan = await directImageQuestionPlanner.planImageQuestion({
+    userMessage: `Analyze ${stableCase.label}`,
+    requestOrigin: "http://127.0.0.1:3020",
+    visualTaskContextPack: {
+      ...currentContextPack,
+      userMessage: `Analyze ${stableCase.label}`,
+      messageImages: [
+        {
+          imageId: `node:${stableCase.label}`,
+          nodeId: stableCase.label,
+          label: "Image 1",
+          imageUrl: stableCase.url,
+          title: `${stableCase.label} image`,
+          source: "message_chip",
+          isUserAttached: true,
+        },
+      ],
+      selectedImages: [],
+      currentImageCandidates: [],
+    },
+  });
+  const userMessageWithImage = capturedImageQuestionReasoningInput?.messages?.find((message) => message.role === "user");
+  const imageUrlBlock = userMessageWithImage?.content?.find((part) => part?.type === "image_url");
+  if (stableCase.expectedKind === "server_data_url") {
+    assert(
+      /^data:image\/png;base64,/.test(imageUrlBlock?.image_url?.url ?? ""),
+      `${stableCase.label} image question URL should be converted to provider data URL`
+    );
+    assert(
+      !imageUrlBlock.image_url.url.includes(stableCase.url),
+      `${stableCase.label} image question should not pass local media URL to provider`
+    );
+  } else {
+    assert(imageUrlBlock?.image_url?.url === stableCase.url, `${stableCase.label} image question URL should stay remote`);
+  }
+  assert(plan.imageUrlKinds.includes(stableCase.label), `${stableCase.label} image question URL kind should be recorded`);
+  assert(plan.imageQuestionTransportAttempted === true, `${stableCase.label} transport attempt should be recorded`);
+  assert(plan.imageQuestionTransportSucceeded === true, `${stableCase.label} transport success should be recorded`);
+  assert(
+    plan.imageQuestionTransportInputKinds.includes(stableCase.label),
+    `${stableCase.label} transport input kind should be recorded`
+  );
+  assert(
+    plan.imageQuestionTransportOutputKinds.includes(stableCase.expectedKind),
+    `${stableCase.label} transport output kind should be recorded`
+  );
+  assert(
+    !JSON.stringify({
+      inputKinds: plan.imageQuestionTransportInputKinds,
+      outputKinds: plan.imageQuestionTransportOutputKinds,
+      failure: plan.imageQuestionTransportFailureReason,
+    }).includes("data:image"),
+    `${stableCase.label} transport diagnostics should not include provider payload`
+  );
+}
+
+function countCapturedImageQuestionPayloads() {
+  const userMessageWithImage = capturedImageQuestionReasoningInput?.messages?.find((message) => message.role === "user");
+  return (userMessageWithImage?.content ?? []).filter((part) => part?.type === "image_url").length;
+}
+
+const duplicateImageQuestionContext = {
+  ...currentContextPack,
+  userMessage: "Analyze this image",
+  selectedImages: [
+    {
+      imageId: "node:duplicate",
+      nodeId: "duplicate",
+      label: "Image 1",
+      imageUrl: "/api/asset-media/assets/originals/duplicate.png",
+      title: "Selected image",
+      source: "selected_node",
+      isUserAttached: true,
+    },
+  ],
+  currentImageCandidates: [
+    {
+      imageId: "node:duplicate",
+      nodeId: "duplicate",
+      label: "Image 1",
+      imageUrl: "/api/asset-media/assets/originals/duplicate.png",
+      title: "Current image",
+      source: "selected_node",
+      isUserAttached: true,
+      priority: 100,
+    },
+  ],
+  messageImages: [
+    {
+      imageId: "node:duplicate",
+      nodeId: "duplicate",
+      label: "Image 1",
+      imageUrl: "/api/asset-media/assets/originals/duplicate.png",
+      title: "Message image",
+      source: "message_chip",
+      isUserAttached: true,
+    },
+  ],
+};
+
+capturedImageQuestionReasoningInput = null;
+const duplicateImageQuestionPlan = await directImageQuestionPlanner.planImageQuestion({
+  userMessage: "Analyze this image",
+  requestOrigin: "http://127.0.0.1:3020",
+  visualTaskContextPack: duplicateImageQuestionContext,
+});
+assert(
+  duplicateImageQuestionPlan.imageQuestionPreparedImageCount >= 2,
+  "duplicate image question should prepare repeated selected/current/message candidates"
+);
+assert(duplicateImageQuestionPlan.imageQuestionDedupedImageCount === 1, "duplicate image question should dedupe to one image");
+assert(
+  duplicateImageQuestionPlan.imageQuestionProviderPayloadCount === 1,
+  "duplicate image question should send one provider image payload"
+);
+assert(
+  duplicateImageQuestionPlan.imageQuestionDroppedDuplicateCount >= 2,
+  "duplicate image question should record dropped duplicate count"
+);
+assert(countCapturedImageQuestionPayloads() === 1, "duplicate image question should emit one image_url payload");
+
+capturedImageQuestionReasoningInput = null;
+const repeatedThreeImageQuestionPlan = await directImageQuestionPlanner.planImageQuestion({
+  userMessage: "What is wrong with this image?",
+  requestOrigin: "http://127.0.0.1:3020",
+  visualTaskContextPack: {
+    ...duplicateImageQuestionContext,
+    userMessage: "What is wrong with this image?",
+  },
+});
+assert(
+  repeatedThreeImageQuestionPlan.imageQuestionProviderPayloadCount === 1,
+  "three repeated image question inputs should still send one provider payload"
+);
+assert(countCapturedImageQuestionPayloads() === 1, "three repeated image question inputs should emit one image_url payload");
+
+capturedImageQuestionReasoningInput = null;
+const singleImageQuestionPlan = await directImageQuestionPlanner.planImageQuestion({
+  userMessage: "How can this image be improved?",
+  requestOrigin: "http://127.0.0.1:3020",
+  visualTaskContextPack: {
+    ...currentContextPack,
+    userMessage: "How can this image be improved?",
+    selectedImages: [
+      {
+        imageId: "node:single",
+        nodeId: "single",
+        label: "Image 1",
+        imageUrl: "/api/asset-media/assets/originals/single.png",
+        title: "Selected image",
+        source: "selected_node",
+        isUserAttached: true,
+      },
+    ],
+    currentImageCandidates: [],
+    messageImages: [],
+  },
+});
+assert(singleImageQuestionPlan.imageQuestionProviderPayloadCount === 1, "single image question should send one payload");
+assert(
+  singleImageQuestionPlan.imageQuestionSingleImageDefaultApplied === false,
+  "single image question should not need default single-image trimming"
+);
+
+capturedImageQuestionReasoningInput = null;
+const defaultSingleImageQuestionPlan = await directImageQuestionPlanner.planImageQuestion({
+  userMessage: "Analyze this image",
+  requestOrigin: "http://127.0.0.1:3020",
+  visualTaskContextPack: {
+    ...currentContextPack,
+    userMessage: "Analyze this image",
+    selectedImages: [
+      {
+        imageId: "node:first",
+        nodeId: "first",
+        label: "Image 1",
+        imageUrl: "/api/asset-media/assets/originals/first.png",
+        title: "Selected image",
+        source: "selected_node",
+        isUserAttached: true,
+      },
+      {
+        imageId: "node:second",
+        nodeId: "second",
+        label: "Image 2",
+        imageUrl: "/api/asset-media/assets/originals/second.png",
+        title: "Second selected image",
+        source: "selected_node",
+        isUserAttached: true,
+      },
+    ],
+    currentImageCandidates: [],
+    messageImages: [],
+  },
+});
+assert(defaultSingleImageQuestionPlan.imageQuestionDedupedImageCount === 2, "generic image question should keep two distinct images before default");
+assert(defaultSingleImageQuestionPlan.imageQuestionProviderPayloadCount === 1, "generic image question should default to one provider image");
+assert(
+  defaultSingleImageQuestionPlan.imageQuestionSingleImageDefaultApplied === true,
+  "generic image question should record default single-image policy"
+);
+assert(defaultSingleImageQuestionPlan.imageQuestionMultiImageRequested === false, "generic image question should not mark multi-image intent");
+assert(countCapturedImageQuestionPayloads() === 1, "generic two-image context should emit one image_url payload");
+
+capturedImageQuestionReasoningInput = null;
+const explicitMultiImageQuestionPlan = await directImageQuestionPlanner.planImageQuestion({
+  userMessage: "Compare these two images",
+  requestOrigin: "http://127.0.0.1:3020",
+  visualTaskContextPack: {
+    ...currentContextPack,
+    userMessage: "Compare these two images",
+    selectedImages: [
+      {
+        imageId: "node:first",
+        nodeId: "first",
+        label: "Image 1",
+        imageUrl: "/api/asset-media/assets/originals/first.png",
+        title: "Selected image",
+        source: "selected_node",
+        isUserAttached: true,
+      },
+      {
+        imageId: "node:second",
+        nodeId: "second",
+        label: "Image 2",
+        imageUrl: "/api/asset-media/assets/originals/second.png",
+        title: "Second selected image",
+        source: "selected_node",
+        isUserAttached: true,
+      },
+    ],
+    currentImageCandidates: [],
+    messageImages: [],
+  },
+});
+assert(explicitMultiImageQuestionPlan.imageQuestionMultiImageRequested === true, "explicit compare question should mark multi-image intent");
+assert(
+  explicitMultiImageQuestionPlan.imageQuestionSingleImageDefaultApplied === false,
+  "explicit compare question should not apply single-image default"
+);
+assert(explicitMultiImageQuestionPlan.imageQuestionProviderPayloadCount === 2, "explicit compare question should send two provider payloads");
+assert(countCapturedImageQuestionPayloads() === 2, "explicit compare question should emit two image_url payloads");
+
+for (const rejectedCase of [
+  { label: "blob", url: "blob:http://127.0.0.1/local" },
+  { label: "data", url: "data:image/png;base64,AAAA" },
+  { label: "invalid", url: "/api/not-image/current.txt" },
+  { label: "non_image_content_type", url: "/api/asset-media/assets/originals/non-image.txt" },
+  { label: "too_large", url: "/api/asset-media/assets/originals/too-large.png" },
+]) {
+  capturedImageQuestionReasoningInput = null;
+  let rejected = false;
+  try {
+    await directImageQuestionPlanner.planImageQuestion({
+      userMessage: `Analyze ${rejectedCase.label}`,
+      requestOrigin: "http://127.0.0.1:3020",
+      visualTaskContextPack: {
+        ...currentContextPack,
+        userMessage: `Analyze ${rejectedCase.label}`,
+        messageImages: [
+          {
+            imageId: `node:${rejectedCase.label}`,
+            nodeId: rejectedCase.label,
+            label: "Image 1",
+            imageUrl: rejectedCase.url,
+            title: `${rejectedCase.label} image`,
+            source: "message_chip",
+            isUserAttached: true,
+          },
+        ],
+        selectedImages: [],
+        currentImageCandidates: [],
+      },
+    });
+  } catch {
+    rejected = true;
+  }
+  assert(rejected, `${rejectedCase.label} image question URL should be rejected before reasoning`);
+  assert(capturedImageQuestionReasoningInput === null, `${rejectedCase.label} image question URL should not reach reasoning`);
+}
+
+let dataUrlImageQuestionRejected = false;
+try {
+  await directImageQuestionPlanner.planImageQuestion({
+    userMessage: "鍒嗘瀽涓嬭繖寮犲浘",
+    visualTaskContextPack: {
+      ...currentContextPack,
+      userMessage: "鍒嗘瀽涓嬭繖寮犲浘",
+      messageImages: [
+        {
+          imageId: "node:chip",
+          nodeId: "chip",
+          label: "Image 1",
+          imageUrl: "data:image/png;base64,AAAA",
+          title: "Current message image",
+          source: "message_chip",
+          isUserAttached: true,
+        },
+      ],
+      selectedImages: [],
+      currentImageCandidates: [],
+    },
+  });
+} catch {
+  dataUrlImageQuestionRejected = true;
+}
+assert(dataUrlImageQuestionRejected, "image question planner should reject raw data URLs before reasoning");
 
 const multilineImageQuestionPlanner = loadTsModule("src/lib/workflow-agent/image-question-planner.ts", {
+  ...imageQuestionTransportRequireMap,
   "@/lib/comfly": {
     getComflyConfig: () => ({ reasoningModel: "mock-reasoning-model" }),
     runReasoning: async () => ({
@@ -1999,6 +2555,7 @@ assert(
 );
 
 const compactImageQuestionPlanner = loadTsModule("src/lib/workflow-agent/image-question-planner.ts", {
+  ...imageQuestionTransportRequireMap,
   "@/lib/comfly": {
     getComflyConfig: () => ({ reasoningModel: "mock-reasoning-model" }),
     runReasoning: async () => ({
@@ -2060,6 +2617,14 @@ const emptyImageQuestionContextPack = {
     },
   ],
   currentImageCandidates: [],
+  imageQuestionStableSource: {
+    attempted: true,
+    succeeded: false,
+    selectedImageCount: 1,
+    readableImageCount: 0,
+    contextHasImageUrl: false,
+    failureReason: "stable_source_unavailable",
+  },
 };
 const emptyImageQuestionResult = await runScenario(
   "image_question_empty_url",
@@ -2086,6 +2651,18 @@ assert(
 assert(
   emptyImageQuestionResult.diagnostic.runReasoningReceivedImageUrl === false,
   "empty-url image question should not record reasoning image_url delivery"
+);
+assert(
+  emptyImageQuestionResult.diagnostic.imageQuestionStableSourceAttempted === true,
+  "empty-url image question should record stable source attempt"
+);
+assert(
+  emptyImageQuestionResult.diagnostic.imageQuestionStableSourceSucceeded === false,
+  "empty-url image question should record failed stable source"
+);
+assert(
+  emptyImageQuestionResult.diagnostic.imageQuestionStableSourceFailureReason === "stable_source_unavailable",
+  "empty-url image question should record safe stable source failure reason"
 );
 assert(!emptyImageQuestionResult.diagnostic.createdImageNode, "empty-url image question should not create image node");
 assert(!emptyImageQuestionResult.diagnostic.calledRunImageGeneration, "empty-url image question should not call run_image_generation");

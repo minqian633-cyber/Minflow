@@ -26,7 +26,14 @@ import { planSemanticTurn, type AgentSemanticTurnPlannerResult } from "./agent-s
 import type { AgentSemanticExecutionIntent, AgentSemanticTurnPlan } from "./agent-semantic-turn-schemas";
 import { planTextToImage } from "./visual-text-to-image-planner";
 import { validateTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
-import { planImageQuestion, type ImageQuestionPlan } from "./image-question-planner";
+import {
+  classifyImageQuestionImageUrlKind,
+  collectImageQuestionImages,
+  getImageQuestionTransportFailureDiagnostics,
+  planImageQuestion,
+  type ImageQuestionImageUrlKind,
+  type ImageQuestionPlan,
+} from "./image-question-planner";
 import { planNormalChatAnswer } from "./normal-chat-planner";
 import { planWebAssistedChatAnswer } from "./web-assisted-chat-planner";
 import { decideWebAssistedChatEligibility, hasExplicitFreshIntent } from "./web-search-decision";
@@ -65,7 +72,9 @@ import type { VisualIntentContextPack, VisualIntentDecision } from "./visual-int
 type RunWorkflowAgentOrchestratorInput = Pick<
   WorkflowAgentRunRequest,
   "message" | "canvasContext" | "conversation" | "options"
->;
+> & {
+  requestOrigin?: string;
+};
 
 const TEMPLATE_PLAN_SOURCE = "template" as const;
 const LLM_PLAN_SOURCE = "llm" as const;
@@ -2530,9 +2539,40 @@ function countVisualTaskContextImages(visualTaskContextPack?: VisualTaskContextP
   );
 }
 
+function getImageQuestionContextImageUrlKinds(input: {
+  visualTaskContextPack?: VisualTaskContextPack;
+  referenceImages: VisualBriefReferenceImage[];
+  requestOrigin?: string;
+}): ImageQuestionImageUrlKind[] {
+  const contextPack = input.visualTaskContextPack;
+  const images = [
+    ...(contextPack?.messageImages ?? []),
+    ...(contextPack?.selectedImages ?? []),
+    ...(contextPack?.currentImageCandidates ?? []),
+  ];
+  const kinds = [
+    ...images.map((image) => classifyImageQuestionImageUrlKind(image.imageUrl)),
+    ...input.referenceImages.map((image) => classifyImageQuestionImageUrlKind(image.imageUrl)),
+  ];
+  const readableKinds = [
+    ...new Set(
+      [
+        ...(contextPack?.messageImages ?? []),
+        ...(contextPack?.selectedImages ?? []),
+        ...(contextPack?.currentImageCandidates ?? []),
+        ...input.referenceImages.map((image) => ({ imageUrl: image.imageUrl })),
+      ]
+        .map((image) => classifyImageQuestionImageUrlKind(image.imageUrl))
+        .filter((kind) => kind === "http" || kind === "asset_media" || kind === "history_media" || kind === "minflow_assets")
+    ),
+  ];
+  return kinds.length > 0 ? Array.from(new Set([...readableKinds, ...kinds])) : kinds;
+}
+
 function getImageQuestionFailureCategory(input: {
   visualTaskContextPack?: VisualTaskContextPack;
   referenceImages: VisualBriefReferenceImage[];
+  requestOrigin?: string;
 }) {
   const contextPack = input.visualTaskContextPack;
   const images = [
@@ -2540,15 +2580,60 @@ function getImageQuestionFailureCategory(input: {
     ...(contextPack?.selectedImages ?? []),
     ...(contextPack?.currentImageCandidates ?? []),
   ];
-  const imageUrls = [
-    ...images.map((image) => image.imageUrl?.trim()).filter((url): url is string => Boolean(url)),
-    ...input.referenceImages.map((image) => image.imageUrl.trim()).filter(Boolean),
-  ];
+  const rawKinds = getImageQuestionContextImageUrlKinds(input);
+  const readableCount = collectImageQuestionImages({
+    visualTaskContextPack: contextPack,
+    referenceImages: input.referenceImages,
+    requestOrigin: input.requestOrigin,
+  }).length;
   if (images.length === 0 && input.referenceImages.length === 0) return "missing_base_image";
-  if (imageUrls.length === 0) return "empty_image_url";
-  if (imageUrls.some((url) => url.length > CURRENT_IMAGE_DELTA_MAX_IMAGE_URL_LENGTH)) return "oversized_data_url";
-  if (imageUrls.every((url) => url.toLowerCase().startsWith("blob:"))) return "unsupported_image_url";
+  if (rawKinds.length === 0) return "empty_image_url";
+  if (rawKinds.every((kind) => kind === "empty")) return "empty_image_url";
+  if (rawKinds.some((kind) => kind === "blob" || kind === "data" || kind === "invalid")) return "unsupported_image_url";
+  if (readableCount === 0) return "unsupported_image_url";
   return "image_question_planner_failed";
+}
+
+function getImageQuestionStableSourceRuntimeDiagnosticFields(
+  contextPack?: VisualTaskContextPack,
+  requestOrigin?: string
+): Pick<
+  VisualTaskRuntimeDiagnostic,
+  | "imageQuestionStableSourceAttempted"
+  | "imageQuestionStableSourceSucceeded"
+  | "imageQuestionSelectedImageCount"
+  | "imageQuestionReadableImageCount"
+  | "imageQuestionStableSourceFailureReason"
+  | "imageQuestionContextHasImageUrl"
+  | "imageQuestionImageUrlKinds"
+> {
+  const diagnostics = contextPack?.imageQuestionStableSource;
+  const images = [
+    ...(contextPack?.messageImages ?? []),
+    ...(contextPack?.selectedImages ?? []),
+    ...(contextPack?.currentImageCandidates ?? []),
+  ];
+  const readableImages = collectImageQuestionImages({
+    visualTaskContextPack: contextPack,
+    requestOrigin,
+  });
+  const imageUrlKinds = Array.from(
+    new Set(
+      images
+        .map((image) => classifyImageQuestionImageUrlKind(image.imageUrl))
+        .filter((kind) => kind !== "empty")
+    )
+  );
+
+  return {
+    imageQuestionStableSourceAttempted: diagnostics?.attempted ?? false,
+    imageQuestionStableSourceSucceeded: diagnostics?.succeeded ?? false,
+    imageQuestionSelectedImageCount: diagnostics?.selectedImageCount ?? contextPack?.selectedImages.length ?? 0,
+    imageQuestionReadableImageCount: diagnostics?.readableImageCount ?? readableImages.length,
+    imageQuestionStableSourceFailureReason: diagnostics?.failureReason,
+    imageQuestionContextHasImageUrl: diagnostics?.contextHasImageUrl ?? readableImages.length > 0,
+    imageQuestionImageUrlKinds: imageUrlKinds,
+  };
 }
 
 function mapImageQuestionContextSource(source: VisualTaskContextImage["source"] | undefined): ImageQuestionContextSource {
@@ -4368,6 +4453,7 @@ async function buildGatewayImageQuestionPlan(
       userMessage: input.message,
       visualTaskContextPack,
       referenceImages: visualBriefReferenceImages,
+      requestOrigin: input.requestOrigin,
     });
     const plan: WorkflowAgentPlan = {
       source: LLM_PLAN_SOURCE,
@@ -4388,7 +4474,20 @@ async function buildGatewayImageQuestionPlan(
       imageUrlCount: imageQuestionPlan.imageCount,
       imageQuestionImageCount: imageQuestionPlan.imageCount,
       imageQuestionImageSource: imageQuestionPlan.imageSources[0],
+      imageQuestionImageUrlKinds: imageQuestionPlan.imageUrlKinds,
+      imageQuestionPreparedImageCount: imageQuestionPlan.imageQuestionPreparedImageCount,
+      imageQuestionDedupedImageCount: imageQuestionPlan.imageQuestionDedupedImageCount,
+      imageQuestionProviderPayloadCount: imageQuestionPlan.imageQuestionProviderPayloadCount,
+      imageQuestionDroppedDuplicateCount: imageQuestionPlan.imageQuestionDroppedDuplicateCount,
+      imageQuestionSingleImageDefaultApplied: imageQuestionPlan.imageQuestionSingleImageDefaultApplied,
+      imageQuestionMultiImageRequested: imageQuestionPlan.imageQuestionMultiImageRequested,
+      imageQuestionSelectedInputSourceKind: imageQuestionPlan.imageQuestionSelectedInputSourceKind,
       runReasoningReceivedImageUrl: imageQuestionPlan.runReasoningReceivedImageUrl,
+      imageQuestionTransportAttempted: imageQuestionPlan.imageQuestionTransportAttempted,
+      imageQuestionTransportSucceeded: imageQuestionPlan.imageQuestionTransportSucceeded,
+      imageQuestionTransportInputKinds: imageQuestionPlan.imageQuestionTransportInputKinds,
+      imageQuestionTransportOutputKinds: imageQuestionPlan.imageQuestionTransportOutputKinds,
+      imageQuestionTransportFailureReason: imageQuestionPlan.imageQuestionTransportFailureReason,
     });
     logVisualTaskRuntimeDiagnostic({
       gatewayRoute: gatewayDecision.route,
@@ -4400,7 +4499,21 @@ async function buildGatewayImageQuestionPlan(
       imageQuestionImageCount: imageQuestionPlan.imageCount,
       imageQuestionHasReadableImage: imageQuestionPlan.imageCount > 0,
       imageQuestionImageSource: imageQuestionPlan.imageSources[0],
+      imageQuestionImageUrlKinds: imageQuestionPlan.imageUrlKinds,
+      imageQuestionPreparedImageCount: imageQuestionPlan.imageQuestionPreparedImageCount,
+      imageQuestionDedupedImageCount: imageQuestionPlan.imageQuestionDedupedImageCount,
+      imageQuestionProviderPayloadCount: imageQuestionPlan.imageQuestionProviderPayloadCount,
+      imageQuestionDroppedDuplicateCount: imageQuestionPlan.imageQuestionDroppedDuplicateCount,
+      imageQuestionSingleImageDefaultApplied: imageQuestionPlan.imageQuestionSingleImageDefaultApplied,
+      imageQuestionMultiImageRequested: imageQuestionPlan.imageQuestionMultiImageRequested,
+      imageQuestionSelectedInputSourceKind: imageQuestionPlan.imageQuestionSelectedInputSourceKind,
       runReasoningReceivedImageUrl: imageQuestionPlan.runReasoningReceivedImageUrl,
+      imageQuestionTransportAttempted: imageQuestionPlan.imageQuestionTransportAttempted,
+      imageQuestionTransportSucceeded: imageQuestionPlan.imageQuestionTransportSucceeded,
+      imageQuestionTransportInputKinds: imageQuestionPlan.imageQuestionTransportInputKinds,
+      imageQuestionTransportOutputKinds: imageQuestionPlan.imageQuestionTransportOutputKinds,
+      imageQuestionTransportFailureReason: imageQuestionPlan.imageQuestionTransportFailureReason,
+      ...getImageQuestionStableSourceRuntimeDiagnosticFields(visualTaskContextPack, input.requestOrigin),
       hasReferenceImages,
       hasCurrentImageCandidate,
       hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
@@ -4420,15 +4533,34 @@ async function buildGatewayImageQuestionPlan(
         }
       : response;
   } catch (error) {
+    const transportFailureDiagnostics = getImageQuestionTransportFailureDiagnostics(error);
     const failureCategory = getImageQuestionFailureCategory({
       visualTaskContextPack,
       referenceImages: visualBriefReferenceImages,
+      requestOrigin: input.requestOrigin,
+    });
+    const imageQuestionImageUrlKinds = getImageQuestionContextImageUrlKinds({
+      visualTaskContextPack,
+      referenceImages: visualBriefReferenceImages,
+      requestOrigin: input.requestOrigin,
     });
     logPlannerEvent("visual_image_question_planner_failed", {
       route: gatewayDecision.route,
       plannerUsed: "image_question_planner",
       rejectedReason: summarizeWorkflowAgentSchemaError(error),
       imageQuestionFailureReason: failureCategory,
+      imageQuestionTransportAttempted: transportFailureDiagnostics?.imageQuestionTransportAttempted ?? false,
+      imageQuestionTransportSucceeded: transportFailureDiagnostics?.imageQuestionTransportSucceeded ?? false,
+      imageQuestionTransportInputKinds: transportFailureDiagnostics?.imageQuestionTransportInputKinds,
+      imageQuestionTransportOutputKinds: transportFailureDiagnostics?.imageQuestionTransportOutputKinds,
+      imageQuestionTransportFailureReason: transportFailureDiagnostics?.imageQuestionTransportFailureReason,
+      imageQuestionPreparedImageCount: transportFailureDiagnostics?.imageQuestionPreparedImageCount,
+      imageQuestionDedupedImageCount: transportFailureDiagnostics?.imageQuestionDedupedImageCount,
+      imageQuestionProviderPayloadCount: transportFailureDiagnostics?.imageQuestionProviderPayloadCount,
+      imageQuestionDroppedDuplicateCount: transportFailureDiagnostics?.imageQuestionDroppedDuplicateCount,
+      imageQuestionSingleImageDefaultApplied: transportFailureDiagnostics?.imageQuestionSingleImageDefaultApplied,
+      imageQuestionMultiImageRequested: transportFailureDiagnostics?.imageQuestionMultiImageRequested,
+      imageQuestionSelectedInputSourceKind: transportFailureDiagnostics?.imageQuestionSelectedInputSourceKind,
     });
     logVisualTaskRuntimeDiagnostic({
       gatewayRoute: gatewayDecision.route,
@@ -4439,8 +4571,22 @@ async function buildGatewayImageQuestionPlan(
       imageUrlCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
       imageQuestionImageCount: 0,
       imageQuestionHasReadableImage: false,
+      imageQuestionImageUrlKinds,
       imageQuestionFailureReason: failureCategory,
       runReasoningReceivedImageUrl: false,
+      imageQuestionTransportAttempted: transportFailureDiagnostics?.imageQuestionTransportAttempted ?? false,
+      imageQuestionTransportSucceeded: transportFailureDiagnostics?.imageQuestionTransportSucceeded ?? false,
+      imageQuestionTransportInputKinds: transportFailureDiagnostics?.imageQuestionTransportInputKinds,
+      imageQuestionTransportOutputKinds: transportFailureDiagnostics?.imageQuestionTransportOutputKinds,
+      imageQuestionTransportFailureReason: transportFailureDiagnostics?.imageQuestionTransportFailureReason,
+      imageQuestionPreparedImageCount: transportFailureDiagnostics?.imageQuestionPreparedImageCount,
+      imageQuestionDedupedImageCount: transportFailureDiagnostics?.imageQuestionDedupedImageCount,
+      imageQuestionProviderPayloadCount: transportFailureDiagnostics?.imageQuestionProviderPayloadCount,
+      imageQuestionDroppedDuplicateCount: transportFailureDiagnostics?.imageQuestionDroppedDuplicateCount,
+      imageQuestionSingleImageDefaultApplied: transportFailureDiagnostics?.imageQuestionSingleImageDefaultApplied,
+      imageQuestionMultiImageRequested: transportFailureDiagnostics?.imageQuestionMultiImageRequested,
+      imageQuestionSelectedInputSourceKind: transportFailureDiagnostics?.imageQuestionSelectedInputSourceKind,
+      ...getImageQuestionStableSourceRuntimeDiagnosticFields(visualTaskContextPack, input.requestOrigin),
       hasReferenceImages,
       hasCurrentImageCandidate,
       hasCorrectionContext: Boolean(input.options?.visualBriefCorrection),
