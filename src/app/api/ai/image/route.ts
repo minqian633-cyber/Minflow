@@ -106,6 +106,14 @@ function getOutputSize(ratio: ImageAspectRatio, resolution: ImageResolution) {
   return sizeByResolutionAndRatio[resolution][ratio];
 }
 
+function getProviderImageModelForResolution(model: string, resolution: ImageResolution) {
+  const normalized = model.trim().toLowerCase();
+  if (normalized !== "gpt-image-2") return model;
+  if (resolution === "2K") return "gpt-image-2-2k";
+  if (resolution === "4K") return "gpt-image-2-4k";
+  return model;
+}
+
 function clampCount(value: unknown) {
   const count = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(count)) return 1;
@@ -699,7 +707,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: runtimeConfig.message }, { status: runtimeConfig.status === "missing_model" ? 400 : 500 });
     }
     const resolvedModel = runtimeConfig.modelId;
-    logImageRouteDiagnostics({ promptLength: prompt.length, imageUrls, ratio, resolution, quality, size, model: resolvedModel, hasMask: Boolean(maskDataUrl) });
+    const providerModel = getProviderImageModelForResolution(resolvedModel, resolution);
+    const providerRuntimeConfig: ComflyRuntimeConfig =
+      providerModel === resolvedModel ? runtimeConfig : { ...runtimeConfig, modelId: providerModel };
+    logImageRouteDiagnostics({ promptLength: prompt.length, imageUrls, ratio, resolution, quality, size, model: providerModel, hasMask: Boolean(maskDataUrl) });
 
     const generationInput = {
       prompt: maskDataUrl ? buildImageEditPrompt(prompt) : prompt,
@@ -707,9 +718,9 @@ export async function POST(request: NextRequest) {
       quality,
       count,
       imageUrls,
-      model: resolvedModel,
-      modelConfigId: runtimeConfig.modelConfigId,
-      runtimeConfig,
+      model: providerModel,
+      modelConfigId: providerRuntimeConfig.modelConfigId,
+      runtimeConfig: providerRuntimeConfig,
       maskDataUrl: providerMaskDataUrl,
       compositeMaskDataUrl: maskDataUrl,
       lockUnmaskedPixels,
