@@ -708,10 +708,10 @@ export async function POST(request: NextRequest) {
     if (!runtimeConfig.ok) {
       return NextResponse.json({ error: runtimeConfig.message }, { status: runtimeConfig.status === "missing_model" ? 400 : 500 });
     }
-    const resolvedModel = runtimeConfig.modelId;
-    const providerModel = getProviderImageModelForResolution(resolvedModel, resolution);
+    const providerModel =
+      runtimeConfig.source === "env" ? getProviderImageModelForResolution(runtimeConfig.modelId, resolution) : runtimeConfig.modelId;
     const providerRuntimeConfig: ComflyRuntimeConfig =
-      providerModel === resolvedModel ? runtimeConfig : { ...runtimeConfig, modelId: providerModel };
+      providerModel === runtimeConfig.modelId ? runtimeConfig : { ...runtimeConfig, modelId: providerModel };
     logImageRouteDiagnostics({ promptLength: prompt.length, imageUrls, ratio, resolution, quality, size, model: providerModel, hasMask: Boolean(maskDataUrl) });
 
     const generationInput = {

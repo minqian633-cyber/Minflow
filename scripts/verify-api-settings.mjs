@@ -121,6 +121,7 @@ assertIncludes(reasonRouteSource, "runtimeConfig", "reason route runtime config 
 assertIncludes(imageRouteSource, "resolveApiSettingsRuntimeConfig", "image route runtime settings resolver");
 assertIncludes(imageRouteSource, "modelConfigId", "image route modelConfigId input");
 assertIncludes(imageRouteSource, "runtimeConfig", "image route runtime config threading");
+assertIncludes(imageRouteSource, "runtimeConfig.source === \"env\" ? getProviderImageModelForResolution", "image route only rewrites resolution model ids for env fallback");
 assertNotIncludes(reasonRouteSource, "apiKey", "reason route diagnostics should not expose api key");
 assertNotIncludes(imageRouteSource, "apiKey", "image route diagnostics should not expose api key");
 assertNotIncludes(projectStorageSource, "api-settings", "canvas project storage should not persist API settings");
