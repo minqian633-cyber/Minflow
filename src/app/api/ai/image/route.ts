@@ -108,10 +108,12 @@ function getOutputSize(ratio: ImageAspectRatio, resolution: ImageResolution) {
 
 function getProviderImageModelForResolution(model: string, resolution: ImageResolution) {
   const normalized = model.trim().toLowerCase();
-  if (normalized !== "gpt-image-2") return model;
+  const isGptImage2Family =
+    normalized === "gpt-image-2" || normalized === "gpt-image-2-2k" || normalized === "gpt-image-2-4k";
+  if (!isGptImage2Family) return model;
   if (resolution === "2K") return "gpt-image-2-2k";
   if (resolution === "4K") return "gpt-image-2-4k";
-  return model;
+  return "gpt-image-2";
 }
 
 function clampCount(value: unknown) {
