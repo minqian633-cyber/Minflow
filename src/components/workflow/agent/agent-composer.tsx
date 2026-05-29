@@ -45,6 +45,7 @@ export type AgentComposerImageReference = {
   nodeId: string;
   title: string;
   imageUrl?: string;
+  artifactId?: string;
 };
 
 type ComposerSkill = {
@@ -200,6 +201,7 @@ export default function AgentComposer({
         type: "image" as const,
         label: reference.title || "Image",
         imageUrl: reference.imageUrl,
+        artifactId: reference.artifactId,
       })),
     ];
     setDraft("");

@@ -14,6 +14,8 @@ export type AgentMessageAttachment = {
   type: "skill" | "image";
   label: string;
   imageUrl?: string;
+  artifactId?: string;
+  nodeId?: string;
 };
 export type ImageQuestionContextSource = "message_image" | "selected_image" | "current_image" | "unknown";
 export type ImageQuestionContext = {

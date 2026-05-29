@@ -5,18 +5,15 @@ import { AlertCircle, Bot, Check, ChevronDown, Clock3, RefreshCcw, Sparkles, Squ
 import AgentComposer, { type AgentComposerImageReference } from "./agent/agent-composer";
 import AgentErrorBoundary from "./agent/agent-error-boundary";
 import AgentMessageList from "./agent/agent-message-list";
-import type { AgentMessage } from "./agent/agent-types";
+import type { AgentMessageAttachment } from "./agent/agent-types";
+import { useCodexSidecarAgent } from "./agent/use-codex-sidecar-agent";
 import type { WorkflowAgentController } from "./agent/use-workflow-agent";
+import type { CodexSidecarGeneratedImageEvent, CodexSidecarInfo, CodexSidecarStatus } from "@/lib/codex-sidecar/codex-events";
 import {
   getWorkflowAgentTemplatePreviewSummary,
   getWorkflowAgentTemplates,
   getWorkflowAgentTemplateSelectionHint,
 } from "@/lib/workflow-agent/agent-templates";
-import {
-  createEmptyAgentChatSession,
-  deriveAgentChatSessionTitle,
-  type AgentChatSession,
-} from "@/lib/workflow-agent/agent-chat-sessions";
 import { UNIVERSAL_DETAIL_PAGE_SKILL_ID } from "./workflow-detail-page-template";
 
 type AssistantPanelProps = {
@@ -28,10 +25,18 @@ type AssistantPanelProps = {
   onEditWithImageReferences?: () => void;
   onClearImageReferences?: () => void;
   onRemoveImageReference?: (nodeId: string) => void;
+  onPrepareImageReferenceAttachments?: (attachments: AgentMessageAttachment[]) => Promise<AgentMessageAttachment[]> | AgentMessageAttachment[];
+  onCodexSubmitImageReferences?: (nodeIds: string[]) => void;
+  onCodexImageGenerated?: (event: CodexSidecarGeneratedImageEvent) =>
+    | Promise<{ imageUrl?: string; imageName?: string; nodeId?: string } | void>
+    | { imageUrl?: string; imageName?: string; nodeId?: string }
+    | void;
+  onImageAttachmentClick?: (attachment: AgentMessageAttachment) => void;
 };
 
 const AGENT_PANEL_MIN_WIDTH = 460;
 const AGENT_PANEL_STORAGE_KEY = "minflow.agentPanel.width";
+const AGENT_ENGINE_STORAGE_KEY = "minflow.agentPanel.engine";
 
 type AgentEngineId = "minflow" | "codex";
 
@@ -45,16 +50,34 @@ const agentEngines: Array<{
   { id: "codex", label: "Codex Sidecar", subtitle: "连接本机 Codex CLI", status: "CLI" },
 ];
 
-type CodexSidecarChatState = {
-  activeSessionId: string;
-  sessions: AgentChatSession[];
-  messages: AgentMessage[];
-};
-
 function clampAgentPanelWidth(width: number) {
   if (typeof window === "undefined") return AGENT_PANEL_MIN_WIDTH;
   const maxWidth = Math.max(AGENT_PANEL_MIN_WIDTH, Math.floor(window.innerWidth * 0.5));
   return Math.min(maxWidth, Math.max(AGENT_PANEL_MIN_WIDTH, Math.floor(width)));
+}
+
+function agentEngineStorageKey(projectId?: string) {
+  return `${AGENT_ENGINE_STORAGE_KEY}:${projectId?.trim() || "global"}`;
+}
+
+function normalizeAgentEngineId(value: unknown): AgentEngineId | null {
+  return value === "minflow" || value === "codex" ? value : null;
+}
+
+function readStoredAgentEngineId(storageKey: string) {
+  try {
+    return normalizeAgentEngineId(localStorage.getItem(storageKey));
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredAgentEngineId(storageKey: string, engineId: AgentEngineId) {
+  try {
+    localStorage.setItem(storageKey, engineId);
+  } catch {
+    // localStorage can be unavailable in restricted browser contexts.
+  }
 }
 
 const quickActions = [
@@ -86,92 +109,56 @@ function formatAgentSessionTime(value: string) {
   });
 }
 
-function createAgentMessageId(prefix: string) {
-  const randomId =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : Math.random().toString(36).slice(2);
-  return `${prefix}_${Date.now()}_${randomId}`;
+function getCodexStatusLabel(status: CodexSidecarStatus, info: CodexSidecarInfo | null) {
+  if (status === "checking") return "检测中";
+  if (status === "starting") return "启动中";
+  if (status === "ready") return "已就绪";
+  if (status === "running") return "运行中";
+  if (status === "available" || info?.version) return "可用";
+  if (status === "missing") return "未连接";
+  if (status === "error") return "异常";
+  return "待检测";
 }
 
-function createCodexSidecarChatState(): CodexSidecarChatState {
-  const session = createEmptyAgentChatSession();
-  return {
-    activeSessionId: session.id,
-    sessions: [session],
-    messages: [],
-  };
+function getCodexDotClass(status: CodexSidecarStatus, info: CodexSidecarInfo | null) {
+  if (status === "ready" || status === "running" || info?.version) return "bg-emerald-400";
+  if (status === "error" || status === "missing") return "bg-red-400";
+  return "bg-amber-400";
 }
 
-function normalizeCodexSidecarChatState(value: unknown): CodexSidecarChatState {
-  const candidate = value && typeof value === "object" ? (value as Partial<CodexSidecarChatState>) : {};
-  const sessions = Array.isArray(candidate.sessions)
-    ? candidate.sessions
-        .map((session, index): AgentChatSession | null => {
-          if (!session || typeof session !== "object") return null;
-          const item = session as Partial<AgentChatSession>;
-          const messages = Array.isArray(item.messages) ? item.messages : [];
-          const fallbackSession = createEmptyAgentChatSession();
-          const createdAt = typeof item.createdAt === "string" ? item.createdAt : fallbackSession.createdAt;
-          return {
-            id: typeof item.id === "string" && item.id ? item.id : fallbackSession.id,
-            title:
-              typeof item.title === "string" && item.title.trim()
-                ? item.title
-                : deriveAgentChatSessionTitle(messages, index === 0 ? "新会话" : `会话 ${index + 1}`),
-            createdAt,
-            updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : createdAt,
-            messages,
-          };
-        })
-        .filter((session): session is AgentChatSession => Boolean(session))
-    : [];
-  const nextSessions = sessions.length > 0 ? sessions : [createEmptyAgentChatSession()];
-  const activeSession =
-    nextSessions.find((session) => session.id === candidate.activeSessionId) ??
-    nextSessions.find((session) => session.messages.length > 0) ??
-    nextSessions[0];
-
-  return {
-    activeSessionId: activeSession.id,
-    sessions: nextSessions,
-    messages: activeSession.messages,
-  };
-}
-
-function createCodexSidecarStorageKey(projectId?: string) {
-  return `minflow.codexSidecar.agentChat.${projectId?.trim() || "global"}`;
-}
-
-function syncCodexActiveSession(state: CodexSidecarChatState, messages: AgentMessage[]) {
-  return {
-    ...state,
-    messages,
-    sessions: state.sessions.map((session) =>
-      session.id === state.activeSessionId
-        ? {
-            ...session,
-            title: deriveAgentChatSessionTitle(messages, session.title || "新会话"),
-            updatedAt: new Date().toISOString(),
-            messages,
-          }
-        : session
-    ),
-  };
+function getCodexReconnectLabel(status: CodexSidecarStatus, isDetecting: boolean) {
+  if (isDetecting || status === "checking" || status === "starting") return "连接中";
+  if (status === "idle" || status === "missing") return "检测 Codex";
+  return "重新连接";
 }
 
 function AgentEngineSelector({
   selectedEngineId,
   onSelectedEngineChange,
+  codexInfo,
+  codexStatus,
+  codexIsDetecting,
+  codexError,
+  codexThreadId,
+  onRefreshCodex,
 }: {
   selectedEngineId: AgentEngineId;
   onSelectedEngineChange: (engineId: AgentEngineId) => void;
+  codexInfo: CodexSidecarInfo | null;
+  codexStatus: CodexSidecarStatus;
+  codexIsDetecting: boolean;
+  codexError: string | null;
+  codexThreadId: string | null;
+  onRefreshCodex: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [connectionOpen, setConnectionOpen] = useState(false);
   const selectedEngine = agentEngines.find((engine) => engine.id === selectedEngineId) ?? agentEngines[0];
   const isCodex = selectedEngine.id === "codex";
   const SelectedIcon = isCodex ? SquareTerminal : Workflow;
+  const codexStatusLabel = getCodexStatusLabel(codexStatus, codexInfo);
+  const codexDotClass = getCodexDotClass(codexStatus, codexInfo);
+  const codexReconnectLabel = getCodexReconnectLabel(codexStatus, codexIsDetecting);
 
   return (
     <div className="flex min-w-0 items-end gap-2">
@@ -198,8 +185,8 @@ function AgentEngineSelector({
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-semibold leading-4">{isCodex ? "Codex" : "Minflow"}</span>
             <span className="mf-agent-engine-status mt-0.5 flex items-center gap-1 text-xs font-medium leading-4 text-zinc-500 dark:text-zinc-400">
-              <span className="h-2 w-2 rounded-full bg-emerald-400" />
-              {selectedEngine.status}
+              <span className={`h-2 w-2 rounded-full ${isCodex ? codexDotClass : "bg-emerald-400"}`} />
+              {isCodex ? codexStatusLabel : selectedEngine.status}
             </span>
           </span>
           <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-zinc-500 transition dark:text-zinc-400 ${open ? "rotate-180" : ""}`} />
@@ -259,12 +246,13 @@ function AgentEngineSelector({
             className="mf-codex-connection-button flex h-7 items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2 text-xs font-semibold text-zinc-900 shadow-[0_4px_14px_rgba(15,23,42,0.08)] transition hover:border-zinc-300 hover:bg-white dark:border-white/10 dark:bg-white/[0.06] dark:text-zinc-100 dark:hover:border-white/18 dark:hover:bg-white/[0.09]"
             aria-haspopup="dialog"
             aria-expanded={connectionOpen}
+            title={codexError ?? codexInfo?.version ?? codexStatusLabel}
           >
             <span className="mf-codex-connection-icon flex h-4 w-4 items-center justify-center rounded-full bg-blue-500/12 text-blue-600 dark:bg-blue-400/15 dark:text-blue-300">
               <SquareTerminal className="h-3 w-3" />
             </span>
             <span>Codex</span>
-            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+            <span className={`h-1.5 w-1.5 rounded-full ${codexDotClass}`} />
             <ChevronDown className={`h-3 w-3 text-zinc-500 transition dark:text-zinc-400 ${connectionOpen ? "rotate-180" : ""}`} />
           </button>
 
@@ -274,20 +262,24 @@ function AgentEngineSelector({
               <div className="grid grid-cols-[64px_1fr] gap-x-4 gap-y-3">
                 <div className="font-semibold text-zinc-500 dark:text-zinc-400">连接</div>
                 <div className="flex items-center justify-end gap-2 font-semibold text-zinc-800 dark:text-zinc-100">
-                  <span className="h-2 w-2 rounded-full bg-amber-400" />
-                  待检测
+                  <span className={`h-2 w-2 rounded-full ${codexDotClass}`} />
+                  {codexStatusLabel}
                 </div>
                 <div className="font-semibold text-zinc-500 dark:text-zinc-400">版本</div>
-                <div className="truncate text-right font-mono text-xs text-zinc-700 dark:text-zinc-300">等待接入 Codex CLI</div>
+                <div className="truncate text-right font-mono text-xs text-zinc-700 dark:text-zinc-300">{codexInfo?.version ?? "尚未检测"}</div>
+                <div className="font-semibold text-zinc-500 dark:text-zinc-400">Thread</div>
+                <div className="truncate text-right font-mono text-xs text-zinc-700 dark:text-zinc-300">{codexThreadId ?? "尚未启动"}</div>
                 <div className="font-semibold text-zinc-500 dark:text-zinc-400">路径</div>
-                <div className="truncate text-right font-mono text-xs text-zinc-700 dark:text-zinc-300">尚未检测</div>
+                <div className="truncate text-right font-mono text-xs text-zinc-700 dark:text-zinc-300">{codexInfo?.path ?? codexError ?? "尚未检测"}</div>
               </div>
               <button
                 type="button"
-                className="mt-4 inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-sm font-semibold text-rose-500 transition hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-400/10"
+                onClick={onRefreshCodex}
+                disabled={codexIsDetecting}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-sm font-semibold text-rose-500 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-60 dark:text-rose-300 dark:hover:bg-rose-400/10"
               >
-                <RefreshCcw className="h-4 w-4" />
-                重新检测
+                <RefreshCcw className={`h-4 w-4 ${codexIsDetecting ? "animate-spin" : ""}`} />
+                {codexReconnectLabel}
               </button>
             </div>
           ) : null}
@@ -414,14 +406,33 @@ export default function AssistantPanel({
   onEditWithImageReferences,
   onClearImageReferences,
   onRemoveImageReference,
+  onPrepareImageReferenceAttachments,
+  onCodexSubmitImageReferences,
+  onCodexImageGenerated,
+  onImageAttachmentClick,
 }: AssistantPanelProps) {
   const [panelWidth, setPanelWidth] = useState(AGENT_PANEL_MIN_WIDTH);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [selectedEngineId, setSelectedEngineId] = useState<AgentEngineId>("minflow");
-  const [codexChat, setCodexChat] = useState<CodexSidecarChatState>(() => createCodexSidecarChatState());
+  const engineStorageKey = useMemo(() => agentEngineStorageKey(projectId), [projectId]);
+  const isCodexEngine = selectedEngineId === "codex";
+  const codexAgent = useCodexSidecarAgent({ projectId, enabled: open && isCodexEngine, onImageGenerated: onCodexImageGenerated });
   const isResizingRef = useRef(false);
-  const loadedCodexStorageKeyRef = useRef("");
-  const codexStorageKey = useMemo(() => createCodexSidecarStorageKey(projectId), [projectId]);
+
+  useEffect(() => {
+    const frameId = window.requestAnimationFrame(() => {
+      setSelectedEngineId(readStoredAgentEngineId(engineStorageKey) ?? "minflow");
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [engineStorageKey]);
+
+  const handleSelectedEngineChange = useCallback(
+    (engineId: AgentEngineId) => {
+      setSelectedEngineId(engineId);
+      writeStoredAgentEngineId(engineStorageKey, engineId);
+    },
+    [engineStorageKey]
+  );
 
   useEffect(() => {
     const frameId = window.requestAnimationFrame(() => {
@@ -443,35 +454,6 @@ export default function AssistantPanel({
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, []);
-
-  useEffect(() => {
-    const frameId = window.requestAnimationFrame(() => {
-      try {
-        const stored = localStorage.getItem(codexStorageKey);
-        setCodexChat(normalizeCodexSidecarChatState(stored ? JSON.parse(stored) : null));
-        loadedCodexStorageKeyRef.current = codexStorageKey;
-      } catch (error) {
-        console.warn("[codex-sidecar-agent] failed to load isolated chat state", error);
-        setCodexChat(createCodexSidecarChatState());
-        loadedCodexStorageKeyRef.current = codexStorageKey;
-      }
-    });
-
-    return () => window.cancelAnimationFrame(frameId);
-  }, [codexStorageKey]);
-
-  useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
-      if (loadedCodexStorageKeyRef.current !== codexStorageKey) return;
-      try {
-        localStorage.setItem(codexStorageKey, JSON.stringify(codexChat));
-      } catch (error) {
-        console.warn("[codex-sidecar-agent] failed to save isolated chat state", error);
-      }
-    }, 250);
-
-    return () => window.clearTimeout(timeoutId);
-  }, [codexChat, codexStorageKey]);
 
   const updatePanelWidthFromPointer = useCallback((clientX: number) => {
     const nextWidth = clampAgentPanelWidth(window.innerWidth - clientX);
@@ -547,12 +529,11 @@ export default function AssistantPanel({
   );
   const messages = Array.isArray(agent.messages) ? agent.messages : [];
   const pendingPatches = Array.isArray(agent.pendingPatches) ? agent.pendingPatches : [];
-  const isCodexEngine = selectedEngineId === "codex";
-  const activeMessages = isCodexEngine ? codexChat.messages : messages;
-  const activeChatSessions = isCodexEngine ? codexChat.sessions : agent.chatSessions;
-  const activeChatSessionId = isCodexEngine ? codexChat.activeSessionId : agent.activeChatSessionId;
-  const activeIsSending = isCodexEngine ? false : agent.isSending;
-  const activeError = isCodexEngine ? null : agent.error;
+  const activeMessages = isCodexEngine ? codexAgent.messages : messages;
+  const activeChatSessions = isCodexEngine ? codexAgent.chatSessions : agent.chatSessions;
+  const activeChatSessionId = isCodexEngine ? codexAgent.activeChatSessionId : agent.activeChatSessionId;
+  const activeIsSending = isCodexEngine ? codexAgent.isSending : agent.isSending;
+  const activeError = isCodexEngine ? codexAgent.error : agent.error;
   const activePendingPatches = isCodexEngine ? [] : pendingPatches;
   const activeTemplateActions = isCodexEngine ? [] : templateActions;
   const activeSkillSession = isCodexEngine ? null : agent.activeSkillSession;
@@ -560,128 +541,63 @@ export default function AssistantPanel({
     setHistoryOpen(false);
     onToggle();
   }, [onToggle]);
-  const createCodexChatSession = useCallback(() => {
-    setHistoryOpen(false);
-    setCodexChat((current) => {
-      if (current.messages.length === 0) return current;
-      const nextSession = createEmptyAgentChatSession();
-      const syncedCurrent = syncCodexActiveSession(current, current.messages);
-      return {
-        activeSessionId: nextSession.id,
-        messages: [],
-        sessions: [nextSession, ...syncedCurrent.sessions],
-      };
-    });
-  }, []);
-  const switchCodexChatSession = useCallback((sessionId: string) => {
-    setCodexChat((current) => {
-      if (sessionId === current.activeSessionId) return current;
-      const targetSession = current.sessions.find((session) => session.id === sessionId);
-      if (!targetSession) return current;
-      const syncedCurrent = syncCodexActiveSession(current, current.messages);
-      return {
-        ...syncedCurrent,
-        activeSessionId: targetSession.id,
-        messages: targetSession.messages,
-      };
-    });
-  }, []);
-  const deleteCodexChatSession = useCallback((sessionId: string) => {
-    setCodexChat((current) => {
-      const syncedCurrent = syncCodexActiveSession(current, current.messages);
-      const remainingSessions = syncedCurrent.sessions.filter((session) => session.id !== sessionId);
-      const nextActiveSession =
-        sessionId === current.activeSessionId
-          ? remainingSessions[0] ?? createEmptyAgentChatSession()
-          : syncedCurrent.sessions.find((session) => session.id === current.activeSessionId) ??
-            remainingSessions[0] ??
-            createEmptyAgentChatSession();
-      const nextSessions = remainingSessions.length > 0 ? remainingSessions : [nextActiveSession];
-      return {
-        activeSessionId: nextActiveSession.id,
-        sessions: nextSessions,
-        messages: nextActiveSession.messages,
-      };
-    });
-  }, []);
-  const refreshCodexChatSessions = useCallback(async () => {
-    try {
-      const stored = localStorage.getItem(codexStorageKey);
-      setCodexChat(normalizeCodexSidecarChatState(stored ? JSON.parse(stored) : null));
-    } catch (error) {
-      console.warn("[codex-sidecar-agent] failed to refresh isolated chat state", error);
-    }
-  }, [codexStorageKey]);
-  const sendCodexMessage = useCallback(
-    async (
-      displayMessage: string,
-      options?: {
-        attachments?: AgentMessage["attachments"];
-      }
-    ) => {
-      const now = new Date().toISOString();
-      const userMessage: AgentMessage = {
-        id: createAgentMessageId("codex_user_message"),
-        role: "user",
-        content: displayMessage,
-        createdAt: now,
-        ...(options?.attachments && options.attachments.length > 0 ? { attachments: options.attachments } : {}),
-      };
-      const assistantMessage: AgentMessage = {
-        id: createAgentMessageId("codex_assistant_message"),
-        role: "assistant",
-        content:
-          "Codex Sidecar 的会话已经和 Minflow Native 隔离。真实 Codex CLI 还没有接入，所以这条消息只记录在 Codex 分支里，不会进入现有 Agent 历史。",
-        createdAt: new Date().toISOString(),
-      };
-      setCodexChat((current) => syncCodexActiveSession(current, [...current.messages, userMessage, assistantMessage]));
-    },
-    []
-  );
   const handleCreateChatSession = useCallback(() => {
     if (isCodexEngine) {
-      createCodexChatSession();
+      setHistoryOpen(false);
+      codexAgent.createChatSession();
       return;
     }
     setHistoryOpen(false);
     agent.createChatSession();
-  }, [agent, createCodexChatSession, isCodexEngine]);
+  }, [agent, codexAgent, isCodexEngine]);
   const handleSelectHistorySession = useCallback(
     (sessionId: string) => {
       if (isCodexEngine) {
-        switchCodexChatSession(sessionId);
+        codexAgent.switchChatSession(sessionId);
         return;
       }
       agent.switchChatSession(sessionId);
     },
-    [agent, isCodexEngine, switchCodexChatSession]
+    [agent, codexAgent, isCodexEngine]
   );
   const handleDeleteHistorySession = useCallback(
     (sessionId: string) => {
       if (isCodexEngine) {
-        deleteCodexChatSession(sessionId);
+        codexAgent.deleteChatSession(sessionId);
         return;
       }
       agent.deleteChatSession(sessionId);
     },
-    [agent, deleteCodexChatSession, isCodexEngine]
+    [agent, codexAgent, isCodexEngine]
   );
   const handleRefreshChatSessions = useCallback(async () => {
     if (isCodexEngine) {
-      await refreshCodexChatSessions();
+      await codexAgent.refreshChatSessions();
       return;
     }
     await agent.refreshChatSessions();
-  }, [agent, isCodexEngine, refreshCodexChatSessions]);
+  }, [agent, codexAgent, isCodexEngine]);
   const handleSubmitMessage = useCallback(
     async (message: string, options?: Parameters<WorkflowAgentController["sendMessage"]>[1]) => {
+      const preparedAttachments = onPrepareImageReferenceAttachments
+        ? await onPrepareImageReferenceAttachments(options?.attachments ?? [])
+        : options?.attachments;
+      const preparedOptions = {
+        ...options,
+        ...(preparedAttachments ? { attachments: preparedAttachments } : {}),
+      };
       if (isCodexEngine) {
-        await sendCodexMessage(message, options);
+        onCodexSubmitImageReferences?.(
+          (preparedOptions.attachments ?? [])
+            .filter((attachment) => attachment.type === "image")
+            .map((attachment) => attachment.id)
+        );
+        await codexAgent.sendMessage(message, preparedOptions);
         return;
       }
-      await agent.sendMessage(message, options);
+      await agent.sendMessage(message, preparedOptions);
     },
-    [agent, isCodexEngine, sendCodexMessage]
+    [agent, codexAgent, isCodexEngine, onCodexSubmitImageReferences, onPrepareImageReferenceAttachments]
   );
 
   if (!open) {
@@ -720,7 +636,16 @@ export default function AssistantPanel({
           <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#9aff75] text-zinc-950 shadow-[0_0_16px_rgba(154,255,117,0.68)]">
             <Bot className="h-4 w-4" />
           </span>
-          <AgentEngineSelector selectedEngineId={selectedEngineId} onSelectedEngineChange={setSelectedEngineId} />
+          <AgentEngineSelector
+            selectedEngineId={selectedEngineId}
+            onSelectedEngineChange={handleSelectedEngineChange}
+            codexInfo={codexAgent.info}
+            codexStatus={codexAgent.status}
+            codexIsDetecting={codexAgent.isDetecting}
+            codexError={codexAgent.error}
+            codexThreadId={codexAgent.activeThreadId}
+            onRefreshCodex={codexAgent.reconnect}
+          />
         </div>
         <div className="flex shrink-0 items-center gap-1.5 text-zinc-500">
           <button
@@ -800,7 +725,7 @@ export default function AssistantPanel({
 
         <div className="min-h-0 flex-1 overflow-hidden">
             <AgentErrorBoundary label="消息流">
-              <AgentMessageList messages={activeMessages} isSending={activeIsSending} />
+              <AgentMessageList messages={activeMessages} isSending={activeIsSending} onImageAttachmentClick={onImageAttachmentClick} />
             </AgentErrorBoundary>
         </div>
         </div>

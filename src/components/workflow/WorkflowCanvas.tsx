@@ -69,11 +69,12 @@ import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
 import AssistantPanel from "./AssistantPanel";
 import { useWorkflowAgent } from "./agent/use-workflow-agent";
 import type { AgentComposerImageReference } from "./agent/agent-composer";
-import type { AgentToolExecutionResult } from "./agent/agent-types";
+import type { AgentMessageAttachment, AgentToolExecutionResult } from "./agent/agent-types";
 import { collectGenerationContext, type GenerationContext } from "@/lib/workflow-agent/generation-context-collector";
 import { isAgentUsableImageUrl, resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapters";
 import { classifyImageUrl, summarizeImageUrl } from "@/lib/image-url-diagnostics";
 import { API_SETTINGS_DEFAULT_MODELS, API_SETTINGS_TABS, type ApiSettingsTab } from "@/lib/api-settings-defaults";
+import type { CodexSidecarGeneratedImageEvent } from "@/lib/codex-sidecar/codex-events";
 import { assetService, historyService } from "./asset-history-service";
 import {
   buildWorkflowDocument,
@@ -93,7 +94,7 @@ import {
   saveProjectDocument,
   stripVolatileHistoryForLocalStorage,
 } from "./project-storage";
-import { createWorkflowAssetObjectUrl, getWorkflowAsset, loadWorkflowAssetObjectUrl, storeWorkflowImageBlob, storeWorkflowImageFile, storeWorkflowImageUrl } from "./workflow-storage";
+import { createWorkflowAssetObjectUrl, getWorkflowAsset, loadWorkflowAssetObjectUrl, storeWorkflowImageBlob, storeWorkflowImageUrl } from "./workflow-storage";
 import { applyWorkflowImageStableSourceToNode, ensureWorkflowImageStableSourceUrl } from "./workflow-image-source";
 import {
   cloneCanvasSnapshot,
@@ -265,6 +266,7 @@ const CANVAS_GROUP_TOOLBAR_OFFSET = 18;
 const CANVAS_FLOATING_TOOLBAR_MIN_VISUAL_ZOOM = 0.88;
 const CANVAS_FLOATING_TOOLBAR_MAX_COUNTER_SCALE = 3.5;
 const CANVAS_LAYOUT_GAP = 72;
+const CODEX_RESULT_NODE_GAP = 76;
 const MODEL_REFERENCE_IMAGE_MAX_DIMENSION = 2048;
 const MODEL_REFERENCE_IMAGE_TARGET_BYTES = 2 * 1024 * 1024;
 const MODEL_REFERENCE_DATA_URL_MAX_CHARS = Math.ceil((MODEL_REFERENCE_IMAGE_TARGET_BYTES * 4) / 3) + 256_000;
@@ -644,10 +646,28 @@ type UploadedWorkflowImage = {
   sourceImageArtifactId?: string;
   sourceImageWidth?: number;
   sourceImageHeight?: number;
+  mimeType?: string;
+  sizeBytes?: number;
+  mediaRef?: string;
+  thumbnailUrl?: string;
+  thumbnailRef?: string;
+  previewUrl?: string;
 };
 
 type PreparedPastedWorkflowImage = UploadedWorkflowImage & {
   status?: WorkflowCanvasNode["data"]["status"];
+};
+
+type StableWorkflowImageUploadResult = {
+  imageUrl: string;
+  width?: number;
+  height?: number;
+  mimeType?: string;
+  sizeBytes?: number;
+  mediaRef?: string;
+  thumbnailUrl?: string;
+  thumbnailRef?: string;
+  previewUrl?: string;
 };
 
 function readImageDimensions(sourceImageUrl: string): Promise<{ width?: number; height?: number }> {
@@ -998,48 +1018,117 @@ function updateNodeOutputArtifacts(
 }
 
 async function readImageFile(file: File): Promise<UploadedWorkflowImage> {
-  const sourceImageUrl = URL.createObjectURL(file);
-
-  try {
-    const dimensions: { width?: number; height?: number } = await readImageDimensions(sourceImageUrl).catch(() => ({}));
-    const asset = await storeWorkflowImageFile(file, dimensions);
-
-    return {
-      sourceImageUrl,
-      sourceImageName: file.name,
-      sourceImageArtifactId: asset.id,
-      sourceImageWidth: dimensions.width,
-      sourceImageHeight: dimensions.height,
-    };
-  } catch (error) {
-    URL.revokeObjectURL(sourceImageUrl);
-    throw error;
-  }
+  const uploaded = await uploadWorkflowStableImageSource(file, file.name);
+  return {
+    sourceImageUrl: uploaded.imageUrl,
+    sourceImageName: file.name,
+    sourceImageWidth: uploaded.width,
+    sourceImageHeight: uploaded.height,
+    mimeType: uploaded.mimeType,
+    sizeBytes: uploaded.sizeBytes,
+    mediaRef: uploaded.mediaRef,
+    thumbnailUrl: uploaded.thumbnailUrl,
+    thumbnailRef: uploaded.thumbnailRef,
+    previewUrl: uploaded.previewUrl,
+  };
 }
 
 async function readImageUrlForCanvas(url: string, fileName: string): Promise<PreparedPastedWorkflowImage> {
   const dimensions: { width?: number; height?: number } = await readImageDimensions(url).catch(() => ({}));
 
   try {
-    const asset = await storeWorkflowImageUrl(url, fileName, dimensions, "import");
-    const sourceImageUrl = createWorkflowAssetObjectUrl(asset);
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("asset-fetch-failed");
+    const blob = await response.blob();
+    const uploaded = await uploadWorkflowStableImageSource(blob, fileName);
 
     return {
-      sourceImageUrl,
+      sourceImageUrl: uploaded.imageUrl,
       sourceImageName: fileName,
-      sourceImageArtifactId: asset.id,
-      sourceImageWidth: dimensions.width,
-      sourceImageHeight: dimensions.height,
+      sourceImageWidth: uploaded.width ?? dimensions.width,
+      sourceImageHeight: uploaded.height ?? dimensions.height,
+      mimeType: uploaded.mimeType,
+      sizeBytes: uploaded.sizeBytes,
+      mediaRef: uploaded.mediaRef,
+      thumbnailUrl: uploaded.thumbnailUrl,
+      thumbnailRef: uploaded.thumbnailRef,
+      previewUrl: uploaded.previewUrl,
     };
   } catch {
     return {
-      sourceImageUrl: url,
+      sourceImageUrl: "",
       sourceImageName: fileName,
       sourceImageWidth: dimensions.width,
       sourceImageHeight: dimensions.height,
       status: "error",
     };
   }
+}
+
+async function loadCodexGeneratedImage(projectId: string, event: CodexSidecarGeneratedImageEvent) {
+  const response = await fetch("/api/codex-sidecar/image", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      projectId,
+      savedPath: event.savedPath ?? null,
+      result: event.result ?? null,
+    }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = typeof payload.error === "string" ? payload.error : "Failed to load Codex image.";
+    throw new Error(message);
+  }
+
+  const dataUrl = typeof payload.dataUrl === "string" ? payload.dataUrl : "";
+  if (!dataUrl.startsWith("data:image/")) throw new Error("Codex image response is not an image.");
+
+  return {
+    dataUrl,
+    fileName: typeof payload.fileName === "string" && payload.fileName.trim() ? payload.fileName.trim() : "codex-generated.png",
+  };
+}
+
+function doFlowRectsOverlap(
+  first: { x: number; y: number; width: number; height: number },
+  second: { x: number; y: number; width: number; height: number }
+) {
+  return first.x < second.x + second.width && first.x + first.width > second.x && first.y < second.y + second.height && first.y + first.height > second.y;
+}
+
+function getCodexResultNodePosition(
+  sourceNode: WorkflowCanvasNode | undefined,
+  fallbackPosition: { x: number; y: number },
+  existingNodes: WorkflowCanvasNode[]
+) {
+  const resultSize = { width: 360, height: 360 };
+  const basePosition = sourceNode
+    ? (() => {
+  const sourceSize = getWorkflowNodeSnapInput(sourceNode).size;
+  return {
+    x: sourceNode.position.x + sourceSize.width + CODEX_RESULT_NODE_GAP,
+    y: sourceNode.position.y,
+  };
+      })()
+    : fallbackPosition;
+  let position = basePosition;
+
+  for (let index = 0; index < 80; index += 1) {
+    const candidateRect = { ...position, ...resultSize };
+    const overlaps = existingNodes.some((node) => {
+      if (node.hidden) return false;
+      const size = getWorkflowNodeSnapInput(node).size;
+      return doFlowRectsOverlap(candidateRect, { x: node.position.x, y: node.position.y, width: size.width, height: size.height });
+    });
+    if (!overlaps) return position;
+    position = {
+      x: basePosition.x,
+      y: basePosition.y + (index + 1) * (resultSize.height + CANVAS_LAYOUT_GAP),
+    };
+  }
+
+  return position;
 }
 
 function getNodeIdFromEventTarget(target: EventTarget | null): string | null {
@@ -1344,6 +1433,95 @@ function normalizeLegacyApiSettingsModels(value: unknown, tab: ApiSettingsTab): 
       baseUrl: normalizeApiSettingsBaseUrlForClient(readStringField(storedModel, "baseUrl", "")),
     };
   });
+}
+
+function readPositiveNumber(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function readPayloadString(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function safeWorkflowImageFileName(fileName: string | undefined, mimeType?: string) {
+  const normalizedMime = mimeType?.split(";")[0]?.trim().toLowerCase();
+  const extension =
+    normalizedMime === "image/jpeg" || normalizedMime === "image/jpg"
+      ? "jpg"
+      : normalizedMime === "image/webp"
+        ? "webp"
+        : normalizedMime === "image/gif"
+          ? "gif"
+          : normalizedMime === "image/svg+xml"
+            ? "svg"
+            : normalizedMime === "image/avif"
+              ? "avif"
+              : "png";
+  const baseName = (fileName || "image")
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[. ]+$/g, "")
+    .slice(0, 100);
+  const safeBaseName = baseName || "image";
+  if (/\.(avif|gif|jpe?g|png|svg|webp)$/i.test(safeBaseName)) return safeBaseName;
+  return `${safeBaseName}.${extension}`;
+}
+
+async function uploadWorkflowStableImageSource(blob: Blob, fileName: string): Promise<StableWorkflowImageUploadResult> {
+  const mimeType = blob.type || "image/png";
+  const uploadBlob = blob.type ? blob : blob.slice(0, blob.size, mimeType);
+  const formData = new FormData();
+  formData.set("file", uploadBlob, safeWorkflowImageFileName(fileName, mimeType));
+
+  const response = await fetch("/api/workflow/stable-image-source", {
+    method: "POST",
+    body: formData,
+  });
+  const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  const imageUrl = readPayloadString(payload?.imageUrl);
+  if (!response.ok || !imageUrl) {
+    throw new Error(readPayloadString(payload?.error) ?? "image-stable-upload-failed");
+  }
+
+  return {
+    imageUrl,
+    width: readPositiveNumber(payload?.width),
+    height: readPositiveNumber(payload?.height),
+    mimeType: readPayloadString(payload?.mimeType),
+    sizeBytes: readPositiveNumber(payload?.sizeBytes),
+    mediaRef: readPayloadString(payload?.mediaRef),
+    thumbnailUrl: readPayloadString(payload?.thumbnailUrl),
+    thumbnailRef: readPayloadString(payload?.thumbnailRef),
+    previewUrl: readPayloadString(payload?.previewUrl),
+  };
+}
+
+function buildWorkflowImageArtifact(node: WorkflowCanvasNode, image: UploadedWorkflowImage): WorkflowArtifact {
+  const artifactId = image.sourceImageArtifactId || `artifact-${node.id}-image-current`;
+  const metadata: Record<string, unknown> = {
+    storage: image.mediaRef ? "asset-media" : "url",
+  };
+  if (image.mediaRef) metadata.mediaRef = image.mediaRef;
+  if (image.thumbnailUrl) metadata.thumbnailUrl = image.thumbnailUrl;
+  if (image.thumbnailRef) metadata.thumbnailRef = image.thumbnailRef;
+  if (image.previewUrl) metadata.previewUrl = image.previewUrl;
+  if (image.mimeType) metadata.mimeType = image.mimeType;
+  if (image.sizeBytes) metadata.sizeBytes = image.sizeBytes;
+
+  return {
+    id: artifactId,
+    kind: "image",
+    label: image.sourceImageName || node.data.title,
+    createdAt: new Date().toISOString(),
+    sourceNodeId: node.id,
+    sourceOutputId: "image",
+    url: image.sourceImageUrl,
+    mimeType: image.mimeType,
+    width: image.sourceImageWidth,
+    height: image.sourceImageHeight,
+    metadata,
+  };
 }
 
 function normalizeLocalApiSettingsState(value: unknown): ApiSettingsState {
@@ -3174,6 +3352,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const noticeTimerRef = useRef<number | null>(null);
   const connectionStartRef = useRef<OnConnectStartParams | null>(null);
   const successfulConnectionPairRef = useRef<string | null>(null);
+  const pendingCodexReferenceNodeIdsRef = useRef<string[]>([]);
   const nodesRef = useRef<WorkflowCanvasNode[]>(initialNodes);
   const edgesRef = useRef<WorkflowCanvasEdge[]>(initialEdges);
   const canvasGroupsRef = useRef<WorkflowCanvasGroup[]>([]);
@@ -3418,6 +3597,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           nodeId: node.id,
           title: node.data.title || "Image",
           imageUrl: usableImage?.imageUrl,
+          artifactId:
+            usableImage?.artifactId ||
+            ((node.data.params ?? {}) as Partial<WorkflowImageParams>).sourceImageArtifactId ||
+            (node.data.artifacts ?? []).find((artifact) => artifact.kind === "image")?.id ||
+            (node.data.outputs ?? []).find((output) => output.kind === "image" && output.artifactIds.length > 0)?.artifactIds[0],
         },
       ];
     });
@@ -3429,6 +3613,63 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const agentContextFocusedNodeId = useMemo(
     () => selectedNodeId ?? validAgentImageReferenceNodeIds[0] ?? null,
     [selectedNodeId, validAgentImageReferenceNodeIds]
+  );
+
+  const prepareAgentImageReferenceAttachments = useCallback(
+    async (attachments: AgentMessageAttachment[]) => {
+      if (!attachments.some((attachment) => attachment.type === "image")) return attachments;
+
+      const currentNodes = nodesRef.current;
+      let nextNodes = currentNodes;
+      const preparedAttachments: AgentMessageAttachment[] = [];
+
+      for (const attachment of attachments) {
+        if (attachment.type !== "image") {
+          preparedAttachments.push(attachment);
+          continue;
+        }
+
+        const sourceNode = nextNodes.find((node) => node.id === attachment.id);
+        if (!sourceNode || sourceNode.data.kind !== "image") {
+          preparedAttachments.push(attachment);
+          continue;
+        }
+
+        let stableSource: Awaited<ReturnType<typeof ensureWorkflowImageStableSourceUrl>> | null = null;
+        try {
+          stableSource = await ensureWorkflowImageStableSourceUrl(sourceNode);
+          if (stableSource.changed) {
+            const resolvedStableSource = stableSource;
+            nextNodes = nextNodes.map((node) =>
+              node.id === sourceNode.id ? applyWorkflowImageStableSourceToNode(node, resolvedStableSource) : node
+            );
+          }
+        } catch {
+          stableSource = null;
+        }
+
+        const latestNode = nextNodes.find((node) => node.id === sourceNode.id) ?? sourceNode;
+        const usableImage = resolveAgentUsableImage(latestNode);
+        const latestParams = latestNode.data.params as WorkflowImageParams;
+        preparedAttachments.push({
+          ...attachment,
+          imageUrl: stableSource?.imageUrl || usableImage?.imageUrl || attachment.imageUrl,
+          artifactId:
+            stableSource?.sourceImageArtifactId ||
+            usableImage?.artifactId ||
+            attachment.artifactId ||
+            latestParams.sourceImageArtifactId,
+        });
+      }
+
+      if (nextNodes !== currentNodes) {
+        nodesRef.current = nextNodes;
+        setNodes(nextNodes);
+      }
+
+      return preparedAttachments;
+    },
+    [setNodes]
   );
 
   const createDocument = useCallback((): WorkflowDocument => {
@@ -4900,16 +5141,20 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       const before = getCurrentCanvasSnapshot();
       const nextNodes = before.nodes.map((node): WorkflowCanvasNode => {
           if (node.id === nodeId && node.data.kind === "image") {
+            const artifact = buildWorkflowImageArtifact(node, image);
             return {
               ...node,
               selected: true,
               data: {
                 ...node.data,
                 status: "ready",
+                thumbnailUrl: image.thumbnailUrl ?? node.data.thumbnailUrl,
                 params: {
                   ...(node.data.params as WorkflowImageParams),
                   ...image,
                 },
+                artifacts: [artifact, ...(node.data.artifacts ?? []).filter((item) => item.id !== artifact.id)],
+                outputs: updateNodeOutputArtifacts(node.data.outputs, "image", [artifact.id]),
               },
             };
           }
@@ -4959,16 +5204,20 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       const position = reactFlow.screenToFlowPosition(screenPoint);
       const before = getCurrentCanvasSnapshot();
       const node = createWorkflowNode("image", position, before.nodes.length);
+      const artifact = buildWorkflowImageArtifact(node, image);
       const nextNode: WorkflowCanvasNode = {
         ...node,
         selected: true,
         data: {
           ...node.data,
           status: "ready",
+          thumbnailUrl: image.thumbnailUrl,
           params: {
             ...(node.data.params as WorkflowImageParams),
             ...image,
           },
+          artifacts: [artifact],
+          outputs: updateNodeOutputArtifacts(node.data.outputs, "image", [artifact.id]),
         },
       };
 
@@ -4994,15 +5243,17 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
   const addImageNodesFromPaste = useCallback(
     (images: PreparedPastedWorkflowImage[], screenPoint: { x: number; y: number }) => {
-      if (images.length === 0) return;
+      const readyImages = images.filter((image) => image.sourceImageUrl && image.status !== "error");
+      if (readyImages.length === 0) return;
 
       const before = getCurrentCanvasSnapshot();
       const basePosition = reactFlow.screenToFlowPosition(screenPoint);
-      const createdNodes: WorkflowCanvasNode[] = images.map((image, index) => {
+      const createdNodes: WorkflowCanvasNode[] = readyImages.map((image, index) => {
         const node = createWorkflowNode("image", {
           x: basePosition.x + (index % 4) * 36,
           y: basePosition.y + Math.floor(index / 4) * 36,
         }, before.nodes.length + index);
+        const artifact = buildWorkflowImageArtifact(node, image);
 
         return {
           ...node,
@@ -5010,6 +5261,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           data: {
             ...node.data,
             status: image.status ?? "ready",
+            thumbnailUrl: image.thumbnailUrl,
             params: {
               ...(node.data.params as WorkflowImageParams),
               sourceImageUrl: image.sourceImageUrl,
@@ -5018,12 +5270,14 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
               sourceImageWidth: image.sourceImageWidth,
               sourceImageHeight: image.sourceImageHeight,
             },
+            artifacts: [artifact],
+            outputs: updateNodeOutputArtifacts(node.data.outputs, "image", [artifact.id]),
           },
         };
       });
 
       applyCanvasStateChange(
-        images.length > 1 ? "粘贴多张图片" : "粘贴图片",
+        readyImages.length > 1 ? "粘贴多张图片" : "粘贴图片",
         createCanvasSnapshotRef.current(
           [...before.nodes.map((node): WorkflowCanvasNode => ({ ...node, selected: false })), ...createdNodes],
           before.edges,
@@ -5042,16 +5296,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const prepareClipboardImageSource = useCallback(
     async (source: ClipboardImageSource): Promise<PreparedPastedWorkflowImage> => {
       if (source.kind === "file") {
-        const image = await readImageFile(source.file);
-        trackAssetObjectUrl(image.sourceImageUrl);
-        return image;
+        return readImageFile(source.file);
       }
 
-      const image = await readImageUrlForCanvas(source.url, source.fileName);
-      trackAssetObjectUrl(image.sourceImageUrl);
-      return image;
+      return readImageUrlForCanvas(source.url, source.fileName);
     },
-    [trackAssetObjectUrl]
+    []
   );
 
   const getPasteScreenPoint = useCallback(() => {
@@ -5079,7 +5329,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       if (pasteSerial !== pasteSerialRef.current) return;
 
-      if (images.length === 0) {
+      const readyImageCount = images.filter((image) => image.sourceImageUrl && image.status !== "error").length;
+      if (readyImageCount === 0) {
         showNotice("图片粘贴失败，请换一张图片再试。");
         return;
       }
@@ -5087,11 +5338,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       addImageNodesFromPaste(images, screenPoint);
 
       if (failedCount > 0) {
-        showNotice(images.length > 1 ? `已粘贴 ${images.length} 张图片，部分图片保存失败。` : "已粘贴图片，但保存失败。");
+        showNotice(readyImageCount > 1 ? `已粘贴 ${readyImageCount} 张图片，部分图片保存失败。` : "已粘贴图片，但有图片保存失败。");
         return;
       }
 
-      showNotice(images.length > 1 ? `已粘贴 ${images.length} 张图片` : "已粘贴图片");
+      showNotice(readyImageCount > 1 ? `已粘贴 ${readyImageCount} 张图片` : "已粘贴图片");
     },
     [addImageNodesFromPaste, prepareClipboardImageSource, showNotice]
   );
@@ -5161,6 +5412,150 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [applyCanvasStateChange, getCurrentCanvasSnapshot, reactFlow, showNotice, trackAssetObjectUrl]
   );
 
+  const insertCodexGeneratedImageToCanvas = useCallback(
+    async (event: CodexSidecarGeneratedImageEvent) => {
+      const targetProjectId = projectId ?? workflowIdRef.current ?? DEFAULT_CANVAS_ID;
+      const loadedImage = await loadCodexGeneratedImage(targetProjectId, event);
+      const dimensions: { width?: number; height?: number } = await readImageDimensions(loadedImage.dataUrl).catch(() => ({}));
+      let displayUrl = loadedImage.dataUrl;
+      let artifactId: string | undefined;
+      let stableImage: StableWorkflowImageUploadResult | null = null;
+
+      try {
+        const generatedBlob = await fetch(loadedImage.dataUrl).then((response) => response.blob());
+        stableImage = await uploadWorkflowStableImageSource(generatedBlob, loadedImage.fileName);
+        displayUrl = stableImage.imageUrl;
+      } catch {
+        try {
+          const asset = await storeWorkflowImageUrl(loadedImage.dataUrl, loadedImage.fileName, dimensions, "generated");
+          displayUrl = trackAssetObjectUrl(createWorkflowAssetObjectUrl(asset));
+          artifactId = asset.id;
+        } catch {
+          displayUrl = loadedImage.dataUrl;
+        }
+      }
+
+      const point = {
+        x: window.innerWidth / 2,
+        y: Math.max(160, window.innerHeight / 2 - 80),
+      };
+      const fallbackPosition = reactFlow.screenToFlowPosition(point);
+      const before = getCurrentCanvasSnapshot();
+      const sourceNodeId = pendingCodexReferenceNodeIdsRef.current.find((nodeId) => {
+        const candidate = before.nodes.find((currentNode) => currentNode.id === nodeId);
+        return candidate?.data.kind === "image";
+      });
+      const sourceNode = sourceNodeId ? before.nodes.find((currentNode) => currentNode.id === sourceNodeId) : undefined;
+      const position = getCodexResultNodePosition(sourceNode, fallbackPosition, before.nodes);
+      const node = createWorkflowNode("image", position, before.nodes.length);
+      const now = new Date().toISOString();
+      const imageArtifactId = artifactId || `artifact-${node.id}-image-current`;
+      const caption = event.caption?.trim() || "";
+      const artifact: WorkflowArtifact = {
+        id: imageArtifactId,
+        kind: "image",
+        label: loadedImage.fileName,
+        createdAt: now,
+        sourceNodeId: node.id,
+        sourceOutputId: "image",
+        url: displayUrl,
+        width: dimensions.width,
+        height: dimensions.height,
+        metadata: {
+          storage: stableImage?.mediaRef ? "asset-media" : artifactId ? "indexeddb" : "data-url",
+          ...(stableImage?.mediaRef ? { mediaRef: stableImage.mediaRef } : {}),
+          ...(stableImage?.thumbnailUrl ? { thumbnailUrl: stableImage.thumbnailUrl } : {}),
+          ...(stableImage?.thumbnailRef ? { thumbnailRef: stableImage.thumbnailRef } : {}),
+          ...(stableImage?.previewUrl ? { previewUrl: stableImage.previewUrl } : {}),
+          ...(stableImage?.mimeType ? { mimeType: stableImage.mimeType } : {}),
+          ...(stableImage?.sizeBytes ? { sizeBytes: stableImage.sizeBytes } : {}),
+          sourceKind: "generated",
+          sourcePrompt: caption || undefined,
+          sourceModelName: "Codex CLI",
+          codexPlaceholderId: event.placeholderId ?? undefined,
+          codexSourceNodeId: sourceNode?.id,
+        },
+      };
+      const nextNode: WorkflowCanvasNode = {
+        ...node,
+        selected: true,
+        data: {
+          ...node.data,
+          title: "Codex Image",
+          eyebrow: "Codex CLI",
+          status: "success",
+          thumbnailUrl: stableImage?.thumbnailUrl ?? node.data.thumbnailUrl,
+          params: {
+            ...(node.data.params as WorkflowImageParams),
+            sourceKind: "generated",
+            sourceId: event.placeholderId ?? imageArtifactId,
+            sourceLabel: loadedImage.fileName,
+            sourcePrompt: caption,
+            sourceModelName: "Codex CLI",
+            sourceImageUrl: displayUrl,
+            sourceImageName: loadedImage.fileName,
+            sourceImageArtifactId: artifactId ?? imageArtifactId,
+            sourceImageWidth: stableImage?.width ?? dimensions.width,
+            sourceImageHeight: stableImage?.height ?? dimensions.height,
+            displayImageWidth: undefined,
+            displayImageHeight: undefined,
+          },
+          artifacts: [artifact],
+          outputs: updateNodeOutputArtifacts(node.data.outputs, "image", [artifact.id]),
+          sourceNodeId: sourceNode?.id,
+        },
+      };
+      const edge: WorkflowCanvasEdge | null = sourceNode
+        ? {
+            id: `edge-${sourceNode.id}-${nextNode.id}-${Date.now()}`,
+            source: sourceNode.id,
+            sourceHandle: "right",
+            target: nextNode.id,
+            targetHandle: "left",
+            type: "workflow",
+            animated: false,
+          }
+        : null;
+      const nextEdges = edge ? addEdge(edge, before.edges) : before.edges;
+      const nextNodes = edge
+        ? ensureReferenceForEdge(
+            [...before.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })), nextNode],
+            edge
+          )
+        : [...before.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })), nextNode];
+
+      applyCanvasStateChange(
+        "Codex 生成图片",
+        createCanvasSnapshotRef.current(
+          nextNodes,
+          nextEdges,
+          {
+            selectedNodeId: nextNode.id,
+            selectedNodeIds: [nextNode.id],
+            selectedEdgeIds: [],
+          }
+        ),
+        before
+      );
+      setAddMenuPosition(null);
+      setReferenceMenu(null);
+      window.requestAnimationFrame(() => {
+        reactFlow.setCenter(position.x + 180, position.y + 120, {
+          zoom: Math.min(Math.max(reactFlow.getZoom(), 0.75), 1.15),
+          duration: 320,
+        });
+      });
+      showNotice("Codex 生成图片已放到画布。");
+      return {
+        imageUrl: displayUrl,
+        imageName: loadedImage.fileName,
+        nodeId: nextNode.id,
+        artifactId: artifactId ?? imageArtifactId,
+      };
+    },
+    [applyCanvasStateChange, getCurrentCanvasSnapshot, projectId, reactFlow, showNotice, trackAssetObjectUrl]
+  );
+
   const loadImageFile = useCallback(
     async (file: File, screenPoint: { x: number; y: number }, targetNodeId?: string | null) => {
       if (!isImageFile(file)) {
@@ -5170,7 +5565,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       try {
         const image = await readImageFile(file);
-        trackAssetObjectUrl(image.sourceImageUrl);
         const targetNode = targetNodeId ? nodes.find((node) => node.id === targetNodeId) : null;
 
         if (targetNode?.data.kind === "image") {
@@ -5184,7 +5578,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         showNotice("图片读取失败，请换一张图片再试。");
       }
     },
-    [addImageNodeFromUpload, applyImageToNode, nodes, showNotice, trackAssetObjectUrl]
+    [addImageNodeFromUpload, applyImageToNode, nodes, showNotice]
   );
 
   const openSelectedImagePicker = useCallback(() => {
@@ -5705,6 +6099,44 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       });
     },
     [setEdges, setNodes]
+  );
+
+  const focusAgentImageAttachmentOnCanvas = useCallback(
+    (attachment: AgentMessageAttachment) => {
+      if (attachment.type !== "image") return;
+      const imageUrl = attachment.imageUrl?.trim();
+      const artifactId = attachment.artifactId?.trim();
+      const nodeId = attachment.nodeId?.trim() || attachment.id?.trim();
+      const targetNode = nodesRef.current.find((node) => {
+        if (node.data.kind !== "image") return false;
+        if (nodeId && node.id === nodeId) return true;
+        const params = node.data.params as WorkflowImageParams;
+        if (artifactId) {
+          if (params.sourceImageArtifactId === artifactId) return true;
+          if ((node.data.artifacts ?? []).some((artifact) => artifact.id === artifactId)) return true;
+          if ((node.data.outputs ?? []).some((output) => output.artifactIds.includes(artifactId))) return true;
+        }
+        if (imageUrl) {
+          if (params.sourceImageUrl === imageUrl || node.data.thumbnailUrl === imageUrl) return true;
+          if ((node.data.artifacts ?? []).some((artifact) => artifact.url === imageUrl)) return true;
+        }
+        return false;
+      });
+
+      if (!targetNode) {
+        showNotice("画布中找不到这张图片节点，可能已经被删除。");
+        return;
+      }
+
+      applyCanvasSelectionState([targetNode.id], []);
+      window.requestAnimationFrame(() => {
+        reactFlow.setCenter(targetNode.position.x + 180, targetNode.position.y + 120, {
+          zoom: Math.min(Math.max(reactFlow.getZoom(), 0.75), 1.15),
+          duration: 320,
+        });
+      });
+    },
+    [applyCanvasSelectionState, reactFlow, showNotice]
   );
 
   const getPreciseSelectionDragSnapshot = useCallback(() => {
@@ -9159,6 +9591,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         projectId={projectId}
         agent={agent}
         imageReferences={agentImageReferences}
+        onCodexSubmitImageReferences={(nodeIds) => {
+          pendingCodexReferenceNodeIdsRef.current = nodeIds;
+        }}
+        onCodexImageGenerated={insertCodexGeneratedImageToCanvas}
+        onImageAttachmentClick={focusAgentImageAttachmentOnCanvas}
         onEditWithImageReferences={() => setAgentImageReferencesPinned(true)}
         onClearImageReferences={() => {
           setAgentImageReferenceNodeIds([]);
@@ -9168,6 +9605,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           setAgentImageReferenceNodeIds((current) => current.filter((item) => item !== nodeId));
           setAgentImageReferencesPinned(false);
         }}
+        onPrepareImageReferenceAttachments={prepareAgentImageReferenceAttachments}
       />
     </div>
     </WorkflowRedrawProvider>

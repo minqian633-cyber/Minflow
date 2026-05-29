@@ -83,6 +83,7 @@ function sanitizeAttachment(value: unknown): AgentMessageAttachment | null {
   if (!type || !id || !label) return null;
 
   const rawImageUrl = typeof candidate.imageUrl === "string" ? candidate.imageUrl.trim() : "";
+  const nodeId = sanitizeText(candidate.nodeId, 240);
   const imageUrl =
     rawImageUrl &&
     rawImageUrl.length <= MAX_AGENT_CHAT_ATTACHMENT_URL_LENGTH &&
@@ -96,6 +97,7 @@ function sanitizeAttachment(value: unknown): AgentMessageAttachment | null {
     type,
     label,
     ...(imageUrl ? { imageUrl } : {}),
+    ...(nodeId ? { nodeId } : {}),
   };
 }
 

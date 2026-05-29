@@ -146,7 +146,7 @@ export async function listCanvasProjectFiles(): Promise<CanvasProjectMeta[]> {
 
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-    if (entry.name.endsWith(".agent-chat.json")) continue;
+    if (entry.name.endsWith(".agent-chat.json") || entry.name.endsWith(".codex-agent-chat.json")) continue;
     const projectId = entry.name.slice(0, -".json".length);
 
     try {

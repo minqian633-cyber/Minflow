@@ -1,12 +1,14 @@
 "use client";
 
 import { Bot, Copy, Image as ImageIcon, SlidersHorizontal, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createWorkflowAssetObjectUrl, getWorkflowAsset } from "../workflow-storage";
 import type { AgentMessage } from "./agent-types";
 
 type AgentMessageListProps = {
   messages: AgentMessage[];
   isSending: boolean;
+  onImageAttachmentClick?: (attachment: NonNullable<AgentMessage["attachments"]>[number]) => void;
 };
 
 function formatMessageTime(value: string) {
@@ -19,7 +21,96 @@ function formatMessageTime(value: string) {
   }).format(date);
 }
 
-export default function AgentMessageList({ messages, isSending }: AgentMessageListProps) {
+function AgentImageAttachmentCards({
+  attachments,
+  onImageAttachmentClick,
+}: {
+  attachments: AgentMessage["attachments"];
+  onImageAttachmentClick?: (attachment: NonNullable<AgentMessage["attachments"]>[number]) => void;
+}) {
+  const imageAttachments = (attachments ?? []).filter((attachment) => attachment.type === "image");
+  const artifactIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          imageAttachments
+            .filter((attachment) => !attachment.imageUrl && attachment.artifactId)
+            .map((attachment) => attachment.artifactId as string)
+        )
+      ),
+    [imageAttachments]
+  );
+  const [artifactUrls, setArtifactUrls] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    const createdUrls: string[] = [];
+
+    async function loadArtifactThumbnails() {
+      const entries = await Promise.all(
+        artifactIds.map(async (artifactId) => {
+          const asset = await getWorkflowAsset(artifactId).catch(() => null);
+          if (!asset) return null;
+          const url = createWorkflowAssetObjectUrl(asset);
+          createdUrls.push(url);
+          return [artifactId, url] as const;
+        })
+      );
+      if (cancelled) {
+        createdUrls.forEach((url) => URL.revokeObjectURL(url));
+        return;
+      }
+      setArtifactUrls(Object.fromEntries(entries.filter((entry): entry is readonly [string, string] => Boolean(entry))));
+    }
+
+    if (artifactIds.length > 0) {
+      void loadArtifactThumbnails();
+    }
+
+    return () => {
+      cancelled = true;
+      createdUrls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [artifactIds]);
+
+  if (imageAttachments.length === 0) return null;
+
+  return (
+    <div className="mb-2 space-y-1.5">
+      {imageAttachments.map((attachment) => (
+        <button
+          type="button"
+          key={`image_card_${attachment.id}`}
+          onClick={() => onImageAttachmentClick?.(attachment)}
+          disabled={!onImageAttachmentClick}
+          className="flex max-w-[95%] items-center gap-2 rounded-lg border border-rose-300/20 bg-rose-500/10 p-1.5 text-left text-rose-100 transition enabled:hover:border-rose-200/40 enabled:hover:bg-rose-500/15 disabled:cursor-default"
+          title={onImageAttachmentClick ? "在画布中定位图片" : undefined}
+        >
+          {attachment.imageUrl || (attachment.artifactId && artifactIds.includes(attachment.artifactId) ? artifactUrls[attachment.artifactId] : undefined) ? (
+            <span
+              className="h-12 w-12 shrink-0 overflow-hidden rounded-md border border-white/10 bg-zinc-900 bg-cover bg-center"
+              style={{
+                backgroundImage: `url(${
+                  attachment.imageUrl || (attachment.artifactId && artifactIds.includes(attachment.artifactId) ? artifactUrls[attachment.artifactId] : "")
+                })`,
+              }}
+            />
+          ) : (
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md border border-white/10 bg-zinc-900 text-rose-200">
+              <ImageIcon className="h-5 w-5" />
+            </span>
+          )}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-xs font-semibold">{attachment.label || "Codex 生成图"}</span>
+            <span className="mt-0.5 block text-xs text-rose-200/80">已生成 -&gt; 在画布查看</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export default function AgentMessageList({ messages, isSending, onImageAttachmentClick }: AgentMessageListProps) {
   const endRef = useRef<HTMLDivElement | null>(null);
   const safeMessages = Array.isArray(messages)
     ? messages.filter((message): message is AgentMessage => Boolean(message) && typeof message === "object")
@@ -82,9 +173,10 @@ export default function AgentMessageList({ messages, isSending }: AgentMessageLi
                 <Bot className="h-3.5 w-3.5" />
               </span>
               <div className="min-w-0 pt-1">
-                {attachments.length > 0 ? (
+                <AgentImageAttachmentCards attachments={attachments} onImageAttachmentClick={onImageAttachmentClick} />
+                {attachments.filter((attachment) => attachment.type !== "image").length > 0 ? (
                   <div className="mb-2 flex flex-wrap gap-1.5">
-                    {attachments.map((attachment) => (
+                    {attachments.filter((attachment) => attachment.type !== "image").map((attachment) => (
                       <span
                         key={`${attachment.type}_${attachment.id}`}
                         className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-white/7 px-1.5 py-0.5 text-xs leading-none text-zinc-300"
