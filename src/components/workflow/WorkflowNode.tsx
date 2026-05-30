@@ -264,6 +264,26 @@ function ImageToolbar({
   );
 }
 
+function DownloadOnlyToolbar({
+  onDownload,
+}: {
+  onDownload: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+}) {
+  return (
+    <div className="mf-node-toolbar nodrag nopan absolute bottom-full left-1/2 z-30 mb-3 flex h-10 w-10 -translate-x-1/2 items-center justify-center rounded-xl border border-white/12 bg-[#202123]/96 text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl">
+      <button
+        type="button"
+        title="下载"
+        aria-label="下载长图"
+        onClick={onDownload}
+        className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-300 transition hover:bg-white/8 hover:text-white"
+      >
+        <Download className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
 export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
   const reactFlow = useReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>();
   const { activeNodeId, activeMode } = useWorkflowRedrawContext();
@@ -752,6 +772,9 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
       </div>
       {data.kind === "image" && sourceImageUrl && selected && !isImageGenerating && !isLongImageStitchNode && (!hasImageBatch || !isImageBatchExpanded) && !isRedrawActive && !isExpandActive && !isCropActive ? (
         <ImageToolbar nodeId={id} onDownload={requestImageDownload} onPreview={requestImagePreview} />
+      ) : null}
+      {data.kind === "image" && sourceImageUrl && selected && !isImageGenerating && isLongImageStitchNode ? (
+        <DownloadOnlyToolbar onDownload={requestImageDownload} />
       ) : null}
 
       <div

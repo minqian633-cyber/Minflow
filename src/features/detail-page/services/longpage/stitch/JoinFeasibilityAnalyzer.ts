@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import sharp from "sharp";
+import { assetMediaUrlToRef, resolveAssetMediaPath } from "@/lib/asset-media-store";
+import { historyMediaUrlToRef, resolveHistoryMediaPath } from "@/lib/history-media-store";
 import type { JoinDecision, JoinMetrics, JoinPlan, SectionBoundaryContract } from "../../../types/longpage";
 
 const PUBLIC_ROOT = resolve(process.cwd(), "public");
@@ -40,11 +42,28 @@ function roundMetric(value: number) {
   return Math.round(clamp(value) * 100) / 100;
 }
 
+function resolveStoredImagePath(imageUrl: string) {
+  const cleanUrl = imageUrl.split(/[?#]/)[0];
+  const assetRef = assetMediaUrlToRef(cleanUrl);
+  if (assetRef) return resolveAssetMediaPath(assetRef, { imageOnly: true });
+
+  const historyRef = historyMediaUrlToRef(cleanUrl);
+  if (historyRef) return resolveHistoryMediaPath(historyRef, { imageOnly: true });
+
+  return null;
+}
+
 async function bufferFromUrl(imageUrl: string) {
   if (imageUrl.startsWith("data:image/")) {
     const base64 = imageUrl.split(",")[1];
     if (!base64) throw new Error("Image data is empty");
     return Buffer.from(base64, "base64");
+  }
+
+  const storedImagePath = resolveStoredImagePath(imageUrl);
+  if (storedImagePath) return readFile(storedImagePath);
+  if (imageUrl.startsWith("/api/asset-media/") || imageUrl.startsWith("/api/history-media/")) {
+    throw new Error("Stored image path is not readable for join analysis.");
   }
 
   if (imageUrl.startsWith("/")) {

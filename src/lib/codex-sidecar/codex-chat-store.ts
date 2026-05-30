@@ -7,9 +7,11 @@ import {
   deriveAgentChatSessionTitle,
   type AgentChatSession,
 } from "@/lib/workflow-agent/agent-chat-sessions";
+import type { CodexSidecarConnectionMode } from "./codex-settings-types";
 
 export type CodexSidecarChatSession = AgentChatSession & {
   threadId?: string;
+  threadIds?: Partial<Record<CodexSidecarConnectionMode, string>>;
 };
 
 export type CodexSidecarChatFile = {
@@ -113,6 +115,11 @@ function sanitizeSession(value: unknown, index: number): CodexSidecarChatSession
   const messages = sanitizeMessages(candidate.messages);
   const title = sanitizeText(candidate.title, "") || deriveAgentChatSessionTitle(messages, index === 0 ? "New session" : `Session ${index + 1}`);
   const threadId = sanitizeText(candidate.threadId, "");
+  const threadIdsSource = candidate.threadIds && typeof candidate.threadIds === "object" ? candidate.threadIds : {};
+  const threadIds: Partial<Record<CodexSidecarConnectionMode, string>> = {
+    ...(sanitizeText(threadIdsSource.default, "") ? { default: sanitizeText(threadIdsSource.default, "") } : {}),
+    ...(sanitizeText(threadIdsSource.independent, "") ? { independent: sanitizeText(threadIdsSource.independent, "") } : {}),
+  };
   const createdAt = sanitizeDate(candidate.createdAt, fallback.createdAt);
 
   return {
@@ -122,6 +129,7 @@ function sanitizeSession(value: unknown, index: number): CodexSidecarChatSession
     updatedAt: sanitizeDate(candidate.updatedAt, createdAt),
     messages,
     ...(threadId ? { threadId } : {}),
+    ...(Object.keys(threadIds).length > 0 ? { threadIds } : {}),
   };
 }
 

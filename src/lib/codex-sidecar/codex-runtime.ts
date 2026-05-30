@@ -14,6 +14,10 @@ import type {
   CodexSidecarInfo,
   CodexSidecarStatus,
 } from "./codex-events";
+import {
+  getActiveCodexSidecarRuntimeConfig,
+  type CodexSidecarRuntimeConfig,
+} from "./codex-settings";
 import { getCodexSidecarWorkspaceDir } from "./codex-workspace";
 
 type JsonRecord = Record<string, unknown>;
@@ -216,8 +220,8 @@ function runCommand(file: string, args: string[], options: { env?: NodeJS.Proces
   });
 }
 
-function codexEnv(searchPath: string): NodeJS.ProcessEnv {
-  return { ...process.env, PATH: searchPath, Path: searchPath };
+function codexEnv(searchPath: string, runtimeConfig?: CodexSidecarRuntimeConfig): NodeJS.ProcessEnv {
+  return { ...process.env, PATH: searchPath, Path: searchPath, ...(runtimeConfig?.env ?? {}) };
 }
 
 function pathParts() {
@@ -375,12 +379,13 @@ class CodexSidecarSession {
     private readonly sessionId: string,
     private readonly codexPath: string,
     private readonly searchPath: string,
-    private readonly cwd: string
+    private readonly cwd: string,
+    private readonly runtimeConfig: CodexSidecarRuntimeConfig
   ) {
-    const command = spawnCommand(codexPath, ["app-server"]);
+    const command = spawnCommand(codexPath, ["app-server", ...runtimeConfig.args]);
     this.child = spawn(command.file, command.args, {
       cwd,
-      env: { ...codexEnv(searchPath), PWD: cwd },
+      env: { ...codexEnv(searchPath, runtimeConfig), PWD: cwd },
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -834,8 +839,9 @@ class CodexSidecarRegistry {
     existing?.stop();
 
     const resolved = await resolveCodexPath();
+    const runtimeConfig = await getActiveCodexSidecarRuntimeConfig();
     const preflight = await runCommand(resolved.path, ["--version"], {
-      env: codexEnv(resolved.searchPath),
+      env: codexEnv(resolved.searchPath, runtimeConfig),
       timeoutMs: VERSION_TIMEOUT_MS,
     });
     if (preflight.code !== 0) {
@@ -845,7 +851,7 @@ class CodexSidecarRegistry {
 
     const cwd = workspaceDir(projectId);
     await mkdir(cwd, { recursive: true });
-    const session = new CodexSidecarSession(projectId, input.sessionId, resolved.path, resolved.searchPath, cwd);
+    const session = new CodexSidecarSession(projectId, input.sessionId, resolved.path, resolved.searchPath, cwd, runtimeConfig);
     this.sessions.set(sessionKey, session);
     try {
       await session.initialize(input.threadId);

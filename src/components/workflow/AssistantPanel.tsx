@@ -1,7 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Bot, Check, ChevronDown, Clock3, RefreshCcw, Sparkles, SquareTerminal, Trash2, Workflow, X } from "lucide-react";
+import {
+  AlertCircle,
+  Bot,
+  Check,
+  ChevronDown,
+  Clock3,
+  Eye,
+  EyeOff,
+  Link2,
+  RefreshCcw,
+  Sparkles,
+  SquareTerminal,
+  Trash2,
+  Workflow,
+  X,
+} from "lucide-react";
 import AgentComposer, { type AgentComposerImageReference } from "./agent/agent-composer";
 import AgentErrorBoundary from "./agent/agent-error-boundary";
 import AgentMessageList from "./agent/agent-message-list";
@@ -14,6 +29,11 @@ import type {
   CodexSidecarInfo,
   CodexSidecarStatus,
 } from "@/lib/codex-sidecar/codex-events";
+import type {
+  CodexSidecarConnectionMode,
+  CodexSidecarConnectionTestResult,
+  CodexSidecarPublicSettings,
+} from "@/lib/codex-sidecar/codex-settings-types";
 import {
   getWorkflowAgentTemplatePreviewSummary,
   getWorkflowAgentTemplates,
@@ -141,33 +161,130 @@ function getCodexReconnectLabel(status: CodexSidecarStatus, isDetecting: boolean
   return "重新连接";
 }
 
+function getCodexConnectionModeLabel(mode: CodexSidecarConnectionMode) {
+  return mode === "independent" ? "独立模式" : "默认模式";
+}
+
+function getCodexTestStatusLabel(test: CodexSidecarConnectionTestResult | null, dirty: boolean) {
+  if (dirty) return "未测试";
+  if (!test) return "未测试";
+  if (test.ok) return "测试成功";
+  return test.message || "测试失败";
+}
+
 function AgentEngineSelector({
   selectedEngineId,
   onSelectedEngineChange,
   codexInfo,
   codexStatus,
   codexIsDetecting,
+  codexIsTestingConnection,
   codexError,
   codexThreadId,
+  codexConnectionSettings,
   onRefreshCodex,
+  onSaveCodexConnectionSettings,
+  onTestCodexConnection,
 }: {
   selectedEngineId: AgentEngineId;
   onSelectedEngineChange: (engineId: AgentEngineId) => void;
   codexInfo: CodexSidecarInfo | null;
   codexStatus: CodexSidecarStatus;
   codexIsDetecting: boolean;
+  codexIsTestingConnection: boolean;
   codexError: string | null;
   codexThreadId: string | null;
-  onRefreshCodex: () => void;
+  codexConnectionSettings: CodexSidecarPublicSettings | null;
+  onRefreshCodex: (mode?: CodexSidecarConnectionMode) => Promise<unknown> | unknown;
+  onSaveCodexConnectionSettings: (input: {
+    mode?: CodexSidecarConnectionMode;
+    independent?: { baseUrl?: string; apiKey?: string; model?: string; clearApiKey?: boolean };
+  }) => Promise<CodexSidecarPublicSettings>;
+  onTestCodexConnection: (input: { baseUrl: string; apiKey?: string; model: string }) => Promise<CodexSidecarConnectionTestResult>;
 }) {
   const [open, setOpen] = useState(false);
   const [connectionOpen, setConnectionOpen] = useState(false);
+  const [connectionModeDraft, setConnectionModeDraft] = useState<CodexSidecarConnectionMode>("default");
+  const [independentBaseUrl, setIndependentBaseUrl] = useState("");
+  const [independentApiKey, setIndependentApiKey] = useState("");
+  const [independentModel, setIndependentModel] = useState("gpt-5.5");
+  const [independentKeyVisible, setIndependentKeyVisible] = useState(false);
+  const [independentTestResult, setIndependentTestResult] = useState<CodexSidecarConnectionTestResult | null>(null);
+  const [independentDirty, setIndependentDirty] = useState(false);
+  const [isReconnecting, setIsReconnecting] = useState(false);
   const selectedEngine = agentEngines.find((engine) => engine.id === selectedEngineId) ?? agentEngines[0];
   const isCodex = selectedEngine.id === "codex";
   const SelectedIcon = isCodex ? SquareTerminal : Workflow;
   const codexStatusLabel = getCodexStatusLabel(codexStatus, codexInfo);
   const codexDotClass = getCodexDotClass(codexStatus, codexInfo);
   const codexReconnectLabel = getCodexReconnectLabel(codexStatus, codexIsDetecting);
+  const activeConnectionMode = codexConnectionSettings?.mode ?? "default";
+  const independentSettings = codexConnectionSettings?.independent;
+  const independentHasUsableKey = Boolean(independentApiKey.trim() || independentSettings?.hasApiKey);
+  const independentCanReconnect =
+    Boolean(independentBaseUrl.trim() && independentModel.trim() && independentHasUsableKey && independentTestResult?.ok && !independentDirty) &&
+    !codexIsDetecting &&
+    !codexIsTestingConnection &&
+    !isReconnecting;
+  const defaultCanReconnect = !codexIsDetecting && !isReconnecting;
+  const testStatusLabel = getCodexTestStatusLabel(independentTestResult, independentDirty);
+  const independentStatusTone = independentTestResult?.ok && !independentDirty ? "success" : independentTestResult && !independentDirty ? "error" : "idle";
+
+  const resetConnectionDraftFromSettings = () => {
+    setConnectionModeDraft(activeConnectionMode);
+    setIndependentBaseUrl(independentSettings?.baseUrl ?? "");
+    setIndependentApiKey("");
+    setIndependentModel(independentSettings?.model || "gpt-5.5");
+    setIndependentTestResult(independentSettings?.test ?? null);
+    setIndependentDirty(false);
+    setIndependentKeyVisible(false);
+  };
+
+  const markIndependentDirty = () => {
+    setIndependentDirty(true);
+    setIndependentTestResult(null);
+  };
+
+  const handleTestIndependentConnection = async () => {
+    try {
+      const result = await onTestCodexConnection({
+        baseUrl: independentBaseUrl,
+        ...(independentApiKey.trim() ? { apiKey: independentApiKey.trim() } : {}),
+        model: independentModel,
+      });
+      setIndependentTestResult(result);
+      setIndependentDirty(false);
+      if (result.ok) setIndependentApiKey("");
+    } catch (testError) {
+      setIndependentTestResult({
+        ok: false,
+        status: "unknown_error",
+        message: testError instanceof Error ? testError.message : "测试连接失败。",
+      });
+      setIndependentDirty(false);
+    }
+  };
+
+  const handleReconnectCodex = async () => {
+    const targetMode = connectionModeDraft;
+    setIsReconnecting(true);
+    try {
+      if (targetMode === "independent") {
+        await onSaveCodexConnectionSettings({
+          independent: {
+            baseUrl: independentBaseUrl,
+            ...(independentApiKey.trim() ? { apiKey: independentApiKey.trim() } : {}),
+            model: independentModel,
+          },
+        });
+      }
+      await onRefreshCodex(targetMode);
+      setIndependentApiKey("");
+      setIndependentDirty(false);
+    } finally {
+      setIsReconnecting(false);
+    }
+  };
 
   return (
     <div className="flex min-w-0 items-end gap-2">
@@ -249,7 +366,11 @@ function AgentEngineSelector({
           <button
             type="button"
             onClick={() => {
-              setConnectionOpen((current) => !current);
+              setConnectionOpen((current) => {
+                const next = !current;
+                if (next) resetConnectionDraftFromSettings();
+                return next;
+              });
               setOpen(false);
             }}
             className="mf-codex-connection-button flex h-7 items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2 text-xs font-semibold text-zinc-900 shadow-[0_4px_14px_rgba(15,23,42,0.08)] transition hover:border-zinc-300 hover:bg-white dark:border-white/10 dark:bg-white/[0.06] dark:text-zinc-100 dark:hover:border-white/18 dark:hover:bg-white/[0.09]"
@@ -266,30 +387,150 @@ function AgentEngineSelector({
           </button>
 
           {connectionOpen ? (
-            <div className="mf-codex-connection-menu absolute left-1/2 top-[calc(100%+14px)] w-[340px] -translate-x-1/2 rounded-2xl border border-zinc-200 bg-white p-4 text-sm text-zinc-900 shadow-[0_18px_46px_rgba(15,23,42,0.16)] dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:shadow-[0_18px_46px_rgba(0,0,0,0.55)]">
+            <div className="mf-codex-connection-menu absolute left-1/2 top-[calc(100%+14px)] w-[360px] -translate-x-1/2 rounded-2xl border border-zinc-200 bg-white p-4 text-sm text-zinc-900 shadow-[0_18px_46px_rgba(15,23,42,0.16)] dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:shadow-[0_18px_46px_rgba(0,0,0,0.55)]">
               <span className="mf-agent-popover-arrow absolute left-1/2 top-0 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rotate-45 border-l border-t border-zinc-200 bg-white dark:border-white/10 dark:bg-zinc-950" />
-              <div className="grid grid-cols-[64px_1fr] gap-x-4 gap-y-3">
-                <div className="font-semibold text-zinc-500 dark:text-zinc-400">连接</div>
-                <div className="flex items-center justify-end gap-2 font-semibold text-zinc-800 dark:text-zinc-100">
-                  <span className={`h-2 w-2 rounded-full ${codexDotClass}`} />
-                  {codexStatusLabel}
-                </div>
-                <div className="font-semibold text-zinc-500 dark:text-zinc-400">版本</div>
-                <div className="truncate text-right font-mono text-xs text-zinc-700 dark:text-zinc-300">{codexInfo?.version ?? "尚未检测"}</div>
-                <div className="font-semibold text-zinc-500 dark:text-zinc-400">Thread</div>
-                <div className="truncate text-right font-mono text-xs text-zinc-700 dark:text-zinc-300">{codexThreadId ?? "尚未启动"}</div>
-                <div className="font-semibold text-zinc-500 dark:text-zinc-400">路径</div>
-                <div className="truncate text-right font-mono text-xs text-zinc-700 dark:text-zinc-300">{codexInfo?.path ?? codexError ?? "尚未检测"}</div>
+              <div className="mb-3 grid grid-cols-2 rounded-full border border-zinc-200 bg-zinc-100 p-0.5 text-xs font-semibold dark:border-white/10 dark:bg-white/[0.05]">
+                {(["default", "independent"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setConnectionModeDraft(mode)}
+                    className={`h-7 rounded-full transition ${
+                      connectionModeDraft === mode
+                        ? "bg-white text-zinc-950 shadow-sm dark:bg-white/14 dark:text-white"
+                        : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                    }`}
+                  >
+                    {getCodexConnectionModeLabel(mode)}
+                  </button>
+                ))}
               </div>
-              <button
-                type="button"
-                onClick={onRefreshCodex}
-                disabled={codexIsDetecting}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-sm font-semibold text-rose-500 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-60 dark:text-rose-300 dark:hover:bg-rose-400/10"
-              >
-                <RefreshCcw className={`h-4 w-4 ${codexIsDetecting ? "animate-spin" : ""}`} />
-                {codexReconnectLabel}
-              </button>
+
+              {connectionModeDraft === "default" ? (
+                <>
+                  <div className="grid grid-cols-[64px_1fr] gap-x-4 gap-y-3">
+                    <div className="font-semibold text-zinc-500 dark:text-zinc-400">连接</div>
+                    <div className="flex items-center justify-end gap-2 font-semibold text-zinc-800 dark:text-zinc-100">
+                      <span className={`h-2 w-2 rounded-full ${codexDotClass}`} />
+                      {activeConnectionMode === "default" ? codexStatusLabel : "待切换"}
+                    </div>
+                    <div className="font-semibold text-zinc-500 dark:text-zinc-400">版本</div>
+                    <div className="truncate text-right font-mono text-xs text-zinc-700 dark:text-zinc-300">{codexInfo?.version ?? "尚未检测"}</div>
+                    <div className="font-semibold text-zinc-500 dark:text-zinc-400">Thread</div>
+                    <div className="truncate text-right font-mono text-xs text-zinc-700 dark:text-zinc-300">{codexThreadId ?? "尚未启动"}</div>
+                    <div className="font-semibold text-zinc-500 dark:text-zinc-400">路径</div>
+                    <div className="truncate text-right font-mono text-xs text-zinc-700 dark:text-zinc-300">{codexInfo?.path ?? codexError ?? "尚未检测"}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleReconnectCodex()}
+                    disabled={!defaultCanReconnect}
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-sm font-semibold text-rose-500 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-60 dark:text-rose-300 dark:hover:bg-rose-400/10"
+                  >
+                    <RefreshCcw className={`h-4 w-4 ${codexIsDetecting || isReconnecting ? "animate-spin" : ""}`} />
+                    {codexReconnectLabel}
+                  </button>
+                </>
+              ) : (
+                <div className="space-y-3">
+                  <div
+                    className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                      independentStatusTone === "success"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-200"
+                        : independentStatusTone === "error"
+                          ? "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200"
+                          : "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          independentStatusTone === "success" ? "bg-emerald-400" : independentStatusTone === "error" ? "bg-rose-400" : "bg-amber-400"
+                        }`}
+                      />
+                      {testStatusLabel}
+                    </span>
+                    <span className="text-[11px] opacity-70">
+                      {activeConnectionMode === "independent" ? "当前生效" : "尚未生效"}
+                    </span>
+                  </div>
+
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-semibold text-zinc-500 dark:text-zinc-400">API 地址</span>
+                    <input
+                      value={independentBaseUrl}
+                      onChange={(event) => {
+                        setIndependentBaseUrl(event.target.value);
+                        markIndependentDirty();
+                      }}
+                      placeholder="https://api.example.com/v1"
+                      className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-medium text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-blue-400 focus:bg-white dark:border-white/10 dark:bg-white/[0.05] dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-blue-300/70"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-semibold text-zinc-500 dark:text-zinc-400">API Key</span>
+                    <span className="flex h-9 items-center rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-medium text-zinc-900 transition focus-within:border-blue-400 focus-within:bg-white dark:border-white/10 dark:bg-white/[0.05] dark:text-zinc-100 dark:focus-within:border-blue-300/70">
+                      <input
+                        value={independentApiKey}
+                        onChange={(event) => {
+                          setIndependentApiKey(event.target.value);
+                          markIndependentDirty();
+                        }}
+                        type={independentKeyVisible ? "text" : "password"}
+                        placeholder={independentSettings?.hasApiKey ? `已保存 ${independentSettings.maskedApiKey}` : "输入 API Key"}
+                        className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-zinc-400 dark:placeholder:text-zinc-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setIndependentKeyVisible((current) => !current)}
+                        className="ml-2 text-zinc-400 transition hover:text-zinc-700 dark:hover:text-zinc-100"
+                        aria-label={independentKeyVisible ? "隐藏 API Key" : "显示 API Key"}
+                      >
+                        {independentKeyVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                    </span>
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-semibold text-zinc-500 dark:text-zinc-400">模型</span>
+                    <input
+                      value={independentModel}
+                      onChange={(event) => {
+                        setIndependentModel(event.target.value);
+                        markIndependentDirty();
+                      }}
+                      placeholder="gpt-5.5"
+                      className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-medium text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-blue-400 focus:bg-white dark:border-white/10 dark:bg-white/[0.05] dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-blue-300/70"
+                    />
+                  </label>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleTestIndependentConnection()}
+                      disabled={codexIsTestingConnection || isReconnecting}
+                      className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-55 dark:border-white/10 dark:bg-white/[0.05] dark:text-zinc-200 dark:hover:border-white/20 dark:hover:bg-white/[0.08]"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      {codexIsTestingConnection ? "测试中" : "测试连接"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleReconnectCodex()}
+                      disabled={!independentCanReconnect}
+                      className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full bg-emerald-400 px-3 text-xs font-bold text-zinc-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-500 dark:disabled:bg-white/10 dark:disabled:text-zinc-500"
+                    >
+                      <RefreshCcw className={`h-3.5 w-3.5 ${isReconnecting ? "animate-spin" : ""}`} />
+                      重新连接
+                    </button>
+                  </div>
+
+                  <div className="text-[11px] leading-4 text-zinc-500 dark:text-zinc-500">
+                    仅用于 Codex Agent，不影响本机 Codex 与普通 Agent。
+                  </div>
+                </div>
+              )}
             </div>
           ) : null}
         </div>
@@ -657,9 +898,13 @@ export default function AssistantPanel({
             codexInfo={codexAgent.info}
             codexStatus={codexAgent.status}
             codexIsDetecting={codexAgent.isDetecting}
+            codexIsTestingConnection={codexAgent.isTestingConnection}
             codexError={codexAgent.error}
             codexThreadId={codexAgent.activeThreadId}
+            codexConnectionSettings={codexAgent.connectionSettings}
             onRefreshCodex={codexAgent.reconnect}
+            onSaveCodexConnectionSettings={codexAgent.saveConnectionSettings}
+            onTestCodexConnection={codexAgent.testIndependentConnection}
           />
         </div>
         <div className="flex shrink-0 items-center gap-1.5 text-zinc-500">

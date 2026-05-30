@@ -9,6 +9,11 @@ import type {
   CodexSidecarStatus,
 } from "@/lib/codex-sidecar/codex-events";
 import type { CodexSidecarChatFile, CodexSidecarChatSession } from "@/lib/codex-sidecar/codex-chat-store";
+import type {
+  CodexSidecarConnectionMode,
+  CodexSidecarConnectionTestResult,
+  CodexSidecarPublicSettings,
+} from "@/lib/codex-sidecar/codex-settings-types";
 import { createEmptyAgentChatSession, deriveAgentChatSessionTitle } from "@/lib/workflow-agent/agent-chat-sessions";
 import type { AgentImageGenerationSettings, AgentMessage } from "@/lib/workflow-agent/agent-types";
 import { getWorkflowAsset } from "../workflow-storage";
@@ -135,34 +140,187 @@ function createCodexImagePlaceholderId() {
 function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMessage["attachments"]) {
   const normalized = text.toLowerCase();
   const hasImageReference = (attachments ?? []).some((attachment) => attachment.type === "image");
-  const generationTerms = [
-    "生成",
+  const includesAny = (terms: readonly string[]) => terms.some((term) => normalized.includes(term));
+  const explicitImageGenerationTerms = [
+    "生成图片",
+    "生成一张",
+    "生成张",
+    "生成新图",
+    "生成一幅",
+    "生成海报",
+    "生成壁纸",
+    "生成封面",
+    "生成主图",
     "生图",
-    "出图",
+    "直接出图",
+    "开始出图",
+    "帮我出图",
+    "出一张图",
+    "出张图",
     "画一",
     "画个",
     "画张",
     "画幅",
     "帮我画",
     "绘制",
-    "设计",
     "做一张",
     "做张",
+    "创建一张",
+    "创建图片",
+    "设计一张",
+    "设计张",
+    "改图",
+    "修图",
+    "重绘",
+    "扩图",
+    "换背景",
+    "去背景",
+    "去掉背景",
+    "添加背景",
+    "替换背景",
+    "风格化",
+    "优化图片",
+    "优化这张图",
+    "生成 image",
+    "generate image",
+    "generate an image",
+    "create image",
+    "create an image",
+    "make an image",
+    "draw a",
+    "draw an",
+    "edit image",
+    "edit this image",
+    "replace background",
+    "remove background",
+    "add background",
+    "outpaint",
+    "inpaint",
+    "restyle",
+    "enhance image",
+    "改成图片",
+    "改成照片",
+    "改成海报",
+    "改成封面",
+    "改成主图",
+    "改成壁纸",
+    "改成插画",
+    "换成图片",
+    "换成照片",
+    "换成海报",
+    "换成封面",
+    "换成主图",
+    "换成壁纸",
+    "换成插画",
+  ];
+  const promptOnlyTerms = [
+    "提示词",
+    "prompt",
+    "prompts",
+    "prompt词",
+    "提词",
+    "咒语",
+    "出图词",
+    "生图词",
+    "分镜",
+    "脚本",
+    "方案",
+    "规范",
+  ];
+  const directGenerationWithPromptTerms = [
+    "用这个提示词生成",
+    "用这段提示词生成",
+    "按这个提示词生成",
+    "按这段提示词生成",
+    "根据这个提示词生成",
+    "根据这段提示词生成",
+    "使用这个 prompt 生成",
+    "使用这段 prompt 生成",
+    "use this prompt to generate",
+    "generate from this prompt",
+  ];
+  const analysisOnlyTerms = [
+    "分析",
+    "识别",
+    "提取",
+    "判断",
+    "评估",
+    "检测",
+    "描述",
+    "总结",
+    "说明",
+    "列出",
+    "读取",
+    "看一下",
+    "看下",
+    "看看",
+    "告诉我",
+    "建议",
+    "方案",
+    "卖点",
+    "信息提取",
+    "参数提取",
+    "目标受众",
+    "关键词",
+    "文案",
+    "analyze",
+    "analyse",
+    "identify",
+    "extract",
+    "classify",
+    "evaluate",
+    "describe",
+    "summarize",
+    "summarise",
+    "inspect",
+    "suggest",
+    "recommend",
+  ];
+  const textGenerationTerms = [
+    "生成建议",
+    "生成分析",
+    "生成报告",
+    "生成文案",
+    "生成关键词",
+    "生成标题",
+    "生成卖点",
+    "生成方案",
+    "生成提示词",
+    "生成 prompt",
+    "generate suggestions",
+    "generate analysis",
+    "generate a report",
+    "generate copy",
+    "generate keywords",
+    "generate prompts",
+  ];
+  const creativeVerbTerms = [
+    "生成",
+    "制作",
+    "绘制",
+    "设计",
     "创建",
+    "generate",
+    "create",
+    "make",
+  ];
+  const editVerbTerms = [
     "改成",
     "修改",
     "换成",
+    "替换",
     "去掉",
+    "去除",
+    "删除",
     "添加",
+    "增加",
     "变成",
     "风格化",
     "扩图",
     "重绘",
     "修图",
-    "generate",
-    "create",
-    "draw",
-    "make",
+    "优化成",
+    "美化",
     "edit",
     "change",
     "replace",
@@ -207,13 +365,23 @@ function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMe
     "logo",
     "icon",
     "character",
-    "creature",
     "scene",
   ];
-  const hasGenerationTerm = generationTerms.some((term) => normalized.includes(term));
-  const hasImageTerm = imageTerms.some((term) => normalized.includes(term));
-  const hasVisualSubject = visualSubjectTerms.some((term) => normalized.includes(term));
-  return hasGenerationTerm && (hasImageReference || hasImageTerm || hasVisualSubject);
+  const isPromptOnlyRequest = includesAny(promptOnlyTerms) && !includesAny(directGenerationWithPromptTerms);
+  if (isPromptOnlyRequest) return false;
+
+  const hasExplicitImageGeneration = includesAny(explicitImageGenerationTerms);
+  if (hasExplicitImageGeneration) return true;
+
+  const hasEditVerb = includesAny(editVerbTerms);
+  const hasAnalysisOnlyIntent = includesAny(analysisOnlyTerms);
+  const hasTextGenerationIntent = includesAny(textGenerationTerms);
+  if (hasAnalysisOnlyIntent || hasTextGenerationIntent) return false;
+
+  const hasImageTerm = includesAny(imageTerms);
+  const hasVisualSubject = includesAny(visualSubjectTerms);
+  const hasCreativeVerb = includesAny(creativeVerbTerms);
+  return (hasCreativeVerb || hasEditVerb) && (hasImageReference || hasImageTerm || hasVisualSubject);
 }
 
 function includesOption<T extends readonly string[]>(options: T, value: unknown): value is T[number] {
@@ -302,6 +470,24 @@ function normalizeState(value: unknown): CodexSidecarState {
     activeSessionId: activeSession.id,
     sessions,
     messages: activeSession.messages,
+  };
+}
+
+function threadIdForConnectionMode(session: CodexSidecarChatSession | undefined, mode: CodexSidecarConnectionMode) {
+  return session?.threadIds?.[mode] ?? (mode === "default" ? session?.threadId : undefined) ?? "";
+}
+
+function threadPatchForConnectionMode(
+  session: CodexSidecarChatSession | undefined,
+  mode: CodexSidecarConnectionMode,
+  threadId: string
+): Partial<CodexSidecarChatSession> {
+  return {
+    threadId,
+    threadIds: {
+      ...(session?.threadIds ?? {}),
+      [mode]: threadId,
+    },
   };
 }
 
@@ -576,6 +762,9 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
   const [info, setInfo] = useState<CodexSidecarInfo | null>(null);
   const [status, setStatus] = useState<CodexSidecarStatus>("idle");
   const [isDetecting, setIsDetecting] = useState(false);
+  const [connectionSettings, setConnectionSettings] = useState<CodexSidecarPublicSettings | null>(null);
+  const [connectionSettingsLoaded, setConnectionSettingsLoaded] = useState(false);
+  const [isTestingConnection, setIsTestingConnection] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cursorRef = useRef(0);
@@ -585,6 +774,7 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
   const onImageGeneratedRef = useRef(onImageGenerated);
   const handledImageEventIdsRef = useRef(new Set<number>());
   const chatRef = useRef(chat);
+  const connectionModeRef = useRef<CodexSidecarConnectionMode>("default");
   const activeAssistantMessageIdRef = useRef<string | null>(null);
   const assistantMessageIdByPlaceholderRef = useRef(new Map<string, string>());
   const pendingImagePlaceholderIdsRef = useRef(new Set<string>());
@@ -598,6 +788,10 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
   useEffect(() => {
     chatRef.current = chat;
   }, [chat]);
+
+  useEffect(() => {
+    connectionModeRef.current = connectionSettings?.mode ?? "default";
+  }, [connectionSettings?.mode]);
 
   const activeSession = useMemo(
     () => chat.sessions.find((session) => session.id === chat.activeSessionId) ?? chat.sessions[0],
@@ -638,6 +832,52 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
     [effectiveProjectId, loadedProjectId]
   );
 
+  const loadConnectionSettings = useCallback(async () => {
+    try {
+      const payload = await fetchJson<{ settings: CodexSidecarPublicSettings }>("/api/codex-sidecar/settings");
+      setConnectionSettings(payload.settings);
+      setConnectionSettingsLoaded(true);
+      return payload.settings;
+    } catch (settingsError) {
+      setConnectionSettingsLoaded(true);
+      setError(settingsError instanceof Error ? settingsError.message : "Failed to load Codex connection settings.");
+      return null;
+    }
+  }, []);
+
+  const saveConnectionSettings = useCallback(
+    async (input: {
+      mode?: CodexSidecarConnectionMode;
+      independent?: { baseUrl?: string; apiKey?: string; model?: string; clearApiKey?: boolean };
+    }) => {
+      const payload = await fetchJson<{ settings: CodexSidecarPublicSettings }>("/api/codex-sidecar/settings", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+      setConnectionSettings(payload.settings);
+      setConnectionSettingsLoaded(true);
+      return payload.settings;
+    },
+    []
+  );
+
+  const testIndependentConnection = useCallback(async (input: { baseUrl: string; apiKey?: string; model: string }) => {
+    setIsTestingConnection(true);
+    try {
+      const payload = await fetchJson<{
+        result: CodexSidecarConnectionTestResult;
+        settings?: CodexSidecarPublicSettings;
+      }>("/api/codex-sidecar/settings/test", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+      if (payload.settings) setConnectionSettings(payload.settings);
+      return payload.result;
+    } finally {
+      setIsTestingConnection(false);
+    }
+  }, []);
+
   const detect = useCallback(async () => {
     setIsDetecting(true);
     setStatus((current) => (current === "ready" || current === "running" ? current : "checking"));
@@ -657,9 +897,11 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
     }
   }, []);
 
-  const startSession = useCallback(async () => {
-    if (!enabled || loadedProjectId !== effectiveProjectId || !activeSession) return;
-    const startKey = `${effectiveProjectId}:${activeSession.id}:${activeSession.threadId ?? ""}`;
+  const startSession = useCallback(async (modeOverride?: CodexSidecarConnectionMode) => {
+    if (!enabled || loadedProjectId !== effectiveProjectId || !activeSession || !connectionSettingsLoaded) return;
+    const mode = modeOverride ?? connectionModeRef.current;
+    const threadId = threadIdForConnectionMode(activeSession, mode);
+    const startKey = `${effectiveProjectId}:${activeSession.id}:${mode}:${threadId}`;
     if (startKeyRef.current === startKey) return;
     setStatus("starting");
     setError(null);
@@ -668,17 +910,17 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
       body: JSON.stringify({
         projectId: effectiveProjectId,
         sessionId: activeSession.id,
-        threadId: activeSession.threadId ?? null,
+        threadId: threadId || null,
       }),
     });
-    startKeyRef.current = `${effectiveProjectId}:${activeSession.id}:${payload.session.threadId}`;
+    startKeyRef.current = `${effectiveProjectId}:${activeSession.id}:${mode}:${payload.session.threadId}`;
     setStatus(payload.session.status === "running" ? "running" : "ready");
     setChat((current) =>
       current.activeSessionId === activeSession.id
-        ? syncActiveSession(current, current.messages, { threadId: payload.session.threadId })
+        ? syncActiveSession(current, current.messages, threadPatchForConnectionMode(activeSession, mode, payload.session.threadId))
         : current
     );
-  }, [activeSession, effectiveProjectId, enabled, loadedProjectId]);
+  }, [activeSession, connectionSettingsLoaded, effectiveProjectId, enabled, loadedProjectId]);
 
   const handleEvents = useCallback((events: CodexSidecarEventEnvelope[]) => {
     if (events.length === 0) return;
@@ -688,7 +930,15 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
         if (envelope.sessionId !== next.activeSessionId) continue;
         switch (envelope.event.kind) {
           case "sessionInit":
-            next = syncActiveSession(next, next.messages, { threadId: envelope.event.threadId });
+            next = syncActiveSession(
+              next,
+              next.messages,
+              threadPatchForConnectionMode(
+                next.sessions.find((session) => session.id === next.activeSessionId),
+                connectionModeRef.current,
+                envelope.event.threadId
+              )
+            );
             break;
           case "textDelta":
             next = syncActiveSession(next, appendAssistantText(next.messages, envelope.event.text, activeAssistantMessageIdRef.current));
@@ -885,6 +1135,14 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
   }, [effectiveProjectId, loadChat]);
 
   useEffect(() => {
+    if (!enabled) return;
+    const timeoutId = window.setTimeout(() => {
+      void loadConnectionSettings();
+    }, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [enabled, loadConnectionSettings]);
+
+  useEffect(() => {
     if (loadedProjectId !== effectiveProjectId) return;
     const timeoutId = window.setTimeout(() => {
       void saveChat(chat).catch((saveError) => {
@@ -895,8 +1153,9 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
   }, [chat, effectiveProjectId, loadedProjectId, saveChat]);
 
   useEffect(() => {
-    if (!enabled || loadedProjectId !== effectiveProjectId || !activeSession) return;
-    const autoDetectKey = `${effectiveProjectId}:${activeSession.id}`;
+    if (!enabled || loadedProjectId !== effectiveProjectId || !activeSession || !connectionSettingsLoaded) return;
+    const mode = connectionModeRef.current;
+    const autoDetectKey = `${effectiveProjectId}:${activeSession.id}:${mode}`;
     if (autoDetectKeyRef.current === autoDetectKey) return;
     autoDetectKeyRef.current = autoDetectKey;
     const timeoutId = window.setTimeout(() => {
@@ -910,7 +1169,7 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
       });
     }, 0);
     return () => window.clearTimeout(timeoutId);
-  }, [activeSession, detect, effectiveProjectId, enabled, loadedProjectId, startSession]);
+  }, [activeSession, connectionSettingsLoaded, detect, effectiveProjectId, enabled, loadedProjectId, startSession]);
 
   useEffect(() => {
     if (!enabled || loadedProjectId !== effectiveProjectId) return;
@@ -1111,27 +1370,36 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
     setStatus("stopped");
   }, [effectiveProjectId]);
 
-  const reconnect = useCallback(async () => {
+  const reconnect = useCallback(async (mode?: CodexSidecarConnectionMode) => {
+    const targetMode = mode ?? connectionModeRef.current;
+    if (mode) {
+      await saveConnectionSettings({ mode });
+    }
     await stopSession();
     const detected = await detect();
     if (!detected.version) return detected;
-    await startSession().catch((startError) => {
+    await startSession(targetMode).catch((startError) => {
       setStatus("error");
       setError(startError instanceof Error ? startError.message : "Failed to start Codex session.");
     });
     return detected;
-  }, [detect, startSession, stopSession]);
+  }, [detect, saveConnectionSettings, startSession, stopSession]);
 
   return {
     messages: chat.messages,
     chatSessions: chat.sessions,
     activeChatSessionId: chat.activeSessionId,
-    activeThreadId: activeSession?.threadId ?? null,
+    activeThreadId: threadIdForConnectionMode(activeSession, connectionSettings?.mode ?? "default") || activeSession?.threadId || null,
     isSending,
     error,
     info,
     status,
     isDetecting,
+    connectionSettings,
+    connectionSettingsLoaded,
+    isTestingConnection,
+    saveConnectionSettings,
+    testIndependentConnection,
     detect,
     reconnect,
     stopSession,

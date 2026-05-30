@@ -1,15 +1,14 @@
 import { readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { NextResponse } from "next/server";
 import { assertSafeCanvasProjectId } from "@/lib/canvas-project-store";
+import { getCodexSidecarGeneratedImagesDirs } from "@/lib/codex-sidecar/codex-settings";
 import { getCodexSidecarWorkspaceDir } from "@/lib/codex-sidecar/codex-workspace";
 
 export const runtime = "nodejs";
 
 const MAX_CODEX_IMAGE_BYTES = 32 * 1024 * 1024;
-const CODEX_GENERATED_IMAGES_DIR = path.join(os.homedir(), ".codex", "generated_images");
 const SUPPORTED_IMAGE_EXTENSIONS = new Set([".avif", ".gif", ".jpg", ".jpeg", ".png", ".webp"]);
 
 function textField(value: unknown) {
@@ -34,7 +33,7 @@ function isPathInside(parent: string, child: string) {
 
 function isAllowedCodexImagePath(projectId: string, filePath: string) {
   const workspaceDir = getCodexSidecarWorkspaceDir(projectId);
-  return isPathInside(workspaceDir, filePath) || isPathInside(CODEX_GENERATED_IMAGES_DIR, filePath);
+  return isPathInside(workspaceDir, filePath) || getCodexSidecarGeneratedImagesDirs().some((dir) => isPathInside(dir, filePath));
 }
 
 function normalizeResultDataUrl(result: string) {
@@ -70,7 +69,7 @@ async function readSavedImage(projectId: string, savedPath: string) {
 async function readLatestSiblingCodexImage(projectId: string, savedPath: string) {
   const resolvedPath = path.resolve(savedPath);
   const parentDir = path.dirname(resolvedPath);
-  if (!isPathInside(CODEX_GENERATED_IMAGES_DIR, parentDir)) {
+  if (!getCodexSidecarGeneratedImagesDirs().some((dir) => isPathInside(dir, parentDir))) {
     throw new Error("Codex image fallback is only available for Codex generated image folders.");
   }
   if (!isAllowedCodexImagePath(projectId, parentDir)) {
