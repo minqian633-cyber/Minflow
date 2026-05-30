@@ -58,6 +58,7 @@ export type CodexSidecarEvent =
   | { kind: "log"; level: "info" | "warn" | "error"; message: string };
 
 export type CodexSidecarGeneratedImageEvent = Extract<CodexSidecarEvent, { kind: "imageGenerated" }>;
+export type CodexSidecarGenerationStartedEvent = Extract<CodexSidecarEvent, { kind: "generationStarted" }>;
 
 export type CodexSidecarEventEnvelope = {
   id: number;

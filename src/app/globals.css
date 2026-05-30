@@ -48,6 +48,20 @@ body {
   flex-direction: column;
 }
 
+@keyframes mf-codex-image-shimmer {
+  0% {
+    transform: translateX(0);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(96px);
+    opacity: 0;
+  }
+}
+
 .dark body {
   background: #0F172A;
   color: #E2E8F0;

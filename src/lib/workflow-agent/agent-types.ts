@@ -16,6 +16,8 @@ export type AgentMessageAttachment = {
   imageUrl?: string;
   artifactId?: string;
   nodeId?: string;
+  status?: "generating" | "completed" | "failed";
+  placeholderId?: string;
 };
 export type ImageQuestionContextSource = "message_image" | "selected_image" | "current_image" | "unknown";
 export type ImageQuestionContext = {

@@ -1151,12 +1151,23 @@ function pruneVisualTaskContextPackForSwitching(
   contextPack: VisualTaskContextPack,
   decision: VisualTaskSwitchingDecision
 ): VisualTaskContextPack {
-  if (isExplicitNewTextToImageDecision(decision) || decision.explicitIntent === "normal_chat") {
+  if (isExplicitNewTextToImageDecision(decision)) {
     return {
       ...contextPack,
       messageImages: [],
       selectedImages: [],
       currentImageCandidates: [],
+      recentVisualBriefTasks: [],
+    };
+  }
+
+  if (decision.explicitIntent === "normal_chat") {
+    const hasExplicitMessageImages = contextPack.messageImages.length > 0;
+    return {
+      ...contextPack,
+      messageImages: hasExplicitMessageImages ? contextPack.messageImages : [],
+      selectedImages: hasExplicitMessageImages ? contextPack.selectedImages : [],
+      currentImageCandidates: hasExplicitMessageImages ? contextPack.currentImageCandidates : [],
       recentVisualBriefTasks: [],
     };
   }

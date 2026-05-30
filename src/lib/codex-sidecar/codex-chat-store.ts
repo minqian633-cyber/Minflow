@@ -69,6 +69,11 @@ function sanitizeMessage(value: unknown, index: number): AgentMessage | null {
           const imageUrl = sanitizeText(item.imageUrl, "");
           const artifactId = sanitizeText(item.artifactId, "");
           const nodeId = sanitizeText(item.nodeId, "");
+          const status =
+            item.status === "generating" || item.status === "completed" || item.status === "failed"
+              ? item.status
+              : undefined;
+          const placeholderId = sanitizeText(item.placeholderId, "");
           return {
             id: attachmentId,
             type,
@@ -76,6 +81,8 @@ function sanitizeMessage(value: unknown, index: number): AgentMessage | null {
             ...(imageUrl && !imageUrl.startsWith("blob:") && !imageUrl.startsWith("data:image/") ? { imageUrl } : {}),
             ...(artifactId ? { artifactId } : {}),
             ...(nodeId ? { nodeId } : {}),
+            ...(status ? { status } : {}),
+            ...(placeholderId ? { placeholderId } : {}),
           };
         })
         .filter((attachment): attachment is NonNullable<AgentMessage["attachments"]>[number] => Boolean(attachment))

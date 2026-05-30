@@ -374,7 +374,15 @@ export function decideTaskContextPolicy(input: VisualTaskSwitchingPolicyInput): 
     });
   }
 
-  if (normalChatIntent && !generationIntent && !explicitReferenceIntent && !currentImageDeltaIntent && !imageQuestionIntent) {
+  if (
+    normalChatIntent &&
+    messageImageCount === 0 &&
+    visualBriefReferenceImageCount === 0 &&
+    !generationIntent &&
+    !explicitReferenceIntent &&
+    !currentImageDeltaIntent &&
+    !imageQuestionIntent
+  ) {
     return createDecision({
       explicitIntent: "normal_chat",
       isNewTask: true,
@@ -394,6 +402,18 @@ export function decideTaskContextPolicy(input: VisualTaskSwitchingPolicyInput): 
       shouldUseSelectedImage: selectedImageCount > 0 || currentImageCandidateCount > 0,
       shouldIgnoreHistoricalVisualContext: true,
       reason: "The message asks for analysis of the current/provided image, without generation.",
+    });
+  }
+
+  if ((messageImageCount > 0 || visualBriefReferenceImageCount > 0) && !generationIntent && !currentImageDeltaIntent) {
+    return createDecision({
+      explicitIntent: "image_question",
+      isNewTask: false,
+      hasInheritanceIntent: false,
+      shouldUseCurrentTurnImages: messageImageCount > 0 || visualBriefReferenceImageCount > 0,
+      shouldUseSelectedImage: selectedImageCount > 0 || currentImageCandidateCount > 0,
+      shouldIgnoreHistoricalVisualContext: true,
+      reason: "The current turn includes explicitly attached image context, so the request should be answered as an image question unless it clearly asks for generation or editing.",
     });
   }
 

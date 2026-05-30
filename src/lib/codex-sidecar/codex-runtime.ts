@@ -35,6 +35,7 @@ type SendMessageInput = {
   sessionId: string;
   text: string;
   referenceImages?: CodexSidecarReferenceImageInput[];
+  anticipatedImagePlaceholderId?: string;
 };
 
 type CodexSidecarReferenceImageInput = {
@@ -116,6 +117,7 @@ function developerInstructions() {
     "The user may chat normally, analyze images, or ask for generated image/canvas work. Use your own judgment.",
     "Referenced canvas images are copied into your working directory and listed in the user's prompt. Read those files when the user asks about the selected/current/referenced image.",
     "For generative image work, prefer your image-generation tool and produce a new image. Never overwrite source files.",
+    "When the user's request is clearly to create, edit, restyle, or enhance an image, call the image-generation tool promptly instead of first writing a long explanation or prompt draft.",
     "Minflow owns canvas layout. If you generate images, Minflow will place the results on the canvas when imageGeneration events arrive.",
     "Keep answers concise. Ask one brief clarifying question if the request is ambiguous.",
   ].join("\n");
@@ -360,6 +362,7 @@ class CodexSidecarSession {
   private events: CodexSidecarEventEnvelope[] = [];
   private agentTextByItem = new Map<string, string>();
   private generationByItem = new Map<string, { placeholderId: string; index: number }>();
+  private anticipatedGenerationPlaceholderIds: string[] = [];
   private outputIndex = 0;
   private status: CodexSidecarStatus = "starting";
   private threadId = "";
@@ -413,7 +416,7 @@ class CodexSidecarSession {
     return this.threadId;
   }
 
-  async send(text: string, referenceImages: CodexSidecarReferenceImageInput[] = []) {
+  async send(text: string, referenceImages: CodexSidecarReferenceImageInput[] = [], anticipatedImagePlaceholderId = "") {
     if (!this.threadId) throw new Error("Codex session has no thread.");
     const input = await this.buildInput(text, referenceImages).catch((error: Error) => {
       this.emit({ kind: "error", message: error.message });
@@ -434,6 +437,7 @@ class CodexSidecarSession {
     this.turnInFlight = true;
     this.currentTurnId = null;
     this.outputIndex = 0;
+    this.anticipatedGenerationPlaceholderIds = anticipatedImagePlaceholderId ? [anticipatedImagePlaceholderId] : [];
     this.status = "running";
     const result = await this.call(
       "turn/start",
@@ -638,7 +642,9 @@ class CodexSidecarSession {
         this.emit({ kind: "thinkingStart" });
       } else if (type === "imageGeneration") {
         this.emit({ kind: "toolStart", toolUseId: id, toolName: "ImageGeneration" });
-        const placeholderId = `codex_placeholder_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        const placeholderId =
+          this.anticipatedGenerationPlaceholderIds.shift() ??
+          `codex_placeholder_${Date.now()}_${Math.random().toString(36).slice(2)}`;
         this.generationByItem.set(id, { placeholderId, index: this.outputIndex });
         this.outputIndex += 1;
         this.emit({
@@ -784,6 +790,7 @@ class CodexSidecarSession {
     this.currentTurnId = null;
     this.agentTextByItem.clear();
     this.generationByItem.clear();
+    this.anticipatedGenerationPlaceholderIds = [];
   }
 
   private call(method: string, params: unknown, timeoutMs: number) {
@@ -855,7 +862,7 @@ class CodexSidecarRegistry {
     if (!session || session.snapshot.sessionId !== input.sessionId) {
       throw new Error("Codex session is not started.");
     }
-    await session.send(input.text, input.referenceImages);
+    await session.send(input.text, input.referenceImages, input.anticipatedImagePlaceholderId);
   }
 
   async interrupt(projectId: string) {

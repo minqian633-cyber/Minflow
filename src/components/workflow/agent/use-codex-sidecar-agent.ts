@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   CodexSidecarEventEnvelope,
   CodexSidecarGeneratedImageEvent,
+  CodexSidecarGenerationStartedEvent,
   CodexSidecarInfo,
   CodexSidecarStatus,
 } from "@/lib/codex-sidecar/codex-events";
@@ -30,10 +31,24 @@ type CodexSidecarState = {
   messages: AgentMessage[];
 };
 
+type CodexSidecarSessionSnapshot = {
+  projectId: string;
+  sessionId: string;
+  threadId: string;
+  status: CodexSidecarStatus;
+} | null;
+
 type UseCodexSidecarAgentOptions = {
   projectId?: string;
   enabled: boolean;
+  onImageGenerationStarted?: (
+    event: CodexSidecarGenerationStartedEvent
+  ) => Promise<CodexGeneratingImagePlacement | void> | CodexGeneratingImagePlacement | void;
   onImageGenerated?: (event: CodexSidecarGeneratedImageEvent) => Promise<CodexGeneratedImagePlacement | void> | CodexGeneratedImagePlacement | void;
+};
+
+type CodexGeneratingImagePlacement = {
+  nodeId?: string;
 };
 
 type CodexGeneratedImagePlacement = {
@@ -60,6 +75,98 @@ function createMessageId(prefix: string) {
   return `${prefix}_${Date.now()}_${randomId}`;
 }
 
+function createCodexImagePlaceholderId() {
+  const randomId =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : Math.random().toString(36).slice(2);
+  return `codex_placeholder_${Date.now()}_${randomId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+}
+
+function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMessage["attachments"]) {
+  const normalized = text.toLowerCase();
+  const hasImageReference = (attachments ?? []).some((attachment) => attachment.type === "image");
+  const generationTerms = [
+    "生成",
+    "生图",
+    "出图",
+    "画一",
+    "画个",
+    "画张",
+    "画幅",
+    "帮我画",
+    "绘制",
+    "设计",
+    "做一张",
+    "做张",
+    "创建",
+    "改成",
+    "修改",
+    "换成",
+    "去掉",
+    "添加",
+    "变成",
+    "风格化",
+    "扩图",
+    "重绘",
+    "修图",
+    "generate",
+    "create",
+    "draw",
+    "make",
+    "edit",
+    "change",
+    "replace",
+    "remove",
+    "add",
+    "restyle",
+    "enhance",
+    "outpaint",
+  ];
+  const imageTerms = [
+    "图",
+    "图片",
+    "图像",
+    "照片",
+    "海报",
+    "壁纸",
+    "封面",
+    "插画",
+    "头像",
+    "主图",
+    "image",
+    "picture",
+    "photo",
+    "poster",
+    "wallpaper",
+    "cover",
+    "illustration",
+  ];
+  const visualSubjectTerms = [
+    "龙",
+    "鸟",
+    "猫",
+    "狗",
+    "人物",
+    "角色",
+    "动物",
+    "风景",
+    "场景",
+    "城市",
+    "建筑",
+    "产品",
+    "logo",
+    "icon",
+    "character",
+    "creature",
+    "scene",
+  ];
+  const hasGenerationTerm = generationTerms.some((term) => normalized.includes(term));
+  const hasImageTerm = imageTerms.some((term) => normalized.includes(term));
+  const hasVisualSubject = visualSubjectTerms.some((term) => normalized.includes(term));
+  return hasGenerationTerm && (hasImageReference || hasImageTerm || hasVisualSubject);
+}
+
 function createEmptyCodexSession(): CodexSidecarChatSession {
   return createEmptyAgentChatSession();
 }
@@ -75,6 +182,10 @@ function createEmptyState(): CodexSidecarState {
 
 function isLegacyRuntimeErrorMessage(message: AgentMessage) {
   return message.role === "assistant" && message.content.trim() === "registry.latestEventId is not a function" && !message.attachments?.length;
+}
+
+function isSettledCodexRuntimeStatus(status?: CodexSidecarStatus | null) {
+  return status === "ready" || status === "stopped" || status === "error";
 }
 
 function normalizeMessages(messages: AgentMessage[]) {
@@ -116,16 +227,26 @@ function syncActiveSession(state: CodexSidecarState, messages: AgentMessage[], p
   };
 }
 
-function appendAssistantText(messages: AgentMessage[], text: string) {
+function findAssistantMessageIndex(messages: AgentMessage[], targetMessageId?: string | null) {
+  if (targetMessageId) {
+    const targetIndex = messages.findIndex((message) => message.id === targetMessageId && message.role === "assistant");
+    if (targetIndex >= 0) return targetIndex;
+  }
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].role === "assistant") return index;
+  }
+  return -1;
+}
+
+function appendAssistantText(messages: AgentMessage[], text: string, targetMessageId?: string | null) {
   if (!text) return messages;
   const next = [...messages];
-  for (let index = next.length - 1; index >= 0; index -= 1) {
+  const index = findAssistantMessageIndex(next, targetMessageId);
+  if (index >= 0) {
     const message = next[index];
-    if (message.role === "assistant") {
-      const baseContent = text.startsWith("\n\nCodex") ? removeCodexImageGeneratingText(message.content) : message.content;
-      next[index] = { ...message, content: `${baseContent}${text}` };
-      return next;
-    }
+    const baseContent = text.startsWith("\n\nCodex") ? removeCodexImageGeneratingText(message.content) : message.content;
+    next[index] = { ...message, content: `${baseContent}${text}` };
+    return next;
   }
   next.push({
     id: createMessageId("codex_assistant_message"),
@@ -136,24 +257,66 @@ function appendAssistantText(messages: AgentMessage[], text: string) {
   return next;
 }
 
+function removeEmptyAssistantMessage(messages: AgentMessage[], targetMessageId?: string | null) {
+  if (targetMessageId) {
+    const target = messages.find((message) => message.id === targetMessageId);
+    if (target?.role !== "assistant" || target.content.trim() || target.attachments?.length) return messages;
+    return messages.filter((message) => message.id !== targetMessageId);
+  }
+  const tail = messages.at(-1);
+  if (tail?.role !== "assistant" || tail.content.trim() || tail.attachments?.length) return messages;
+  return messages.slice(0, -1);
+}
+
 function removeCodexImageGeneratingText(content: string) {
   return content.split(CODEX_IMAGE_GENERATING_TEXT).join("");
 }
 
-function appendAssistantImageGenerationStarted(messages: AgentMessage[]) {
+function codexPlaceholderAttachmentId(placeholderId: string) {
+  return `codex_image_placeholder_${placeholderId}`;
+}
+
+function appendAssistantImageGenerationStarted(
+  messages: AgentMessage[],
+  placeholderId: string,
+  targetMessageId?: string | null,
+  placement?: CodexGeneratingImagePlacement | void
+) {
   const next = [...messages];
-  for (let index = next.length - 1; index >= 0; index -= 1) {
+  const index = findAssistantMessageIndex(next, targetMessageId);
+  const attachmentId = codexPlaceholderAttachmentId(placeholderId);
+  const attachment = {
+    id: attachmentId,
+    type: "image" as const,
+    label: "Codex 生成图",
+    status: "generating" as const,
+    placeholderId,
+    ...(placement?.nodeId ? { nodeId: placement.nodeId } : {}),
+  };
+
+  if (index >= 0) {
     const message = next[index];
-    if (message.role !== "assistant") continue;
-    if (message.content.includes(CODEX_IMAGE_GENERATING_TEXT)) return messages;
-    next[index] = { ...message, content: `${message.content}${CODEX_IMAGE_GENERATING_TEXT}` };
+    const existingAttachments = message.attachments ?? [];
+    const attachments = existingAttachments.some(
+      (existing) => existing.placeholderId === placeholderId || existing.id === attachmentId
+    )
+      ? existingAttachments.map((existing) =>
+          existing.placeholderId === placeholderId || existing.id === attachmentId
+            ? existing.status === "completed"
+              ? { ...existing, nodeId: placement?.nodeId ?? existing.nodeId }
+              : { ...existing, ...attachment, nodeId: placement?.nodeId ?? existing.nodeId }
+            : existing
+        )
+      : [...existingAttachments, attachment];
+    next[index] = { ...message, attachments };
     return next;
   }
   next.push({
     id: createMessageId("codex_assistant_message"),
     role: "assistant",
-    content: CODEX_IMAGE_GENERATING_TEXT.trim(),
+    content: "",
     createdAt: new Date().toISOString(),
+    attachments: [attachment],
   });
   return next;
 }
@@ -162,32 +325,50 @@ function codexImageAttachmentId(eventId: number) {
   return `codex_image_event_${eventId}`;
 }
 
-function hasCodexImageAttachment(messages: AgentMessage[], eventId: number) {
+function hasCodexImageAttachment(messages: AgentMessage[], eventId: number, placeholderId?: string | null) {
   const attachmentId = codexImageAttachmentId(eventId);
-  return messages.some((message) => message.attachments?.some((attachment) => attachment.id === attachmentId));
+  return messages.some((message) =>
+    message.attachments?.some(
+      (attachment) => attachment.id === attachmentId || (placeholderId && attachment.placeholderId === placeholderId && attachment.status === "completed")
+    )
+  );
 }
 
-function appendAssistantGeneratedImage(messages: AgentMessage[], eventId: number, placement?: CodexGeneratedImagePlacement | void) {
-  const text = "\n\n已把 Codex 生成的图片放到画布。";
+function appendAssistantGeneratedImage(
+  messages: AgentMessage[],
+  eventId: number,
+  placement?: CodexGeneratedImagePlacement | void,
+  targetMessageId?: string | null,
+  placeholderId?: string | null
+) {
   const attachment = placement?.imageUrl
     ? {
         id: codexImageAttachmentId(eventId),
         type: "image" as const,
         label: placement.imageName || "Codex 生成图",
         imageUrl: placement.imageUrl,
+        status: "completed" as const,
+        ...(placeholderId ? { placeholderId } : {}),
         ...(placement.artifactId ? { artifactId: placement.artifactId } : {}),
         ...(placement.nodeId ? { nodeId: placement.nodeId } : {}),
       }
     : null;
   const next = [...messages];
+  const index = findAssistantMessageIndex(next, targetMessageId);
 
-  for (let index = next.length - 1; index >= 0; index -= 1) {
+  if (index >= 0) {
     const message = next[index];
-    if (message.role !== "assistant") continue;
-    const attachments = attachment ? [...(message.attachments ?? []), attachment] : message.attachments;
+    const existingAttachments = message.attachments ?? [];
+    const attachments = attachment
+      ? placeholderId
+        ? existingAttachments.some((existing) => existing.placeholderId === placeholderId)
+          ? existingAttachments.map((existing) => (existing.placeholderId === placeholderId ? { ...existing, ...attachment, id: existing.id } : existing))
+          : [...existingAttachments, attachment]
+        : [...existingAttachments, attachment]
+      : existingAttachments;
     next[index] = {
       ...message,
-      content: `${removeCodexImageGeneratingText(message.content)}${text}`,
+      content: removeCodexImageGeneratingText(message.content),
       ...(attachments?.length ? { attachments } : {}),
     };
     return next;
@@ -196,10 +377,23 @@ function appendAssistantGeneratedImage(messages: AgentMessage[], eventId: number
   next.push({
     id: createMessageId("codex_assistant_message"),
     role: "assistant",
-    content: text.trim(),
+    content: "",
     createdAt: new Date().toISOString(),
     ...(attachment ? { attachments: [attachment] } : {}),
   });
+  return next;
+}
+
+function markAssistantGeneratedImageFailed(messages: AgentMessage[], placeholderId: string | null | undefined, targetMessageId?: string | null) {
+  if (!placeholderId) return messages;
+  const next = [...messages];
+  const index = findAssistantMessageIndex(next, targetMessageId);
+  if (index < 0) return messages;
+  const message = next[index];
+  const attachments = message.attachments?.map((attachment) =>
+    attachment.placeholderId === placeholderId ? { ...attachment, status: "failed" as const } : attachment
+  );
+  next[index] = { ...message, ...(attachments?.length ? { attachments } : {}) };
   return next;
 }
 
@@ -279,7 +473,7 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
-export function useCodexSidecarAgent({ projectId, enabled, onImageGenerated }: UseCodexSidecarAgentOptions) {
+export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStarted, onImageGenerated }: UseCodexSidecarAgentOptions) {
   const effectiveProjectId = useMemo(() => projectKey(projectId), [projectId]);
   const [chat, setChat] = useState<CodexSidecarState>(() => createEmptyState());
   const [loadedProjectId, setLoadedProjectId] = useState("");
@@ -291,13 +485,19 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerated }: U
   const cursorRef = useRef(0);
   const startKeyRef = useRef("");
   const autoDetectKeyRef = useRef("");
+  const onImageGenerationStartedRef = useRef(onImageGenerationStarted);
   const onImageGeneratedRef = useRef(onImageGenerated);
   const handledImageEventIdsRef = useRef(new Set<number>());
   const chatRef = useRef(chat);
+  const activeAssistantMessageIdRef = useRef<string | null>(null);
+  const assistantMessageIdByPlaceholderRef = useRef(new Map<string, string>());
+  const pendingImagePlaceholderIdsRef = useRef(new Set<string>());
+  const turnSubmittedRef = useRef(false);
 
   useEffect(() => {
+    onImageGenerationStartedRef.current = onImageGenerationStarted;
     onImageGeneratedRef.current = onImageGenerated;
-  }, [onImageGenerated]);
+  }, [onImageGenerated, onImageGenerationStarted]);
 
   useEffect(() => {
     chatRef.current = chat;
@@ -391,14 +591,11 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerated }: U
       for (const envelope of events) {
         if (envelope.sessionId !== next.activeSessionId) continue;
         switch (envelope.event.kind) {
-          case "generationStarted":
-            next = syncActiveSession(next, appendAssistantImageGenerationStarted(next.messages));
-            break;
           case "sessionInit":
             next = syncActiveSession(next, next.messages, { threadId: envelope.event.threadId });
             break;
           case "textDelta":
-            next = syncActiveSession(next, appendAssistantText(next.messages, envelope.event.text));
+            next = syncActiveSession(next, appendAssistantText(next.messages, envelope.event.text, activeAssistantMessageIdRef.current));
             break;
           default:
             break;
@@ -408,42 +605,123 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerated }: U
     });
 
     for (const envelope of events) {
-      if (envelope.sessionId !== chatRef.current.activeSessionId) continue;
+      const isActiveSessionEvent = envelope.sessionId === chatRef.current.activeSessionId;
       switch (envelope.event.kind) {
+        case "generationStarted": {
+          if (!isActiveSessionEvent) break;
+          const event = envelope.event;
+          const targetMessageId = activeAssistantMessageIdRef.current;
+          if (targetMessageId) {
+            assistantMessageIdByPlaceholderRef.current.set(event.placeholderId, targetMessageId);
+          }
+          pendingImagePlaceholderIdsRef.current.add(event.placeholderId);
+          setChat((current) =>
+            syncActiveSession(
+              current,
+              appendAssistantImageGenerationStarted(current.messages, event.placeholderId, targetMessageId)
+            )
+          );
+          const handler = onImageGenerationStartedRef.current;
+          if (handler) {
+            void Promise.resolve(handler(event)).then(
+              (placement) => {
+                setChat((current) =>
+                  syncActiveSession(
+                    current,
+                    appendAssistantImageGenerationStarted(current.messages, event.placeholderId, targetMessageId, placement)
+                  )
+                );
+              },
+              () => undefined
+            );
+          }
+          break;
+        }
         case "imageGenerated": {
+          if (!isActiveSessionEvent) break;
+          const event = envelope.event;
           if (handledImageEventIdsRef.current.has(envelope.id)) break;
-          if (hasCodexImageAttachment(chatRef.current.messages, envelope.id)) break;
+          if (hasCodexImageAttachment(chatRef.current.messages, envelope.id, event.placeholderId)) break;
           handledImageEventIdsRef.current.add(envelope.id);
+          if (event.placeholderId) pendingImagePlaceholderIdsRef.current.delete(event.placeholderId);
           const handler = onImageGeneratedRef.current;
+          const targetMessageId = event.placeholderId
+            ? assistantMessageIdByPlaceholderRef.current.get(event.placeholderId) ?? activeAssistantMessageIdRef.current
+            : activeAssistantMessageIdRef.current;
           if (!handler) {
             setChat((current) =>
-              syncActiveSession(current, appendAssistantText(current.messages, "\n\nCodex generated an image, but the canvas is not ready to place it."))
+              syncActiveSession(
+                current,
+                appendAssistantText(
+                  current.messages,
+                  "\n\nCodex generated an image, but the canvas is not ready to place it.",
+                  targetMessageId
+                )
+              )
             );
             break;
           }
-          void Promise.resolve(handler(envelope.event)).then(
+          void Promise.resolve(handler(event)).then(
             (placement) => {
-              setChat((current) => syncActiveSession(current, appendAssistantGeneratedImage(current.messages, envelope.id, placement)));
+              setChat((current) =>
+                syncActiveSession(
+                  current,
+                  appendAssistantGeneratedImage(current.messages, envelope.id, placement, targetMessageId, event.placeholderId)
+                )
+              );
+              if (event.placeholderId) assistantMessageIdByPlaceholderRef.current.delete(event.placeholderId);
             },
             (imageError) => {
               const message = imageError instanceof Error ? imageError.message : "Codex image placement failed.";
-              setChat((current) => syncActiveSession(current, appendAssistantText(current.messages, `\n\nCodex 图片已生成，但放到画布失败：${message}`)));
+              setChat((current) =>
+                syncActiveSession(
+                  current,
+                  markAssistantGeneratedImageFailed(
+                    appendAssistantText(current.messages, `\n\nCodex 图片已生成，但放到画布失败：${message}`, targetMessageId),
+                    event.placeholderId,
+                    targetMessageId
+                  )
+                )
+              );
+              if (event.placeholderId) assistantMessageIdByPlaceholderRef.current.delete(event.placeholderId);
             }
           );
           break;
         }
         case "turnComplete":
+          if (pendingImagePlaceholderIdsRef.current.size > 0) {
+            const pendingPlaceholderIds = Array.from(pendingImagePlaceholderIdsRef.current);
+            const fallbackMessageId = activeAssistantMessageIdRef.current;
+            setChat((current) => {
+              const nextMessages = pendingPlaceholderIds.reduce((messages, placeholderId) => {
+                return markAssistantGeneratedImageFailed(
+                  messages,
+                  placeholderId,
+                  assistantMessageIdByPlaceholderRef.current.get(placeholderId) ?? fallbackMessageId
+                );
+              }, current.messages);
+              return syncActiveSession(current, nextMessages);
+            });
+            pendingPlaceholderIds.forEach((placeholderId) => assistantMessageIdByPlaceholderRef.current.delete(placeholderId));
+            pendingImagePlaceholderIdsRef.current.clear();
+          }
           setIsSending(false);
+          turnSubmittedRef.current = false;
+          activeAssistantMessageIdRef.current = null;
           setStatus(envelope.event.status === "completed" ? "ready" : "error");
           setError(envelope.event.error ?? null);
           break;
         case "error":
           setIsSending(false);
+          turnSubmittedRef.current = false;
+          activeAssistantMessageIdRef.current = null;
           setStatus("error");
           setError(envelope.event.message);
           break;
         case "sessionComplete":
           setIsSending(false);
+          turnSubmittedRef.current = false;
+          activeAssistantMessageIdRef.current = null;
           setStatus(envelope.event.ok ? "stopped" : "error");
           setError(envelope.event.ok ? null : envelope.event.message);
           break;
@@ -457,12 +735,39 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerated }: U
   }, []);
 
   const pollEvents = useCallback(async () => {
-    const payload = await fetchJson<{ events: CodexSidecarEventEnvelope[]; cursor: number }>(
+    const payload = await fetchJson<{ events: CodexSidecarEventEnvelope[]; cursor: number; session: CodexSidecarSessionSnapshot }>(
       `/api/codex-sidecar/events?projectId=${encodeURIComponent(effectiveProjectId)}&cursor=${cursorRef.current}`
     );
     cursorRef.current = payload.cursor;
     handleEvents(payload.events);
-  }, [effectiveProjectId, handleEvents]);
+    const snapshotStatus = payload.session?.status ?? null;
+    if (payload.events.length === 0 && snapshotStatus) {
+      setStatus((current) => (current === "running" || current === "starting" || snapshotStatus === "running" ? snapshotStatus : current));
+      if (snapshotStatus === "ready" || snapshotStatus === "stopped") setError(null);
+    }
+    if (payload.events.length === 0 && isSending && turnSubmittedRef.current && (!snapshotStatus || isSettledCodexRuntimeStatus(snapshotStatus))) {
+      if (!snapshotStatus || snapshotStatus === "ready" || snapshotStatus === "stopped") {
+        setIsSending(false);
+        turnSubmittedRef.current = false;
+        const targetMessageId = activeAssistantMessageIdRef.current;
+        activeAssistantMessageIdRef.current = null;
+        setStatus(snapshotStatus ?? "stopped");
+        setChat((current) => syncActiveSession(current, removeEmptyAssistantMessage(current.messages, targetMessageId)));
+      } else if (snapshotStatus === "error") {
+        setIsSending(false);
+        turnSubmittedRef.current = false;
+        const targetMessageId = activeAssistantMessageIdRef.current;
+        activeAssistantMessageIdRef.current = null;
+        setStatus("error");
+        setChat((current) =>
+          syncActiveSession(
+            current,
+            appendAssistantText(current.messages, "\n\nCodex 这轮已经结束，但没有返回可显示内容。请重新连接后再试。", targetMessageId)
+          )
+        );
+      }
+    }
+  }, [effectiveProjectId, handleEvents, isSending]);
 
   const primeEventCursor = useCallback(async () => {
     if (cursorRef.current >= 0) return;
@@ -579,8 +884,12 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerated }: U
       const now = new Date().toISOString();
       const requestText = options?.requestMessage?.trim() || displayMessage.trim();
       if (!requestText || !activeSession) return;
+      turnSubmittedRef.current = false;
       setIsSending(true);
       setError(null);
+      const anticipatedImagePlaceholderId = isLikelyCodexImageGenerationRequest(requestText, options?.attachments)
+        ? createCodexImagePlaceholderId()
+        : null;
       const userMessage: AgentMessage = {
         id: createMessageId("codex_user_message"),
         role: "user",
@@ -594,7 +903,44 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerated }: U
         content: "",
         createdAt: new Date().toISOString(),
       };
-      setChat((current) => syncActiveSession(current, [...current.messages, userMessage, assistantMessage]));
+      activeAssistantMessageIdRef.current = assistantMessage.id;
+      if (anticipatedImagePlaceholderId) {
+        assistantMessageIdByPlaceholderRef.current.set(anticipatedImagePlaceholderId, assistantMessage.id);
+        pendingImagePlaceholderIdsRef.current.add(anticipatedImagePlaceholderId);
+      }
+      setChat((current) => {
+        const messages = [...current.messages, userMessage, assistantMessage];
+        return syncActiveSession(
+          current,
+          anticipatedImagePlaceholderId
+            ? appendAssistantImageGenerationStarted(messages, anticipatedImagePlaceholderId, assistantMessage.id)
+            : messages
+        );
+      });
+      if (anticipatedImagePlaceholderId) {
+        const event: CodexSidecarGenerationStartedEvent = {
+          kind: "generationStarted",
+          placeholderId: anticipatedImagePlaceholderId,
+          x: 0,
+          y: 0,
+          w: 320,
+          h: 320,
+        };
+        const handler = onImageGenerationStartedRef.current;
+        if (handler) {
+          void Promise.resolve(handler(event)).then(
+            (placement) => {
+              setChat((current) =>
+                syncActiveSession(
+                  current,
+                  appendAssistantImageGenerationStarted(current.messages, anticipatedImagePlaceholderId, assistantMessage.id, placement)
+                )
+              );
+            },
+            () => undefined
+          );
+        }
+      }
 
       try {
         const referenceImages = await prepareCodexReferenceImages(options?.attachments);
@@ -608,16 +954,32 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerated }: U
             messageId: userMessage.id,
             text: requestText,
             referenceImages,
+            anticipatedImagePlaceholderId,
             ...(options?.attachments?.length ? { attachments: options.attachments } : {}),
           }),
         });
+        turnSubmittedRef.current = true;
         setStatus("running");
       } catch (sendError) {
         const message = sendError instanceof Error ? sendError.message : "Failed to send Codex message.";
         setIsSending(false);
+        turnSubmittedRef.current = false;
+        const targetMessageId = activeAssistantMessageIdRef.current;
+        activeAssistantMessageIdRef.current = null;
+        if (anticipatedImagePlaceholderId) {
+          pendingImagePlaceholderIdsRef.current.delete(anticipatedImagePlaceholderId);
+          assistantMessageIdByPlaceholderRef.current.delete(anticipatedImagePlaceholderId);
+        }
         setStatus("error");
         setError(message);
-        setChat((current) => syncActiveSession(current, appendAssistantText(current.messages, message)));
+        setChat((current) =>
+          syncActiveSession(
+            current,
+            anticipatedImagePlaceholderId
+              ? markAssistantGeneratedImageFailed(appendAssistantText(current.messages, message, targetMessageId), anticipatedImagePlaceholderId, targetMessageId)
+              : appendAssistantText(current.messages, message, targetMessageId)
+          )
+        );
       }
     },
     [activeSession, effectiveProjectId, primeEventCursor, startSession]
@@ -629,6 +991,7 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerated }: U
 
   const interrupt = useCallback(async () => {
     setIsSending(false);
+    turnSubmittedRef.current = false;
     await fetchJson("/api/codex-sidecar/interrupt", {
       method: "POST",
       body: JSON.stringify({ projectId: effectiveProjectId }),
@@ -637,6 +1000,7 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerated }: U
 
   const stopSession = useCallback(async () => {
     setIsSending(false);
+    turnSubmittedRef.current = false;
     startKeyRef.current = "";
     autoDetectKeyRef.current = "";
     await fetchJson("/api/codex-sidecar/session", {

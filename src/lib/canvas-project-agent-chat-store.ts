@@ -84,6 +84,12 @@ function sanitizeAttachment(value: unknown): AgentMessageAttachment | null {
 
   const rawImageUrl = typeof candidate.imageUrl === "string" ? candidate.imageUrl.trim() : "";
   const nodeId = sanitizeText(candidate.nodeId, 240);
+  const artifactId = sanitizeText(candidate.artifactId, 240);
+  const placeholderId = sanitizeText(candidate.placeholderId, 240);
+  const status =
+    candidate.status === "generating" || candidate.status === "completed" || candidate.status === "failed"
+      ? candidate.status
+      : undefined;
   const imageUrl =
     rawImageUrl &&
     rawImageUrl.length <= MAX_AGENT_CHAT_ATTACHMENT_URL_LENGTH &&
@@ -97,7 +103,10 @@ function sanitizeAttachment(value: unknown): AgentMessageAttachment | null {
     type,
     label,
     ...(imageUrl ? { imageUrl } : {}),
+    ...(artifactId ? { artifactId } : {}),
     ...(nodeId ? { nodeId } : {}),
+    ...(status ? { status } : {}),
+    ...(placeholderId ? { placeholderId } : {}),
   };
 }
 

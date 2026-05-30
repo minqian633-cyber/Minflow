@@ -2039,6 +2039,7 @@ function buildSemanticTurnDryRunDiagnostic(input: {
   result: AgentSemanticTurnPlannerResult;
   existingGatewayRoute?: VisualTaskGatewayDecision["route"];
   takeover?: SemanticTakeoverEvaluation;
+  semanticImageQuestionExecutedRoute?: VisualTaskGatewayDecision["route"];
 }): VisualAgentSemanticTurnDryRunDiagnostic {
   const plan = input.result.plan;
   const expectedRoutes = expectedGatewayRoutesForSemanticIntent(plan.executionIntent);
@@ -2064,6 +2065,16 @@ function buildSemanticTurnDryRunDiagnostic(input: {
     semanticTakeoverSkippedReason: input.takeover?.skippedReason,
     semanticCurrentDeltaBaseImageAvailable: input.takeover?.currentDeltaBaseImageAvailable,
     semanticCurrentDeltaFailureReason: input.takeover?.currentDeltaFailureReason,
+    semanticCurrentDeltaContextAllowedReason: input.takeover?.currentDeltaContextAllowedReason,
+    semanticImageQuestionTakeoverAttempted: input.takeover?.imageQuestionTakeoverAttempted,
+    semanticImageQuestionTakeoverApplied: input.takeover?.imageQuestionTakeoverApplied,
+    semanticImageQuestionTakeoverSkippedReason: input.takeover?.imageQuestionTakeoverSkippedReason,
+    semanticImageQuestionTakeoverAllowedReason: input.takeover?.imageQuestionTakeoverAllowedReason,
+    semanticImageQuestionConfidence: input.takeover?.imageQuestionConfidence,
+    semanticImageQuestionHasUsableImageContext: input.takeover?.imageQuestionHasUsableImageContext,
+    semanticImageQuestionMultiImageRequested: input.takeover?.imageQuestionMultiImageRequested,
+    semanticImageQuestionExistingGatewayRoute: input.existingGatewayRoute,
+    semanticImageQuestionExecutedRoute: input.semanticImageQuestionExecutedRoute,
   };
 }
 
@@ -2076,6 +2087,14 @@ type SemanticTakeoverEvaluation = {
   skippedReason?: string;
   currentDeltaBaseImageAvailable?: boolean;
   currentDeltaFailureReason?: CurrentImageDeltaFailureCategory | "reference_context_conflict" | "destructive_overwrite_intent";
+  currentDeltaContextAllowedReason?: string;
+  imageQuestionTakeoverAttempted?: boolean;
+  imageQuestionTakeoverApplied?: boolean;
+  imageQuestionTakeoverSkippedReason?: string;
+  imageQuestionTakeoverAllowedReason?: string;
+  imageQuestionConfidence?: number;
+  imageQuestionHasUsableImageContext?: boolean;
+  imageQuestionMultiImageRequested?: boolean;
 };
 
 type SemanticTakeoverInput = {
@@ -2084,6 +2103,7 @@ type SemanticTakeoverInput = {
   visualBriefReferenceImages: VisualBriefReferenceImage[];
   visualBriefCorrection?: unknown;
   userMessage: string;
+  requestOrigin?: string;
 };
 
 function hasAmbientImageUse(plan: AgentSemanticTurnPlan) {
@@ -2107,18 +2127,114 @@ function hasDestructiveOverwriteIntent(message: string) {
   );
 }
 
+function hasExplicitMultiImageQuestionIntent(message: string) {
+  const normalized = message.toLowerCase();
+  const compact = normalized.replace(/\s+/g, "");
+  return (
+    /\b(compare|both images|two images|these images|multiple images|side by side)\b/i.test(normalized) ||
+    compact.includes("\u5bf9\u6bd4") ||
+    compact.includes("\u4e24\u5f20") ||
+    compact.includes("\u591a\u5f20") ||
+    compact.includes("\u8fd9\u51e0\u5f20") ||
+    compact.includes("\u5206\u522b") ||
+    compact.includes("\u56fe1\u548c\u56fe2") ||
+    (compact.includes("\u56fe1") && compact.includes("\u56fe2"))
+  );
+}
+
+function hasReferenceCompositionIntent(message: string) {
+  const normalized = message.toLowerCase();
+  const compact = normalized.replace(/\s+/g, "");
+  return (
+    /\b(image|pic|picture)\s*1\b.*\b(product|object)\b.*\b(image|pic|picture)\s*2\b.*\b(scene|background)\b/i.test(
+      normalized
+    ) ||
+    /\bput\b.*\b(image|pic|picture)\s*1\b.*\binto\b.*\b(image|pic|picture)\s*2\b/i.test(normalized) ||
+    compact.includes("\u653e\u8fdb") ||
+    compact.includes("\u653e\u5230") ||
+    (compact.includes("\u56fe1") &&
+      compact.includes("\u56fe2") &&
+      (compact.includes("\u4ea7\u54c1") || compact.includes("\u7269\u54c1") || compact.includes("\u573a\u666f")))
+  );
+}
+
+function hasCurrentImageEditLikeIntent(message: string) {
+  const normalized = message.toLowerCase();
+  const compact = normalized.replace(/\s+/g, "");
+  return (
+    /\b(edit|change|modify|turn|make)\b.*\b(this|current)\b.*\b(image|picture|photo)\b/i.test(normalized) ||
+    /\bmake\b.*\b(night|daytime|brighter|darker)\b/i.test(normalized) ||
+    compact.includes("\u628a\u8fd9\u5f20\u56fe") ||
+    compact.includes("\u628a\u5f53\u524d\u56fe") ||
+    compact.includes("\u6539\u6210") ||
+    compact.includes("\u8c03\u6210") ||
+    compact.includes("\u53d8\u6210")
+  );
+}
+
+function getUsableImageQuestionContext(input: {
+  visualTaskContextPack?: VisualTaskContextPack;
+  visualBriefReferenceImages: VisualBriefReferenceImage[];
+  requestOrigin?: string;
+  userMessage: string;
+}) {
+  const readableImages = collectImageQuestionImages({
+    visualTaskContextPack: input.visualTaskContextPack,
+    referenceImages: input.visualBriefReferenceImages,
+    requestOrigin: input.requestOrigin,
+    userMessage: input.userMessage,
+  });
+  return {
+    hasUsableImageContext: readableImages.length > 0,
+    readableImageCount: readableImages.length,
+  };
+}
+
 function evaluateSemanticTakeover(input: SemanticTakeoverInput): SemanticTakeoverEvaluation {
   const result = input.result;
   const plan = result.plan;
+  const semanticImageQuestionMultiImageRequested = hasExplicitMultiImageQuestionIntent(input.userMessage);
+  const semanticImageQuestionBaseDiagnostic = {
+    imageQuestionTakeoverAttempted: plan.userGoalType === "image_analysis" || plan.executionIntent === "image_question",
+    imageQuestionConfidence: plan.confidence,
+    imageQuestionMultiImageRequested: semanticImageQuestionMultiImageRequested,
+  };
 
   if (result.failureReason) {
-    return { attempted: true, applied: false, skippedReason: "semantic_failure" };
+    return {
+      attempted: true,
+      applied: false,
+      skippedReason: "semantic_failure",
+      ...semanticImageQuestionBaseDiagnostic,
+      imageQuestionTakeoverApplied: false,
+      imageQuestionTakeoverSkippedReason: semanticImageQuestionBaseDiagnostic.imageQuestionTakeoverAttempted
+        ? "semantic_failure"
+        : undefined,
+    };
   }
   if (plan.needsClarification) {
-    return { attempted: true, applied: false, skippedReason: "needs_clarification" };
+    return {
+      attempted: true,
+      applied: false,
+      skippedReason: "needs_clarification",
+      ...semanticImageQuestionBaseDiagnostic,
+      imageQuestionTakeoverApplied: false,
+      imageQuestionTakeoverSkippedReason: semanticImageQuestionBaseDiagnostic.imageQuestionTakeoverAttempted
+        ? "needs_clarification"
+        : undefined,
+    };
   }
   if (plan.confidence < SEMANTIC_TAKEOVER_CONFIDENCE_THRESHOLD) {
-    return { attempted: true, applied: false, skippedReason: "low_confidence" };
+    return {
+      attempted: true,
+      applied: false,
+      skippedReason: "low_confidence",
+      ...semanticImageQuestionBaseDiagnostic,
+      imageQuestionTakeoverApplied: false,
+      imageQuestionTakeoverSkippedReason: semanticImageQuestionBaseDiagnostic.imageQuestionTakeoverAttempted
+        ? "low_confidence"
+        : undefined,
+    };
   }
 
   if (plan.userGoalType === "normal_answer" || plan.userGoalType === "prompt_text") {
@@ -2144,6 +2260,97 @@ function evaluateSemanticTakeover(input: SemanticTakeoverInput): SemanticTakeove
     return { attempted: true, applied: true, route: "text_to_image" };
   }
 
+  if (plan.userGoalType === "image_analysis") {
+    if (plan.executionIntent !== "image_question") {
+      return {
+        attempted: true,
+        applied: false,
+        skippedReason: "unsupported_execution_intent",
+        ...semanticImageQuestionBaseDiagnostic,
+        imageQuestionTakeoverApplied: false,
+        imageQuestionTakeoverSkippedReason: "unsupported_execution_intent",
+      };
+    }
+    const hasImageQuestionContextRequest =
+      plan.contextPolicy.useSelectedImage ||
+      plan.contextPolicy.useCurrentImage ||
+      plan.contextPolicy.useMessageImages ||
+      (input.visualTaskContextPack?.selectedImages.length ?? 0) > 0 ||
+      (input.visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0 ||
+      (input.visualTaskContextPack?.messageImages.length ?? 0) > 0 ||
+      input.visualBriefReferenceImages.length > 0;
+    if (!hasImageQuestionContextRequest) {
+      return {
+        attempted: true,
+        applied: false,
+        skippedReason: "context_policy_conflict",
+        ...semanticImageQuestionBaseDiagnostic,
+        imageQuestionTakeoverApplied: false,
+        imageQuestionTakeoverSkippedReason: "context_policy_conflict",
+      };
+    }
+    if (hasCurrentImageEditLikeIntent(input.userMessage)) {
+      return {
+        attempted: true,
+        applied: false,
+        skippedReason: "current_image_delta_intent_conflict",
+        ...semanticImageQuestionBaseDiagnostic,
+        imageQuestionTakeoverApplied: false,
+        imageQuestionTakeoverSkippedReason: "current_image_delta_intent_conflict",
+      };
+    }
+    if (hasReferenceCompositionIntent(input.userMessage) || plan.contextPolicy.usePreviousGeneratedImage) {
+      return {
+        attempted: true,
+        applied: false,
+        skippedReason: "reference_context_conflict",
+        ...semanticImageQuestionBaseDiagnostic,
+        imageQuestionTakeoverApplied: false,
+        imageQuestionTakeoverSkippedReason: "reference_context_conflict",
+      };
+    }
+    if (input.visualBriefCorrection) {
+      return {
+        attempted: true,
+        applied: false,
+        skippedReason: "correction_context_present",
+        ...semanticImageQuestionBaseDiagnostic,
+        imageQuestionTakeoverApplied: false,
+        imageQuestionTakeoverSkippedReason: "correction_context_present",
+      };
+    }
+
+    const imageQuestionContext = getUsableImageQuestionContext({
+      visualTaskContextPack: input.visualTaskContextPack,
+      visualBriefReferenceImages: input.visualBriefReferenceImages,
+      requestOrigin: input.requestOrigin,
+      userMessage: input.userMessage,
+    });
+    if (!imageQuestionContext.hasUsableImageContext) {
+      return {
+        attempted: true,
+        applied: false,
+        skippedReason: "missing_image_context",
+        ...semanticImageQuestionBaseDiagnostic,
+        imageQuestionTakeoverApplied: false,
+        imageQuestionTakeoverSkippedReason: "missing_image_context",
+        imageQuestionHasUsableImageContext: false,
+      };
+    }
+
+    return {
+      attempted: true,
+      applied: true,
+      route: "image_question",
+      ...semanticImageQuestionBaseDiagnostic,
+      imageQuestionTakeoverApplied: true,
+      imageQuestionTakeoverAllowedReason: plan.requiresCanvasExecution
+        ? "non_generative_image_question"
+        : undefined,
+      imageQuestionHasUsableImageContext: true,
+    };
+  }
+
   if (plan.userGoalType === "image_edit_result") {
     if (plan.executionIntent !== "current_image_delta") {
       return { attempted: true, applied: false, skippedReason: "unsupported_execution_intent" };
@@ -2151,7 +2358,14 @@ function evaluateSemanticTakeover(input: SemanticTakeoverInput): SemanticTakeove
     if (!plan.requiresCanvasExecution) {
       return { attempted: true, applied: false, skippedReason: "intent_conflict" };
     }
-    if (!plan.contextPolicy.useSelectedImage && !plan.contextPolicy.useCurrentImage) {
+    const hasCurrentDeltaImageContextRequest =
+      plan.contextPolicy.useSelectedImage ||
+      plan.contextPolicy.useCurrentImage ||
+      plan.contextPolicy.useMessageImages ||
+      (input.visualTaskContextPack?.selectedImages.length ?? 0) > 0 ||
+      (input.visualTaskContextPack?.currentImageCandidates.length ?? 0) > 0 ||
+      (input.visualTaskContextPack?.messageImages.length ?? 0) > 0;
+    if (!hasCurrentDeltaImageContextRequest) {
       return { attempted: true, applied: false, skippedReason: "context_policy_conflict" };
     }
     if (
@@ -2193,6 +2407,12 @@ function evaluateSemanticTakeover(input: SemanticTakeoverInput): SemanticTakeove
       applied: true,
       route: "current_image_delta",
       currentDeltaBaseImageAvailable: true,
+      currentDeltaContextAllowedReason:
+        plan.contextPolicy.useMessageImages &&
+        !plan.contextPolicy.useSelectedImage &&
+        !plan.contextPolicy.useCurrentImage
+          ? "message_image_context_allowed"
+          : undefined,
     };
   }
 
@@ -2204,15 +2424,17 @@ function buildSemanticTakeoverGatewayDecision(input: {
   confidence: number;
   diagnostic: VisualAgentSemanticTurnDryRunDiagnostic;
 }): VisualTaskGatewayDecision {
+  const isImageQuestionRoute = input.route === "image_question";
+  const isCurrentDeltaRoute = input.route === "current_image_delta";
   return {
     route: input.route,
     confidence: input.confidence,
     reason: "Semantic takeover selected an allowlisted route.",
-    shouldRunImageGeneration: input.route !== "normal_chat",
-    requiresImages: input.route === "current_image_delta",
-    allowsNoReferenceImages: input.route !== "current_image_delta",
-    shouldUseSelectedOrCurrentImage: input.route === "current_image_delta",
-    shouldUseReferenceImages: false,
+    shouldRunImageGeneration: input.route !== "normal_chat" && !isImageQuestionRoute,
+    requiresImages: isCurrentDeltaRoute || isImageQuestionRoute,
+    allowsNoReferenceImages: !isCurrentDeltaRoute && !isImageQuestionRoute,
+    shouldUseSelectedOrCurrentImage: isCurrentDeltaRoute || isImageQuestionRoute,
+    shouldUseReferenceImages: isImageQuestionRoute,
     semanticTurnDryRunDiagnostic: input.diagnostic,
   };
 }
@@ -4644,6 +4866,7 @@ export async function runWorkflowAgentOrchestrator(
     visualBriefReferenceImages,
     visualBriefCorrection,
     userMessage: input.message,
+    requestOrigin: input.requestOrigin,
   });
 
   if (semanticTakeover.applied && semanticTakeover.route) {
@@ -4651,6 +4874,7 @@ export async function runWorkflowAgentOrchestrator(
       result: semanticTurnResult,
       existingGatewayRoute: semanticTakeover.route,
       takeover: semanticTakeover,
+      semanticImageQuestionExecutedRoute: semanticTakeover.route === "image_question" ? "image_question" : undefined,
     });
     const semanticGatewayDecision = buildSemanticTakeoverGatewayDecision({
       route: semanticTakeover.route,
@@ -4683,6 +4907,10 @@ export async function runWorkflowAgentOrchestrator(
           gatewayDecision: semanticGatewayDecision,
         })
       );
+    }
+
+    if (semanticTakeover.route === "image_question") {
+      return buildGatewayImageQuestionPlan(input, visualBriefReferenceImages, visualTaskContextPack, semanticGatewayDecision);
     }
 
     return buildGatewayTextToImageResponse(input, semanticGatewayDecision);

@@ -8,7 +8,12 @@ import AgentMessageList from "./agent/agent-message-list";
 import type { AgentMessageAttachment } from "./agent/agent-types";
 import { useCodexSidecarAgent } from "./agent/use-codex-sidecar-agent";
 import type { WorkflowAgentController } from "./agent/use-workflow-agent";
-import type { CodexSidecarGeneratedImageEvent, CodexSidecarInfo, CodexSidecarStatus } from "@/lib/codex-sidecar/codex-events";
+import type {
+  CodexSidecarGeneratedImageEvent,
+  CodexSidecarGenerationStartedEvent,
+  CodexSidecarInfo,
+  CodexSidecarStatus,
+} from "@/lib/codex-sidecar/codex-events";
 import {
   getWorkflowAgentTemplatePreviewSummary,
   getWorkflowAgentTemplates,
@@ -27,9 +32,13 @@ type AssistantPanelProps = {
   onRemoveImageReference?: (nodeId: string) => void;
   onPrepareImageReferenceAttachments?: (attachments: AgentMessageAttachment[]) => Promise<AgentMessageAttachment[]> | AgentMessageAttachment[];
   onCodexSubmitImageReferences?: (nodeIds: string[]) => void;
+  onCodexImageGenerationStarted?: (event: CodexSidecarGenerationStartedEvent) =>
+    | Promise<{ nodeId?: string } | void>
+    | { nodeId?: string }
+    | void;
   onCodexImageGenerated?: (event: CodexSidecarGeneratedImageEvent) =>
-    | Promise<{ imageUrl?: string; imageName?: string; nodeId?: string } | void>
-    | { imageUrl?: string; imageName?: string; nodeId?: string }
+    | Promise<{ imageUrl?: string; imageName?: string; nodeId?: string; artifactId?: string } | void>
+    | { imageUrl?: string; imageName?: string; nodeId?: string; artifactId?: string }
     | void;
   onImageAttachmentClick?: (attachment: AgentMessageAttachment) => void;
 };
@@ -408,6 +417,7 @@ export default function AssistantPanel({
   onRemoveImageReference,
   onPrepareImageReferenceAttachments,
   onCodexSubmitImageReferences,
+  onCodexImageGenerationStarted,
   onCodexImageGenerated,
   onImageAttachmentClick,
 }: AssistantPanelProps) {
@@ -416,7 +426,12 @@ export default function AssistantPanel({
   const [selectedEngineId, setSelectedEngineId] = useState<AgentEngineId>("minflow");
   const engineStorageKey = useMemo(() => agentEngineStorageKey(projectId), [projectId]);
   const isCodexEngine = selectedEngineId === "codex";
-  const codexAgent = useCodexSidecarAgent({ projectId, enabled: open && isCodexEngine, onImageGenerated: onCodexImageGenerated });
+  const codexAgent = useCodexSidecarAgent({
+    projectId,
+    enabled: open && isCodexEngine,
+    onImageGenerationStarted: onCodexImageGenerationStarted,
+    onImageGenerated: onCodexImageGenerated,
+  });
   const isResizingRef = useRef(false);
 
   useEffect(() => {

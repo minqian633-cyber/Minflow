@@ -1,5 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { NextResponse } from "next/server";
 import { assertSafeCanvasProjectId } from "@/lib/canvas-project-store";
 import { getCodexSidecarWorkspaceDir } from "@/lib/codex-sidecar/codex-workspace";
@@ -7,6 +9,8 @@ import { getCodexSidecarWorkspaceDir } from "@/lib/codex-sidecar/codex-workspace
 export const runtime = "nodejs";
 
 const MAX_CODEX_IMAGE_BYTES = 32 * 1024 * 1024;
+const CODEX_GENERATED_IMAGES_DIR = path.join(os.homedir(), ".codex", "generated_images");
+const SUPPORTED_IMAGE_EXTENSIONS = new Set([".avif", ".gif", ".jpg", ".jpeg", ".png", ".webp"]);
 
 function textField(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : "";
@@ -28,6 +32,11 @@ function isPathInside(parent: string, child: string) {
   return normalizedChild === normalizedParent || normalizedChild.startsWith(`${normalizedParent}${path.sep}`);
 }
 
+function isAllowedCodexImagePath(projectId: string, filePath: string) {
+  const workspaceDir = getCodexSidecarWorkspaceDir(projectId);
+  return isPathInside(workspaceDir, filePath) || isPathInside(CODEX_GENERATED_IMAGES_DIR, filePath);
+}
+
 function normalizeResultDataUrl(result: string) {
   if (result.startsWith("data:image/")) return result;
   const cleanResult = result.replace(/\s+/g, "");
@@ -41,8 +50,8 @@ async function readSavedImage(projectId: string, savedPath: string) {
   const workspaceDir = getCodexSidecarWorkspaceDir(projectId);
   const resolvedPath = path.isAbsolute(savedPath) ? path.resolve(savedPath) : path.resolve(workspaceDir, savedPath);
 
-  if (!isPathInside(workspaceDir, resolvedPath)) {
-    throw new Error("Codex image path is outside the project workspace.");
+  if (!isAllowedCodexImagePath(projectId, resolvedPath)) {
+    throw new Error("Codex image path is outside the allowed Minflow/Codex image folders.");
   }
 
   const fileStat = await stat(resolvedPath);
@@ -56,6 +65,34 @@ async function readSavedImage(projectId: string, savedPath: string) {
     fileName: path.basename(resolvedPath),
     mimeType,
   };
+}
+
+async function readLatestSiblingCodexImage(projectId: string, savedPath: string) {
+  const resolvedPath = path.resolve(savedPath);
+  const parentDir = path.dirname(resolvedPath);
+  if (!isPathInside(CODEX_GENERATED_IMAGES_DIR, parentDir)) {
+    throw new Error("Codex image fallback is only available for Codex generated image folders.");
+  }
+  if (!isAllowedCodexImagePath(projectId, parentDir)) {
+    throw new Error("Codex image fallback folder is outside the allowed Minflow/Codex image folders.");
+  }
+
+  const { readdir } = await import("node:fs/promises");
+  const entries = await readdir(parentDir, { withFileTypes: true });
+  const candidates = await Promise.all(
+    entries
+      .filter((entry) => entry.isFile() && SUPPORTED_IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase()))
+      .map(async (entry) => {
+        const filePath = path.join(parentDir, entry.name);
+        const fileStat = await stat(filePath).catch(() => null);
+        return fileStat?.isFile() ? { filePath, mtimeMs: fileStat.mtimeMs } : null;
+      })
+  );
+  const latest = candidates
+    .filter((candidate): candidate is { filePath: string; mtimeMs: number } => Boolean(candidate))
+    .sort((first, second) => second.mtimeMs - first.mtimeMs)[0];
+  if (!latest) throw new Error("Codex image file is missing and no sibling generated image was found.");
+  return readSavedImage(projectId, latest.filePath);
 }
 
 export async function POST(request: Request) {
@@ -80,7 +117,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Codex image result is missing." }, { status: 400 });
     }
 
-    return NextResponse.json(await readSavedImage(projectId, savedPath), {
+    const image = existsSync(path.isAbsolute(savedPath) ? savedPath : path.resolve(getCodexSidecarWorkspaceDir(projectId), savedPath))
+      ? await readSavedImage(projectId, savedPath)
+      : path.isAbsolute(savedPath)
+        ? await readLatestSiblingCodexImage(projectId, savedPath)
+        : await readSavedImage(projectId, savedPath);
+
+    return NextResponse.json(image, {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (error) {

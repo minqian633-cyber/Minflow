@@ -21,7 +21,7 @@ export type VisualTaskRoute =
 
 export type VisualTaskSemanticTakeoverRoute = Extract<
   VisualTaskRoute,
-  "normal_chat" | "text_to_image" | "current_image_delta"
+  "normal_chat" | "text_to_image" | "current_image_delta" | "image_question"
 >;
 
 export type VisualTaskRouteDiagnostic = {
@@ -170,6 +170,16 @@ export type VisualTaskRuntimeDiagnostic = {
   semanticTakeoverSkippedReason?: string;
   semanticCurrentDeltaBaseImageAvailable?: boolean;
   semanticCurrentDeltaFailureReason?: string;
+  semanticCurrentDeltaContextAllowedReason?: string;
+  semanticImageQuestionTakeoverAttempted?: boolean;
+  semanticImageQuestionTakeoverApplied?: boolean;
+  semanticImageQuestionTakeoverSkippedReason?: string;
+  semanticImageQuestionTakeoverAllowedReason?: string;
+  semanticImageQuestionConfidence?: number;
+  semanticImageQuestionHasUsableImageContext?: boolean;
+  semanticImageQuestionMultiImageRequested?: boolean;
+  semanticImageQuestionExistingGatewayRoute?: VisualTaskRoute;
+  semanticImageQuestionExecutedRoute?: VisualTaskRoute;
 };
 
 export type VisualAgentSemanticTurnDryRunDiagnostic = Pick<
@@ -195,6 +205,16 @@ export type VisualAgentSemanticTurnDryRunDiagnostic = Pick<
   | "semanticTakeoverSkippedReason"
   | "semanticCurrentDeltaBaseImageAvailable"
   | "semanticCurrentDeltaFailureReason"
+  | "semanticCurrentDeltaContextAllowedReason"
+  | "semanticImageQuestionTakeoverAttempted"
+  | "semanticImageQuestionTakeoverApplied"
+  | "semanticImageQuestionTakeoverSkippedReason"
+  | "semanticImageQuestionTakeoverAllowedReason"
+  | "semanticImageQuestionConfidence"
+  | "semanticImageQuestionHasUsableImageContext"
+  | "semanticImageQuestionMultiImageRequested"
+  | "semanticImageQuestionExistingGatewayRoute"
+  | "semanticImageQuestionExecutedRoute"
 >;
 
 export type VisualAgentTurnPlannerDryRunDiagnostic = Pick<

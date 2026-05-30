@@ -85,6 +85,7 @@ export async function POST(request: Request) {
     const sessionId = textField(body.sessionId);
     const messageId = textField(body.messageId);
     const text = textField(body.text);
+    const anticipatedImagePlaceholderId = textField(body.anticipatedImagePlaceholderId);
     const referenceImages = referenceImagesField(body.referenceImages);
     const attachmentReferenceImages = imageAttachmentReferenceImagesField(body.attachments);
     if (!sessionId) return NextResponse.json({ error: "sessionId is required." }, { status: 400 });
@@ -110,7 +111,7 @@ export async function POST(request: Request) {
       });
     }
 
-    await getCodexSidecarRegistry().send({ projectId, sessionId, text, referenceImages: nextReferenceImages });
+    await getCodexSidecarRegistry().send({ projectId, sessionId, text, referenceImages: nextReferenceImages, anticipatedImagePlaceholderId });
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return NextResponse.json(

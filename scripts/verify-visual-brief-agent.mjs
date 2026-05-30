@@ -1009,6 +1009,11 @@ assertIncludes(visualTaskGateway, "semanticRawShape", "runtime diagnostic record
 assertIncludes(visualTaskGateway, "semanticRecoveredByNormalizer", "runtime diagnostic records semantic normalizer recovery");
 assertIncludes(visualTaskGateway, "semanticCurrentDeltaBaseImageAvailable", "runtime diagnostic records semantic current-delta base availability");
 assertIncludes(visualTaskGateway, "semanticCurrentDeltaFailureReason", "runtime diagnostic records semantic current-delta guard failures");
+assertIncludes(visualTaskGateway, "semanticCurrentDeltaContextAllowedReason", "runtime diagnostic records semantic current-delta context allowance");
+assertIncludes(visualTaskGateway, "semanticImageQuestionTakeoverApplied", "runtime diagnostic records semantic image-question takeover");
+assertIncludes(visualTaskGateway, "semanticImageQuestionTakeoverAllowedReason", "runtime diagnostic records semantic image-question allowance");
+assertIncludes(visualTaskGateway, "semanticImageQuestionHasUsableImageContext", "runtime diagnostic records semantic image-question context guard");
+assertIncludes(visualTaskGateway, "semanticImageQuestionExecutedRoute", "runtime diagnostic records semantic image-question executed route");
 const semanticTakeoverBody = extractFunctionBody(orchestrator, "evaluateSemanticTakeover");
 assertIncludes(semanticTakeoverBody, "plan.userGoalType === \"normal_answer\"", "Phase 1B takeover includes normal answer");
 assertIncludes(semanticTakeoverBody, "plan.userGoalType === \"prompt_text\"", "Phase 1B takeover includes prompt text");
@@ -1019,10 +1024,28 @@ assertIncludes(semanticTakeoverBody, "plan.executionIntent !== \"current_image_d
 assertIncludes(semanticTakeoverBody, "selectCurrentImageDeltaBaseCandidate", "Phase 1C.1 current-delta takeover requires a readable base image");
 assertIncludes(semanticTakeoverBody, "reference_context_conflict", "Phase 1C.1 current-delta takeover rejects reference-generation-like context");
 assertIncludes(semanticTakeoverBody, "destructive_overwrite_intent", "Phase 1C.1 current-delta takeover rejects destructive overwrite intent");
-assertNotIncludes(semanticTakeoverBody, "\"image_question\"", "semantic takeover must not include image question");
+assertIncludes(semanticTakeoverBody, "plan.userGoalType === \"image_analysis\"", "Phase 1C.3 takeover includes image analysis");
+assertIncludes(semanticTakeoverBody, "plan.executionIntent !== \"image_question\"", "Phase 1C.3 image analysis takeover is image-question only");
+assertIncludes(semanticTakeoverBody, "getUsableImageQuestionContext", "Phase 1C.3 image-question takeover requires usable image context");
+assertIncludes(semanticTakeoverBody, "non_generative_image_question", "Phase 1C.3 image-question can allow canvas context without generation");
+assertIncludes(semanticTakeoverBody, "hasCurrentImageEditLikeIntent", "Phase 1C.3 image-question takeover rejects current-delta-like requests");
+assertIncludes(semanticTakeoverBody, "hasReferenceCompositionIntent", "Phase 1C.3 image-question takeover rejects reference composition requests");
+assertIncludes(semanticTakeoverBody, "plan.contextPolicy.useMessageImages", "Phase 1C.1 current-delta guard accepts message image context");
+assertIncludes(semanticTakeoverBody, "message_image_context_allowed", "Phase 1C.1 current-delta diagnostic records message image context allowance");
 assertNotIncludes(semanticTakeoverBody, "\"reference_image_generation\"", "Phase 1B takeover must not include reference generation");
 assertNotIncludes(semanticTakeoverBody, "\"crop_image\"", "Phase 1B takeover must not include crop");
 assertNotIncludes(semanticTakeoverBody, "\"outpaint_image\"", "Phase 1B takeover must not include outpaint");
+assertIncludes(orchestrator, "isImageQuestionRoute", "semantic image-question route is handled as a non-generative route");
+assertIncludes(
+  orchestrator,
+  "shouldRunImageGeneration: input.route !== \"normal_chat\" && !isImageQuestionRoute",
+  "semantic image-question takeover must not schedule image generation"
+);
+assertIncludes(
+  orchestrator,
+  "shouldUseSelectedOrCurrentImage: isCurrentDeltaRoute || isImageQuestionRoute",
+  "semantic image-question takeover may use selected/current image context"
+);
 assertNotIncludes(visualTaskGateway, "改成夜晚", "Phase 1C.1 must not patch gateway current-delta keyword list");
 assertNotIncludes(visualTaskSwitchingPolicy, "改成夜晚", "Phase 1C.1 must not patch task-switching current-delta keyword list");
 
