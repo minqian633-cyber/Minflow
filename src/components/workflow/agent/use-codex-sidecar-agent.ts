@@ -10,12 +10,13 @@ import type {
 } from "@/lib/codex-sidecar/codex-events";
 import type { CodexSidecarChatFile, CodexSidecarChatSession } from "@/lib/codex-sidecar/codex-chat-store";
 import { createEmptyAgentChatSession, deriveAgentChatSessionTitle } from "@/lib/workflow-agent/agent-chat-sessions";
-import type { AgentMessage } from "@/lib/workflow-agent/agent-types";
+import type { AgentImageGenerationSettings, AgentMessage } from "@/lib/workflow-agent/agent-types";
 import { getWorkflowAsset } from "../workflow-storage";
 
 type SendOptions = {
   requestMessage?: string;
   attachments?: AgentMessage["attachments"];
+  imageGenerationSettings?: AgentImageGenerationSettings;
 };
 
 type CodexReferenceImagePayload = {
@@ -62,6 +63,54 @@ const SAVE_DEBOUNCE_MS = 350;
 const POLL_INTERVAL_MS = 500;
 const MAX_CODEX_REFERENCE_IMAGES = 6;
 const CODEX_IMAGE_GENERATING_TEXT = "\n\n正在生成图片...";
+const CODEX_IMAGE_SETTING_RATIOS = ["1:1", "3:4", "4:3", "2:3", "3:2", "4:5", "5:4", "16:9", "9:16", "21:9", "9:21"] as const;
+const CODEX_IMAGE_SETTING_RESOLUTIONS = ["1k", "2k", "4k"] as const;
+const CODEX_IMAGE_SETTING_QUALITIES = ["low", "medium", "high"] as const;
+const CODEX_IMAGE_SETTING_MULTIPLIERS = ["1x", "2x", "4x", "8x"] as const;
+const CODEX_TARGET_SIZE_BY_RESOLUTION_AND_RATIO: Record<
+  (typeof CODEX_IMAGE_SETTING_RESOLUTIONS)[number],
+  Record<(typeof CODEX_IMAGE_SETTING_RATIOS)[number], string>
+> = {
+  "1k": {
+    "1:1": "1024x1024",
+    "3:4": "768x1024",
+    "4:3": "1024x768",
+    "2:3": "768x1152",
+    "3:2": "1152x768",
+    "4:5": "1024x1280",
+    "5:4": "1280x1024",
+    "16:9": "1536x864",
+    "9:16": "864x1536",
+    "21:9": "1536x658",
+    "9:21": "658x1536",
+  },
+  "2k": {
+    "1:1": "2048x2048",
+    "3:4": "1536x2048",
+    "4:3": "2048x1536",
+    "2:3": "1360x2048",
+    "3:2": "2048x1360",
+    "4:5": "1640x2048",
+    "5:4": "2048x1640",
+    "16:9": "2048x1152",
+    "9:16": "1152x2048",
+    "21:9": "2048x880",
+    "9:21": "880x2048",
+  },
+  "4k": {
+    "1:1": "2880x2880",
+    "3:4": "2048x3072",
+    "4:3": "3072x2048",
+    "2:3": "2048x3072",
+    "3:2": "3072x2048",
+    "4:5": "2048x3072",
+    "5:4": "3072x2048",
+    "16:9": "3840x2160",
+    "9:16": "2160x3840",
+    "21:9": "3840x1648",
+    "9:21": "1648x3840",
+  },
+};
 
 function projectKey(projectId?: string) {
   return projectId?.trim() || "global";
@@ -165,6 +214,53 @@ function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMe
   const hasImageTerm = imageTerms.some((term) => normalized.includes(term));
   const hasVisualSubject = visualSubjectTerms.some((term) => normalized.includes(term));
   return hasGenerationTerm && (hasImageReference || hasImageTerm || hasVisualSubject);
+}
+
+function includesOption<T extends readonly string[]>(options: T, value: unknown): value is T[number] {
+  return typeof value === "string" && (options as readonly string[]).includes(value);
+}
+
+function normalizeCodexImageGenerationSettings(settings?: AgentImageGenerationSettings) {
+  const aspectRatio = includesOption(CODEX_IMAGE_SETTING_RATIOS, settings?.aspectRatio) ? settings.aspectRatio : "1:1";
+  const resolution = includesOption(CODEX_IMAGE_SETTING_RESOLUTIONS, settings?.resolution) ? settings.resolution : "1k";
+  const quality = includesOption(CODEX_IMAGE_SETTING_QUALITIES, settings?.quality) ? settings.quality : "medium";
+  const multiplier = includesOption(CODEX_IMAGE_SETTING_MULTIPLIERS, settings?.multiplier) ? settings.multiplier : "1x";
+  const model = typeof settings?.model === "string" && settings.model.trim() ? settings.model.trim() : "";
+  const count = Math.min(Math.max(Number.parseInt(multiplier, 10) || 1, 1), 8);
+
+  return {
+    model,
+    aspectRatio,
+    resolution,
+    quality,
+    multiplier,
+    count,
+    targetSize: CODEX_TARGET_SIZE_BY_RESOLUTION_AND_RATIO[resolution][aspectRatio],
+  };
+}
+
+function buildCodexImageSettingsInstruction(settings?: AgentImageGenerationSettings) {
+  const normalized = normalizeCodexImageGenerationSettings(settings);
+  const lines = [
+    "Minflow image generation preferences:",
+    `- Aspect ratio: ${normalized.aspectRatio}.`,
+    `- Target output size/resolution: ${normalized.resolution.toUpperCase()} (${normalized.targetSize}).`,
+    `- Quality: ${normalized.quality}.`,
+    `- Requested output count: ${normalized.count} image${normalized.count === 1 ? "" : "s"}.`,
+    "Treat these as strict user requirements when you generate or edit images. Use attached Minflow reference images as visual references when present.",
+  ];
+  if (normalized.model) lines.splice(1, 0, `- Preferred image model: ${normalized.model}.`);
+  return lines.join("\n");
+}
+
+function buildCodexRequestText(input: {
+  text: string;
+  attachments?: AgentMessage["attachments"];
+  imageGenerationSettings?: AgentImageGenerationSettings;
+}) {
+  if (!isLikelyCodexImageGenerationRequest(input.text, input.attachments)) return input.text;
+
+  return `${input.text}\n\n${buildCodexImageSettingsInstruction(input.imageGenerationSettings)}`;
 }
 
 function createEmptyCodexSession(): CodexSidecarChatSession {
@@ -882,12 +978,17 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
   const sendMessage = useCallback(
     async (displayMessage: string, options?: SendOptions) => {
       const now = new Date().toISOString();
-      const requestText = options?.requestMessage?.trim() || displayMessage.trim();
-      if (!requestText || !activeSession) return;
+      const rawRequestText = options?.requestMessage?.trim() || displayMessage.trim();
+      if (!rawRequestText || !activeSession) return;
+      const requestText = buildCodexRequestText({
+        text: rawRequestText,
+        attachments: options?.attachments,
+        imageGenerationSettings: options?.imageGenerationSettings,
+      });
       turnSubmittedRef.current = false;
       setIsSending(true);
       setError(null);
-      const anticipatedImagePlaceholderId = isLikelyCodexImageGenerationRequest(requestText, options?.attachments)
+      const anticipatedImagePlaceholderId = isLikelyCodexImageGenerationRequest(rawRequestText, options?.attachments)
         ? createCodexImagePlaceholderId()
         : null;
       const userMessage: AgentMessage = {
