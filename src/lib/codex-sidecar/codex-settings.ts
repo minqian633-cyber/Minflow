@@ -5,10 +5,16 @@ import path from "node:path";
 import { getMinflowDataRoot } from "@/lib/minflow-data-root";
 import {
   isCodexSidecarConnectionMode,
+  isCodexSidecarModel,
+  isCodexSidecarReasoningEffort,
+  isCodexSidecarServiceTier,
   type CodexSidecarConnectionMode,
   type CodexSidecarConnectionTestResult,
   type CodexSidecarPublicSettings,
+  type CodexSidecarRuntimePublicSettings,
 } from "./codex-settings-types";
+
+export type CodexSidecarRuntimeSettings = CodexSidecarRuntimePublicSettings;
 
 export type CodexSidecarIndependentSettings = {
   baseUrl: string;
@@ -20,6 +26,7 @@ export type CodexSidecarIndependentSettings = {
 export type CodexSidecarSettingsFile = {
   version: 1;
   mode: CodexSidecarConnectionMode;
+  runtime: CodexSidecarRuntimeSettings;
   independent: CodexSidecarIndependentSettings;
   updatedAt: string;
 };
@@ -29,12 +36,14 @@ export type CodexSidecarRuntimeConfig =
       mode: "default";
       env: Record<string, string>;
       args: string[];
+      runtime: CodexSidecarRuntimeSettings;
       codexHome?: string;
     }
   | {
       mode: "independent";
       env: Record<string, string>;
       args: string[];
+      runtime: CodexSidecarRuntimeSettings;
       codexHome: string;
       baseUrl: string;
       model: string;
@@ -69,10 +78,19 @@ function normalizeModel(value: unknown) {
   return textField(value) || DEFAULT_INDEPENDENT_MODEL;
 }
 
+function createDefaultRuntimeSettings(): CodexSidecarRuntimeSettings {
+  return {
+    model: "gpt-5.5",
+    reasoningEffort: "medium",
+    serviceTier: "standard",
+  };
+}
+
 function createEmptySettings(): CodexSidecarSettingsFile {
   return {
     version: SETTINGS_VERSION,
     mode: "default",
+    runtime: createDefaultRuntimeSettings(),
     independent: {
       baseUrl: "",
       apiKey: "",
@@ -116,12 +134,20 @@ function normalizeTest(value: unknown): CodexSidecarConnectionTestResult | null 
 
 function normalizeSettings(value: unknown): CodexSidecarSettingsFile {
   const source = isPlainObject(value) ? value : {};
+  const runtimeSource = isPlainObject(source.runtime) ? source.runtime : {};
   const independentSource = isPlainObject(source.independent) ? source.independent : {};
   const settings = createEmptySettings();
 
   return {
     version: SETTINGS_VERSION,
     mode: isCodexSidecarConnectionMode(source.mode) ? source.mode : settings.mode,
+    runtime: {
+      model: isCodexSidecarModel(runtimeSource.model) ? normalizeModel(runtimeSource.model) : settings.runtime.model,
+      reasoningEffort: isCodexSidecarReasoningEffort(runtimeSource.reasoningEffort)
+        ? runtimeSource.reasoningEffort
+        : settings.runtime.reasoningEffort,
+      serviceTier: isCodexSidecarServiceTier(runtimeSource.serviceTier) ? textField(runtimeSource.serviceTier) : settings.runtime.serviceTier,
+    },
     independent: {
       baseUrl: normalizeCodexApiBaseUrl(independentSource.baseUrl),
       apiKey: textField(independentSource.apiKey),
@@ -165,6 +191,7 @@ function independentSettingsFingerprint(settings: CodexSidecarIndependentSetting
 export function toPublicCodexSidecarSettings(settings: CodexSidecarSettingsFile): CodexSidecarPublicSettings {
   return {
     mode: settings.mode,
+    runtime: settings.runtime,
     independent: {
       baseUrl: settings.independent.baseUrl,
       model: settings.independent.model,
@@ -199,6 +226,11 @@ async function writeSettingsNow(value: CodexSidecarSettingsFile) {
 
 export async function updateCodexSidecarSettingsFile(input: {
   mode?: unknown;
+  runtime?: {
+    model?: unknown;
+    reasoningEffort?: unknown;
+    serviceTier?: unknown;
+  };
   independent?: {
     baseUrl?: unknown;
     apiKey?: unknown;
@@ -211,8 +243,19 @@ export async function updateCodexSidecarSettingsFile(input: {
   const next: CodexSidecarSettingsFile = {
     ...current,
     mode: isCodexSidecarConnectionMode(input.mode) ? input.mode : current.mode,
+    runtime: { ...current.runtime },
     independent: { ...current.independent },
   };
+
+  if (input.runtime) {
+    if ("model" in input.runtime && isCodexSidecarModel(input.runtime.model)) next.runtime.model = normalizeModel(input.runtime.model);
+    if ("reasoningEffort" in input.runtime && isCodexSidecarReasoningEffort(input.runtime.reasoningEffort)) {
+      next.runtime.reasoningEffort = input.runtime.reasoningEffort;
+    }
+    if ("serviceTier" in input.runtime && isCodexSidecarServiceTier(input.runtime.serviceTier)) {
+      next.runtime.serviceTier = textField(input.runtime.serviceTier);
+    }
+  }
 
   if (input.independent) {
     const previousFingerprint = independentSettingsFingerprint(current.independent);
@@ -344,7 +387,7 @@ function buildCodexConfigArgs(settings: CodexSidecarIndependentSettings) {
 
 export async function getActiveCodexSidecarRuntimeConfig(): Promise<CodexSidecarRuntimeConfig> {
   const settings = await readCodexSidecarSettingsFile();
-  if (settings.mode !== "independent") return { mode: "default", env: {}, args: [] };
+  if (settings.mode !== "independent") return { mode: "default", env: {}, args: [], runtime: settings.runtime };
 
   const { baseUrl, apiKey, model, test } = settings.independent;
   const fingerprint = independentSettingsFingerprint(settings.independent);
@@ -364,6 +407,7 @@ export async function getActiveCodexSidecarRuntimeConfig(): Promise<CodexSidecar
       [INDEPENDENT_API_KEY_ENV]: apiKey,
     },
     args: buildCodexConfigArgs(settings.independent),
+    runtime: settings.runtime,
     codexHome,
     baseUrl,
     model,

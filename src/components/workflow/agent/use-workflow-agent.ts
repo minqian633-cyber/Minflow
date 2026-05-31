@@ -253,6 +253,109 @@ function createAssistantMessage(content: string, runId?: string): AgentMessage {
   };
 }
 
+function nativeImagePlaceholderId(runId: string, nodeId: string) {
+  return `native_image_placeholder_${runId}_${nodeId}`;
+}
+
+function nativeImagePlaceholderAttachmentId(placeholderId: string) {
+  return `native_image_placeholder_attachment_${placeholderId}`;
+}
+
+function collectNativeImageGenerationNodeIds(toolCalls: AgentToolCall[], plan?: WorkflowAgentPlan) {
+  const seen = new Set<string>();
+  const nodeIds: string[] = [];
+  const addToolCall = (toolCall: AgentToolCall) => {
+    if (toolCall.name !== "run_image_generation") return;
+    const nodeId = toolCall.arguments.nodeId;
+    if (seen.has(nodeId)) return;
+    seen.add(nodeId);
+    nodeIds.push(nodeId);
+  };
+
+  toolCalls.forEach(addToolCall);
+  (plan?.executionSteps ?? []).forEach((step) => {
+    (step.toolCalls ?? []).forEach(addToolCall);
+  });
+
+  return nodeIds;
+}
+
+function withNativeImageGenerationPlaceholders(message: AgentMessage, runId: string, nodeIds: string[]): AgentMessage {
+  if (nodeIds.length === 0) return message.runId ? message : { ...message, runId };
+
+  const existingAttachments = message.attachments ?? [];
+  const attachments = [...existingAttachments];
+  for (const nodeId of nodeIds) {
+    const placeholderId = nativeImagePlaceholderId(runId, nodeId);
+    if (attachments.some((attachment) => attachment.placeholderId === placeholderId)) continue;
+    attachments.push({
+      id: nativeImagePlaceholderAttachmentId(placeholderId),
+      type: "image",
+      label: "Native generated image",
+      status: "generating",
+      placeholderId,
+      nodeId,
+    });
+  }
+
+  return {
+    ...message,
+    runId: message.runId ?? runId,
+    attachments,
+  };
+}
+
+function updateNativeImageGenerationAttachment(
+  messages: AgentMessage[],
+  runId: string,
+  nodeId: string,
+  update: (attachment: AgentMessageAttachment, placeholderId: string) => AgentMessageAttachment
+) {
+  const placeholderId = nativeImagePlaceholderId(runId, nodeId);
+  return messages.map((message) => {
+    if (message.runId !== runId || !message.attachments?.length) return message;
+
+    let changed = false;
+    const attachments = message.attachments.map((attachment) => {
+      if (attachment.type !== "image") return attachment;
+      if (attachment.placeholderId !== placeholderId && attachment.nodeId !== nodeId) return attachment;
+      changed = true;
+      return update(attachment, placeholderId);
+    });
+
+    return changed ? { ...message, attachments } : message;
+  });
+}
+
+function markNativeImageGenerationCompleted(messages: AgentMessage[], runId: string, result: AgentToolExecutionResult) {
+  const artifactId = result.artifactIds?.find((item) => item.trim());
+  return updateNativeImageGenerationAttachment(messages, runId, result.nodeId, (attachment, placeholderId) => ({
+    ...attachment,
+    id: attachment.id || nativeImagePlaceholderAttachmentId(placeholderId),
+    label: attachment.label || "Native generated image",
+    status: "completed",
+    placeholderId,
+    nodeId: result.nodeId,
+    ...(artifactId ? { artifactId } : {}),
+    ...(result.generatedImageUrl ? { imageUrl: result.generatedImageUrl } : {}),
+  }));
+}
+
+function markNativeImageGenerationFailed(messages: AgentMessage[], runId: string, nodeId: string) {
+  return updateNativeImageGenerationAttachment(messages, runId, nodeId, (attachment, placeholderId) =>
+    attachment.status === "completed"
+      ? attachment
+      : {
+          ...attachment,
+          id: attachment.id || nativeImagePlaceholderAttachmentId(placeholderId),
+          label: attachment.label || "Native generated image",
+          status: "failed",
+          placeholderId,
+          nodeId,
+        }
+  );
+}
+
 function createAssistantErrorMessage(content: string): AgentMessage {
   return {
     id: `agent_error_${Date.now()}_${crypto.randomUUID()}`,
@@ -2650,10 +2753,16 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         for (const item of settledResults) {
           if (item.toolResult) {
             toolResults.push(item.toolResult);
+            if (runId && item.toolCall.name === "run_image_generation") {
+              setMessages((current) => markNativeImageGenerationCompleted(current, runId, item.toolResult));
+            }
           }
           if (item.error) {
             hasFailure = true;
             failedNodeIds.push(item.toolCall.arguments.nodeId);
+            if (runId && item.toolCall.name === "run_image_generation") {
+              setMessages((current) => markNativeImageGenerationFailed(current, runId, item.toolCall.arguments.nodeId));
+            }
           }
         }
 
@@ -2693,6 +2802,9 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         try {
           const toolResult = await executeSingleToolCall(toolCall, availableNodes, availableEdges);
           toolResults.push(toolResult);
+          if (runId && toolCall.name === "run_image_generation") {
+            setMessages((current) => markNativeImageGenerationCompleted(current, runId, toolResult));
+          }
           if (runId) {
             const completedAt = new Date().toISOString();
             updateRunState(runId, (run) => ({
@@ -2717,6 +2829,9 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           config.addNotice(`${formatToolCallDisplayName(toolCall)}失败：${message}`);
           hasFailure = true;
           failedNodeIds.push(toolCall.arguments.nodeId);
+          if (runId && toolCall.name === "run_image_generation") {
+            setMessages((current) => markNativeImageGenerationFailed(current, runId, toolCall.arguments.nodeId));
+          }
           if (runId) {
             const completedAt = new Date().toISOString();
             updateRunState(runId, (run) => ({
@@ -3160,6 +3275,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           ...displayFields,
         }));
 
+        let activeStepToolCall: AgentToolCall | undefined;
         try {
           const output: Record<string, unknown> = {};
 
@@ -3187,7 +3303,13 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           if (step.toolCalls?.length) {
             const toolResults: AgentToolExecutionResult[] = [];
             for (const toolCall of step.toolCalls) {
-              toolResults.push(await executeSingleToolCall(toolCall, latestNodesRef.current, latestEdgesRef.current));
+              activeStepToolCall = toolCall;
+              const toolResult = await executeSingleToolCall(toolCall, latestNodesRef.current, latestEdgesRef.current);
+              toolResults.push(toolResult);
+              if (toolCall.name === "run_image_generation") {
+                setMessages((current) => markNativeImageGenerationCompleted(current, runId, toolResult));
+              }
+              activeStepToolCall = undefined;
             }
             if (toolResults.length === 1) {
               Object.assign(output, toolResults[0]);
@@ -3206,7 +3328,10 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           }));
           stepStatuses.set(step.stepId, "completed");
         } catch (stepError) {
-          const primaryToolCall = step.toolCalls?.[0];
+          const primaryToolCall = activeStepToolCall ?? step.toolCalls?.[0];
+          if (primaryToolCall?.name === "run_image_generation") {
+            setMessages((current) => markNativeImageGenerationFailed(current, runId, primaryToolCall.arguments.nodeId));
+          }
           const failedNode = primaryToolCall
             ? latestNodesRef.current.find((item) => item.id === primaryToolCall.arguments.nodeId)
             : undefined;
@@ -3483,6 +3608,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       setMessages(nextConversation);
 
       let beforeSnapshot: BeforeRunSnapshot | null = null;
+      let nativeImageGenerationForRun: { runId: string; nodeIds: string[] } | null = null;
       try {
         beforeSnapshot = captureBeforeRunSnapshot();
       } catch (snapshotError) {
@@ -3666,7 +3792,18 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           visualBriefTaskCorrectionOfNodeId: visualBriefInput.visualBriefTaskCorrectionOfNodeId,
           imageGenerationSettings,
         });
-        const assistantMessage = withVisualBriefTaskRefs(parsed.assistantMessage, visualBriefTaskRefs);
+        const nativeImageGenerationNodeIds = parsed.requiresConfirmation
+          ? []
+          : collectNativeImageGenerationNodeIds(parsed.toolCalls, parsed.plan);
+        nativeImageGenerationForRun = {
+          runId: parsed.run.id,
+          nodeIds: nativeImageGenerationNodeIds,
+        };
+        const assistantMessage = withNativeImageGenerationPlaceholders(
+          withVisualBriefTaskRefs(parsed.assistantMessage, visualBriefTaskRefs),
+          parsed.run.id,
+          nativeImageGenerationNodeIds
+        );
         setRuns((current) => [...current, parsed.run]);
         setActiveRun(parsed.run);
         setMessages((current) => [...current, assistantMessage]);
@@ -3713,6 +3850,17 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       } catch (nextError) {
         const messageText = sanitizeAgentUiErrorMessage(nextError);
         setError(messageText);
+        const failedNativeImageGenerationForRun = nativeImageGenerationForRun;
+        if (failedNativeImageGenerationForRun?.nodeIds.length) {
+          setMessages((current) =>
+            failedNativeImageGenerationForRun
+              ? failedNativeImageGenerationForRun.nodeIds.reduce(
+                  (messages, nodeId) => markNativeImageGenerationFailed(messages, failedNativeImageGenerationForRun.runId, nodeId),
+                  current
+                )
+              : current
+          );
+        }
         setMessages((current) => [...current, createAssistantErrorMessage(`出错了：${messageText}`)]);
       } finally {
         setIsSending(false);

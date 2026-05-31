@@ -12,10 +12,12 @@ import type { CodexSidecarChatFile, CodexSidecarChatSession } from "@/lib/codex-
 import type {
   CodexSidecarConnectionMode,
   CodexSidecarConnectionTestResult,
+  CodexSidecarModelInfo,
   CodexSidecarPublicSettings,
+  CodexSidecarRuntimePublicSettings,
 } from "@/lib/codex-sidecar/codex-settings-types";
 import { createEmptyAgentChatSession, deriveAgentChatSessionTitle } from "@/lib/workflow-agent/agent-chat-sessions";
-import type { AgentImageGenerationSettings, AgentMessage } from "@/lib/workflow-agent/agent-types";
+import type { AgentImageGenerationSettings, AgentMessage, AgentMessageProcessBlock } from "@/lib/workflow-agent/agent-types";
 import { getWorkflowAsset } from "../workflow-storage";
 
 type SendOptions = {
@@ -65,16 +67,23 @@ type CodexGeneratedImagePlacement = {
 };
 
 const SAVE_DEBOUNCE_MS = 350;
-const POLL_INTERVAL_MS = 500;
+const POLL_INTERVAL_MS = 250;
 const MAX_CODEX_REFERENCE_IMAGES = 6;
+const MAX_CODEX_PROCESS_BLOCKS = 80;
+const MAX_CODEX_PROCESS_TEXT_LENGTH = 8_000;
+const MAX_CODEX_PROCESS_NOTE_LENGTH = 700;
 const CODEX_IMAGE_GENERATING_TEXT = "\n\n正在生成图片...";
-const CODEX_IMAGE_SETTING_RATIOS = ["1:1", "3:4", "4:3", "2:3", "3:2", "4:5", "5:4", "16:9", "9:16", "21:9", "9:21"] as const;
+const CODEX_PRECREATE_IMAGE_PLACEHOLDERS: boolean = false;
+const CODEX_ATTACH_IMAGE_SETTINGS_HINT_EVERY_TURN: boolean = false;
+const CODEX_IMAGE_FIXED_RATIOS = ["1:1", "3:4", "4:3", "2:3", "3:2", "4:5", "5:4", "16:9", "9:16", "21:9", "9:21"] as const;
+const CODEX_IMAGE_SETTING_RATIOS = ["auto", ...CODEX_IMAGE_FIXED_RATIOS] as const;
 const CODEX_IMAGE_SETTING_RESOLUTIONS = ["1k", "2k", "4k"] as const;
+const CODEX_DEFAULT_MINIMUM_RESOLUTION: (typeof CODEX_IMAGE_SETTING_RESOLUTIONS)[number] = "2k";
 const CODEX_IMAGE_SETTING_QUALITIES = ["low", "medium", "high"] as const;
 const CODEX_IMAGE_SETTING_MULTIPLIERS = ["1x", "2x", "4x", "8x"] as const;
 const CODEX_TARGET_SIZE_BY_RESOLUTION_AND_RATIO: Record<
   (typeof CODEX_IMAGE_SETTING_RESOLUTIONS)[number],
-  Record<(typeof CODEX_IMAGE_SETTING_RATIOS)[number], string>
+  Record<(typeof CODEX_IMAGE_FIXED_RATIOS)[number], string>
 > = {
   "1k": {
     "1:1": "1024x1024",
@@ -388,9 +397,25 @@ function includesOption<T extends readonly string[]>(options: T, value: unknown)
   return typeof value === "string" && (options as readonly string[]).includes(value);
 }
 
-function normalizeCodexImageGenerationSettings(settings?: AgentImageGenerationSettings) {
-  const aspectRatio = includesOption(CODEX_IMAGE_SETTING_RATIOS, settings?.aspectRatio) ? settings.aspectRatio : "1:1";
-  const resolution = includesOption(CODEX_IMAGE_SETTING_RESOLUTIONS, settings?.resolution) ? settings.resolution : "1k";
+function hasExplicitCodex4kRequest(text: string) {
+  const normalized = text.toLowerCase().replace(/[ｋ]/g, "k");
+  return /(?:^|[^\da-z])4\s*k(?:$|[^\da-z])/.test(normalized) || /(?:4|四)\s*千/.test(normalized);
+}
+
+function isCodexFixedAspectRatio(value: string): value is (typeof CODEX_IMAGE_FIXED_RATIOS)[number] {
+  return includesOption(CODEX_IMAGE_FIXED_RATIOS, value);
+}
+
+function normalizeCodexImageGenerationSettings(settings?: AgentImageGenerationSettings, requestText = "") {
+  const aspectRatio = includesOption(CODEX_IMAGE_SETTING_RATIOS, settings?.aspectRatio) ? settings.aspectRatio : "auto";
+  const selectedResolution = includesOption(CODEX_IMAGE_SETTING_RESOLUTIONS, settings?.resolution)
+    ? settings.resolution
+    : CODEX_DEFAULT_MINIMUM_RESOLUTION;
+  const resolution = hasExplicitCodex4kRequest(requestText)
+    ? "4k"
+    : selectedResolution === "4k"
+      ? "4k"
+      : CODEX_DEFAULT_MINIMUM_RESOLUTION;
   const quality = includesOption(CODEX_IMAGE_SETTING_QUALITIES, settings?.quality) ? settings.quality : "medium";
   const multiplier = includesOption(CODEX_IMAGE_SETTING_MULTIPLIERS, settings?.multiplier) ? settings.multiplier : "1x";
   const model = typeof settings?.model === "string" && settings.model.trim() ? settings.model.trim() : "";
@@ -403,21 +428,79 @@ function normalizeCodexImageGenerationSettings(settings?: AgentImageGenerationSe
     quality,
     multiplier,
     count,
-    targetSize: CODEX_TARGET_SIZE_BY_RESOLUTION_AND_RATIO[resolution][aspectRatio],
+    targetSize: isCodexFixedAspectRatio(aspectRatio) ? CODEX_TARGET_SIZE_BY_RESOLUTION_AND_RATIO[resolution][aspectRatio] : null,
   };
 }
 
-function buildCodexImageSettingsInstruction(settings?: AgentImageGenerationSettings) {
+function describeCodexAspectRatio(aspectRatio: string) {
+  if (aspectRatio === "21:9") return "21:9 ultra-wide horizontal landscape frame";
+  if (aspectRatio === "16:9") return "16:9 wide horizontal landscape frame";
+  if (aspectRatio === "9:21") return "9:21 ultra-tall vertical mobile frame";
+  if (aspectRatio === "9:16") return "9:16 vertical mobile frame";
+  if (aspectRatio === "1:1") return "1:1 square frame";
+  const [width, height] = aspectRatio.split(":").map((part) => Number.parseFloat(part));
+  if (Number.isFinite(width) && Number.isFinite(height) && height > 0) {
+    return width > height ? `${aspectRatio} horizontal frame` : width < height ? `${aspectRatio} vertical frame` : `${aspectRatio} square frame`;
+  }
+  return `${aspectRatio} frame`;
+}
+
+function codexOrientationGuard(aspectRatio: string) {
+  const [width, height] = aspectRatio.split(":").map((part) => Number.parseFloat(part));
+  if (!Number.isFinite(width) || !Number.isFinite(height) || height <= 0) return "";
+  if (width / height >= 1.6) {
+    return "The final image must be landscape/wide. Do not create a portrait, tall, or square image; if the subject is a person, place the person inside a wide scene with enough horizontal environment.";
+  }
+  if (height / width >= 1.6) {
+    return "The final image must be vertical/tall. Do not create a landscape, wide, or square image.";
+  }
+  return "";
+}
+
+function codexPlaceholderSizeForSettings(settings?: AgentImageGenerationSettings) {
   const normalized = normalizeCodexImageGenerationSettings(settings);
+  if (!normalized.targetSize) return { w: 320, h: 320 };
+  const [width, height] = normalized.targetSize.split("x").map((part) => Number.parseFloat(part));
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return { w: 320, h: 320 };
+  const maxSide = 360;
+  const minSide = 120;
+  if (width >= height) {
+    return { w: maxSide, h: Math.max(minSide, Math.round(maxSide * (height / width))) };
+  }
+  return { w: Math.max(minSide, Math.round(maxSide * (width / height))), h: maxSide };
+}
+
+function buildCodexImageSettingsInstruction(settings?: AgentImageGenerationSettings, requestText = "") {
+  const normalized = normalizeCodexImageGenerationSettings(settings, requestText);
+  const orientationGuard = codexOrientationGuard(normalized.aspectRatio);
+  const targetSizeDescription = normalized.targetSize
+    ? `${normalized.resolution.toUpperCase()} (${normalized.targetSize})`
+    : normalized.resolution.toUpperCase();
+  const finalDeliveryTier = normalized.resolution.toUpperCase();
+  const finalTargetLine = normalized.targetSize
+    ? `- Exact final target size: ${targetSizeDescription}.`
+    : `- Final target size: ${finalDeliveryTier} tier, preserving the generated image's natural aspect ratio.`;
   const lines = [
-    "Minflow image generation preferences:",
-    `- Aspect ratio: ${normalized.aspectRatio}.`,
-    `- Target output size/resolution: ${normalized.resolution.toUpperCase()} (${normalized.targetSize}).`,
-    `- Quality: ${normalized.quality}.`,
-    `- Requested output count: ${normalized.count} image${normalized.count === 1 ? "" : "s"}.`,
-    "Treat these as strict user requirements when you generate or edit images. Use attached Minflow reference images as visual references when present.",
+    "Minflow image output preferences:",
+    "Only apply these preferences if you independently decide this turn needs image generation or image editing. Ignore them for normal chat, image analysis, or prompt-writing requests.",
+    ...(normalized.aspectRatio === "auto" ? [] : [`- Preferred aspect ratio: ${describeCodexAspectRatio(normalized.aspectRatio)}.`]),
+    "Final image delivery workflow:",
+    "- Generate a high-quality base image.",
+    `- Use local high-quality super-resolution/upscaling to reach the required final ${finalDeliveryTier} finished image.`,
+    "- Verify the final image dimensions and visual clarity before delivering it.",
+    "- Deliver only the final upscaled finished image to Minflow; raw/default imageGeneration output is a private intermediate and must never become a Minflow canvas image, chat thumbnail, history asset, or final answer. Minflow has no 1K fallback path.",
+    "- Save the final finished image under the working directory, preferably in outputs/.",
+    "- After the final file is ready, include exactly one marker per final image: MINFLOW_FINAL_IMAGE: <relative-or-absolute-path-to-final-image>.",
+    "- Do not use MINFLOW_FINAL_IMAGE for the raw/default 1K source image.",
+    "- After providing the final image marker and a short final answer, stop instead of continuing to search or retry.",
+    "- Do not narrate repeated progress steps in the final answer. Keep the visible final answer short.",
+    `- Final delivery tier: ${finalDeliveryTier}.`,
+    finalTargetLine,
+    `- Preferred output count: ${normalized.count} image${normalized.count === 1 ? "" : "s"}.`,
+    "Do not call an image-generation tool only because these preferences are present. If you do use an image tool, the image returned to Minflow should be the final upscaled finished image.",
   ];
-  if (normalized.model) lines.splice(1, 0, `- Preferred image model: ${normalized.model}.`);
+  if (normalized.model) lines.splice(2, 0, `- Preferred image model if the tool supports choosing one: ${normalized.model}.`);
+  if (orientationGuard) lines.push(`- Composition preference: ${orientationGuard}`);
   return lines.join("\n");
 }
 
@@ -426,9 +509,12 @@ function buildCodexRequestText(input: {
   attachments?: AgentMessage["attachments"];
   imageGenerationSettings?: AgentImageGenerationSettings;
 }) {
-  if (!isLikelyCodexImageGenerationRequest(input.text, input.attachments)) return input.text;
+  if (!input.imageGenerationSettings) return input.text;
+  if (!CODEX_ATTACH_IMAGE_SETTINGS_HINT_EVERY_TURN && !isLikelyCodexImageGenerationRequest(input.text, input.attachments)) {
+    return input.text;
+  }
 
-  return `${input.text}\n\n${buildCodexImageSettingsInstruction(input.imageGenerationSettings)}`;
+  return `${input.text}\n\nAdditional Minflow context:\n${buildCodexImageSettingsInstruction(input.imageGenerationSettings, input.text)}`;
 }
 
 function createEmptyCodexSession(): CodexSidecarChatSession {
@@ -520,6 +606,376 @@ function findAssistantMessageIndex(messages: AgentMessage[], targetMessageId?: s
   return -1;
 }
 
+function hasAssistantMessagePayload(message?: AgentMessage | null) {
+  return Boolean(message?.content.trim() || message?.attachments?.length || message?.processBlocks?.length);
+}
+
+function withActiveProcessMeta(message: AgentMessage): AgentMessage {
+  return {
+    ...message,
+    processMeta: {
+      ...(message.processMeta ?? {}),
+      startedAt: message.processMeta?.startedAt ?? Date.now(),
+      collapsed: false,
+    },
+  };
+}
+
+function withActiveProcessMetaUnlessCompleted(message: AgentMessage): AgentMessage {
+  return message.processMeta?.completedAt ? message : withActiveProcessMeta(message);
+}
+
+function withCompletedProcessMeta(message: AgentMessage, completedAt = Date.now()): AgentMessage {
+  const createdAtMs = new Date(message.createdAt).getTime();
+  return {
+    ...message,
+    processMeta: {
+      ...(message.processMeta ?? {}),
+      startedAt: message.processMeta?.startedAt ?? (Number.isFinite(createdAtMs) ? createdAtMs : completedAt),
+      completedAt,
+      collapsed: true,
+    },
+  };
+}
+
+function sanitizeCodexProcessText(value: string, limit = MAX_CODEX_PROCESS_TEXT_LENGTH) {
+  return value
+    .replace(/data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=._:-]+/gi, "[data-url-redacted]")
+    .replace(/\b[A-Za-z0-9+/]{160,}={0,2}\b/g, "[base64-redacted]")
+    .replace(/(authorization|api[-_ ]?key|token)\s*[:=]\s*['"]?[^'"\s]+/gi, "$1=[redacted]")
+    .slice(0, limit);
+}
+
+function trimCodexProcessText(value: string | null | undefined, limit = MAX_CODEX_PROCESS_NOTE_LENGTH) {
+  return sanitizeCodexProcessText(value ?? "", limit).trim();
+}
+
+function boundedProcessBlocks(blocks: AgentMessageProcessBlock[]) {
+  return blocks.slice(-MAX_CODEX_PROCESS_BLOCKS);
+}
+
+function appendAssistantProcessBlock(
+  messages: AgentMessage[],
+  block: AgentMessageProcessBlock,
+  targetMessageId?: string | null
+) {
+  const next = [...messages];
+  const index = findAssistantMessageIndex(next, targetMessageId);
+  if (index >= 0) {
+    const message = next[index];
+    next[index] = withActiveProcessMeta({
+      ...message,
+      processBlocks: boundedProcessBlocks([...(message.processBlocks ?? []), block]),
+    });
+    return next;
+  }
+
+  next.push({
+    id: createMessageId("codex_assistant_message"),
+    role: "assistant",
+    content: "",
+    createdAt: new Date().toISOString(),
+    processBlocks: [block],
+    processMeta: {
+      startedAt: Date.now(),
+      collapsed: false,
+    },
+  });
+  return next;
+}
+
+function appendAssistantThinkingStart(messages: AgentMessage[], targetMessageId?: string | null) {
+  return appendAssistantProcessBlock(
+    messages,
+    {
+      id: createMessageId("codex_thinking"),
+      type: "thinking",
+      text: "",
+      active: true,
+      startedAt: Date.now(),
+      collapsed: false,
+    },
+    targetMessageId
+  );
+}
+
+function appendAssistantThinkingDelta(messages: AgentMessage[], text: string, targetMessageId?: string | null) {
+  const delta = sanitizeCodexProcessText(text);
+  if (!delta) return messages;
+  const next = [...messages];
+  const index = findAssistantMessageIndex(next, targetMessageId);
+  if (index < 0) {
+    return appendAssistantProcessBlock(
+      messages,
+      {
+        id: createMessageId("codex_thinking"),
+        type: "thinking",
+        text: delta,
+        active: true,
+        startedAt: Date.now(),
+        collapsed: false,
+      },
+      targetMessageId
+    );
+  }
+
+  const message = next[index];
+  const blocks = [...(message.processBlocks ?? [])];
+  let thinkingIndex = -1;
+  for (let blockIndex = blocks.length - 1; blockIndex >= 0; blockIndex -= 1) {
+    const block = blocks[blockIndex];
+    if (block.type === "thinking" && block.active) {
+      thinkingIndex = blockIndex;
+      break;
+    }
+  }
+
+  if (thinkingIndex < 0) {
+    blocks.push({
+      id: createMessageId("codex_thinking"),
+      type: "thinking",
+      text: delta,
+      active: true,
+      startedAt: Date.now(),
+      collapsed: false,
+    });
+  } else {
+    const block = blocks[thinkingIndex];
+    if (block.type === "thinking") {
+      blocks[thinkingIndex] = {
+        ...block,
+        text: sanitizeCodexProcessText(`${block.text}${delta}`),
+      };
+    }
+  }
+
+  next[index] = withActiveProcessMeta({ ...message, processBlocks: boundedProcessBlocks(blocks) });
+  return next;
+}
+
+function stopAssistantThinkingBlock(messages: AgentMessage[], targetMessageId?: string | null) {
+  const next = [...messages];
+  const index = findAssistantMessageIndex(next, targetMessageId);
+  if (index < 0) return messages;
+  const message = next[index];
+  const blocks = [...(message.processBlocks ?? [])];
+  for (let blockIndex = blocks.length - 1; blockIndex >= 0; blockIndex -= 1) {
+    const block = blocks[blockIndex];
+    if (block.type === "thinking" && block.active) {
+      const startedAt = block.startedAt ?? Date.now();
+      blocks[blockIndex] = {
+        ...block,
+        active: false,
+        durationMs: Math.max(0, Date.now() - startedAt),
+        collapsed: true,
+      };
+      next[index] = withActiveProcessMeta({ ...message, processBlocks: blocks });
+      return next;
+    }
+  }
+  return messages;
+}
+
+function codexToolBlockId(toolUseId: string) {
+  const safeId = toolUseId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  return `codex_tool_${safeId || Date.now().toString(36)}`;
+}
+
+function appendAssistantToolStart(
+  messages: AgentMessage[],
+  toolUseId: string,
+  name: string,
+  detail?: string | null,
+  targetMessageId?: string | null
+) {
+  const next = [...messages];
+  const index = findAssistantMessageIndex(next, targetMessageId);
+  const cleanToolUseId = toolUseId || createMessageId("codex_tool_use");
+  const cleanName = trimCodexProcessText(name, 160) || "Tool";
+  const cleanDetail = trimCodexProcessText(detail, MAX_CODEX_PROCESS_NOTE_LENGTH);
+  const block: AgentMessageProcessBlock = {
+    id: codexToolBlockId(cleanToolUseId),
+    type: "tool",
+    toolUseId: cleanToolUseId,
+    name: cleanName,
+    status: "running",
+    ...(cleanDetail ? { detail: cleanDetail } : {}),
+  };
+  if (index < 0) return appendAssistantProcessBlock(messages, block, targetMessageId);
+
+  const message = next[index];
+  const blocks = message.processBlocks ?? [];
+  const existingIndex = blocks.findIndex((item) => item.type === "tool" && item.toolUseId === cleanToolUseId);
+  const processBlocks =
+    existingIndex >= 0
+      ? blocks.map((item, itemIndex) => (itemIndex === existingIndex ? { ...block, result: item.type === "tool" ? item.result : null } : item))
+      : [...blocks, block];
+  next[index] = withActiveProcessMeta({ ...message, processBlocks: boundedProcessBlocks(processBlocks) });
+  return next;
+}
+
+function markAssistantToolDone(
+  messages: AgentMessage[],
+  toolUseId: string,
+  result?: string | null,
+  targetMessageId?: string | null
+) {
+  if (!toolUseId) return messages;
+  const next = [...messages];
+  const index = findAssistantMessageIndex(next, targetMessageId);
+  if (index < 0) return messages;
+  const message = next[index];
+  const cleanResult = trimCodexProcessText(result, MAX_CODEX_PROCESS_NOTE_LENGTH);
+  const processBlocks = (message.processBlocks ?? []).map((block) =>
+    block.type === "tool" && block.toolUseId === toolUseId
+      ? {
+          ...block,
+          status: "done" as const,
+          ...(cleanResult ? { result: cleanResult } : {}),
+        }
+      : block
+  );
+  next[index] = withActiveProcessMeta({ ...message, processBlocks });
+  return next;
+}
+
+function referenceDisplayPath(value: string) {
+  const normalized = value.replace(/\\/g, "/");
+  const referenceIndex = normalized.lastIndexOf("references/");
+  if (referenceIndex >= 0) return normalized.slice(referenceIndex);
+  return normalized.split("/").filter(Boolean).at(-1) ?? normalized;
+}
+
+function appendAssistantReferenceImagesNote(messages: AgentMessage[], paths: string[], targetMessageId?: string | null) {
+  const displayPaths = paths.map(referenceDisplayPath).filter(Boolean);
+  if (displayPaths.length === 0) return messages;
+  const visiblePaths = displayPaths.slice(0, 3).join(", ");
+  const extraCount = displayPaths.length > 3 ? ` +${displayPaths.length - 3}` : "";
+  return appendAssistantProcessBlock(
+    messages,
+    {
+      id: createMessageId("codex_reference_note"),
+      type: "note",
+      level: "info",
+      text: trimCodexProcessText(`Read ${visiblePaths}${extraCount}`),
+    },
+    targetMessageId
+  );
+}
+
+function appendAssistantProcessNote(
+  messages: AgentMessage[],
+  level: "info" | "warn" | "error",
+  text: string,
+  targetMessageId?: string | null
+) {
+  const cleanText = trimCodexProcessText(text);
+  if (!cleanText) return messages;
+  return appendAssistantProcessBlock(
+    messages,
+    {
+      id: createMessageId("codex_process_note"),
+      type: "note",
+      level,
+      text: cleanText,
+    },
+    targetMessageId
+  );
+}
+
+function appendAssistantPlanBlock(
+  messages: AgentMessage[],
+  explanation: string | null | undefined,
+  steps: { step: string; status: string }[],
+  targetMessageId?: string | null
+) {
+  const cleanExplanation = trimCodexProcessText(explanation, MAX_CODEX_PROCESS_NOTE_LENGTH);
+  const cleanSteps = steps
+    .map((step) => ({
+      step: trimCodexProcessText(step.step, 300),
+      status: trimCodexProcessText(step.status, 60) || "pending",
+    }))
+    .filter((step) => step.step)
+    .slice(0, 12);
+  if (!cleanExplanation && cleanSteps.length === 0) return messages;
+
+  const next = [...messages];
+  const index = findAssistantMessageIndex(next, targetMessageId);
+  const block: AgentMessageProcessBlock = {
+    id: createMessageId("codex_plan"),
+    type: "plan",
+    ...(cleanExplanation ? { explanation: cleanExplanation } : {}),
+    steps: cleanSteps,
+  };
+  if (index < 0) return appendAssistantProcessBlock(messages, block, targetMessageId);
+
+  const message = next[index];
+  const blocks = [...(message.processBlocks ?? [])];
+  let lastPlanIndex = -1;
+  for (let blockIndex = blocks.length - 1; blockIndex >= 0; blockIndex -= 1) {
+    if (blocks[blockIndex].type === "plan") {
+      lastPlanIndex = blockIndex;
+      break;
+    }
+  }
+  if (lastPlanIndex >= 0) {
+    blocks[lastPlanIndex] = { ...block, id: blocks[lastPlanIndex].id };
+  } else {
+    blocks.push(block);
+  }
+  next[index] = withActiveProcessMeta({ ...message, processBlocks: boundedProcessBlocks(blocks) });
+  return next;
+}
+
+function settleAssistantProcessBlocks(messages: AgentMessage[], targetMessageId?: string | null) {
+  const next = [...messages];
+  const index = findAssistantMessageIndex(next, targetMessageId);
+  if (index < 0) return messages;
+  const message = next[index];
+  const completedAt = Date.now();
+  const processBlocks = (message.processBlocks ?? []).map((block) => {
+    if (block.type === "thinking" && block.active) {
+      const startedAt = block.startedAt ?? completedAt;
+      return {
+        ...block,
+        active: false,
+        durationMs: Math.max(0, completedAt - startedAt),
+        collapsed: true,
+      };
+    }
+    if (block.type === "tool" && block.status === "running") {
+      return { ...block, status: "done" as const };
+    }
+    return block;
+  });
+  next[index] = withCompletedProcessMeta({ ...message, processBlocks }, completedAt);
+  return next;
+}
+
+function hasActiveAssistantProcess(message: AgentMessage) {
+  return Boolean(
+    message.processBlocks?.some(
+      (block) => (block.type === "thinking" && block.active) || (block.type === "tool" && block.status === "running")
+    ) || message.attachments?.some((attachment) => attachment.type === "image" && attachment.status === "generating")
+  );
+}
+
+function findLatestActiveAssistantMessageId(messages: AgentMessage[]) {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role !== "assistant") continue;
+    if (hasActiveAssistantProcess(message)) return message.id;
+  }
+  return null;
+}
+
+function settleAllActiveAssistantProcessBlocks(messages: AgentMessage[]) {
+  return messages.reduce((nextMessages, message) => {
+    if (message.role !== "assistant" || !hasActiveAssistantProcess(message)) return nextMessages;
+    return settleAssistantProcessBlocks(nextMessages, message.id);
+  }, messages);
+}
+
 function appendAssistantText(messages: AgentMessage[], text: string, targetMessageId?: string | null) {
   if (!text) return messages;
   const next = [...messages];
@@ -542,11 +998,11 @@ function appendAssistantText(messages: AgentMessage[], text: string, targetMessa
 function removeEmptyAssistantMessage(messages: AgentMessage[], targetMessageId?: string | null) {
   if (targetMessageId) {
     const target = messages.find((message) => message.id === targetMessageId);
-    if (target?.role !== "assistant" || target.content.trim() || target.attachments?.length) return messages;
+    if (target?.role !== "assistant" || hasAssistantMessagePayload(target)) return messages;
     return messages.filter((message) => message.id !== targetMessageId);
   }
   const tail = messages.at(-1);
-  if (tail?.role !== "assistant" || tail.content.trim() || tail.attachments?.length) return messages;
+  if (tail?.role !== "assistant" || hasAssistantMessagePayload(tail)) return messages;
   return messages.slice(0, -1);
 }
 
@@ -590,7 +1046,7 @@ function appendAssistantImageGenerationStarted(
             : existing
         )
       : [...existingAttachments, attachment];
-    next[index] = { ...message, attachments };
+    next[index] = withActiveProcessMeta({ ...message, attachments });
     return next;
   }
   next.push({
@@ -599,6 +1055,10 @@ function appendAssistantImageGenerationStarted(
     content: "",
     createdAt: new Date().toISOString(),
     attachments: [attachment],
+    processMeta: {
+      startedAt: Date.now(),
+      collapsed: false,
+    },
   });
   return next;
 }
@@ -614,6 +1074,10 @@ function hasCodexImageAttachment(messages: AgentMessage[], eventId: number, plac
       (attachment) => attachment.id === attachmentId || (placeholderId && attachment.placeholderId === placeholderId && attachment.status === "completed")
     )
   );
+}
+
+function isFinalCodexGeneratedImageEvent(event: CodexSidecarGeneratedImageEvent) {
+  return event.final === true && event.source === "final-marker" && typeof event.savedPath === "string" && event.savedPath.trim().length > 0;
 }
 
 function appendAssistantGeneratedImage(
@@ -648,11 +1112,11 @@ function appendAssistantGeneratedImage(
           : [...existingAttachments, attachment]
         : [...existingAttachments, attachment]
       : existingAttachments;
-    next[index] = {
+    next[index] = withActiveProcessMetaUnlessCompleted({
       ...message,
       content: removeCodexImageGeneratingText(message.content),
       ...(attachments?.length ? { attachments } : {}),
-    };
+    });
     return next;
   }
 
@@ -662,6 +1126,10 @@ function appendAssistantGeneratedImage(
     content: "",
     createdAt: new Date().toISOString(),
     ...(attachment ? { attachments: [attachment] } : {}),
+    processMeta: {
+      startedAt: Date.now(),
+      collapsed: false,
+    },
   });
   return next;
 }
@@ -675,7 +1143,7 @@ function markAssistantGeneratedImageFailed(messages: AgentMessage[], placeholder
   const attachments = message.attachments?.map((attachment) =>
     attachment.placeholderId === placeholderId ? { ...attachment, status: "failed" as const } : attachment
   );
-  next[index] = { ...message, ...(attachments?.length ? { attachments } : {}) };
+  next[index] = withActiveProcessMetaUnlessCompleted({ ...message, ...(attachments?.length ? { attachments } : {}) });
   return next;
 }
 
@@ -764,6 +1232,7 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
   const [isDetecting, setIsDetecting] = useState(false);
   const [connectionSettings, setConnectionSettings] = useState<CodexSidecarPublicSettings | null>(null);
   const [connectionSettingsLoaded, setConnectionSettingsLoaded] = useState(false);
+  const [codexModels, setCodexModels] = useState<CodexSidecarModelInfo[]>([]);
   const [isTestingConnection, setIsTestingConnection] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -804,6 +1273,7 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
     );
     setChat(normalizeState(payload.codexChat));
     setLoadedProjectId(effectiveProjectId);
+    setCodexModels([]);
     cursorRef.current = -1;
     startKeyRef.current = "";
     autoDetectKeyRef.current = "";
@@ -848,6 +1318,7 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
   const saveConnectionSettings = useCallback(
     async (input: {
       mode?: CodexSidecarConnectionMode;
+      runtime?: Partial<CodexSidecarRuntimePublicSettings>;
       independent?: { baseUrl?: string; apiKey?: string; model?: string; clearApiKey?: boolean };
     }) => {
       const payload = await fetchJson<{ settings: CodexSidecarPublicSettings }>("/api/codex-sidecar/settings", {
@@ -897,6 +1368,27 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
     }
   }, []);
 
+  const refreshModels = useCallback(async () => {
+    try {
+      const payload = await fetchJson<{ models: CodexSidecarModelInfo[] }>(
+        `/api/codex-sidecar/models?projectId=${encodeURIComponent(effectiveProjectId)}`
+      );
+      setCodexModels(Array.isArray(payload.models) ? payload.models : []);
+      return payload.models;
+    } catch {
+      setCodexModels([]);
+      return [];
+    }
+  }, [effectiveProjectId]);
+
+  useEffect(() => {
+    if (!enabled || (status !== "ready" && status !== "running")) return;
+    const timer = window.setTimeout(() => {
+      void refreshModels();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [enabled, refreshModels, status]);
+
   const startSession = useCallback(async (modeOverride?: CodexSidecarConnectionMode) => {
     if (!enabled || loadedProjectId !== effectiveProjectId || !activeSession || !connectionSettingsLoaded) return;
     const mode = modeOverride ?? connectionModeRef.current;
@@ -920,7 +1412,8 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
         ? syncActiveSession(current, current.messages, threadPatchForConnectionMode(activeSession, mode, payload.session.threadId))
         : current
     );
-  }, [activeSession, connectionSettingsLoaded, effectiveProjectId, enabled, loadedProjectId]);
+    void refreshModels();
+  }, [activeSession, connectionSettingsLoaded, effectiveProjectId, enabled, loadedProjectId, refreshModels]);
 
   const handleEvents = useCallback((events: CodexSidecarEventEnvelope[]) => {
     if (events.length === 0) return;
@@ -928,6 +1421,7 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
       let next = current;
       for (const envelope of events) {
         if (envelope.sessionId !== next.activeSessionId) continue;
+        const targetMessageId = activeAssistantMessageIdRef.current;
         switch (envelope.event.kind) {
           case "sessionInit":
             next = syncActiveSession(
@@ -941,7 +1435,84 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
             );
             break;
           case "textDelta":
-            next = syncActiveSession(next, appendAssistantText(next.messages, envelope.event.text, activeAssistantMessageIdRef.current));
+            next = syncActiveSession(next, appendAssistantText(next.messages, envelope.event.text, targetMessageId));
+            break;
+          case "referenceImages":
+            if (!targetMessageId) break;
+            next = syncActiveSession(
+              next,
+              appendAssistantReferenceImagesNote(next.messages, envelope.event.paths, targetMessageId)
+            );
+            break;
+          case "thinkingStart":
+            if (!targetMessageId) break;
+            next = syncActiveSession(next, appendAssistantThinkingStart(next.messages, targetMessageId));
+            break;
+          case "thinkingDelta":
+            if (!targetMessageId) break;
+            next = syncActiveSession(next, appendAssistantThinkingDelta(next.messages, envelope.event.text, targetMessageId));
+            break;
+          case "thinkingStop":
+            if (!targetMessageId) break;
+            next = syncActiveSession(next, stopAssistantThinkingBlock(next.messages, targetMessageId));
+            break;
+          case "toolStart":
+            if (!targetMessageId) break;
+            next = syncActiveSession(
+              next,
+              appendAssistantToolStart(
+                next.messages,
+                envelope.event.toolUseId,
+                envelope.event.toolName,
+                envelope.event.detail,
+                targetMessageId
+              )
+            );
+            break;
+          case "toolStop":
+            if (!targetMessageId) break;
+            next = syncActiveSession(next, markAssistantToolDone(next.messages, envelope.event.toolUseId, null, targetMessageId));
+            break;
+          case "toolResult":
+            if (!targetMessageId) break;
+            next = syncActiveSession(
+              next,
+              markAssistantToolDone(next.messages, envelope.event.toolUseId, envelope.event.content, targetMessageId)
+            );
+            break;
+          case "planUpdated":
+            if (!targetMessageId) break;
+            next = syncActiveSession(
+              next,
+              appendAssistantPlanBlock(
+                next.messages,
+                envelope.event.explanation,
+                envelope.event.steps,
+                targetMessageId
+              )
+            );
+            break;
+          case "log":
+            if (!targetMessageId) break;
+            if (envelope.event.level !== "info") {
+              next = syncActiveSession(
+                next,
+                appendAssistantProcessNote(
+                  next.messages,
+                  envelope.event.level,
+                  envelope.event.message,
+                  targetMessageId
+                )
+              );
+            }
+            break;
+          case "turnComplete":
+          case "error":
+          case "sessionComplete":
+            next = syncActiveSession(
+              next,
+              targetMessageId ? settleAssistantProcessBlocks(next.messages, targetMessageId) : settleAllActiveAssistantProcessBlocks(next.messages)
+            );
             break;
           default:
             break;
@@ -986,6 +1557,7 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
         case "imageGenerated": {
           if (!isActiveSessionEvent) break;
           const event = envelope.event;
+          if (!isFinalCodexGeneratedImageEvent(event)) break;
           if (handledImageEventIdsRef.current.has(envelope.id)) break;
           if (hasCodexImageAttachment(chatRef.current.messages, envelope.id, event.placeholderId)) break;
           handledImageEventIdsRef.current.add(envelope.id);
@@ -1247,7 +1819,7 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
       turnSubmittedRef.current = false;
       setIsSending(true);
       setError(null);
-      const anticipatedImagePlaceholderId = isLikelyCodexImageGenerationRequest(rawRequestText, options?.attachments)
+      const anticipatedImagePlaceholderId = CODEX_PRECREATE_IMAGE_PLACEHOLDERS && isLikelyCodexImageGenerationRequest(rawRequestText, options?.attachments)
         ? createCodexImagePlaceholderId()
         : null;
       const userMessage: AgentMessage = {
@@ -1262,6 +1834,10 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
         role: "assistant",
         content: "",
         createdAt: new Date().toISOString(),
+        processMeta: {
+          startedAt: Date.now(),
+          collapsed: false,
+        },
       };
       activeAssistantMessageIdRef.current = assistantMessage.id;
       if (anticipatedImagePlaceholderId) {
@@ -1278,13 +1854,14 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
         );
       });
       if (anticipatedImagePlaceholderId) {
+        const placeholderSize = codexPlaceholderSizeForSettings(options?.imageGenerationSettings);
         const event: CodexSidecarGenerationStartedEvent = {
           kind: "generationStarted",
           placeholderId: anticipatedImagePlaceholderId,
           x: 0,
           y: 0,
-          w: 320,
-          h: 320,
+          w: placeholderSize.w,
+          h: placeholderSize.h,
         };
         const handler = onImageGenerationStartedRef.current;
         if (handler) {
@@ -1350,8 +1927,29 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
   }, [loadChat]);
 
   const interrupt = useCallback(async () => {
+    const targetMessageId = activeAssistantMessageIdRef.current ?? findLatestActiveAssistantMessageId(chatRef.current.messages);
+    const pendingPlaceholderIds = Array.from(pendingImagePlaceholderIdsRef.current);
+    const placeholderTargets = new Map(assistantMessageIdByPlaceholderRef.current);
     setIsSending(false);
     turnSubmittedRef.current = false;
+    activeAssistantMessageIdRef.current = null;
+    startKeyRef.current = "";
+    autoDetectKeyRef.current = "";
+    pendingImagePlaceholderIdsRef.current.clear();
+    assistantMessageIdByPlaceholderRef.current.clear();
+    setStatus("stopped");
+    setError(null);
+    setChat((current) => {
+      if (!targetMessageId && pendingPlaceholderIds.length === 0) return current;
+      const settledMessages = targetMessageId ? settleAssistantProcessBlocks(current.messages, targetMessageId) : current.messages;
+      const messagesWithFailedPlaceholders = pendingPlaceholderIds.reduce((messages, placeholderId) => {
+        return markAssistantGeneratedImageFailed(messages, placeholderId, placeholderTargets.get(placeholderId) ?? targetMessageId);
+      }, settledMessages);
+      return syncActiveSession(
+        current,
+        targetMessageId ? removeEmptyAssistantMessage(messagesWithFailedPlaceholders, targetMessageId) : messagesWithFailedPlaceholders
+      );
+    });
     await fetchJson("/api/codex-sidecar/interrupt", {
       method: "POST",
       body: JSON.stringify({ projectId: effectiveProjectId }),
@@ -1397,11 +1995,13 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
     isDetecting,
     connectionSettings,
     connectionSettingsLoaded,
+    codexModels,
     isTestingConnection,
     saveConnectionSettings,
     testIndependentConnection,
     detect,
     reconnect,
+    refreshModels,
     stopSession,
     createChatSession,
     switchChatSession,

@@ -1074,6 +1074,10 @@ async function readImageUrlForCanvas(url: string, fileName: string): Promise<Pre
 }
 
 async function loadCodexGeneratedImage(projectId: string, event: CodexSidecarGeneratedImageEvent) {
+  if (!isFinalCodexCanvasImageEvent(event)) {
+    throw new Error("Codex image is not a final Minflow image.");
+  }
+
   const response = await fetch("/api/codex-sidecar/image", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1096,6 +1100,10 @@ async function loadCodexGeneratedImage(projectId: string, event: CodexSidecarGen
     dataUrl,
     fileName: typeof payload.fileName === "string" && payload.fileName.trim() ? payload.fileName.trim() : "codex-generated.png",
   };
+}
+
+function isFinalCodexCanvasImageEvent(event: CodexSidecarGeneratedImageEvent) {
+  return event.final === true && event.source === "final-marker" && typeof event.savedPath === "string" && event.savedPath.trim().length > 0;
 }
 
 function doFlowRectsOverlap(
@@ -5536,6 +5544,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
   const insertCodexGeneratedImageToCanvas = useCallback(
     async (event: CodexSidecarGeneratedImageEvent) => {
+      if (!isFinalCodexCanvasImageEvent(event)) return undefined;
+
       const targetProjectId = projectId ?? workflowIdRef.current ?? DEFAULT_CANVAS_ID;
       const loadedImage = await loadCodexGeneratedImage(targetProjectId, event);
       const dimensions: { width?: number; height?: number } = await readImageDimensions(loadedImage.dataUrl).catch(() => ({}));

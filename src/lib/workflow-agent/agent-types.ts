@@ -49,6 +49,46 @@ export type VisualAgentGenerationPlanRef = {
   sourceReferenceNodeIds: string[];
   createdAt: string;
 };
+export type AgentMessageProcessPlanStep = {
+  step: string;
+  status: string;
+};
+export type AgentMessageProcessBlock =
+  | {
+      id: string;
+      type: "thinking";
+      text: string;
+      active: boolean;
+      startedAt?: number;
+      durationMs?: number;
+      collapsed?: boolean;
+    }
+  | {
+      id: string;
+      type: "tool";
+      toolUseId: string;
+      name: string;
+      status: "running" | "done";
+      detail?: string | null;
+      result?: string | null;
+    }
+  | {
+      id: string;
+      type: "note";
+      level: "info" | "warn" | "error";
+      text: string;
+    }
+  | {
+      id: string;
+      type: "plan";
+      explanation?: string | null;
+      steps: AgentMessageProcessPlanStep[];
+    };
+export type AgentMessageProcessMeta = {
+  startedAt?: number;
+  completedAt?: number;
+  collapsed?: boolean;
+};
 export type AgentRunStatus =
   | "queued"
   | "running"
@@ -651,6 +691,8 @@ export type AgentMessage = {
   visualBriefTaskRefs?: VisualBriefTaskRef[];
   imageQuestionContext?: ImageQuestionContext;
   visualAgentGenerationPlan?: VisualAgentGenerationPlanRef;
+  processBlocks?: AgentMessageProcessBlock[];
+  processMeta?: AgentMessageProcessMeta;
 };
 
 export type WorkflowAgentRunRequest = {

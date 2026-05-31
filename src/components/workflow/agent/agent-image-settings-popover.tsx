@@ -8,14 +8,14 @@ type CompleteAgentImageGenerationSettings = Required<AgentImageGenerationSetting
 
 export const DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS: CompleteAgentImageGenerationSettings = {
   model: "gpt-image-2",
-  aspectRatio: "1:1",
+  aspectRatio: "auto",
   quality: "medium",
   resolution: "1k",
   multiplier: "1x",
 };
 
 const imageModels = ["gpt-image-2", "nano banana pro", "nano banana 2"] as const;
-const aspectRatios = ["1:1", "9:16", "16:9", "3:4", "4:3", "3:2", "2:3", "4:5", "5:4", "21:9", "9:21"] as const;
+const aspectRatios = ["auto", "1:1", "9:16", "16:9", "3:4", "4:3", "3:2", "2:3", "4:5", "5:4", "21:9", "9:21"] as const;
 const resolutions: Array<CompleteAgentImageGenerationSettings["resolution"]> = ["1k", "2k", "4k"];
 const qualityOptions: Array<{ value: CompleteAgentImageGenerationSettings["quality"]; label: string }> = [
   { value: "low", label: "低" },
@@ -30,10 +30,15 @@ const imageCountOptions: Array<{ value: CompleteAgentImageGenerationSettings["mu
 ];
 
 function getRatioIconClass(ratio: string) {
+  if (ratio === "auto") return "h-3 w-5 border-dashed";
   if (ratio === "1:1") return "h-3.5 w-3.5";
   if (ratio === "9:16" || ratio === "3:4" || ratio === "2:3" || ratio === "9:21") return "h-4 w-2.5";
   if (ratio === "16:9" || ratio === "4:3" || ratio === "3:2" || ratio === "21:9") return "h-2.5 w-4";
   return "h-3 w-4";
+}
+
+function getRatioLabel(ratio: string) {
+  return ratio === "auto" ? "自适应" : ratio;
 }
 
 export function normalizeAgentImageGenerationSettings(
@@ -110,11 +115,11 @@ export default function AgentImageSettingsPopover({
         }}
         aria-expanded={open}
         aria-label="出图设置"
-        title={`出图设置：${settings.model} · ${settings.aspectRatio} · ${settings.resolution.toUpperCase()} · ${qualityLabel} · ${countLabel}`}
+        title={`出图设置：${settings.model} · ${getRatioLabel(settings.aspectRatio)} · ${settings.resolution.toUpperCase()} · ${qualityLabel} · ${countLabel}`}
         className="inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 text-zinc-200 transition hover:bg-white/[0.08] hover:text-white"
       >
         <SlidersHorizontal className="h-3 w-3 text-[#52ffd5]" />
-        <span className="max-w-[78px] truncate">{settings.aspectRatio}</span>
+        <span className="max-w-[78px] truncate">{getRatioLabel(settings.aspectRatio)}</span>
         <ChevronDown className="h-3 w-3 text-zinc-500" />
       </button>
 
@@ -184,7 +189,7 @@ export default function AgentImageSettingsPopover({
                     }`}
                   >
                     <span className={`block rounded-[2px] border border-current ${getRatioIconClass(ratio)}`} />
-                    {ratio}
+                    {getRatioLabel(ratio)}
                   </button>
                 ))}
               </div>

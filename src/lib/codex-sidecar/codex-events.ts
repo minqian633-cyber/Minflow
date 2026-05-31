@@ -39,6 +39,8 @@ export type CodexSidecarEvent =
       result?: string | null;
       caption?: string | null;
       placeholderId?: string | null;
+      final?: boolean;
+      source?: "final-marker";
     }
   | { kind: "permissionRequest"; requestId: number; summary: string }
   | { kind: "turnComplete"; status: string; error?: string | null }

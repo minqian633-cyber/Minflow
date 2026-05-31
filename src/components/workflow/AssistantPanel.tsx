@@ -32,7 +32,12 @@ import type {
 import type {
   CodexSidecarConnectionMode,
   CodexSidecarConnectionTestResult,
+  CodexSidecarModel,
+  CodexSidecarModelInfo,
   CodexSidecarPublicSettings,
+  CodexSidecarReasoningEffort,
+  CodexSidecarRuntimePublicSettings,
+  CodexSidecarServiceTier,
 } from "@/lib/codex-sidecar/codex-settings-types";
 import {
   getWorkflowAgentTemplatePreviewSummary,
@@ -68,6 +73,74 @@ const AGENT_PANEL_STORAGE_KEY = "minflow.agentPanel.width";
 const AGENT_ENGINE_STORAGE_KEY = "minflow.agentPanel.engine";
 
 type AgentEngineId = "minflow" | "codex";
+
+type NativeAgentStatusView = {
+  label: string;
+  dotClass: string;
+};
+
+type CodexRuntimeOption<T extends string> = {
+  value: T;
+  label: string;
+  description?: string;
+};
+
+type CodexRuntimeOptionKind = "model" | "reasoning" | "speed";
+
+const fallbackCodexModelOptions: CodexRuntimeOption<CodexSidecarModel>[] = [
+  { value: "gpt-5.5", label: "GPT-5.5" },
+  { value: "gpt-5.4", label: "GPT-5.4" },
+  { value: "gpt-5.4-mini", label: "GPT-5.4-Mini" },
+  { value: "gpt-5.3-codex", label: "GPT-5.3-Codex" },
+  { value: "gpt-5.2", label: "GPT-5.2" },
+];
+
+const codexReasoningOptions: CodexRuntimeOption<CodexSidecarReasoningEffort>[] = [
+  { value: "low", label: "低" },
+  { value: "medium", label: "中" },
+  { value: "high", label: "高" },
+  { value: "xhigh", label: "超高" },
+];
+
+const codexSpeedOptions: CodexRuntimeOption<CodexSidecarServiceTier>[] = [
+  { value: "standard", label: "标准", description: "默认速度" },
+  { value: "priority", label: "快速", description: "1.5x speed, increased usage" },
+];
+
+function codexModelDisplayName(modelId: string, models: CodexSidecarModelInfo[]) {
+  return models.find((model) => model.id === modelId)?.displayName || modelId;
+}
+
+function getCodexModelOptions(models: CodexSidecarModelInfo[], currentModel: string): CodexRuntimeOption<CodexSidecarModel>[] {
+  const dynamicOptions = models.map((model) => ({
+    value: model.id,
+    label: model.displayName || model.id,
+  }));
+  const options = [
+    ...fallbackCodexModelOptions,
+    ...dynamicOptions.filter((option) => !fallbackCodexModelOptions.some((fallback) => fallback.value === option.value)),
+  ];
+  return options.some((option) => option.value === currentModel)
+    ? options
+    : [{ value: currentModel, label: codexModelDisplayName(currentModel, models) }, ...options];
+}
+
+function getCodexReasoningOptionsForModel(model: CodexSidecarModelInfo | undefined) {
+  if (!model || model.supportedReasoningEfforts.length === 0) return codexReasoningOptions;
+  const supported = new Set(model.supportedReasoningEfforts);
+  const options = codexReasoningOptions.filter((option) => supported.has(option.value));
+  return options.length > 0 ? options : codexReasoningOptions;
+}
+
+function getCodexSpeedOptionsForModel(model: CodexSidecarModelInfo | undefined) {
+  if (!model) return codexSpeedOptions;
+  const dynamicTiers = model.serviceTiers.map((tier) => ({
+    value: tier.id,
+    label: tier.name || tier.id,
+    description: tier.description,
+  }));
+  return [codexSpeedOptions[0], ...dynamicTiers.filter((tier) => tier.value !== "standard")];
+}
 
 const agentEngines: Array<{
   id: AgentEngineId;
@@ -161,6 +234,27 @@ function getCodexReconnectLabel(status: CodexSidecarStatus, isDetecting: boolean
   return "重新连接";
 }
 
+function getNativeAgentStatusView(input: {
+  isSending: boolean;
+  pendingPatchCount: number;
+  error: string | null;
+  hasActiveSkillSession: boolean;
+}): NativeAgentStatusView {
+  if (input.isSending) {
+    return { label: "Running", dotClass: "animate-pulse bg-lime-300" };
+  }
+  if (input.pendingPatchCount > 0) {
+    return { label: "Pending", dotClass: "bg-amber-400" };
+  }
+  if (input.error) {
+    return { label: "Error", dotClass: "bg-red-400" };
+  }
+  if (input.hasActiveSkillSession) {
+    return { label: "Skill", dotClass: "bg-violet-400" };
+  }
+  return { label: "Native", dotClass: "bg-emerald-400" };
+}
+
 function getCodexConnectionModeLabel(mode: CodexSidecarConnectionMode) {
   return mode === "independent" ? "独立模式" : "默认模式";
 }
@@ -172,15 +266,85 @@ function getCodexTestStatusLabel(test: CodexSidecarConnectionTestResult | null, 
   return test.message || "测试失败";
 }
 
+function CodexRuntimeOptionButton({
+  title,
+  value,
+  options,
+  open,
+  align = "left",
+  onToggle,
+  onSelect,
+}: {
+  title: string;
+  value: string;
+  options: ReadonlyArray<CodexRuntimeOption<string>>;
+  open: boolean;
+  align?: "left" | "right";
+  onToggle: () => void;
+  onSelect: (value: string) => void;
+}) {
+  const selected = options.find((option) => option.value === value) ?? options[0];
+
+  return (
+    <div className="relative min-w-0">
+      <div className="mf-codex-runtime-label mb-1 text-xs font-semibold text-zinc-500 dark:text-zinc-400">{title}</div>
+      <button
+        type="button"
+        onClick={onToggle}
+        className="mf-codex-runtime-trigger flex h-9 w-full min-w-0 items-center justify-between gap-1.5 rounded-2xl border border-zinc-200 bg-zinc-50 px-3 text-left text-sm font-bold text-zinc-900 shadow-sm transition hover:border-zinc-300 hover:bg-white dark:border-white/10 dark:bg-white/[0.06] dark:text-zinc-100 dark:hover:border-white/18 dark:hover:bg-white/[0.09]"
+        aria-haspopup="menu"
+        aria-expanded={open}
+      >
+        <span className="truncate">{selected?.label ?? value}</span>
+        <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-zinc-400 transition ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open ? (
+        <div
+          className={`mf-codex-runtime-menu absolute top-[calc(100%+6px)] z-50 w-[176px] rounded-xl border border-zinc-200 bg-white p-1.5 text-sm text-zinc-900 shadow-[0_14px_34px_rgba(15,23,42,0.16)] dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:shadow-[0_14px_34px_rgba(0,0,0,0.48)] ${
+            align === "right" ? "right-0" : "left-0"
+          }`}
+        >
+          <div className="mf-codex-runtime-label px-2 py-1 text-xs font-medium text-zinc-400 dark:text-zinc-500">{title}</div>
+          {options.map((option) => {
+            const selectedOption = option.value === value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => onSelect(option.value)}
+                className={`mf-codex-runtime-option flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                  selectedOption
+                    ? "mf-codex-runtime-option-selected bg-zinc-100 text-zinc-950 dark:bg-white/10 dark:text-white"
+                    : "hover:bg-zinc-50 dark:hover:bg-white/[0.06]"
+                }`}
+              >
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">{option.label}</span>
+                  {option.description ? (
+                    <span className="mf-codex-runtime-description mt-0.5 block text-xs leading-4 text-zinc-500 dark:text-zinc-400">{option.description}</span>
+                  ) : null}
+                </span>
+                {selectedOption ? <Check className="h-4 w-4 shrink-0" /> : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function AgentEngineSelector({
   selectedEngineId,
   onSelectedEngineChange,
+  nativeStatus,
   codexInfo,
   codexStatus,
   codexIsDetecting,
   codexIsTestingConnection,
   codexError,
   codexThreadId,
+  codexModels,
   codexConnectionSettings,
   onRefreshCodex,
   onSaveCodexConnectionSettings,
@@ -188,16 +352,19 @@ function AgentEngineSelector({
 }: {
   selectedEngineId: AgentEngineId;
   onSelectedEngineChange: (engineId: AgentEngineId) => void;
+  nativeStatus: NativeAgentStatusView;
   codexInfo: CodexSidecarInfo | null;
   codexStatus: CodexSidecarStatus;
   codexIsDetecting: boolean;
   codexIsTestingConnection: boolean;
   codexError: string | null;
   codexThreadId: string | null;
+  codexModels: CodexSidecarModelInfo[];
   codexConnectionSettings: CodexSidecarPublicSettings | null;
   onRefreshCodex: (mode?: CodexSidecarConnectionMode) => Promise<unknown> | unknown;
   onSaveCodexConnectionSettings: (input: {
     mode?: CodexSidecarConnectionMode;
+    runtime?: Partial<CodexSidecarRuntimePublicSettings>;
     independent?: { baseUrl?: string; apiKey?: string; model?: string; clearApiKey?: boolean };
   }) => Promise<CodexSidecarPublicSettings>;
   onTestCodexConnection: (input: { baseUrl: string; apiKey?: string; model: string }) => Promise<CodexSidecarConnectionTestResult>;
@@ -205,6 +372,10 @@ function AgentEngineSelector({
   const [open, setOpen] = useState(false);
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [connectionModeDraft, setConnectionModeDraft] = useState<CodexSidecarConnectionMode>("default");
+  const [runtimeModel, setRuntimeModel] = useState<CodexSidecarModel>("gpt-5.5");
+  const [runtimeReasoningEffort, setRuntimeReasoningEffort] = useState<CodexSidecarReasoningEffort>("medium");
+  const [runtimeServiceTier, setRuntimeServiceTier] = useState<CodexSidecarServiceTier>("standard");
+  const [openRuntimeMenu, setOpenRuntimeMenu] = useState<CodexRuntimeOptionKind | null>(null);
   const [independentBaseUrl, setIndependentBaseUrl] = useState("");
   const [independentApiKey, setIndependentApiKey] = useState("");
   const [independentModel, setIndependentModel] = useState("gpt-5.5");
@@ -229,9 +400,17 @@ function AgentEngineSelector({
   const defaultCanReconnect = !codexIsDetecting && !isReconnecting;
   const testStatusLabel = getCodexTestStatusLabel(independentTestResult, independentDirty);
   const independentStatusTone = independentTestResult?.ok && !independentDirty ? "success" : independentTestResult && !independentDirty ? "error" : "idle";
+  const currentRuntimeModelInfo = codexModels.find((model) => model.id === runtimeModel);
+  const runtimeModelOptions = getCodexModelOptions(codexModels, runtimeModel);
+  const runtimeReasoningOptions = getCodexReasoningOptionsForModel(currentRuntimeModelInfo);
+  const runtimeSpeedOptions = getCodexSpeedOptionsForModel(currentRuntimeModelInfo);
 
   const resetConnectionDraftFromSettings = () => {
     setConnectionModeDraft(activeConnectionMode);
+    setRuntimeModel(codexConnectionSettings?.runtime.model ?? "gpt-5.5");
+    setRuntimeReasoningEffort(codexConnectionSettings?.runtime.reasoningEffort ?? "medium");
+    setRuntimeServiceTier(codexConnectionSettings?.runtime.serviceTier ?? "standard");
+    setOpenRuntimeMenu(null);
     setIndependentBaseUrl(independentSettings?.baseUrl ?? "");
     setIndependentApiKey("");
     setIndependentModel(independentSettings?.model || "gpt-5.5");
@@ -243,6 +422,55 @@ function AgentEngineSelector({
   const markIndependentDirty = () => {
     setIndependentDirty(true);
     setIndependentTestResult(null);
+  };
+
+  const saveRuntimeSettings = (nextRuntime: CodexSidecarRuntimePublicSettings) => {
+    void onSaveCodexConnectionSettings({ runtime: nextRuntime });
+  };
+
+  const handleRuntimeModelChange = (model: string) => {
+    const nextModel = model.trim() || "gpt-5.5";
+    const nextModelInfo = codexModels.find((item) => item.id === nextModel);
+    const nextReasoningOptions = getCodexReasoningOptionsForModel(nextModelInfo);
+    const defaultReasoning = nextModelInfo?.defaultReasoningEffort;
+    const nextReasoningEffort = nextReasoningOptions.some((option) => option.value === runtimeReasoningEffort)
+      ? runtimeReasoningEffort
+      : defaultReasoning && nextReasoningOptions.some((option) => option.value === defaultReasoning)
+        ? defaultReasoning
+        : nextReasoningOptions[0]?.value ?? "medium";
+    const nextSpeedOptions = getCodexSpeedOptionsForModel(nextModelInfo);
+    const nextServiceTier = nextSpeedOptions.some((option) => option.value === runtimeServiceTier) ? runtimeServiceTier : "standard";
+    setRuntimeModel(nextModel);
+    setRuntimeReasoningEffort(nextReasoningEffort);
+    setRuntimeServiceTier(nextServiceTier);
+    setOpenRuntimeMenu(null);
+    saveRuntimeSettings({
+      model: nextModel,
+      reasoningEffort: nextReasoningEffort,
+      serviceTier: nextServiceTier,
+    });
+  };
+
+  const handleRuntimeReasoningChange = (reasoningEffort: string) => {
+    const nextReasoningEffort = runtimeReasoningOptions.find((option) => option.value === reasoningEffort)?.value ?? "medium";
+    setRuntimeReasoningEffort(nextReasoningEffort);
+    setOpenRuntimeMenu(null);
+    saveRuntimeSettings({
+      model: runtimeModel,
+      reasoningEffort: nextReasoningEffort,
+      serviceTier: runtimeServiceTier,
+    });
+  };
+
+  const handleRuntimeServiceTierChange = (serviceTier: string) => {
+    const nextServiceTier = runtimeSpeedOptions.find((option) => option.value === serviceTier)?.value ?? "standard";
+    setRuntimeServiceTier(nextServiceTier);
+    setOpenRuntimeMenu(null);
+    saveRuntimeSettings({
+      model: runtimeModel,
+      reasoningEffort: runtimeReasoningEffort,
+      serviceTier: nextServiceTier,
+    });
   };
 
   const handleTestIndependentConnection = async () => {
@@ -294,6 +522,7 @@ function AgentEngineSelector({
           onClick={() => {
             setOpen((current) => !current);
             setConnectionOpen(false);
+            setOpenRuntimeMenu(null);
           }}
           className="mf-agent-engine-button flex h-11 min-w-[128px] items-center gap-2 rounded-[18px] border border-zinc-200 bg-white px-2.5 text-left text-zinc-900 shadow-[0_6px_22px_rgba(15,23,42,0.08)] transition hover:border-zinc-300 hover:shadow-[0_8px_26px_rgba(15,23,42,0.12)] dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-white/18 dark:hover:bg-zinc-800"
           aria-haspopup="menu"
@@ -311,8 +540,8 @@ function AgentEngineSelector({
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-semibold leading-4">{isCodex ? "Codex" : "Minflow"}</span>
             <span className="mf-agent-engine-status mt-0.5 flex items-center gap-1 text-xs font-medium leading-4 text-zinc-500 dark:text-zinc-400">
-              <span className={`h-2 w-2 rounded-full ${isCodex ? codexDotClass : "bg-emerald-400"}`} />
-              {isCodex ? codexStatusLabel : selectedEngine.status}
+              <span className={`h-2 w-2 rounded-full ${isCodex ? codexDotClass : nativeStatus.dotClass}`} />
+              {isCodex ? codexStatusLabel : nativeStatus.label}
             </span>
           </span>
           <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-zinc-500 transition dark:text-zinc-400 ${open ? "rotate-180" : ""}`} />
@@ -334,6 +563,7 @@ function AgentEngineSelector({
                       onSelectedEngineChange(engine.id);
                       setOpen(false);
                       setConnectionOpen(false);
+                      setOpenRuntimeMenu(null);
                     }}
                     className={`mf-agent-engine-option flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left transition ${
                       isSelected
@@ -372,6 +602,7 @@ function AgentEngineSelector({
                 return next;
               });
               setOpen(false);
+              setOpenRuntimeMenu(null);
             }}
             className="mf-codex-connection-button flex h-7 items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2 text-xs font-semibold text-zinc-900 shadow-[0_4px_14px_rgba(15,23,42,0.08)] transition hover:border-zinc-300 hover:bg-white dark:border-white/10 dark:bg-white/[0.06] dark:text-zinc-100 dark:hover:border-white/18 dark:hover:bg-white/[0.09]"
             aria-haspopup="dialog"
@@ -394,7 +625,10 @@ function AgentEngineSelector({
                   <button
                     key={mode}
                     type="button"
-                    onClick={() => setConnectionModeDraft(mode)}
+                    onClick={() => {
+                      setConnectionModeDraft(mode);
+                      setOpenRuntimeMenu(null);
+                    }}
                     className={`h-7 rounded-full transition ${
                       connectionModeDraft === mode
                         ? "bg-white text-zinc-950 shadow-sm dark:bg-white/14 dark:text-white"
@@ -420,6 +654,33 @@ function AgentEngineSelector({
                     <div className="truncate text-right font-mono text-xs text-zinc-700 dark:text-zinc-300">{codexThreadId ?? "尚未启动"}</div>
                     <div className="font-semibold text-zinc-500 dark:text-zinc-400">路径</div>
                     <div className="truncate text-right font-mono text-xs text-zinc-700 dark:text-zinc-300">{codexInfo?.path ?? codexError ?? "尚未检测"}</div>
+                  </div>
+                  <div className="mt-4 grid grid-cols-3 gap-2">
+                    <CodexRuntimeOptionButton
+                      title="模型"
+                      value={runtimeModel}
+                      options={runtimeModelOptions}
+                      open={openRuntimeMenu === "model"}
+                      onToggle={() => setOpenRuntimeMenu((current) => (current === "model" ? null : "model"))}
+                      onSelect={handleRuntimeModelChange}
+                    />
+                    <CodexRuntimeOptionButton
+                      title="推理"
+                      value={runtimeReasoningEffort}
+                      options={runtimeReasoningOptions}
+                      open={openRuntimeMenu === "reasoning"}
+                      onToggle={() => setOpenRuntimeMenu((current) => (current === "reasoning" ? null : "reasoning"))}
+                      onSelect={handleRuntimeReasoningChange}
+                    />
+                    <CodexRuntimeOptionButton
+                      title="速度"
+                      value={runtimeServiceTier}
+                      options={runtimeSpeedOptions}
+                      open={openRuntimeMenu === "speed"}
+                      align="right"
+                      onToggle={() => setOpenRuntimeMenu((current) => (current === "speed" ? null : "speed"))}
+                      onSelect={handleRuntimeServiceTierChange}
+                    />
                   </div>
                   <button
                     type="button"
@@ -793,6 +1054,12 @@ export default function AssistantPanel({
   const activePendingPatches = isCodexEngine ? [] : pendingPatches;
   const activeTemplateActions = isCodexEngine ? [] : templateActions;
   const activeSkillSession = isCodexEngine ? null : agent.activeSkillSession;
+  const nativeStatus = getNativeAgentStatusView({
+    isSending: agent.isSending,
+    pendingPatchCount: pendingPatches.length,
+    error: agent.error,
+    hasActiveSkillSession: Boolean(agent.activeSkillSession),
+  });
   const handleClosePanel = useCallback(() => {
     setHistoryOpen(false);
     onToggle();
@@ -895,12 +1162,14 @@ export default function AssistantPanel({
           <AgentEngineSelector
             selectedEngineId={selectedEngineId}
             onSelectedEngineChange={handleSelectedEngineChange}
+            nativeStatus={nativeStatus}
             codexInfo={codexAgent.info}
             codexStatus={codexAgent.status}
             codexIsDetecting={codexAgent.isDetecting}
             codexIsTestingConnection={codexAgent.isTestingConnection}
             codexError={codexAgent.error}
             codexThreadId={codexAgent.activeThreadId}
+            codexModels={codexAgent.codexModels}
             codexConnectionSettings={codexAgent.connectionSettings}
             onRefreshCodex={codexAgent.reconnect}
             onSaveCodexConnectionSettings={codexAgent.saveConnectionSettings}
@@ -1022,6 +1291,7 @@ export default function AssistantPanel({
           onEditWithImageReferences={onEditWithImageReferences}
           onClearImageReferences={onClearImageReferences}
           onRemoveImageReference={onRemoveImageReference}
+          onStop={isCodexEngine ? codexAgent.interrupt : undefined}
           onSubmit={handleSubmitMessage}
         />
       </AgentErrorBoundary>

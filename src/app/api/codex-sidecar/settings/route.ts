@@ -30,9 +30,17 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const runtime = body.runtime && typeof body.runtime === "object" ? (body.runtime as Record<string, unknown>) : undefined;
     const independent = body.independent && typeof body.independent === "object" ? (body.independent as Record<string, unknown>) : undefined;
     const settings = await updateCodexSidecarSettingsFile({
       mode: body.mode,
+      runtime: runtime
+        ? {
+            model: runtime.model,
+            reasoningEffort: runtime.reasoningEffort,
+            serviceTier: runtime.serviceTier,
+          }
+        : undefined,
       independent: independent
         ? {
             baseUrl: independent.baseUrl,

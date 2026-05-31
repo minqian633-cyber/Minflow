@@ -81,7 +81,7 @@ function summarizeImageGenerationSettings(settings?: AgentImageGenerationSetting
   if (!settings) return {};
   return {
     model: settings.model,
-    aspectRatio: settings.aspectRatio,
+    aspectRatio: settings.aspectRatio === "auto" ? undefined : settings.aspectRatio,
     quality: settings.quality,
     resolution: settings.resolution,
     multiplier: settings.multiplier,

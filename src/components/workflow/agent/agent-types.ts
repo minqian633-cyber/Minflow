@@ -4,6 +4,8 @@ export type {
   AgentCanvasNodeSummary,
   AgentMessage,
   AgentMessageAttachment,
+  AgentMessageProcessBlock,
+  AgentMessageProcessMeta,
   AgentMessageRole,
   AgentImageGenerationSettings,
   VisualBriefTaskIntent,

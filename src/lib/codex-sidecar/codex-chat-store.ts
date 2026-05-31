@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { assertSafeCanvasProjectId, getCanvasProjectStoreDir } from "@/lib/canvas-project-store";
-import type { AgentMessage } from "@/lib/workflow-agent/agent-types";
+import type { AgentMessage, AgentMessageProcessBlock, AgentMessageProcessMeta } from "@/lib/workflow-agent/agent-types";
 import {
   createEmptyAgentChatSession,
   deriveAgentChatSessionTitle,
@@ -26,6 +26,10 @@ export type CodexSidecarChatFile = {
 const MAX_MESSAGES = 200;
 const MAX_SESSIONS = 50;
 const MAX_TEXT_LENGTH = 12_000;
+const MAX_PROCESS_BLOCKS = 80;
+const MAX_PROCESS_STEPS = 12;
+const MAX_PROCESS_TEXT_LENGTH = 8_000;
+const MAX_PROCESS_FIELD_LENGTH = 800;
 const FILE_REPLACE_RETRY_DELAYS_MS = [25, 75, 150, 300, 600];
 const writeQueues = new Map<string, Promise<CodexSidecarChatFile>>();
 
@@ -49,6 +53,101 @@ function sanitizeText(value: unknown, fallback = "") {
 
 function sanitizeDate(value: unknown, fallback = nowIso()) {
   return typeof value === "string" && !Number.isNaN(new Date(value).getTime()) ? value : fallback;
+}
+
+function sanitizeProcessText(value: unknown, limit = MAX_PROCESS_TEXT_LENGTH) {
+  return sanitizeText(value).slice(0, limit);
+}
+
+function sanitizeProcessNumber(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function sanitizeProcessBlock(value: unknown, index: number): AgentMessageProcessBlock | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const id = sanitizeText(record.id, `codex_process_${index}`) || `codex_process_${index}`;
+
+  if (record.type === "thinking") {
+    const startedAt = sanitizeProcessNumber(record.startedAt);
+    const durationMs = sanitizeProcessNumber(record.durationMs);
+    return {
+      id,
+      type: "thinking",
+      text: sanitizeProcessText(record.text),
+      active: record.active === true,
+      ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
+      ...(typeof record.collapsed === "boolean" ? { collapsed: record.collapsed } : {}),
+    };
+  }
+
+  if (record.type === "tool") {
+    const toolUseId = sanitizeText(record.toolUseId, "");
+    const name = sanitizeProcessText(record.name, 160);
+    if (!toolUseId || !name) return null;
+    const status = record.status === "done" ? "done" : "running";
+    const detail = sanitizeProcessText(record.detail, MAX_PROCESS_FIELD_LENGTH);
+    const result = sanitizeProcessText(record.result, MAX_PROCESS_FIELD_LENGTH);
+    return {
+      id,
+      type: "tool",
+      toolUseId,
+      name,
+      status,
+      ...(detail ? { detail } : {}),
+      ...(result ? { result } : {}),
+    };
+  }
+
+  if (record.type === "note") {
+    const text = sanitizeProcessText(record.text, MAX_PROCESS_FIELD_LENGTH);
+    if (!text) return null;
+    const level = record.level === "warn" || record.level === "error" ? record.level : "info";
+    return { id, type: "note", level, text };
+  }
+
+  if (record.type === "plan") {
+    const explanation = sanitizeProcessText(record.explanation, MAX_PROCESS_FIELD_LENGTH);
+    const steps = Array.isArray(record.steps)
+      ? record.steps
+          .map((stepValue) => {
+            if (!stepValue || typeof stepValue !== "object") return null;
+            const stepRecord = stepValue as Record<string, unknown>;
+            const step = sanitizeProcessText(stepRecord.step, 300);
+            if (!step) return null;
+            return {
+              step,
+              status: sanitizeProcessText(stepRecord.status, 60) || "pending",
+            };
+          })
+          .filter((step): step is { step: string; status: string } => Boolean(step))
+          .slice(0, MAX_PROCESS_STEPS)
+      : [];
+    if (!explanation && steps.length === 0) return null;
+    return {
+      id,
+      type: "plan",
+      ...(explanation ? { explanation } : {}),
+      steps,
+    };
+  }
+
+  return null;
+}
+
+function sanitizeProcessMeta(value: unknown): AgentMessageProcessMeta | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const startedAt = sanitizeProcessNumber(record.startedAt);
+  const completedAt = sanitizeProcessNumber(record.completedAt);
+  const collapsed = typeof record.collapsed === "boolean" ? record.collapsed : undefined;
+  if (startedAt === undefined && completedAt === undefined && collapsed === undefined) return undefined;
+  return {
+    ...(startedAt !== undefined ? { startedAt } : {}),
+    ...(completedAt !== undefined ? { completedAt } : {}),
+    ...(collapsed !== undefined ? { collapsed } : {}),
+  };
 }
 
 function sanitizeMessage(value: unknown, index: number): AgentMessage | null {
@@ -89,6 +188,13 @@ function sanitizeMessage(value: unknown, index: number): AgentMessage | null {
         })
         .filter((attachment): attachment is NonNullable<AgentMessage["attachments"]>[number] => Boolean(attachment))
     : [];
+  const processBlocks = Array.isArray(candidate.processBlocks)
+    ? candidate.processBlocks
+        .map(sanitizeProcessBlock)
+        .filter((block): block is AgentMessageProcessBlock => Boolean(block))
+        .slice(-MAX_PROCESS_BLOCKS)
+    : [];
+  const processMeta = sanitizeProcessMeta(candidate.processMeta);
 
   return {
     id,
@@ -96,6 +202,8 @@ function sanitizeMessage(value: unknown, index: number): AgentMessage | null {
     content,
     createdAt,
     ...(attachments.length > 0 ? { attachments } : {}),
+    ...(processBlocks.length > 0 ? { processBlocks } : {}),
+    ...(processMeta ? { processMeta } : {}),
   };
 }
 

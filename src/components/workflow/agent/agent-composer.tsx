@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, BookOpen, Box, ChevronDown, Globe2, Image as ImageIcon, LoaderCircle, Sparkles, X } from "lucide-react";
+import { ArrowUp, BookOpen, Box, ChevronDown, Globe2, Image as ImageIcon, LoaderCircle, Sparkles, Square, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import AgentImageSettingsPopover, { DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS } from "./agent-image-settings-popover";
 import type { AgentImageGenerationSettings, AgentMessageAttachment } from "./agent-types";
@@ -28,6 +28,7 @@ type AgentComposerProps = {
   onEditWithImageReferences?: () => void;
   onClearImageReferences?: () => void;
   onRemoveImageReference?: (nodeId: string) => void;
+  onStop?: () => Promise<void> | void;
   onSubmit: (
     message: string,
     options?: {
@@ -86,6 +87,7 @@ export default function AgentComposer({
   onEditWithImageReferences,
   onClearImageReferences,
   onRemoveImageReference,
+  onStop,
   onSubmit,
 }: AgentComposerProps) {
   const [draft, setDraft] = useState("");
@@ -411,12 +413,23 @@ export default function AgentComposer({
 
           <button
             type="button"
-            onClick={() => void submit(draft)}
-            disabled={isSending || (!draft.trim() && !selectedSkill && imageReferences.length === 0)}
-            className="mf-agent-submit flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-white text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-zinc-600"
-            aria-label="发送 Agent 指令"
+            onClick={() => {
+              if (isSending) {
+                void onStop?.();
+                return;
+              }
+              void submit(draft);
+            }}
+            disabled={isSending ? !onStop : !draft.trim() && !selectedSkill && imageReferences.length === 0}
+            className={[
+              "mf-agent-submit flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed",
+              isSending
+                ? "border border-rose-300/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25 disabled:border-white/10 disabled:bg-white/10 disabled:text-zinc-600"
+                : "bg-white text-zinc-950 hover:bg-zinc-200 disabled:bg-white/10 disabled:text-zinc-600",
+            ].join(" ")}
+            aria-label={isSending ? "停止 Agent 任务" : "发送 Agent 指令"}
           >
-            {isSending ? <LoaderCircle className="h-3 w-3 animate-spin" /> : <ArrowUp className="h-3 w-3" />}
+            {isSending ? onStop ? <Square className="h-2.5 w-2.5 fill-current" /> : <LoaderCircle className="h-3 w-3 animate-spin" /> : <ArrowUp className="h-3 w-3" />}
           </button>
         </div>
       </div>

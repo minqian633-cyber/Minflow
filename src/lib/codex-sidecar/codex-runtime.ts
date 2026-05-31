@@ -18,6 +18,7 @@ import {
   getActiveCodexSidecarRuntimeConfig,
   type CodexSidecarRuntimeConfig,
 } from "./codex-settings";
+import { isCodexSidecarReasoningEffort, type CodexSidecarModelInfo, type CodexSidecarServiceTierInfo } from "./codex-settings-types";
 import { getCodexSidecarWorkspaceDir } from "./codex-workspace";
 
 type JsonRecord = Record<string, unknown>;
@@ -54,6 +55,14 @@ type PreparedReferenceImage = {
   relativePath: string;
 };
 
+type RawIntermediateImage = {
+  savedPath: string | null;
+  result: string | null;
+  caption: string | null;
+  placeholderId: string | null;
+  delivered: boolean;
+};
+
 type CommandOutput = {
   code: number | null;
   stdout: string;
@@ -68,6 +77,8 @@ const MAX_EVENT_BUFFER = 500;
 const IMAGE_PLACEHOLDER_SIZE = 320;
 const MAX_REFERENCE_IMAGES = 6;
 const MAX_REFERENCE_IMAGE_BYTES = 8 * 1024 * 1024;
+const MINFLOW_FINAL_IMAGE_MARKER = "MINFLOW_FINAL_IMAGE";
+const FINAL_IMAGE_EXTENSIONS = new Set([".avif", ".gif", ".jpg", ".jpeg", ".png", ".webp"]);
 const REFERENCE_IMAGE_EXTENSIONS: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/jpg": "jpg",
@@ -122,8 +133,15 @@ function developerInstructions() {
     "Referenced canvas images are copied into your working directory and listed in the user's prompt. Read those files when the user asks about the selected/current/referenced image.",
     "For generative image work, prefer your image-generation tool and produce a new image. Never overwrite source files.",
     "When the user's request is clearly to create, edit, restyle, or enhance an image, call the image-generation tool promptly instead of first writing a long explanation or prompt draft.",
-    "Minflow owns canvas layout. If you generate images, Minflow will place the results on the canvas when imageGeneration events arrive.",
-    "Keep answers concise. Ask one brief clarifying question if the request is ambiguous.",
+    "Final image delivery workflow: raw/default imageGeneration output is a private intermediate only, never a Minflow deliverable. Generate a high-quality base image, use local high-quality super-resolution/upscaling to reach the required final size, verify final dimensions and clarity, then deliver only the final finished image.",
+    "Default final delivery is 2K. If the user's text or Minflow preferences specify 4K, final delivery is 4K. Never expose, return, or treat a raw/default 1K source image as a user-visible result, canvas image, chat thumbnail, history asset, or final answer. Minflow has no 1K fallback path.",
+    `Save final finished images under the working directory, preferably in outputs/. After each final upscaled image file is ready, include exactly one marker anywhere in the final answer: ${MINFLOW_FINAL_IMAGE_MARKER}: <relative-or-absolute-path-to-final-image>. Do not use this marker for raw/default 1K images.`,
+    "After you provide the final image marker(s) and a short final answer, stop. Do not keep searching, reprocessing, or retrying after the final deliverable is ready.",
+    "Do not narrate repeated progress steps in the final answer. Keep progress in tool/reasoning events, and make the visible final answer a concise result summary.",
+    "For normal chat, analysis, and prompt-writing requests, answer naturally as Codex. Do not mention hidden routing, sidecar plumbing, or Minflow preferences unless the user asks.",
+    "When you provide reusable prompts, wrap each prompt in a fenced text code block so the client can show a copy button.",
+    "Minflow owns canvas layout. If you generate images, Minflow will place final finished images on the canvas from the final image marker(s).",
+    "Be concise by default, but include enough structure and detail when the user asks for prompts, analysis, or steps. Ask one brief clarifying question if the request is ambiguous.",
   ].join("\n");
 }
 
@@ -170,6 +188,37 @@ function buildTurnPrompt(text: string, refs: PreparedReferenceImage[]) {
     text,
   ];
   return lines.join("\n");
+}
+
+function normalizeFinalImageMarkerPath(value: string) {
+  let clean = value.trim().replace(/^[-*]\s*/, "");
+  const markdownLink = clean.match(/\]\(([^)]+)\)/);
+  if (markdownLink?.[1]) clean = markdownLink[1].trim();
+  clean = clean.replace(/^["'`]+/, "").replace(/["'`.,;]+$/, "").trim();
+  if (!clean || clean.includes("\u0000") || /^data:image\//i.test(clean)) return "";
+  const withoutQuery = clean.split(/[?#]/)[0] ?? clean;
+  if (!FINAL_IMAGE_EXTENSIONS.has(path.extname(withoutQuery).toLowerCase())) return "";
+  return clean;
+}
+
+function finalImageMarkerKey(cwd: string, savedPath: string) {
+  return (path.isAbsolute(savedPath) ? path.resolve(savedPath) : path.resolve(cwd, savedPath)).toLowerCase();
+}
+
+function extractFinalImageMarkerPaths(text: string) {
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  const markerPattern = /MINFLOW_FINAL_IMAGE\s*:\s*(?:"([^"]+)"|'([^']+)'|`([^`]+)`|([^\s，。；;]+?\.(?:avif|gif|jpe?g|png|webp)))/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = markerPattern.exec(text)) !== null) {
+    const savedPath = normalizeFinalImageMarkerPath(match[1] ?? match[2] ?? match[3] ?? match[4] ?? "");
+    if (!savedPath || seen.has(savedPath)) continue;
+    seen.add(savedPath);
+    paths.push(savedPath);
+  }
+
+  return paths;
 }
 
 function spawnCommand(file: string, args: string[]) {
@@ -358,6 +407,102 @@ function extractNoticeMessage(params: unknown) {
   return compactJson(params);
 }
 
+function firstArrayString(value: unknown) {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).join(" ") : "";
+}
+
+function firstChangedPath(item: JsonRecord | null) {
+  const directPath = stringField(item, "path") || stringField(item, "filePath") || stringField(item, "file");
+  if (directPath) return directPath;
+  const changes = item?.changes;
+  if (!Array.isArray(changes)) return "";
+  for (const change of changes) {
+    const record = asRecord(change);
+    const changedPath = stringField(record, "path") || stringField(record, "filePath") || stringField(record, "file");
+    if (changedPath) return changedPath;
+  }
+  return "";
+}
+
+function codexToolLabel(type: string, item: JsonRecord | null) {
+  if (type === "commandExecution") return "Bash";
+  if (type === "fileChange") return "Edit";
+  if (type === "webSearch") return "WebSearch";
+  if (type === "imageView") return "Read";
+  if (type === "imageGeneration") return "ImageGeneration";
+  if (type === "dynamicToolCall") return stringField(item, "name") || stringField(item, "toolName") || "Tool";
+  if (type === "mcpToolCall") {
+    const server = stringField(item, "server") || stringField(item, "serverName");
+    const tool = stringField(item, "tool") || stringField(item, "toolName") || stringField(item, "name");
+    return [server, tool].filter(Boolean).join("/") || "MCP";
+  }
+  return type || "Tool";
+}
+
+function codexToolDetail(type: string, item: JsonRecord | null) {
+  if (type === "commandExecution") {
+    const command = stringField(item, "command") || firstArrayString(item?.command);
+    return command || null;
+  }
+  if (type === "fileChange") return firstChangedPath(item) || null;
+  if (type === "webSearch") return stringField(item, "query") || nestedString(item, ["input", "query"]) || null;
+  if (type === "imageView") return stringField(item, "path") || stringField(item, "imagePath") || stringField(item, "filePath") || null;
+  if (type === "dynamicToolCall" || type === "mcpToolCall") {
+    const query = stringField(item, "query") || nestedString(item, ["input", "query"]) || nestedString(item, ["arguments", "query"]);
+    if (query) return query;
+  }
+  const detail = compactJson(item, 160);
+  return detail === "{}" ? null : detail;
+}
+
+function codexTurnOverrides(runtimeConfig: CodexSidecarRuntimeConfig) {
+  return {
+    summary: "auto",
+    personality: "friendly",
+    model: runtimeConfig.mode === "independent" ? runtimeConfig.model : runtimeConfig.runtime.model,
+    effort: runtimeConfig.runtime.reasoningEffort,
+    serviceTier: runtimeConfig.runtime.serviceTier === "standard" ? null : runtimeConfig.runtime.serviceTier,
+  };
+}
+
+function parseServiceTierInfo(value: unknown): CodexSidecarServiceTierInfo | null {
+  const record = asRecord(value);
+  const id = stringField(record, "id");
+  if (!id) return null;
+  return {
+    id,
+    name: stringField(record, "name") || id,
+    ...(stringField(record, "description") ? { description: stringField(record, "description") } : {}),
+  };
+}
+
+function parseReasoningEfforts(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => {
+      const raw = typeof item === "string" ? item : stringField(asRecord(item), "reasoningEffort") || stringField(asRecord(item), "effort");
+      return isCodexSidecarReasoningEffort(raw) ? raw : null;
+    })
+    .filter((item): item is CodexSidecarModelInfo["supportedReasoningEfforts"][number] => Boolean(item));
+}
+
+function parseModelInfo(value: unknown): CodexSidecarModelInfo | null {
+  const record = asRecord(value);
+  const id = stringField(record, "id") || stringField(record, "model");
+  if (!id) return null;
+  const defaultReasoningEffort = stringField(record, "defaultReasoningEffort") || stringField(record, "default_reasoning_effort");
+  const serviceTiers = Array.isArray(record?.serviceTiers)
+    ? record.serviceTiers.map(parseServiceTierInfo).filter((item): item is CodexSidecarServiceTierInfo => Boolean(item))
+    : [];
+  return {
+    id,
+    displayName: stringField(record, "displayName") || stringField(record, "name") || id,
+    defaultReasoningEffort: isCodexSidecarReasoningEffort(defaultReasoningEffort) ? defaultReasoningEffort : null,
+    supportedReasoningEfforts: parseReasoningEfforts(record?.supportedReasoningEfforts),
+    serviceTiers,
+  };
+}
+
 class CodexSidecarSession {
   private child: ChildProcessWithoutNullStreams;
   private pending = new Map<number, PendingRpc>();
@@ -366,6 +511,8 @@ class CodexSidecarSession {
   private events: CodexSidecarEventEnvelope[] = [];
   private agentTextByItem = new Map<string, string>();
   private generationByItem = new Map<string, { placeholderId: string; index: number }>();
+  private rawIntermediateImages: RawIntermediateImage[] = [];
+  private emittedFinalImageKeys = new Set<string>();
   private anticipatedGenerationPlaceholderIds: string[] = [];
   private outputIndex = 0;
   private status: CodexSidecarStatus = "starting";
@@ -421,6 +568,29 @@ class CodexSidecarSession {
     return this.threadId;
   }
 
+  async listModels() {
+    const models: CodexSidecarModelInfo[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 20; page += 1) {
+      const result = await this.call(
+        "model/list",
+        cursor ? { includeHidden: false, cursor } : { includeHidden: false },
+        RPC_TURN_TIMEOUT_MS
+      );
+      const data = asRecord(result)?.data;
+      if (Array.isArray(data)) {
+        for (const item of data) {
+          const model = parseModelInfo(item);
+          if (model && !models.some((existing) => existing.id === model.id)) models.push(model);
+        }
+      }
+      const nextCursor = stringField(result, "nextCursor");
+      if (!nextCursor || nextCursor === cursor) break;
+      cursor = nextCursor;
+    }
+    return models;
+  }
+
   async send(text: string, referenceImages: CodexSidecarReferenceImageInput[] = [], anticipatedImagePlaceholderId = "") {
     if (!this.threadId) throw new Error("Codex session has no thread.");
     const input = await this.buildInput(text, referenceImages).catch((error: Error) => {
@@ -442,11 +612,13 @@ class CodexSidecarSession {
     this.turnInFlight = true;
     this.currentTurnId = null;
     this.outputIndex = 0;
+    this.rawIntermediateImages = [];
+    this.emittedFinalImageKeys.clear();
     this.anticipatedGenerationPlaceholderIds = anticipatedImagePlaceholderId ? [anticipatedImagePlaceholderId] : [];
     this.status = "running";
     const result = await this.call(
       "turn/start",
-      { threadId: this.threadId, input, summary: "concise" },
+      { threadId: this.threadId, input, ...codexTurnOverrides(this.runtimeConfig) },
       RPC_TURN_TIMEOUT_MS
     ).catch((error: Error) => {
       this.clearTurn();
@@ -461,12 +633,13 @@ class CodexSidecarSession {
     await this.call(
       "turn/interrupt",
       { threadId: this.threadId, turnId: this.currentTurnId },
-      3_000
+      1_000
     ).catch(() => undefined);
   }
 
   stop() {
     this.intentionallyStopped = true;
+    this.clearTurn();
     for (const [, pending] of this.pending) {
       clearTimeout(pending.timer);
       pending.reject(new Error("Codex session stopped."));
@@ -661,7 +834,7 @@ class CodexSidecarSession {
           h: IMAGE_PLACEHOLDER_SIZE,
         });
       } else if (type && type !== "agentMessage" && type !== "userMessage" && type !== "contextCompaction") {
-        this.emit({ kind: "toolStart", toolUseId: id, toolName: type, detail: compactJson(item, 160) });
+        this.emit({ kind: "toolStart", toolUseId: id, toolName: codexToolLabel(type, item), detail: codexToolDetail(type, item) });
       }
       return;
     }
@@ -726,12 +899,12 @@ class CodexSidecarSession {
       this.emit({ kind: "toolStop", toolUseId: id });
       const pending = this.generationByItem.get(id);
       this.generationByItem.delete(id);
-      this.emit({
-        kind: "imageGenerated",
+      this.rawIntermediateImages.push({
         savedPath: stringField(item, "savedPath") || null,
         result: stringField(item, "result") || null,
         caption: stringField(item, "revisedPrompt") || null,
         placeholderId: pending?.placeholderId ?? null,
+        delivered: false,
       });
       return;
     }
@@ -740,6 +913,7 @@ class CodexSidecarSession {
       const finalText = stringField(item, "text");
       const streamed = this.agentTextByItem.get(id) ?? "";
       this.agentTextByItem.delete(id);
+      this.emitFinalImagesFromText(finalText || streamed);
       if (finalText && (!streamed || (finalText.startsWith(streamed) && finalText.length > streamed.length))) {
         this.emit({ kind: "textDelta", text: streamed ? finalText.slice(streamed.length) : finalText });
       }
@@ -756,6 +930,29 @@ class CodexSidecarSession {
       this.emit({ kind: "toolStop", toolUseId: id });
       const content = stringField(item, "aggregatedOutput") || nestedString(item, ["error", "message"]);
       if (content) this.emit({ kind: "toolResult", toolUseId: id, content });
+    }
+  }
+
+  private emitFinalImagesFromText(text: string) {
+    const savedPaths = extractFinalImageMarkerPaths(text);
+    if (savedPaths.length === 0) return;
+
+    for (const savedPath of savedPaths) {
+      const key = finalImageMarkerKey(this.cwd, savedPath);
+      if (this.emittedFinalImageKeys.has(key)) continue;
+      this.emittedFinalImageKeys.add(key);
+
+      const pending = this.rawIntermediateImages.find((image) => !image.delivered) ?? null;
+      if (pending) pending.delivered = true;
+      this.emit({
+        kind: "imageGenerated",
+        savedPath,
+        result: null,
+        caption: pending?.caption ?? null,
+        placeholderId: pending?.placeholderId ?? null,
+        final: true,
+        source: "final-marker",
+      });
     }
   }
 
@@ -795,6 +992,8 @@ class CodexSidecarSession {
     this.currentTurnId = null;
     this.agentTextByItem.clear();
     this.generationByItem.clear();
+    this.rawIntermediateImages = [];
+    this.emittedFinalImageKeys.clear();
     this.anticipatedGenerationPlaceholderIds = [];
   }
 
@@ -871,8 +1070,19 @@ class CodexSidecarRegistry {
     await session.send(input.text, input.referenceImages, input.anticipatedImagePlaceholderId);
   }
 
+  async listModels(projectId: string) {
+    const session = this.sessions.get(this.key(projectId));
+    if (!session) throw new Error("Codex session is not started.");
+    return session.listModels();
+  }
+
   async interrupt(projectId: string) {
-    await this.sessions.get(this.key(projectId))?.interrupt();
+    const key = this.key(projectId);
+    const session = this.sessions.get(key);
+    if (!session) return;
+    await session.interrupt();
+    session.stop();
+    this.sessions.delete(key);
   }
 
   stop(projectId: string) {
