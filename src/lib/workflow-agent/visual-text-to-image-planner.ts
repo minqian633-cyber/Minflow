@@ -1,4 +1,4 @@
-import { getComflyConfig, runReasoning } from "@/lib/comfly";
+import { runReasoning } from "@/lib/comfly";
 import type { AgentImageGenerationSettings } from "./agent-types";
 import { parseTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
 
@@ -33,7 +33,7 @@ function extractJsonObject(raw: string) {
 }
 
 function getTextToImagePlannerModel() {
-  return process.env.COMFLY_TEXT_TO_IMAGE_PLANNER_MODEL?.trim() || getComflyConfig().reasoningModel;
+  return undefined;
 }
 
 function summarizeImageGenerationSettings(settings?: AgentImageGenerationSettings) {

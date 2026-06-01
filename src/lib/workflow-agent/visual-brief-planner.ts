@@ -1,4 +1,4 @@
-import { getComflyConfig, runReasoning } from "@/lib/comfly";
+import { runReasoning } from "@/lib/comfly";
 import {
   clampVisualBriefPrompt,
   parseVisualBriefPlan,
@@ -299,7 +299,7 @@ function normalizePlanForReferences(plan: VisualBriefPlan, input: PlanVisualBrie
 }
 
 function getVisionReasoningModel() {
-  return process.env.COMFLY_VISION_REASONING_MODEL?.trim() || getComflyConfig().reasoningModel;
+  return undefined;
 }
 
 export async function planVisualBrief(input: PlanVisualBriefInput): Promise<VisualBriefPlan> {

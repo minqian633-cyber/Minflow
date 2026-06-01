@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import sharp from "sharp";
-import { getComflyConfig } from "@/lib/comfly";
+import { resolveApiSettingsRuntimeConfig } from "@/lib/api-settings-resolver";
 
 const PROMPT_ROOT = process.env.MINFLOW_DETAIL_PROMPT_ROOT || join(process.cwd(), "tishici");
 const PUBLIC_ASSET_DIR = join(process.cwd(), "public", "minflow-assets");
@@ -327,10 +327,13 @@ async function postImageEdit(baseUrl: string, apiKey: string, formData: FormData
 }
 
 async function generateImageWithReferencesByEditApi(prompt: string, referenceImages: string[], outputSize: string) {
-  const { baseUrl, apiKey, imageModel } = getComflyConfig();
+  const runtimeConfig = await resolveApiSettingsRuntimeConfig({ capability: "image", allowEnvFallback: true });
+  if (!runtimeConfig.ok) {
+    throw new Error(runtimeConfig.message);
+  }
 
   const formData = new FormData();
-  formData.set("model", imageModel);
+  formData.set("model", runtimeConfig.modelId);
   formData.set("prompt", prompt);
   formData.set("size", outputSize);
   formData.set("quality", "high");
@@ -340,7 +343,7 @@ async function generateImageWithReferencesByEditApi(prompt: string, referenceIma
     formData.append("image[]", image.blob, image.filename);
   }
 
-  const payload = await postImageEdit(baseUrl, apiKey, formData);
+  const payload = await postImageEdit(runtimeConfig.baseUrl, runtimeConfig.apiKey, formData);
 
   const imageUrl = extractImageUrl(payload);
   if (!imageUrl) {

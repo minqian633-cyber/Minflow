@@ -1,4 +1,4 @@
-import { getComflyConfig, runReasoning } from "@/lib/comfly";
+import { runReasoning } from "@/lib/comfly";
 import type { ReasoningMessageContent } from "@/lib/comfly";
 import type { VisualTaskContextPack, VisualTaskContextImage } from "./visual-task-context-pack";
 import { parseVisualTaskPlan, type VisualTaskPlan } from "./visual-task-plan-schemas";
@@ -37,7 +37,7 @@ function extractJsonObject(raw: string) {
 }
 
 function getVisualTaskPlannerModel() {
-  return process.env.COMFLY_VISUAL_TASK_PLANNER_MODEL?.trim() || getComflyConfig().reasoningModel;
+  return undefined;
 }
 
 function compactImageForPrompt(image: VisualTaskContextImage) {

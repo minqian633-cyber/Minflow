@@ -1,4 +1,4 @@
-import { getComflyConfig } from "@/lib/comfly";
+import { resolveApiSettingsRuntimeConfig } from "@/lib/api-settings-resolver";
 import type { AgentWebSearchSource, AgentWebSearchFailureCategory } from "./agent-types";
 
 type WebSearchProviderResult =
@@ -27,7 +27,6 @@ type WebSearchProviderInput = {
 };
 
 const WEB_SEARCH_PROVIDER_NAME = "comfly_responses_web_search";
-const WEB_SEARCH_MODEL_ENV = process.env.COMFLY_WEB_SEARCH_MODEL?.trim();
 const DEFAULT_WEB_SEARCH_TIMEOUT_MS = readPositiveIntegerEnv("MINFLOW_WEB_SEARCH_TIMEOUT_MS", 20_000);
 const CIRCUIT_BREAKER_THRESHOLD = readPositiveIntegerEnv("MINFLOW_WEB_SEARCH_CIRCUIT_BREAKER_THRESHOLD", 2);
 const CIRCUIT_BREAKER_MS = readPositiveIntegerEnv("MINFLOW_WEB_SEARCH_CIRCUIT_BREAKER_MS", 300_000);
@@ -315,10 +314,8 @@ export async function runWebSearchWithResponses(input: WebSearchProviderInput): 
     };
   }
 
-  let config: ReturnType<typeof getComflyConfig>;
-  try {
-    config = getComflyConfig();
-  } catch {
+  const config = await resolveApiSettingsRuntimeConfig({ capability: "chat", allowEnvFallback: true });
+  if (!config.ok) {
     return {
       ok: false,
       provider: WEB_SEARCH_PROVIDER_NAME,
@@ -330,8 +327,8 @@ export async function runWebSearchWithResponses(input: WebSearchProviderInput): 
     };
   }
 
-  const { baseUrl, apiKey, reasoningModel } = config;
-  const model = WEB_SEARCH_MODEL_ENV || reasoningModel;
+  const { baseUrl, apiKey } = config;
+  const model = config.modelId;
 
   const { controller, timeoutId } = createTimeoutController(DEFAULT_WEB_SEARCH_TIMEOUT_MS);
   try {

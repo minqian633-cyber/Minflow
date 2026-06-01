@@ -1,4 +1,4 @@
-import { getComflyConfig, runReasoning } from "@/lib/comfly";
+import { runReasoning } from "@/lib/comfly";
 import type { AgentCanvasContext, AgentImageGenerationSettings, AgentMessage } from "./agent-types";
 import type { VisualTaskContextPack } from "./visual-task-context-pack";
 import { parseVisualAgentTurnPlan, type VisualAgentTurnPlan } from "./visual-agent-turn-schemas";
@@ -40,7 +40,7 @@ function extractJsonObject(raw: string) {
 }
 
 function getVisualAgentTurnPlannerModel(model?: string) {
-  return model?.trim() || process.env.COMFLY_VISUAL_AGENT_TURN_PLANNER_MODEL?.trim() || getComflyConfig().reasoningModel;
+  return model?.trim() || undefined;
 }
 
 function clampText(value: string | undefined, limit: number) {

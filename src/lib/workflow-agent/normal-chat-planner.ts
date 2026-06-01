@@ -1,4 +1,4 @@
-import { getComflyConfig, runReasoning } from "@/lib/comfly";
+import { runReasoning } from "@/lib/comfly";
 import type { AgentCanvasContext, AgentMessage } from "./agent-types";
 
 export type NormalChatAnswer = {
@@ -59,7 +59,7 @@ function tryParseJsonAnswer(value: string): string | null {
 }
 
 function getNormalChatModel(model?: string) {
-  return model?.trim() || process.env.COMFLY_NORMAL_CHAT_MODEL?.trim() || getComflyConfig().reasoningModel;
+  return model?.trim() || undefined;
 }
 
 function summarizeCanvasContext(context: AgentCanvasContext | undefined) {

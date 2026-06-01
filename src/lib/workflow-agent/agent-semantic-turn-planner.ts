@@ -1,4 +1,4 @@
-import { getComflyConfig, runReasoning } from "@/lib/comfly";
+import { runReasoning } from "@/lib/comfly";
 import type { AgentCanvasContext, AgentMessage } from "./agent-types";
 import {
   createAgentSemanticTurnFallbackPlan,
@@ -34,7 +34,7 @@ const SEMANTIC_TURN_SYSTEM_PROMPT = [
 ].join("\n");
 
 function getSemanticTurnModel(model?: string) {
-  return model?.trim() || process.env.COMFLY_SEMANTIC_TURN_MODEL?.trim() || getComflyConfig().reasoningModel;
+  return model?.trim() || undefined;
 }
 
 function rawShapeOf(value: unknown): AgentSemanticRawShape {

@@ -106,16 +106,6 @@ function getOutputSize(ratio: ImageAspectRatio, resolution: ImageResolution) {
   return sizeByResolutionAndRatio[resolution][ratio];
 }
 
-function getProviderImageModelForResolution(model: string, resolution: ImageResolution) {
-  const normalized = model.trim().toLowerCase();
-  const isGptImage2Family =
-    normalized === "gpt-image-2" || normalized === "gpt-image-2-2k" || normalized === "gpt-image-2-4k";
-  if (!isGptImage2Family) return model;
-  if (resolution === "2K") return "gpt-image-2-2k";
-  if (resolution === "4K") return "gpt-image-2-4k";
-  return "gpt-image-2";
-}
-
 function clampCount(value: unknown) {
   const count = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(count)) return 1;
@@ -708,10 +698,8 @@ export async function POST(request: NextRequest) {
     if (!runtimeConfig.ok) {
       return NextResponse.json({ error: runtimeConfig.message }, { status: runtimeConfig.status === "missing_model" ? 400 : 500 });
     }
-    const providerModel =
-      runtimeConfig.source === "env" ? getProviderImageModelForResolution(runtimeConfig.modelId, resolution) : runtimeConfig.modelId;
-    const providerRuntimeConfig: ComflyRuntimeConfig =
-      providerModel === runtimeConfig.modelId ? runtimeConfig : { ...runtimeConfig, modelId: providerModel };
+    const providerModel = runtimeConfig.modelId;
+    const providerRuntimeConfig: ComflyRuntimeConfig = runtimeConfig;
     logImageRouteDiagnostics({ promptLength: prompt.length, imageUrls, ratio, resolution, quality, size, model: providerModel, hasMask: Boolean(maskDataUrl) });
 
     const generationInput = {

@@ -1,4 +1,4 @@
-import { getComflyConfig, runReasoning } from "@/lib/comfly";
+import { runReasoning } from "@/lib/comfly";
 import {
   createFallbackVisualCorrectionIntent,
   inferVisualCorrectionTextPolicy,
@@ -55,7 +55,7 @@ const VISUAL_CORRECTION_INTERPRETER_SYSTEM_PROMPT = [
 ].join("\n");
 
 function getVisualCorrectionReasoningModel() {
-  return process.env.COMFLY_VISUAL_CORRECTION_MODEL?.trim() || getComflyConfig().reasoningModel;
+  return undefined;
 }
 
 function extractJsonObject(raw: string) {

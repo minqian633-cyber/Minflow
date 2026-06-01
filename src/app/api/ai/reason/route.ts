@@ -86,8 +86,6 @@ class ReasonRouteError extends Error {
 }
 
 const MAX_REASON_IMAGE_BYTES = 8 * 1024 * 1024;
-const DEFAULT_REASONING_MODEL = "gpt-5.5";
-const DEFAULT_VISION_REASONING_MODEL = "gpt-5.5";
 const VISION_MODEL_ALLOWLIST = new Set(["gpt-5.5", "gpt-5.4", "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini"]);
 
 async function getReverseImagePrompt() {
@@ -190,12 +188,12 @@ function resolveVisionReasoningModel(requestedModel: string | undefined) {
     return normalized;
   }
 
-  return process.env.COMFLY_VISION_REASONING_MODEL?.trim() || DEFAULT_VISION_REASONING_MODEL;
+  return undefined;
 }
 
 function resolveReasoningModel(args: { requestedModel?: string; hasImages: boolean }) {
   if (!args.hasImages) {
-    return args.requestedModel?.trim() || process.env.COMFLY_REASONING_MODEL?.trim() || DEFAULT_REASONING_MODEL;
+    return args.requestedModel?.trim() || undefined;
   }
   return resolveVisionReasoningModel(args.requestedModel);
 }

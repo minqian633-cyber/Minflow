@@ -56,8 +56,24 @@ const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
 const comflySource = read("src/lib/comfly.ts");
 const reasonRouteSource = read("src/app/api/ai/reason/route.ts");
 const imageRouteSource = read("src/app/api/ai/image/route.ts");
+const generateScreenRouteSource = read("src/app/api/generate-screen/route.ts");
 const projectStorageSource = read("src/components/workflow/project-storage.ts");
 const workflowDataSource = read("src/components/workflow/workflow-data.ts");
+const webSearchProviderSource = read("src/lib/workflow-agent/web-search-provider.ts");
+const apiSettingsManagedChatSources = {
+  "src/app/api/ai/reason/route.ts": reasonRouteSource,
+  "src/lib/workflow-agent/agent-planner.ts": read("src/lib/workflow-agent/agent-planner.ts"),
+  "src/lib/workflow-agent/agent-semantic-turn-planner.ts": read("src/lib/workflow-agent/agent-semantic-turn-planner.ts"),
+  "src/lib/workflow-agent/normal-chat-planner.ts": read("src/lib/workflow-agent/normal-chat-planner.ts"),
+  "src/lib/workflow-agent/visual-agent-turn-planner.ts": read("src/lib/workflow-agent/visual-agent-turn-planner.ts"),
+  "src/lib/workflow-agent/visual-brief-planner.ts": read("src/lib/workflow-agent/visual-brief-planner.ts"),
+  "src/lib/workflow-agent/visual-correction-interpreter.ts": read("src/lib/workflow-agent/visual-correction-interpreter.ts"),
+  "src/lib/workflow-agent/visual-intent-router.ts": read("src/lib/workflow-agent/visual-intent-router.ts"),
+  "src/lib/workflow-agent/visual-task-planner.ts": read("src/lib/workflow-agent/visual-task-planner.ts"),
+  "src/lib/workflow-agent/visual-text-to-image-planner.ts": read("src/lib/workflow-agent/visual-text-to-image-planner.ts"),
+  "src/lib/workflow-agent/image-question-planner.ts": read("src/lib/workflow-agent/image-question-planner.ts"),
+  "src/lib/workflow-agent/web-search-provider.ts": webSearchProviderSource,
+};
 
 assertIncludes(defaultsSource, "displayName", "default model display names");
 assertIncludes(defaultsSource, "defaultModelId", "default model request ids");
@@ -121,11 +137,22 @@ assertIncludes(reasonRouteSource, "runtimeConfig", "reason route runtime config 
 assertIncludes(imageRouteSource, "resolveApiSettingsRuntimeConfig", "image route runtime settings resolver");
 assertIncludes(imageRouteSource, "modelConfigId", "image route modelConfigId input");
 assertIncludes(imageRouteSource, "runtimeConfig", "image route runtime config threading");
-assertIncludes(imageRouteSource, "runtimeConfig.source === \"env\" ? getProviderImageModelForResolution", "image route only rewrites resolution model ids for env fallback");
+assertNotIncludes(imageRouteSource, "gpt-image-2-4k", "image route should keep GPT image model id stable across resolutions");
+assertNotIncludes(imageRouteSource, "gpt-image-2-2k", "image route should keep GPT image model id stable across resolutions");
+assertIncludes(generateScreenRouteSource, "resolveApiSettingsRuntimeConfig", "generate-screen route image settings resolver");
+assertIncludes(generateScreenRouteSource, "capability: \"image\"", "generate-screen route image capability");
+assertNotIncludes(generateScreenRouteSource, "getComflyConfig", "generate-screen should not read COMFLY config directly");
+assertIncludes(webSearchProviderSource, "resolveApiSettingsRuntimeConfig", "web search provider chat settings resolver");
+assertIncludes(webSearchProviderSource, "capability: \"chat\"", "web search provider chat capability");
 assertNotIncludes(reasonRouteSource, "apiKey", "reason route diagnostics should not expose api key");
 assertNotIncludes(imageRouteSource, "apiKey", "image route diagnostics should not expose api key");
 assertNotIncludes(projectStorageSource, "api-settings", "canvas project storage should not persist API settings");
 assertNotIncludes(workflowDataSource, "apiSettings", "workflow document should not persist API settings");
+
+for (const [relativePath, source] of Object.entries(apiSettingsManagedChatSources)) {
+  assertNotIncludes(source, "getComflyConfig(", `${relativePath} should not bypass API settings for COMFLY config`);
+  assertNotIncludes(source, "process.env.COMFLY_", `${relativePath} should not prefer COMFLY env model settings`);
+}
 
 const sampleSettings = {
   version: 1,

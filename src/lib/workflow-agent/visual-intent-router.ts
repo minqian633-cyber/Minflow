@@ -1,4 +1,4 @@
-import { getComflyConfig, runReasoning } from "@/lib/comfly";
+import { runReasoning } from "@/lib/comfly";
 import { parseVisualIntentDecision } from "./visual-intent-schemas";
 import type {
   RouteVisualIntentInput,
@@ -68,7 +68,7 @@ function extractJsonObject(raw: string) {
 }
 
 function getVisualIntentReasoningModel() {
-  return process.env.COMFLY_VISUAL_INTENT_MODEL?.trim() || getComflyConfig().reasoningModel;
+  return undefined;
 }
 
 function compactContextPack(contextPack: VisualIntentContextPack) {

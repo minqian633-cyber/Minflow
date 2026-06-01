@@ -1,4 +1,4 @@
-import { getComflyConfig, runReasoning } from "@/lib/comfly";
+import { runReasoning } from "@/lib/comfly";
 import type { ReasoningMessageContent } from "@/lib/comfly";
 import { assetMediaUrlToRef, readAssetMediaFile } from "@/lib/asset-media-store";
 import { historyMediaUrlToRef, readHistoryMediaFile } from "@/lib/history-media-store";
@@ -137,7 +137,7 @@ const SAFE_IMAGE_CONTENT_TYPES: Record<string, string> = {
 };
 
 function getImageQuestionModel() {
-  return process.env.COMFLY_IMAGE_QUESTION_MODEL?.trim() || getComflyConfig().reasoningModel;
+  return undefined;
 }
 
 function readImageQuestionImageUrl(value: unknown) {
