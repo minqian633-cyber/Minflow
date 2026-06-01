@@ -346,6 +346,9 @@ type AltDragDuplicateSnapshot = {
   nodes: WorkflowCanvasNode[];
   edges: WorkflowCanvasEdge[];
   idMap: globalThis.Map<string, string>;
+  originalPositions: globalThis.Map<string, NodeSnapPosition>;
+  sourceNodeByDuplicatedId: globalThis.Map<string, WorkflowCanvasNode>;
+  duplicatedNodeIdSet: Set<string>;
   duplicatedNodeIds: string[];
   duplicatedEdgeIds: string[];
   lastDelta: { x: number; y: number };
@@ -355,6 +358,19 @@ type NodeSnapDragContext = {
   activeNodeId: string;
   targetBounds: NodeSnapBounds[];
   lastSnappedPosition?: NodeSnapPosition;
+  lastGuideSignature?: string;
+};
+
+type SelectionScreenRect = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+};
+
+type SelectionNodeScreenRect = {
+  nodeId: string;
+  rect: SelectionScreenRect;
 };
 
 type SelectionDragContext = {
@@ -362,6 +378,15 @@ type SelectionDragContext = {
   start: { x: number; y: number };
   current: { x: number; y: number };
   active: boolean;
+  nodeScreenRects?: SelectionNodeScreenRect[];
+  lastNodeIds?: string[];
+  lastEdgeIds?: string[];
+};
+
+type SelectionDragSnapshot = {
+  nodeIds: string[];
+  edgeIds: string[];
+  changed: boolean;
 };
 
 type GroupDragContext = {
@@ -443,7 +468,7 @@ function getFloatingMenuPosition(point: { x: number; y: number }, size: { width:
   };
 }
 
-function getSelectionDragRect(selectionDrag: SelectionDragContext | null) {
+function getSelectionDragRect(selectionDrag: SelectionDragContext | null): SelectionScreenRect | null {
   if (!selectionDrag?.active) return null;
 
   const { start, current } = selectionDrag;
@@ -467,29 +492,65 @@ function getNodeElementById(nodeId: string) {
   return document.querySelector<HTMLElement>(`.react-flow__node[data-id="${escapedNodeId}"]`);
 }
 
-function getNodeIdsInsideScreenRect(nodes: WorkflowCanvasNode[], rect: { left: number; top: number; right: number; bottom: number }) {
-  return nodes.flatMap((node) => {
-    if (node.hidden) return [];
+function getNodeScreenRects(nodes: WorkflowCanvasNode[]): SelectionNodeScreenRect[] {
+  const nodeScreenRects: SelectionNodeScreenRect[] = [];
+
+  for (const node of nodes) {
+    if (node.hidden) continue;
 
     const nodeElement = getNodeElementById(node.id);
-    if (!nodeElement) return [];
+    if (!nodeElement) continue;
 
     const nodeRect = getNodeVisualRect(nodeElement, node);
-    if (nodeRect.width <= 0 || nodeRect.height <= 0) return [];
+    if (nodeRect.width <= 0 || nodeRect.height <= 0) continue;
 
-    const screenRect = {
-      left: nodeRect.left,
-      top: nodeRect.top,
-      right: nodeRect.left + nodeRect.width,
-      bottom: nodeRect.top + nodeRect.height,
-    };
+    nodeScreenRects.push({
+      nodeId: node.id,
+      rect: {
+        left: nodeRect.left,
+        top: nodeRect.top,
+        right: nodeRect.left + nodeRect.width,
+        bottom: nodeRect.top + nodeRect.height,
+      },
+    });
+  }
 
-    return doScreenRectsIntersect(rect, screenRect) ? [node.id] : [];
-  });
+  return nodeScreenRects;
+}
+
+function getNodeIdsInsideScreenRect(nodeScreenRects: SelectionNodeScreenRect[], rect: SelectionScreenRect) {
+  const nodeIds: string[] = [];
+
+  for (const nodeScreenRect of nodeScreenRects) {
+    if (doScreenRectsIntersect(rect, nodeScreenRect.rect)) {
+      nodeIds.push(nodeScreenRect.nodeId);
+    }
+  }
+
+  return nodeIds;
 }
 
 function getEdgeIdsConnectedToSelectedNodes(edges: WorkflowCanvasEdge[], selectedNodeIds: ReadonlySet<string>) {
-  return edges.flatMap((edge) => (selectedNodeIds.has(edge.source) || selectedNodeIds.has(edge.target) ? [edge.id] : []));
+  const edgeIds: string[] = [];
+
+  for (const edge of edges) {
+    if (selectedNodeIds.has(edge.source) || selectedNodeIds.has(edge.target)) {
+      edgeIds.push(edge.id);
+    }
+  }
+
+  return edgeIds;
+}
+
+function areStringArraysEqual(first: readonly string[] | undefined, second: readonly string[] | undefined) {
+  if (first === second) return true;
+  if (!first || !second || first.length !== second.length) return false;
+
+  for (let index = 0; index < first.length; index += 1) {
+    if (first[index] !== second[index]) return false;
+  }
+
+  return true;
 }
 
 function getNodeImageFileName(node: WorkflowCanvasNode, params: WorkflowImageParams) {
@@ -1208,6 +1269,11 @@ function buildCopiedWorkflowNodes(params: {
       suggestions: sourceNode.data.suggestions.map((suggestion) => ({ ...suggestion })),
     },
   }, []));
+}
+
+function getNodeSnapGuideSignature(guides: NodeSnapGuide[]) {
+  if (guides.length === 0) return "";
+  return guides.map((guide) => `${guide.orientation}:${guide.position}:${guide.start}:${guide.end}`).join("|");
 }
 
 function readLegacyWorkflowDocument(): WorkflowDocument | null {
@@ -3329,6 +3395,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<string[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [selectionDragActive, setSelectionDragActive] = useState(false);
   const [activeRedrawNodeId, setActiveRedrawNodeId] = useState<string | null>(null);
   const [activeExpandNodeId, setActiveExpandNodeId] = useState<string | null>(null);
   const [activeCropNodeId, setActiveCropNodeId] = useState<string | null>(null);
@@ -3401,6 +3468,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const nodeDragSnapshotRef = useRef<CanvasSnapshot | null>(null);
   const nodeSnapDragRef = useRef<NodeSnapDragContext | null>(null);
   const selectionDragRef = useRef<SelectionDragContext | null>(null);
+  const skipSelectionChangeAfterDragRef = useRef(false);
+  const skipSelectionChangeAfterDragTimerRef = useRef<number | null>(null);
   const groupDragRef = useRef<GroupDragContext | null>(null);
   const lastCanvasPointerRef = useRef<{ x: number; y: number } | null>(null);
   const pasteSerialRef = useRef(0);
@@ -6112,6 +6181,10 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
   const onEdgesChange = useCallback(
     (changes: EdgeChange<WorkflowCanvasEdge>[]) => {
+      const selectionDrag = selectionDragRef.current;
+      const onlySelectionChanges = changes.every((change) => change.type === "select");
+      if (selectionDrag?.active && onlySelectionChanges) return;
+
       const before = getCurrentCanvasSnapshot();
       const nextEdges = applyEdgeChanges(changes, before.edges);
       const removedEdges = before.edges.filter(
@@ -6340,16 +6413,35 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [applyCanvasSelectionState, reactFlow, showNotice]
   );
 
-  const getPreciseSelectionDragSnapshot = useCallback(() => {
-    const selectionRect = getSelectionDragRect(selectionDragRef.current);
+  const getPreciseSelectionDragSnapshot = useCallback((): SelectionDragSnapshot | null => {
+    const selectionDrag = selectionDragRef.current;
+    if (!selectionDrag) return null;
+
+    const selectionRect = getSelectionDragRect(selectionDrag);
     if (!selectionRect) return null;
 
-    const nodeIds = getNodeIdsInsideScreenRect(nodesRef.current, selectionRect);
+    const nodeScreenRects = selectionDrag.nodeScreenRects ?? getNodeScreenRects(nodesRef.current);
+    selectionDrag.nodeScreenRects = nodeScreenRects;
+
+    const nodeIds = getNodeIdsInsideScreenRect(nodeScreenRects, selectionRect);
+    if (areStringArraysEqual(selectionDrag.lastNodeIds, nodeIds) && selectionDrag.lastEdgeIds) {
+      return {
+        nodeIds: selectionDrag.lastNodeIds ?? nodeIds,
+        edgeIds: selectionDrag.lastEdgeIds,
+        changed: false,
+      };
+    }
+
     const selectedNodeIdSet = new Set(nodeIds);
+    const edgeIds = getEdgeIdsConnectedToSelectedNodes(edgesRef.current, selectedNodeIdSet);
+    const changed = !areStringArraysEqual(selectionDrag.lastNodeIds, nodeIds) || !areStringArraysEqual(selectionDrag.lastEdgeIds, edgeIds);
+    selectionDrag.lastNodeIds = nodeIds;
+    selectionDrag.lastEdgeIds = edgeIds;
 
     return {
       nodeIds,
-      edgeIds: getEdgeIdsConnectedToSelectedNodes(edgesRef.current, selectedNodeIdSet),
+      edgeIds,
+      changed,
     };
   }, []);
 
@@ -6385,7 +6477,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
     selectionDrag.current = { x: event.clientX, y: event.clientY };
     if (!selectionDrag.active) {
-      selectionDrag.active = Math.hypot(selectionDrag.current.x - selectionDrag.start.x, selectionDrag.current.y - selectionDrag.start.y) > 1;
+      const nextActive = Math.hypot(selectionDrag.current.x - selectionDrag.start.x, selectionDrag.current.y - selectionDrag.start.y) > 1;
+      selectionDrag.active = nextActive;
+      if (nextActive) {
+        setSelectionDragActive(true);
+      }
     }
   }, []);
 
@@ -6394,6 +6490,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     window.setTimeout(() => {
       if (selectionDragRef.current?.pointerId === pointerId) {
         selectionDragRef.current = null;
+        setSelectionDragActive(false);
       }
     }, 0);
   }, []);
@@ -6401,19 +6498,33 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const handleSelectionPointerCancelCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (selectionDragRef.current?.pointerId === event.pointerId) {
       selectionDragRef.current = null;
+      setSelectionDragActive(false);
     }
   }, []);
 
   const onSelectionEnd = useCallback(() => {
     const preciseSelection = getPreciseSelectionDragSnapshot();
     if (preciseSelection) {
+      if (skipSelectionChangeAfterDragTimerRef.current !== null) {
+        window.clearTimeout(skipSelectionChangeAfterDragTimerRef.current);
+      }
+      skipSelectionChangeAfterDragRef.current = true;
+      skipSelectionChangeAfterDragTimerRef.current = window.setTimeout(() => {
+        skipSelectionChangeAfterDragRef.current = false;
+        skipSelectionChangeAfterDragTimerRef.current = null;
+      }, 120);
       applyCanvasSelectionState(preciseSelection.nodeIds, preciseSelection.edgeIds);
     }
     selectionDragRef.current = null;
+    setSelectionDragActive(false);
   }, [applyCanvasSelectionState, getPreciseSelectionDragSnapshot]);
 
   const onWorkflowNodesChange = useCallback(
     (changes: NodeChange<WorkflowCanvasNode>[]) => {
+      const selectionDrag = selectionDragRef.current;
+      const onlySelectionChanges = changes.every((change) => change.type === "select");
+      if (selectionDrag?.active && onlySelectionChanges) return;
+
       const activeImageEditNodeId = activeRedrawNodeId ?? activeExpandNodeId ?? activeCropNodeId;
       const shouldPreserveActiveSelection =
         Boolean(activeImageEditNodeId) &&
@@ -6435,7 +6546,15 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const onSelectionChange = useCallback(({ nodes: selectedNodes, edges: selectedEdges }: OnSelectionChangeParams<WorkflowCanvasNode, WorkflowCanvasEdge>) => {
     const preciseSelection = getPreciseSelectionDragSnapshot();
     if (preciseSelection) {
-      applyCanvasSelectionState(preciseSelection.nodeIds, preciseSelection.edgeIds);
+      return;
+    }
+
+    if (skipSelectionChangeAfterDragRef.current) {
+      skipSelectionChangeAfterDragRef.current = false;
+      if (skipSelectionChangeAfterDragTimerRef.current !== null) {
+        window.clearTimeout(skipSelectionChangeAfterDragTimerRef.current);
+        skipSelectionChangeAfterDragTimerRef.current = null;
+      }
       return;
     }
 
@@ -6464,7 +6583,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setSelectedEdgeIds(edgeIds);
     setSelectedNodeId(nodeIds[0] ?? null);
     setSelectedGroupId(null);
-  }, [activeCropNodeId, activeExpandNodeId, activeRedrawNodeId, applyCanvasSelectionState, getPreciseSelectionDragSnapshot]);
+  }, [activeCropNodeId, activeExpandNodeId, activeRedrawNodeId, getPreciseSelectionDragSnapshot]);
 
   const onNodeClick = useCallback<NodeMouseHandler<WorkflowCanvasNode>>((event, node) => {
     setSelectedGroupId(null);
@@ -6538,6 +6657,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         }),
         duplicatedEdges
       );
+      const originalPositions = new globalThis.Map(snapshotNodes.map((snapshotNode) => [snapshotNode.id, snapshotNode.position]));
+      const sourceNodeByDuplicatedId = new globalThis.Map<string, WorkflowCanvasNode>();
+      for (const snapshotNode of snapshotNodes) {
+        const duplicatedId = idMap.get(snapshotNode.id);
+        if (duplicatedId) sourceNodeByDuplicatedId.set(duplicatedId, snapshotNode);
+      }
 
       altDragDuplicateRef.current = {
         activeNodeId: node.id,
@@ -6555,6 +6680,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         })),
         edges: snapshotEdges,
         idMap,
+        originalPositions,
+        sourceNodeByDuplicatedId,
+        duplicatedNodeIdSet: new Set(duplicatedNodeIds),
         duplicatedNodeIds,
         duplicatedEdgeIds: duplicatedEdges.map((edge) => edge.id),
         lastDelta: { x: 0, y: 0 },
@@ -6582,8 +6710,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         if (!snapContext || snapContext.activeNodeId !== node.id || event.altKey) {
           if (snapContext) {
             snapContext.lastSnappedPosition = undefined;
+            if (snapContext.lastGuideSignature) {
+              snapContext.lastGuideSignature = "";
+              setSnapGuides([]);
+            }
           }
-          setSnapGuides([]);
           return;
         }
 
@@ -6597,7 +6728,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           viewport.zoom
         );
         snapContext.lastSnappedPosition = snapResult.guides.length > 0 ? snapResult.position : undefined;
-        setSnapGuides(snapResult.guides);
+        const guideSignature = getNodeSnapGuideSignature(snapResult.guides);
+        if (guideSignature !== snapContext.lastGuideSignature) {
+          snapContext.lastGuideSignature = guideSignature;
+          setSnapGuides(snapResult.guides);
+        }
 
         if (Math.abs(snapResult.offset.x) < 0.01 && Math.abs(snapResult.offset.y) < 0.01) return;
 
@@ -6625,19 +6760,15 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       };
       snapshot.lastDelta = delta;
 
-      const originalPositions = new globalThis.Map(snapshot.nodes.map((snapshotNode) => [snapshotNode.id, snapshotNode.position]));
-      const duplicatedIds = new Set(snapshot.duplicatedNodeIds);
-
       setNodes((current) =>
         current.map((currentNode) => {
-          const originalPosition = originalPositions.get(currentNode.id);
+          const originalPosition = snapshot.originalPositions.get(currentNode.id);
           if (originalPosition) {
             return { ...currentNode, selected: false, position: { ...originalPosition } };
           }
 
-          if (duplicatedIds.has(currentNode.id)) {
-            const sourceEntry = Array.from(snapshot.idMap.entries()).find(([, duplicatedId]) => duplicatedId === currentNode.id);
-            const sourceNode = sourceEntry ? snapshot.nodes.find((snapshotNode) => snapshotNode.id === sourceEntry[0]) : null;
+          if (snapshot.duplicatedNodeIdSet.has(currentNode.id)) {
+            const sourceNode = snapshot.sourceNodeByDuplicatedId.get(currentNode.id);
             return sourceNode
               ? {
                   ...currentNode,
@@ -9477,6 +9608,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       data-testid="workflow-canvas-root"
       data-theme={theme}
       data-multi-node-selected={selectedNodeIds.length > 1 ? "true" : undefined}
+      data-selection-drag-active={selectionDragActive ? "true" : undefined}
       className="mf-theme-root mf-workflow-canvas fixed inset-0 z-[100] overflow-hidden bg-black text-white"
       onDragOver={onCanvasDragOver}
       onDrop={onCanvasDrop}
@@ -9572,7 +9704,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
                 }}
               />
             ))}
-            {selectedGroup && selectedGroupBounds ? (
+            {!selectionDragActive && selectedGroup && selectedGroupBounds ? (
               <CanvasGroupToolbar
                 key={`${selectedGroup.id}-${selectedGroup.name}`}
                 group={selectedGroup}
@@ -9583,7 +9715,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
                 onUngroup={() => ungroupCanvasGroup(selectedGroup.id)}
               />
             ) : null}
-            {selectedNodesBounds ? (
+            {!selectionDragActive && selectedNodesBounds ? (
               <CanvasMultiSelectToolbar
                 bounds={selectedNodesBounds}
                 onCreateAsset={() => void openCanvasAssetCreationDialog()}
@@ -9691,7 +9823,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           onAddNode={(kind) => addNodeAtScreenPoint(kind, referenceMenu.position, referenceMenu.sourceNodeId)}
         />
       ) : null}
-      {selectedNode && selectedNode.id !== activeRedrawNodeId && selectedNode.id !== activeExpandNodeId && selectedNode.id !== activeCropNodeId ? (
+      {!selectionDragActive && selectedNode && selectedNode.id !== activeRedrawNodeId && selectedNode.id !== activeExpandNodeId && selectedNode.id !== activeCropNodeId ? (
         <PromptPanelAnchor
           selectedNode={selectedNode}
           onUpdateParams={updateSelectedNodeParams}

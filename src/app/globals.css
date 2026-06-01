@@ -639,6 +639,12 @@ body {
   display: none !important;
 }
 
+.mf-workflow-canvas[data-selection-drag-active="true"] .mf-node-toolbar,
+.mf-workflow-canvas[data-selection-drag-active="true"] .mf-node-handle,
+.mf-workflow-canvas[data-selection-drag-active="true"] .mf-node-selection-control {
+  display: none !important;
+}
+
 .mf-theme-root[data-theme="light"] .mf-workflow-node-frame {
   background: rgba(255, 255, 255, 0.94) !important;
   border-color: rgba(15, 23, 42, 0.11) !important;

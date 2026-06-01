@@ -26,6 +26,10 @@ const NODE_IMAGE_CROP_SUBMIT_EVENT = "minflow:workflow-node-image-crop-submit";
 const NODE_IMAGE_CROP_EXIT_EVENT = "minflow:workflow-node-crop-exit";
 const IMAGE_FRAME_MIN_RATIO = 9 / 16;
 const IMAGE_FRAME_MAX_RATIO = 2.15;
+const RUNNING_PROGRESS_INITIAL_PERCENT = 8;
+const RUNNING_PROGRESS_MAX_PERCENT = 94;
+const RUNNING_PROGRESS_EASING_MS = 5200;
+const RUNNING_PROGRESS_TICK_MS = 300;
 
 const imageToolbarActions: Array<{
   key: string;
@@ -108,6 +112,13 @@ function constrainImageFrameWidth(width: number, ratio: number) {
     width: nextWidth,
     height: Math.round(nextWidth / ratio),
   };
+}
+
+function getRunningProgressPercent(startedAtMs: number, nowMs: number) {
+  const elapsed = Math.max(0, nowMs - startedAtMs);
+  const easedProgress = RUNNING_PROGRESS_INITIAL_PERCENT + (1 - Math.exp(-elapsed / RUNNING_PROGRESS_EASING_MS)) * 84;
+
+  return Math.min(RUNNING_PROGRESS_MAX_PERCENT, Math.max(6, Math.round(easedProgress)));
 }
 
 function getLatestImageBatchArtifacts(data: WorkflowCanvasNode["data"]) {
@@ -377,19 +388,15 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
           height: imageFrameSize.height * batchGridRows + batchGridGap * (batchGridRows - 1),
         }
       : imageFrameSize;
-  const [progressNow, setProgressNow] = useState<number | null>(null);
-  const displayProgress = useMemo(() => {
-    if (!isNodeRunning) return 0;
-
-    const startedAtMs =
+  const runningStartedAtMs = useMemo(
+    () =>
       typeof data.runningStartedAt === "string" && Number.isFinite(Date.parse(data.runningStartedAt))
         ? Date.parse(data.runningStartedAt)
-        : (progressNow ?? 0);
-    const elapsed = Math.max(0, (progressNow ?? startedAtMs) - startedAtMs);
-    const easedProgress = 8 + (1 - Math.exp(-elapsed / 5200)) * 84;
-
-    return Math.min(94, Math.max(6, Math.round(easedProgress)));
-  }, [data.runningStartedAt, isNodeRunning, progressNow]);
+        : null,
+    [data.runningStartedAt]
+  );
+  const [displayProgress, setDisplayProgress] = useState(0);
+  const displayProgressRef = useRef(0);
 
   const dispatchResizeHistory = useCallback(
     (beforeParams: Partial<WorkflowImageParams> | Partial<WorkflowTextParams>) => {
@@ -406,13 +413,28 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
   );
 
   useEffect(() => {
-    if (!isNodeRunning) return;
+    if (!isNodeRunning) {
+      if (displayProgressRef.current !== 0) {
+        displayProgressRef.current = 0;
+        setDisplayProgress(0);
+      }
+      return;
+    }
 
+    const startedAtMs = runningStartedAtMs ?? Date.now();
+    const updateProgress = () => {
+      const nextProgress = getRunningProgressPercent(startedAtMs, Date.now());
+      if (nextProgress === displayProgressRef.current) return;
+      displayProgressRef.current = nextProgress;
+      setDisplayProgress(nextProgress);
+    };
+
+    updateProgress();
     const timer = window.setInterval(() => {
-      setProgressNow(Date.now());
-    }, 140);
+      updateProgress();
+    }, RUNNING_PROGRESS_TICK_MS);
     return () => window.clearInterval(timer);
-  }, [isNodeRunning]);
+  }, [isNodeRunning, runningStartedAtMs]);
 
   useEffect(() => {
     if (!sourceImageUrl || (imageParams?.sourceImageWidth && imageParams.sourceImageHeight)) {
@@ -961,7 +983,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
                   onPointerMove={moveImageResize}
                   onPointerUp={stopImageResize}
                   onPointerCancel={stopImageResize}
-                  className={`nodrag nopan absolute -bottom-2 left-1/2 z-20 flex h-5 w-16 -translate-x-1/2 cursor-ns-resize items-center justify-center rounded-full border border-white/20 bg-[#111214]/90 opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition hover:border-[#52ffd5] hover:bg-[#1b1d20] ${selected ? "opacity-100" : "group-hover:opacity-100"}`}
+                  className={`mf-node-selection-control nodrag nopan absolute -bottom-2 left-1/2 z-20 flex h-5 w-16 -translate-x-1/2 cursor-ns-resize items-center justify-center rounded-full border border-white/20 bg-[#111214]/90 opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition hover:border-[#52ffd5] hover:bg-[#1b1d20] ${selected ? "opacity-100" : "group-hover:opacity-100"}`}
                 >
                   <span className="h-0.5 w-8 rounded-full bg-zinc-400" />
                 </button>
@@ -972,7 +994,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
                   onPointerMove={moveImageResize}
                   onPointerUp={stopImageResize}
                   onPointerCancel={stopImageResize}
-                  className={`nodrag nopan absolute -bottom-2 -right-2 z-20 flex h-7 w-7 cursor-nwse-resize items-center justify-center rounded-full border border-white/20 bg-[#111214]/95 text-zinc-300 opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition hover:border-[#52ffd5] hover:text-[#52ffd5] ${selected ? "opacity-100" : "group-hover:opacity-100"}`}
+                  className={`mf-node-selection-control nodrag nopan absolute -bottom-2 -right-2 z-20 flex h-7 w-7 cursor-nwse-resize items-center justify-center rounded-full border border-white/20 bg-[#111214]/95 text-zinc-300 opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition hover:border-[#52ffd5] hover:text-[#52ffd5] ${selected ? "opacity-100" : "group-hover:opacity-100"}`}
                 >
                   <Maximize2 className="h-3.5 w-3.5 rotate-90" />
                 </button>
