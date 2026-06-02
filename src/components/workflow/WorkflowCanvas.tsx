@@ -276,8 +276,13 @@ const MODEL_REFERENCE_IMAGE_QUALITY_STEPS = [0.9, 0.82, 0.74, 0.66];
 const REDRAW_PIXEL_LOCK_SOURCE_DATA_URL_MAX_CHARS = 18 * 1024 * 1024;
 const IMAGE_FRAME_MIN_RATIO = 9 / 16;
 const IMAGE_FRAME_MAX_RATIO = 2.15;
-const CANVAS_MIN_ZOOM = 0.25;
+const CANVAS_MIN_ZOOM = 0.05;
 const CANVAS_MAX_ZOOM = 1.8;
+const CANVAS_ZOOM_CONTROL_BASE = 100;
+const CANVAS_ZOOM_CONTROL_MIN = Math.round(CANVAS_MIN_ZOOM * CANVAS_ZOOM_CONTROL_BASE);
+const CANVAS_ZOOM_CONTROL_MAX = Math.round(CANVAS_MAX_ZOOM * CANVAS_ZOOM_CONTROL_BASE);
+const CANVAS_IMAGE_FOCUS_ZOOM = 1.15;
+const CANVAS_IMAGE_FOCUS_DURATION_MS = 320;
 const IMAGE_PROMPT_BOX_MIN_HEIGHT = 48;
 const IMAGE_PROMPT_BOX_MAX_HEIGHT = 280;
 type WorkflowTheme = "dark" | "light";
@@ -454,6 +459,10 @@ function clampCanvasZoom(zoom: number) {
   return Math.min(CANVAS_MAX_ZOOM, Math.max(CANVAS_MIN_ZOOM, zoom));
 }
 
+function zoomToControlValue(zoom: number) {
+  return Math.round(clampCanvasZoom(zoom) * CANVAS_ZOOM_CONTROL_BASE);
+}
+
 function clampImagePromptBoxHeight(height: number) {
   if (!Number.isFinite(height)) return IMAGE_PROMPT_BOX_MIN_HEIGHT;
   return Math.min(IMAGE_PROMPT_BOX_MAX_HEIGHT, Math.max(IMAGE_PROMPT_BOX_MIN_HEIGHT, Math.round(height)));
@@ -572,6 +581,14 @@ function getWorkflowNodeLayoutItem(node: WorkflowCanvasNode): CanvasLayoutItem {
     y: node.position.y,
     width: snapInput.size.width,
     height: snapInput.size.height,
+  };
+}
+
+function getWorkflowNodeCenter(node: WorkflowCanvasNode) {
+  const layoutItem = getWorkflowNodeLayoutItem(node);
+  return {
+    x: layoutItem.x + layoutItem.width / 2,
+    y: layoutItem.y + layoutItem.height / 2,
   };
 }
 
@@ -2535,10 +2552,11 @@ function CanvasControls({
   onRedo,
 }: CanvasControlsProps) {
   const reactFlow = useReactFlow();
-  const [zoom, setZoom] = useState(58);
+  const viewport = useViewport();
+  const zoom = zoomToControlValue(viewport.zoom);
 
   return (
-    <div className="absolute bottom-3 left-3 z-30 flex items-center gap-1.5">
+    <div className="absolute bottom-3 left-16 z-30 flex items-center gap-1.5">
       <div className="mf-toolbar flex h-[26px] items-center gap-1.5 rounded-full border border-white/10 bg-[#1d1d20]/90 px-2 text-zinc-400 shadow-lg backdrop-blur">
         <button type="button" onClick={() => reactFlow.fitView({ padding: 0.24 })} className="rounded-full p-0.5 hover:bg-white/10 hover:text-white" title="适配视图">
           <Map className="h-3 w-3" />
@@ -2552,13 +2570,12 @@ function CanvasControls({
         <input
           aria-label="缩放"
           type="range"
-          min="20"
-          max="140"
+          min={CANVAS_ZOOM_CONTROL_MIN}
+          max={CANVAS_ZOOM_CONTROL_MAX}
           value={zoom}
           onChange={(event) => {
             const next = Number(event.target.value);
-            setZoom(next);
-            reactFlow.zoomTo(next / 58);
+            reactFlow.zoomTo(next / CANVAS_ZOOM_CONTROL_BASE);
           }}
           className="h-1 w-[52px] accent-[#1effc9]"
         />
@@ -6814,6 +6831,20 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [setEdges, setNodes]
   );
 
+  const focusImageNodeOnCanvas = useCallback(
+    (node: WorkflowCanvasNode) => {
+      if (node.data.kind !== "image") return;
+      const center = getWorkflowNodeCenter(node);
+      window.requestAnimationFrame(() => {
+        reactFlow.setCenter(center.x, center.y, {
+          zoom: CANVAS_IMAGE_FOCUS_ZOOM,
+          duration: CANVAS_IMAGE_FOCUS_DURATION_MS,
+        });
+      });
+    },
+    [reactFlow]
+  );
+
   const focusAgentImageAttachmentOnCanvas = useCallback(
     (attachment: AgentMessageAttachment) => {
       if (attachment.type !== "image") return;
@@ -6844,14 +6875,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       }
 
       applyCanvasSelectionState([targetNode.id], []);
-      window.requestAnimationFrame(() => {
-        reactFlow.setCenter(targetNode.position.x + 180, targetNode.position.y + 120, {
-          zoom: Math.min(Math.max(reactFlow.getZoom(), 0.75), 1.15),
-          duration: 320,
-        });
-      });
+      focusImageNodeOnCanvas(targetNode);
     },
-    [applyCanvasSelectionState, reactFlow, showNotice]
+    [applyCanvasSelectionState, focusImageNodeOnCanvas, showNotice]
   );
 
   const getPreciseSelectionDragSnapshot = useCallback((): SelectionDragSnapshot | null => {
@@ -9846,6 +9872,27 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         return;
       }
 
+      const isImageFocusShortcut =
+        event.key.toLowerCase() === "z" && !event.ctrlKey && !event.metaKey && !event.altKey;
+      if (isImageFocusShortcut) {
+        if (isEditableEventTarget(event.target)) return;
+        const selection = selectionRef.current;
+        const preferredNodeIds = Array.from(
+          new Set([selection.selectedNodeId, ...selection.selectedNodeIds].filter((nodeId): nodeId is string => Boolean(nodeId)))
+        );
+        const targetNode = preferredNodeIds
+          .map((nodeId) => nodesRef.current.find((node) => node.id === nodeId))
+          .find((node): node is WorkflowCanvasNode => Boolean(node && node.data.kind === "image"));
+
+        if (!targetNode) return;
+        event.preventDefault();
+        setAddMenuPosition(null);
+        setReferenceMenu(null);
+        setImageContextMenu(null);
+        focusImageNodeOnCanvas(targetNode);
+        return;
+      }
+
       if (event.key !== "Delete" && event.key !== "Backspace") return;
       if (isEditableEventTarget(event.target)) return;
       if (selectedNodeIds.length === 0 && selectedEdgeIds.length === 0) return;
@@ -9887,7 +9934,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [applyCanvasStateChange, getCurrentCanvasSnapshot, redoCanvasAction, selectedEdgeIds.length, selectedNodeIds.length, showNotice, undoCanvasAction]);
+  }, [
+    applyCanvasStateChange,
+    focusImageNodeOnCanvas,
+    getCurrentCanvasSnapshot,
+    redoCanvasAction,
+    selectedEdgeIds.length,
+    selectedNodeIds.length,
+    showNotice,
+    undoCanvasAction,
+  ]);
 
   const openProjectHome = useCallback(() => {
     saveWorkflow(false);
@@ -10175,7 +10231,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             zoomable
             nodeColor={minimapNodeColor}
             maskColor={theme === "light" ? "rgba(248,250,252,0.5)" : "rgba(0,0,0,0.35)"}
-            className="mf-panel !bottom-[42px] !left-5 !h-[80px] !w-[142px] !rounded-md !border !border-white/15 !bg-[#17181b]/88"
+            className="mf-panel mf-canvas-minimap !bottom-[42px] !left-5 !h-[80px] !w-[142px] !overflow-hidden !rounded-md !border !border-white/15 !bg-[#17181b]/88"
           />
         ) : null}
       </ReactFlow>

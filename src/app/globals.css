@@ -228,6 +228,24 @@ body {
   box-shadow: var(--mf-panel-shadow) !important;
 }
 
+.mf-canvas-minimap .react-flow__minimap-svg {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.mf-workflow-canvas .react-flow__pane.draggable {
+  cursor: default;
+}
+
+.mf-workflow-canvas .react-flow__pane.dragging {
+  cursor: grabbing;
+}
+
+.mf-agent-panel {
+  cursor: default;
+}
+
 .mf-button {
   background: var(--mf-button-bg) !important;
   border-color: var(--mf-panel-border) !important;
