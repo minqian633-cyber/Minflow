@@ -152,6 +152,22 @@ function projectKey(projectId?: string) {
   return projectId?.trim() || "global";
 }
 
+function normalizeCodexExecutableStem(value: string | null | undefined) {
+  const normalized = (value ?? "").trim().replace(/^"|"$/g, "").replace(/\\/g, "/").toLowerCase();
+  return normalized.replace(/\.(?:cmd|exe|bat|com|ps1)$/i, "");
+}
+
+function isStaleCodexShimEnoentError(errorMessage: string | null, info: CodexSidecarInfo | null) {
+  if (!errorMessage || !info?.version || !info.path) return false;
+  if (!/Codex CLI is not runnable at/i.test(errorMessage) || !/\bENOENT\b/i.test(errorMessage)) return false;
+  if (!/\.(?:cmd|exe|bat|com)$/i.test(info.path)) return false;
+
+  const match = errorMessage.match(/Codex CLI is not runnable at\s+(.+?):\s+spawn/i);
+  const failedPath = match?.[1]?.trim();
+  if (!failedPath || /\.(?:cmd|exe|bat|com)$/i.test(failedPath)) return false;
+  return Boolean(failedPath && normalizeCodexExecutableStem(failedPath) === normalizeCodexExecutableStem(info.path));
+}
+
 function createMessageId(prefix: string) {
   const randomId =
     typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -1928,6 +1944,12 @@ export function useCodexSidecarAgent({
       setIsDetecting(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!isStaleCodexShimEnoentError(error, info)) return;
+    setError(null);
+    setStatus((current) => (current === "error" ? "available" : current));
+  }, [error, info]);
 
   const refreshModels = useCallback(async () => {
     try {

@@ -104,6 +104,7 @@ const REFERENCE_ROUTE_EXTENSIONS: Record<string, string> = {
   ".png": "png",
   ".webp": "webp",
 };
+const WINDOWS_CODEX_EXECUTABLE_EXTENSIONS = [".cmd", ".exe", ".bat", ".com"];
 
 function runtimeEnv(name: string) {
   return process.env[name];
@@ -282,6 +283,30 @@ function spawnCommand(file: string, args: string[]) {
   return { file, args };
 }
 
+function normalizeWindowsCodexPath(candidate: string) {
+  const clean = candidate.trim().replace(/^"|"$/g, "");
+  if (!clean) return null;
+  const ext = path.extname(clean).toLowerCase();
+
+  if (WINDOWS_CODEX_EXECUTABLE_EXTENSIONS.includes(ext)) return clean;
+
+  const stem = ext === ".ps1" ? clean.slice(0, -ext.length) : clean;
+  for (const executableExt of WINDOWS_CODEX_EXECUTABLE_EXTENSIONS) {
+    const executablePath = `${stem}${executableExt}`;
+    if (existsSync(executablePath)) return executablePath;
+  }
+
+  return ext ? clean : null;
+}
+
+function firstWindowsCodexPath(output: string) {
+  const candidates = output
+    .split(/\r?\n/)
+    .map((line) => normalizeWindowsCodexPath(line))
+    .filter((line): line is string => Boolean(line));
+  return candidates.find((candidate) => existsSync(candidate)) ?? candidates[0] ?? "";
+}
+
 function runCommand(file: string, args: string[], options: { env?: NodeJS.ProcessEnv; cwd?: string; timeoutMs?: number } = {}) {
   return new Promise<CommandOutput>((resolve) => {
     let child: ChildProcessByStdio<null, Readable, Readable>;
@@ -354,22 +379,16 @@ async function resolveCodexPath(): Promise<{ path: string; searchPath: string }>
   if (process.platform === "win32") {
     const env = codexEnv(searchPath);
     const output = await runCommand("where.exe", ["codex"], { env, timeoutMs: VERSION_TIMEOUT_MS });
-    const found = output.stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find(Boolean);
+    const found = firstWindowsCodexPath(output.stdout);
     if (output.code === 0 && found) return { path: found, searchPath };
 
     const powershellPath = path.join(runtimeEnv("SystemRoot") ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const powershellOutput = await runCommand(
       existsSync(powershellPath) ? powershellPath : "powershell.exe",
-      ["-NoProfile", "-Command", "(Get-Command codex -ErrorAction SilentlyContinue).Source"],
+      ["-NoProfile", "-Command", "Get-Command codex -All -ErrorAction SilentlyContinue | ForEach-Object Source"],
       { env, timeoutMs: VERSION_TIMEOUT_MS }
     );
-    const powershellFound = powershellOutput.stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find(Boolean);
+    const powershellFound = firstWindowsCodexPath(powershellOutput.stdout);
     if (powershellOutput.code === 0 && powershellFound) return { path: powershellFound, searchPath };
   } else {
     const output = await runCommand("sh", ["-lc", "command -v codex"], { env: codexEnv(searchPath), timeoutMs: VERSION_TIMEOUT_MS });

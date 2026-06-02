@@ -223,15 +223,15 @@ function getCodexStatusLabel(status: CodexSidecarStatus, info: CodexSidecarInfo 
   if (status === "starting") return "启动中";
   if (status === "ready") return "已就绪";
   if (status === "running") return "运行中";
-  if (status === "available" || info?.version) return "可用";
   if (status === "missing") return "未连接";
   if (status === "error") return "异常";
+  if (status === "available" || info?.version) return "可用";
   return "待检测";
 }
 
 function getCodexDotClass(status: CodexSidecarStatus, info: CodexSidecarInfo | null) {
-  if (status === "ready" || status === "running" || info?.version) return "bg-emerald-400";
   if (status === "error" || status === "missing") return "bg-red-400";
+  if (status === "ready" || status === "running" || status === "available" || info?.version) return "bg-emerald-400";
   return "bg-amber-400";
 }
 
@@ -1059,7 +1059,9 @@ export default function AssistantPanel({
   const activeChatSessions = isCodexEngine ? codexAgent.chatSessions : agent.chatSessions;
   const activeChatSessionId = isCodexEngine ? codexAgent.activeChatSessionId : agent.activeChatSessionId;
   const activeIsSending = isCodexEngine ? codexAgent.isSending : agent.isSending;
-  const activeError = isCodexEngine ? codexAgent.error : agent.error;
+  const codexHasHealthyStatus =
+    codexAgent.status === "available" || codexAgent.status === "ready" || codexAgent.status === "running" || codexAgent.status === "starting";
+  const activeError = isCodexEngine ? (codexHasHealthyStatus ? null : codexAgent.error) : agent.error;
   const activePendingPatches = isCodexEngine ? [] : pendingPatches;
   const activeTemplateActions = isCodexEngine ? [] : templateActions;
   const activeSkillSession = isCodexEngine ? null : agent.activeSkillSession;
