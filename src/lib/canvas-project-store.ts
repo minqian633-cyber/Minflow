@@ -23,6 +23,8 @@ export type StoredCanvasProject = {
 
 const SAFE_PROJECT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 const FILE_REPLACE_RETRY_DELAYS_MS = [25, 75, 150, 300, 600];
+const PROJECT_FILE_SIZE_DIAGNOSTIC_BYTES = 10 * 1024 * 1024;
+const PROJECT_FILE_WRITE_DIAGNOSTIC_MS = 1500;
 const projectWriteQueues = new Map<string, Promise<StoredCanvasProject>>();
 
 function getNowIso() {
@@ -31,6 +33,10 @@ function getNowIso() {
 
 function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function roundDiagnosticMs(value: number) {
+  return Math.round(value * 10) / 10;
 }
 
 function isRetriableFileReplaceError(error: unknown) {
@@ -172,6 +178,7 @@ async function writeCanvasProjectFileNow(input: {
   document: WorkflowDocument;
   meta?: Partial<CanvasProjectMeta>;
 }): Promise<StoredCanvasProject> {
+  const writeStartedAt = performance.now();
   const projectPath = buildProjectFilePath(input.projectId);
   await ensureProjectStoreDir(projectPath.storeDir);
 
@@ -215,8 +222,29 @@ async function writeCanvasProjectFileNow(input: {
     `${projectPath.projectId}.${process.pid}.${Date.now()}.tmp`
   );
 
-  await writeFile(tempFilePath, `${JSON.stringify(storedProject, null, 2)}\n`, "utf8");
+  const stringifyStartedAt = performance.now();
+  const serializedProject = `${JSON.stringify(storedProject, null, 2)}\n`;
+  const stringifyDurationMs = performance.now() - stringifyStartedAt;
+  const fileBytes = Buffer.byteLength(serializedProject, "utf8");
+  const fileWriteStartedAt = performance.now();
+  await writeFile(tempFilePath, serializedProject, "utf8");
   await renameProjectFileWithRetry(tempFilePath, projectPath.filePath);
+  const writeDurationMs = performance.now() - writeStartedAt;
+  const fileWriteDurationMs = performance.now() - fileWriteStartedAt;
+
+  if (fileBytes >= PROJECT_FILE_SIZE_DIAGNOSTIC_BYTES || writeDurationMs >= PROJECT_FILE_WRITE_DIAGNOSTIC_MS) {
+    console.warn("[canvas-project-store] project file write diagnostic", {
+      projectId: projectPath.projectId,
+      fileBytes,
+      nodeCount: document.nodes.length,
+      edgeCount: document.edges.length,
+      historyUndoCount: document.history.undoStack.length,
+      historyRedoCount: document.history.redoStack.length,
+      stringifyDurationMs: roundDiagnosticMs(stringifyDurationMs),
+      fileWriteDurationMs: roundDiagnosticMs(fileWriteDurationMs),
+      writeDurationMs: roundDiagnosticMs(writeDurationMs),
+    });
+  }
 
   return storedProject;
 }

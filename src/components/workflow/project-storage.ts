@@ -23,6 +23,8 @@ export type CanvasProjectMeta = {
 const PROJECT_LIST_STORAGE_KEY = "minflow.projects.v1";
 const PROJECT_DOCUMENT_STORAGE_PREFIX = "minflow.project.";
 const PROJECT_DOCUMENT_STORAGE_SUFFIX = ".document.v1";
+const PROJECT_SAVE_PAYLOAD_DIAGNOSTIC_BYTES = 5 * 1024 * 1024;
+const PROJECT_SAVE_DURATION_DIAGNOSTIC_MS = 1500;
 
 function clonePlain<T>(value: T): T {
   if (typeof structuredClone === "function") return structuredClone(value) as T;
@@ -41,6 +43,46 @@ function getNowIso() {
 
 function isLargeLocalWorkflowUrl(value: unknown) {
   return typeof value === "string" && (value.startsWith("data:") || value.startsWith("blob:"));
+}
+
+function getUtf8ByteLength(value: string) {
+  if (typeof TextEncoder !== "undefined") {
+    return new TextEncoder().encode(value).length;
+  }
+
+  return value.length;
+}
+
+function getPerformanceNow() {
+  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+}
+
+function roundDiagnosticMs(value: number) {
+  return Math.round(value * 10) / 10;
+}
+
+function logProjectSaveDiagnostic(input: {
+  projectId: string;
+  payloadBytes: number;
+  nodeCount: number;
+  edgeCount: number;
+  historyUndoCount: number;
+  historyRedoCount: number;
+  durationMs: number;
+  status?: number;
+  ok?: boolean;
+  failed?: boolean;
+}) {
+  if (
+    !input.failed &&
+    input.ok !== false &&
+    input.payloadBytes < PROJECT_SAVE_PAYLOAD_DIAGNOSTIC_BYTES &&
+    input.durationMs < PROJECT_SAVE_DURATION_DIAGNOSTIC_MS
+  ) {
+    return;
+  }
+
+  console.warn("[canvas-projects] project save diagnostic", input);
 }
 
 function stripProjectCoverForLocalBackup(meta: CanvasProjectMeta): CanvasProjectMeta {
@@ -421,15 +463,46 @@ export async function saveProjectDocumentToServer(
     ...document,
     history: trimWorkflowDocumentHistoryForServerStorage(document.history),
   };
-  const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}`, {
-    method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      document: serverDocument,
-      ...(project ? { project } : {}),
-    }),
+  const requestBody = JSON.stringify({
+    document: serverDocument,
+    ...(project ? { project } : {}),
+  });
+  const payloadBytes = getUtf8ByteLength(requestBody);
+  const startedAt = getPerformanceNow();
+  let response: Response;
+
+  try {
+    response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: requestBody,
+    });
+  } catch (error) {
+    logProjectSaveDiagnostic({
+      projectId,
+      payloadBytes,
+      nodeCount: serverDocument.nodes.length,
+      edgeCount: serverDocument.edges.length,
+      historyUndoCount: serverDocument.history.undoStack.length,
+      historyRedoCount: serverDocument.history.redoStack.length,
+      durationMs: roundDiagnosticMs(getPerformanceNow() - startedAt),
+      failed: true,
+    });
+    throw error;
+  }
+
+  logProjectSaveDiagnostic({
+    projectId,
+    payloadBytes,
+    nodeCount: serverDocument.nodes.length,
+    edgeCount: serverDocument.edges.length,
+    historyUndoCount: serverDocument.history.undoStack.length,
+    historyRedoCount: serverDocument.history.redoStack.length,
+    durationMs: roundDiagnosticMs(getPerformanceNow() - startedAt),
+    status: response.status,
+    ok: response.ok,
   });
   const payload = await readProjectApiJson(response);
 
