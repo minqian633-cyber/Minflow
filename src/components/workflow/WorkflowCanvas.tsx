@@ -5221,6 +5221,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         try {
           let document: ReturnType<typeof readLegacyWorkflowDocument> = null;
           let documentLoadedFromServer = false;
+          let localFallbackDocumentForServerBackfill: WorkflowDocument | null = null;
           if (projectId) {
             try {
               document = await readProjectDocumentFromServer(projectId);
@@ -5233,14 +5234,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             if (!document) {
               document = readProjectDocument(projectId);
               if (document) {
-                const persistenceSnapshot = createWorkflowDocumentPersistenceSnapshot(document);
-                persistProjectDocumentToServer(
-                  projectId,
-                  document,
-                  false,
-                  persistenceSnapshot.signature,
-                  persistenceSnapshot.serverDocument
-                );
+                localFallbackDocumentForServerBackfill = document;
               }
             }
           } else {
@@ -5256,6 +5250,27 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             const restoredNodes = hydratedNodes.map((node) =>
               clearInterruptedImageGeneration(node, "上次图片生成在页面关闭或刷新时中断，请重新生成。")
             );
+            if (projectId && localFallbackDocumentForServerBackfill) {
+              const localFallbackBackfillDocument = buildWorkflowDocument({
+                id: projectId,
+                name: localFallbackDocumentForServerBackfill.name,
+                nodes: restoredNodes,
+                edges: localFallbackDocumentForServerBackfill.edges,
+                canvasGroups: localFallbackDocumentForServerBackfill.canvasGroups,
+                canvasAssetRefs: localFallbackDocumentForServerBackfill.canvasAssetRefs,
+                assets: localFallbackDocumentForServerBackfill.assets,
+                viewport: localFallbackDocumentForServerBackfill.viewport,
+                history: localFallbackDocumentForServerBackfill.history,
+              });
+              const persistenceSnapshot = createWorkflowDocumentPersistenceSnapshot(localFallbackBackfillDocument);
+              persistProjectDocumentToServer(
+                projectId,
+                localFallbackBackfillDocument,
+                false,
+                persistenceSnapshot.signature,
+                persistenceSnapshot.serverDocument
+              );
+            }
 
             workflowIdRef.current = projectId ?? document.id;
             setWorkflowName(document.name);

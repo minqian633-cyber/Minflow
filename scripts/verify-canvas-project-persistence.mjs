@@ -274,6 +274,17 @@ assertIncludes(workflowCanvasSource, "const serverDocument = buildServerWorkflow
 assertIncludes(workflowCanvasSource, "canvasGroups: document.canvasGroups", "canvas group import persistence");
 assertIncludes(workflowCanvasSource, "canvasAssetRefs: document.canvasAssetRefs", "canvas asset ref import persistence");
 assertIncludes(workflowCanvasSource, "浏览器兼容备份空间不足", "localStorage quota notice");
+assertIncludes(workflowCanvasSource, "localFallbackDocumentForServerBackfill", "local fallback server backfill marker");
+assertIncludes(workflowCanvasSource, "nodes: restoredNodes", "local fallback backfill uses cleaned restored nodes");
+
+const fallbackMarkerIndex = workflowCanvasSource.indexOf("localFallbackDocumentForServerBackfill = document");
+const clearInterruptedIndex = workflowCanvasSource.indexOf("const restoredNodes = hydratedNodes.map");
+const fallbackBackfillBuildIndex = workflowCanvasSource.indexOf("const localFallbackBackfillDocument = buildWorkflowDocument");
+const fallbackBackfillPersistIndex = workflowCanvasSource.indexOf("persistProjectDocumentToServer(", fallbackBackfillBuildIndex);
+assert.ok(fallbackMarkerIndex > 0, "local fallback document should be captured before restore");
+assert.ok(clearInterruptedIndex > fallbackMarkerIndex, "interrupted generation cleanup should happen after local fallback capture");
+assert.ok(fallbackBackfillBuildIndex > clearInterruptedIndex, "local fallback server backfill should be built after interrupted generation cleanup");
+assert.ok(fallbackBackfillPersistIndex > fallbackBackfillBuildIndex, "local fallback server backfill should persist the cleaned document");
 
 const tempRoot = await mkdtemp(path.join(os.tmpdir(), "minflow-project-store-"));
 const projectsDir = path.join(tempRoot, "projects");
