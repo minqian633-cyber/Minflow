@@ -3898,7 +3898,10 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     }
 
     setNotice(message);
-    noticeTimerRef.current = window.setTimeout(() => setNotice(null), 2600);
+    noticeTimerRef.current = window.setTimeout(() => {
+      setNotice(null);
+      noticeTimerRef.current = null;
+    }, 2600);
   }, []);
 
   const startImageRedraw = useCallback(
@@ -4932,6 +4935,14 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
   useEffect(
     () => () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
+      if (skipSelectionChangeAfterDragTimerRef.current !== null) {
+        window.clearTimeout(skipSelectionChangeAfterDragTimerRef.current);
+        skipSelectionChangeAfterDragTimerRef.current = null;
+      }
       assetObjectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
       assetObjectUrlsRef.current.clear();
     },
