@@ -102,7 +102,7 @@ function findPrimaryImageArtifact(node: WorkflowCanvasNode, params: WorkflowImag
   return imageArtifacts[0];
 }
 
-function getStableUrlFromNode(node: WorkflowCanvasNode, params: WorkflowImageParams, artifact?: WorkflowArtifact) {
+function getStableUrlFromNode(params: WorkflowImageParams, artifact?: WorkflowArtifact) {
   const sourceImageUrl = readString(params.sourceImageUrl);
   if (isStableWorkflowImageSourceUrl(sourceImageUrl)) return sourceImageUrl;
 
@@ -200,7 +200,7 @@ export async function ensureWorkflowImageStableSourceUrl(
   const params = node.data.params as WorkflowImageParams;
   const artifact = findPrimaryImageArtifact(node, params);
   const artifactId = readString(params.sourceImageArtifactId) ?? artifact?.id;
-  const stableUrl = getStableUrlFromNode(node, params, artifact);
+  const stableUrl = getStableUrlFromNode(params, artifact);
 
   if (stableUrl) {
     return createResolution({

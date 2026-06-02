@@ -159,19 +159,6 @@ export function normalizeApiSettings(value: unknown): ApiSettingsFile {
   return ensureDefaultModelIds(settings);
 }
 
-export function hasApiSettingsValue(settings: ApiSettingsFile) {
-  if (settings.global.baseUrl || settings.global.apiKey) return true;
-  if (settings.selectedModelIds.chat || settings.selectedModelIds.image || settings.selectedModelIds.video) return true;
-
-  for (const tab of Object.keys(settings.models) as ApiSettingsTab[]) {
-    for (const model of Object.values(settings.models[tab])) {
-      if (model.baseUrl || model.apiKey || model.modelId) return true;
-    }
-  }
-
-  return false;
-}
-
 export function resolveApiSettingsModelForTest(input: {
   settings: ApiSettingsFile;
   tab: ApiSettingsTab;
