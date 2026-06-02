@@ -1,4 +1,8 @@
-import { buildWorkflowDocument, normalizeWorkflowDocument } from "./workflow-data";
+import {
+  buildWorkflowDocument,
+  normalizeWorkflowDocument,
+  trimWorkflowDocumentHistoryForServerStorage,
+} from "./workflow-data";
 import type { WorkflowArtifact, WorkflowCanvasNode, WorkflowDocument, WorkflowImageParams } from "./workflow-types";
 import type { AgentMessage } from "./agent/agent-types";
 import {
@@ -413,13 +417,17 @@ export async function saveProjectDocumentToServer(
   document: WorkflowDocument,
   project?: Partial<CanvasProjectMeta>
 ): Promise<CanvasProjectMeta> {
+  const serverDocument: WorkflowDocument = {
+    ...document,
+    history: trimWorkflowDocumentHistoryForServerStorage(document.history),
+  };
   const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}`, {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      document,
+      document: serverDocument,
       ...(project ? { project } : {}),
     }),
   });

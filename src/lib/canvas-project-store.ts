@@ -1,6 +1,10 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { buildWorkflowDocument, normalizeWorkflowDocument } from "../components/workflow/workflow-data";
+import {
+  buildWorkflowDocument,
+  normalizeWorkflowDocument,
+  trimWorkflowDocumentHistoryForServerStorage,
+} from "../components/workflow/workflow-data";
 import type { WorkflowDocument } from "../components/workflow/workflow-types";
 import { getMinflowProjectStoreDir } from "./minflow-data-root";
 
@@ -197,7 +201,7 @@ async function writeCanvasProjectFileNow(input: {
     canvasGroups: normalizedDocument.canvasGroups,
     canvasAssetRefs: normalizedDocument.canvasAssetRefs,
     viewport: normalizedDocument.viewport,
-    history: normalizedDocument.history,
+    history: trimWorkflowDocumentHistoryForServerStorage(normalizedDocument.history),
   });
   const document: WorkflowDocument = {
     ...storageDocument,

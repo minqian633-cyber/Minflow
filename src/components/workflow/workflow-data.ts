@@ -27,6 +27,8 @@ import { cleanupWorkflowCanvasGroups, normalizeWorkflowCanvasGroups } from "./ca
 
 export const WORKFLOW_STORAGE_KEY = "minflow.workflow.local.v1";
 const MAX_NODE_HISTORY = 20;
+export const SERVER_WORKFLOW_DOCUMENT_HISTORY_UNDO_LIMIT = 10;
+export const SERVER_WORKFLOW_DOCUMENT_HISTORY_REDO_LIMIT = 3;
 
 export const defaultTextParams: WorkflowTextParams = {
   prompt: "",
@@ -497,6 +499,15 @@ function sanitizeWorkflowDocumentHistory(history?: WorkflowDocumentHistory): Wor
       before: sanitizeWorkflowDocumentSnapshot(action.before),
       after: sanitizeWorkflowDocumentSnapshot(action.after),
     })),
+  };
+}
+
+export function trimWorkflowDocumentHistoryForServerStorage(history?: WorkflowDocumentHistory): WorkflowDocumentHistory {
+  const sanitizedHistory = sanitizeWorkflowDocumentHistory(history);
+
+  return {
+    undoStack: sanitizedHistory.undoStack.slice(-SERVER_WORKFLOW_DOCUMENT_HISTORY_UNDO_LIMIT),
+    redoStack: sanitizedHistory.redoStack.slice(-SERVER_WORKFLOW_DOCUMENT_HISTORY_REDO_LIMIT),
   };
 }
 

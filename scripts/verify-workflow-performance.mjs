@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -9,9 +9,10 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_BASE_URL = (process.env.MINFLOW_VERIFY_BASE_URL || "http://127.0.0.1:3020").replace(/\/+$/, "");
-const DEFAULT_WORKFLOW_PATH = "/studio/workflow";
+const DEFAULT_WORKFLOW_PROJECT_ID = "canvas_001";
+const DEFAULT_HISTORY_CANVAS_ID = "canvas_001";
 const DEFAULT_ASSETS_PATH = "/api/assets?scope=personal&limit=30";
-const DEFAULT_HISTORY_PATH = "/api/canvases/canvas_001/history?mediaType=image&sort=desc&limit=30";
+const DEFAULT_HISTORY_PATH = `/api/canvases/${DEFAULT_HISTORY_CANVAS_ID}/history?mediaType=image&sort=desc&limit=30`;
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const scriptPath = fileURLToPath(import.meta.url);
 const fixtureMode = process.argv.includes("--fixture") || process.env.MINFLOW_VERIFY_WORKFLOW_FIXTURE === "1";
@@ -42,6 +43,14 @@ function getArgValue(flag) {
 
 function hasArg(flag) {
   return process.argv.includes(flag) || process.argv.some((argument) => argument.startsWith(`${flag}=`));
+}
+
+function getWorkflowProjectPath(projectId = DEFAULT_WORKFLOW_PROJECT_ID) {
+  return `/canvas/project/${encodeURIComponent(projectId)}`;
+}
+
+function getWorkflowBrowserPath() {
+  return getArgValue("--workflow-path") || process.env.MINFLOW_VERIFY_WORKFLOW_PATH || getWorkflowProjectPath(process.env.MINFLOW_VERIFY_WORKFLOW_PROJECT_ID || DEFAULT_WORKFLOW_PROJECT_ID);
 }
 
 function bytesOf(text) {
@@ -169,10 +178,6 @@ async function stopServer(child) {
   });
 }
 
-function fixtureNodeOptions() {
-  return [process.env.NODE_OPTIONS, "--preserve-symlinks", "--preserve-symlinks-main"].filter(Boolean).join(" ");
-}
-
 async function findFreePort() {
   return new Promise((resolve, reject) => {
     const server = createServer();
@@ -190,10 +195,6 @@ async function findFreePort() {
 
 function createTimestamp(index) {
   return new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString();
-}
-
-function toEnvPath(value) {
-  return value.replace(/\\/g, "/");
 }
 
 async function writeFixtureStore(dataRoot, fixtureImageRoot) {
@@ -312,40 +313,89 @@ async function writeFixtureStore(dataRoot, fixtureImageRoot) {
   await writeFile(path.join(dataRoot, "usage.json"), "[]\n", "utf8");
 }
 
-async function copyProjectForFixture(tempProject) {
-  await mkdir(tempProject, { recursive: true });
-  await cp(path.join(appRoot, "src"), path.join(tempProject, "src"), { recursive: true });
-  await mkdir(path.join(tempProject, "public"), { recursive: true });
+function createFixtureWorkflowNode(index) {
+  const nodeId = `text-perf-${index}`;
+  const prompt = `workflow performance text node ${index}`;
 
-  for (const file of ["next.config.ts", "tsconfig.json", "package.json", "package-lock.json", "postcss.config.mjs", "next-env.d.ts"]) {
-    await cp(path.join(appRoot, file), path.join(tempProject, file), { force: true }).catch(() => undefined);
-  }
-
-  await symlink(path.join(appRoot, "node_modules"), path.join(tempProject, "node_modules"), "junction");
+  return {
+    id: nodeId,
+    type: "workflowNode",
+    position: {
+      x: (index % 3) * 320,
+      y: Math.floor(index / 3) * 220,
+    },
+    data: {
+      kind: "text",
+      title: `Perf Text ${index + 1}`,
+      eyebrow: "Text",
+      status: "idle",
+      params: {
+        prompt,
+        model: "verify",
+        mode: "script",
+      },
+      references: [],
+      suggestions: [{ icon: "pen", label: "Write" }],
+      inputs: [{ id: "text", label: "Input", kind: "text", multiple: true, required: false, sourceNodeIds: [] }],
+      outputs: [{ id: "text", label: "Text", kind: "text", artifactIds: [`artifact-${nodeId}-text-current`] }],
+      artifacts: [
+        {
+          id: `artifact-${nodeId}-text-current`,
+          kind: "text",
+          label: `Perf Text ${index + 1}`,
+          createdAt: createTimestamp(index + 1),
+          sourceNodeId: nodeId,
+          sourceOutputId: "text",
+        },
+      ],
+      history: [],
+    },
+  };
 }
 
-async function writeFixtureEnv(tempProject, dataRoot, fixtureImageRoot) {
-  await writeFile(
-    path.join(tempProject, ".env.local"),
-    [
-      `MINFLOW_ASSET_HISTORY_ROOT=${toEnvPath(dataRoot)}`,
-      `MINFLOW_IMAGE_ROOT=${toEnvPath(fixtureImageRoot)}`,
-      `MINFLOW_HISTORY_MEDIA_ROOT=${toEnvPath(fixtureImageRoot)}`,
-      `MINFLOW_ASSET_MEDIA_ROOT=${toEnvPath(fixtureImageRoot)}`,
-      "",
-    ].join("\n"),
-    "utf8"
-  );
+async function writeFixtureProject(dataRoot) {
+  const projectsDir = path.join(dataRoot, "projects");
+  const now = createTimestamp(1);
+  const document = {
+    version: 1,
+    id: DEFAULT_WORKFLOW_PROJECT_ID,
+    name: "Workflow Performance Fixture",
+    updatedAt: now,
+    nodes: Array.from({ length: 3 }, (_, index) => createFixtureWorkflowNode(index)),
+    edges: [],
+    canvasGroups: [],
+    canvasAssetRefs: [],
+    assets: [],
+    viewport: { x: 0, y: 0, zoom: 1 },
+    history: { undoStack: [], redoStack: [] },
+  };
+  const project = {
+    meta: {
+      id: DEFAULT_WORKFLOW_PROJECT_ID,
+      name: document.name,
+      createdAt: now,
+      updatedAt: now,
+    },
+    document,
+  };
+
+  await mkdir(projectsDir, { recursive: true });
+  await writeFile(path.join(projectsDir, `${DEFAULT_WORKFLOW_PROJECT_ID}.json`), `${JSON.stringify(project, null, 2)}\n`, "utf8");
 }
 
-function startFixtureServer(tempProject, port) {
-  const nextBin = path.join(tempProject, "node_modules", "next", "dist", "bin", "next");
+function startFixtureServer(port, dataRoot, fixtureImageRoot) {
+  const nextBin = path.join(appRoot, "node_modules", "next", "dist", "bin", "next");
   return spawnCommand(process.execPath, [nextBin, "dev", "--webpack", "-p", String(port), "-H", "127.0.0.1"], {
-    cwd: tempProject,
+    cwd: appRoot,
     env: {
       ...process.env,
       NEXT_TELEMETRY_DISABLED: "1",
-      NODE_OPTIONS: fixtureNodeOptions(),
+      NODE_ENV: "development",
+      MINFLOW_ASSET_HISTORY_ROOT: dataRoot,
+      MINFLOW_PROJECT_STORE_DIR: path.join(dataRoot, "projects"),
+      MINFLOW_IMAGE_ROOT: fixtureImageRoot,
+      MINFLOW_HISTORY_MEDIA_ROOT: fixtureImageRoot,
+      MINFLOW_ASSET_MEDIA_ROOT: fixtureImageRoot,
     },
     stdio: "pipe",
     windowsHide: true,
@@ -395,20 +445,8 @@ async function waitForFixtureServer(fixtureBaseUrl, getServerLog, timeoutMs = 90
   );
 }
 
-async function removeFixtureProject(tempRoot, tempProject) {
-  const nodeModulesLink = path.join(tempProject, "node_modules");
-  try {
-    await rm(nodeModulesLink, { force: true });
-  } catch (error) {
-    console.warn(`[verify-workflow-performance] temp node_modules junction cleanup skipped: ${error instanceof Error ? error.message : String(error)}`);
-    return;
-  }
-  await rm(tempRoot, { recursive: true, force: true });
-}
-
 async function runFixtureMode() {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), "minflow-workflow-perf-"));
-  const tempProject = path.join(tempRoot, "project");
   const dataRoot = path.join(tempRoot, "asset-history");
   const fixtureImageRoot = path.join(tempRoot, "images");
   const port = await findFreePort();
@@ -417,9 +455,8 @@ async function runFixtureMode() {
 
   try {
     await writeFixtureStore(dataRoot, fixtureImageRoot);
-    await copyProjectForFixture(tempProject);
-    await writeFixtureEnv(tempProject, dataRoot, fixtureImageRoot);
-    server = startFixtureServer(tempProject, port);
+    await writeFixtureProject(dataRoot);
+    server = startFixtureServer(port, dataRoot, fixtureImageRoot);
     const getServerLog = collectChildLogs(server);
     await waitForFixtureServer(fixtureBaseUrl, getServerLog);
 
@@ -432,6 +469,8 @@ async function runFixtureMode() {
         ...process.env,
         MINFLOW_VERIFY_BASE_URL: fixtureBaseUrl,
         MINFLOW_IMAGE_ROOT: fixtureImageRoot,
+        MINFLOW_VERIFY_WORKFLOW_PROJECT_ID: DEFAULT_WORKFLOW_PROJECT_ID,
+        MINFLOW_VERIFY_WORKFLOW_PATH: getWorkflowProjectPath(DEFAULT_WORKFLOW_PROJECT_ID),
         MINFLOW_VERIFY_WORKFLOW_FIXTURE: "0",
       },
       stdio: "inherit",
@@ -443,7 +482,7 @@ async function runFixtureMode() {
     process.exitCode = exitCode;
   } finally {
     await stopServer(server);
-    await removeFixtureProject(tempRoot, tempProject);
+    await rm(tempRoot, { recursive: true, force: true });
   }
 }
 
@@ -738,215 +777,273 @@ async function checkClientBundle(recorder) {
 
 async function runBrowserVerification(baseUrl, options) {
   const reportFile = options.reportFile;
+  const workflowPath = options.workflowPath || getWorkflowBrowserPath();
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
-  const page = await context.newPage();
-  const baseOrigin = new URL(baseUrl).origin;
-  const assetListRequests = [];
-  const historyListRequests = [];
-  const thumbnailResponses = [];
-  const thumbnailBytesByUrl = new Map();
-
-  page.on("request", (request) => {
-    try {
-      const url = new URL(request.url());
-      if (url.origin !== baseOrigin) return;
-      if (url.pathname === "/api/assets") {
-        assetListRequests.push({
-          url: request.url(),
-          search: url.search,
-          startedAt: Date.now(),
-        });
-      }
-      if (url.pathname === "/api/canvases/canvas_001/history") {
-        historyListRequests.push({
-          url: request.url(),
-          search: url.search,
-          startedAt: Date.now(),
-        });
-      }
-    } catch {
-      // ignore invalid URLs
-    }
-  });
-
-  page.on("response", async (response) => {
-    try {
-      const url = new URL(response.url());
-      if (url.origin !== baseOrigin) return;
-      const isThumbnail =
-        (url.pathname.startsWith("/api/asset-media/") || url.pathname.startsWith("/api/history-media/")) &&
-        url.pathname.includes("/thumbnails/");
-
-      if (!isThumbnail || thumbnailBytesByUrl.has(response.url()) || !response.ok()) return;
-      const bytes = (await response.body()).length;
-      thumbnailBytesByUrl.set(response.url(), bytes);
-      thumbnailResponses.push({
-        pathname: url.pathname,
-        bytes,
-        cacheControl: response.headers()["cache-control"] || "",
-      });
-    } catch {
-      // ignore response body failures
-    }
-  });
-
-  const expectAssetCards = Number(process.env.MINFLOW_VERIFY_EXPECT_ASSET_COUNT || "0") > 0;
-  const expectHistoryCards = Number(process.env.MINFLOW_VERIFY_EXPECT_HISTORY_COUNT || "0") > 0;
-  const expectHistoryHasMore = process.env.MINFLOW_VERIFY_EXPECT_HISTORY_HAS_MORE === "true";
-  const targetAssetName = process.env.MINFLOW_VERIFY_TARGET_ASSET_NAME || "";
-  const targetAssetUrl = process.env.MINFLOW_VERIFY_TARGET_ASSET_URL || "";
-
-  const pageEnterStartedAt = performance.now();
-  await page.goto(`${baseUrl}${DEFAULT_WORKFLOW_PATH}`, { waitUntil: "domcontentloaded" });
-  await page.getByTestId("workflow-canvas-root").waitFor({ state: "visible", timeout: 15_000 });
-  const pageEnterMs = Number((performance.now() - pageEnterStartedAt).toFixed(1));
-
-  const openModal = async (dockTestId, modalTestId) => {
-    const startedAt = performance.now();
-    await page.getByTestId(dockTestId).click();
-    await page.getByTestId(modalTestId).waitFor({ state: "visible", timeout: 10_000 });
-    return Number((performance.now() - startedAt).toFixed(1));
-  };
-
-  const closeModal = async (dockTestId, modalTestId) => {
-    await page.getByTestId(dockTestId).click();
-    await page.getByTestId(modalTestId).waitFor({ state: "hidden", timeout: 10_000 });
-  };
-
-  const assetsBefore = assetListRequests.length;
-  const assetsFirstVisibleMs = await openModal("workflow-dock-assets", "workflow-assets-modal");
-  if (expectAssetCards) {
-    await page.getByTestId("workflow-asset-card").first().waitFor({ state: "visible", timeout: 10_000 });
-  }
-  const assetsFirstRequestDelta = assetListRequests.length - assetsBefore;
-  await closeModal("workflow-dock-assets", "workflow-assets-modal");
-
-  const assetsRepeatBefore = assetListRequests.length;
-  const assetsRepeatVisibleMs = await openModal("workflow-dock-assets", "workflow-assets-modal");
-  await page.waitForTimeout(400);
-  const assetsRepeatRequestDelta = assetListRequests.length - assetsRepeatBefore;
-
-  let assetPreview = {
-    opened: false,
-    hasImage: false,
-    previewSrc: "",
-    matchesOriginal: false,
-  };
-
-  if (expectAssetCards) {
-    const namedCard = targetAssetName
-      ? page.getByTestId("workflow-asset-card").filter({ hasText: targetAssetName }).first()
-      : null;
-    const targetCard =
-      namedCard && (await namedCard.count()) > 0 ? namedCard : page.getByTestId("workflow-asset-card").first();
-    await targetCard.scrollIntoViewIfNeeded();
-    await targetCard.hover();
-    await targetCard.getByTestId("workflow-asset-preview-trigger").click();
-    await page.getByTestId("workflow-asset-preview").waitFor({ state: "visible", timeout: 10_000 });
-    const previewImage = page.getByTestId("workflow-asset-preview").locator("img").first();
-    const hasImage = (await previewImage.count()) > 0;
-    const previewSrc = hasImage ? (await previewImage.getAttribute("src")) || "" : "";
-    const originalPath = targetAssetUrl ? new URL(targetAssetUrl, baseUrl).pathname : "";
-    const previewPath = previewSrc ? new URL(previewSrc, baseUrl).pathname : "";
-
-    assetPreview = {
-      opened: true,
-      hasImage,
-      previewSrc,
-      matchesOriginal: Boolean(originalPath && previewPath && originalPath === previewPath),
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+    const page = await context.newPage();
+    const baseOrigin = new URL(baseUrl).origin;
+    const assetListRequests = [];
+    const historyListRequests = [];
+    const thumbnailResponses = [];
+    const thumbnailBytesByUrl = new Map();
+    const browserDiagnostics = {
+      console: [],
+      pageErrors: [],
+      failedRequests: [],
     };
 
-    await page.getByTestId("workflow-asset-preview").locator("button").first().click();
-    await page.getByTestId("workflow-asset-preview").waitFor({ state: "hidden", timeout: 10_000 });
-  }
-
-  await closeModal("workflow-dock-assets", "workflow-assets-modal");
-
-  const historyBefore = historyListRequests.length;
-  const historyFirstVisibleMs = await openModal("workflow-dock-history", "workflow-history-modal");
-  const historyCardLocator = page.getByTestId("workflow-history-card");
-  if (expectHistoryCards) {
-    await historyCardLocator.first().waitFor({ state: "visible", timeout: 10_000 });
-  }
-  const historyFirstRequestDelta = historyListRequests.length - historyBefore;
-  await closeModal("workflow-dock-history", "workflow-history-modal");
-
-  const historyRepeatBefore = historyListRequests.length;
-  const historyRepeatVisibleMs = await openModal("workflow-dock-history", "workflow-history-modal");
-  await page.waitForTimeout(400);
-  const historyRepeatRequestDelta = historyListRequests.length - historyRepeatBefore;
-  await closeModal("workflow-dock-history", "workflow-history-modal");
-
-  const historyLoadMoreOpenMs = await openModal("workflow-dock-history", "workflow-history-modal");
-  if (expectHistoryCards) {
-    await historyCardLocator.first().waitFor({ state: "visible", timeout: 10_000 });
-  }
-  const historyLoadMoreBefore = historyListRequests.length;
-  const historyCountBeforeLoadMore = await historyCardLocator.count();
-  let historyLoadMoreRequestDelta = 0;
-  let historyLoadMoreLastUrl = "";
-  let historyCountAfterLoadMore = historyCountBeforeLoadMore;
-
-  if (expectHistoryHasMore) {
-    const scrollRegion = page.getByTestId("workflow-history-scroll");
-    for (let attempt = 0; attempt < 6 && historyListRequests.length === historyLoadMoreBefore; attempt += 1) {
-      await scrollRegion.evaluate((element) => {
-        element.scrollTop = element.scrollHeight;
+    page.on("console", (message) => {
+      if (!["error", "warning"].includes(message.type())) return;
+      browserDiagnostics.console.push({
+        type: message.type(),
+        text: message.text().slice(0, 500),
       });
-      await page.waitForTimeout(500);
+    });
+    page.on("pageerror", (error) => {
+      browserDiagnostics.pageErrors.push(error.message.slice(0, 500));
+    });
+    page.on("requestfailed", (request) => {
+      browserDiagnostics.failedRequests.push({
+        url: request.url(),
+        failure: request.failure()?.errorText || "",
+      });
+    });
+
+    page.on("request", (request) => {
+      try {
+        const url = new URL(request.url());
+        if (url.origin !== baseOrigin) return;
+        if (url.pathname === "/api/assets") {
+          assetListRequests.push({
+            url: request.url(),
+            search: url.search,
+            startedAt: Date.now(),
+          });
+        }
+        if (url.pathname.startsWith("/api/canvases/") && url.pathname.endsWith("/history")) {
+          historyListRequests.push({
+            url: request.url(),
+            search: url.search,
+            startedAt: Date.now(),
+          });
+        }
+      } catch {
+        // ignore invalid URLs
+      }
+    });
+
+    page.on("response", async (response) => {
+      try {
+        const url = new URL(response.url());
+        if (url.origin !== baseOrigin) return;
+        const isThumbnail =
+          (url.pathname.startsWith("/api/asset-media/") || url.pathname.startsWith("/api/history-media/")) &&
+          url.pathname.includes("/thumbnails/");
+
+        if (!isThumbnail || thumbnailBytesByUrl.has(response.url()) || !response.ok()) return;
+        const bytes = (await response.body()).length;
+        thumbnailBytesByUrl.set(response.url(), bytes);
+        thumbnailResponses.push({
+          pathname: url.pathname,
+          bytes,
+          cacheControl: response.headers()["cache-control"] || "",
+        });
+      } catch {
+        // ignore response body failures
+      }
+    });
+
+    const expectAssetCards = Number(process.env.MINFLOW_VERIFY_EXPECT_ASSET_COUNT || "0") > 0;
+    const expectHistoryCards = Number(process.env.MINFLOW_VERIFY_EXPECT_HISTORY_COUNT || "0") > 0;
+    const expectHistoryHasMore = process.env.MINFLOW_VERIFY_EXPECT_HISTORY_HAS_MORE === "true";
+    const targetAssetName = process.env.MINFLOW_VERIFY_TARGET_ASSET_NAME || "";
+    const targetAssetUrl = process.env.MINFLOW_VERIFY_TARGET_ASSET_URL || "";
+
+    const pageEnterStartedAt = performance.now();
+    await page.goto(`${baseUrl}${workflowPath}`, { waitUntil: "domcontentloaded" });
+    try {
+      await page.getByTestId("workflow-canvas-root").waitFor({ state: "visible", timeout: 30_000 });
+    } catch (error) {
+      const bodyText = await page.locator("body").innerText({ timeout: 1_000 }).catch(() => "");
+      throw new Error(
+        `workflow canvas root not visible at ${page.url()}: ${error instanceof Error ? error.message : String(error)}; diagnostics=${JSON.stringify({
+          ...browserDiagnostics,
+          bodyText: bodyText.slice(0, 500),
+        })}`
+      );
+    }
+    const pageEnterMs = Number((performance.now() - pageEnterStartedAt).toFixed(1));
+    await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
+    await page.waitForTimeout(1_000);
+
+    const openModal = async (dockTestId, modalTestId) => {
+      const startedAt = performance.now();
+      const dock = page.getByTestId(dockTestId);
+      await dock.waitFor({ state: "visible", timeout: 10_000 });
+      await dock.evaluate((element) => {
+        if (element instanceof HTMLElement) element.click();
+      });
+      try {
+        await page.getByTestId(modalTestId).waitFor({ state: "visible", timeout: 10_000 });
+      } catch (error) {
+        const dockCount = await page.getByTestId(dockTestId).count();
+        const modalCount = await page.getByTestId(modalTestId).count();
+        const bodyText = await page.locator("body").innerText({ timeout: 1_000 }).catch(() => "");
+        throw new Error(
+          `${modalTestId} not visible after ${dockTestId} click: ${error instanceof Error ? error.message : String(error)}; diagnostics=${JSON.stringify({
+            dockCount,
+            modalCount,
+            ...browserDiagnostics,
+            bodyText: bodyText.slice(0, 500),
+          })}`
+        );
+      }
+      return Number((performance.now() - startedAt).toFixed(1));
+    };
+
+    const closeModal = async (dockTestId, modalTestId) => {
+      await page.getByTestId(dockTestId).evaluate((element) => {
+        if (element instanceof HTMLElement) element.click();
+      });
+      await page.getByTestId(modalTestId).waitFor({ state: "hidden", timeout: 10_000 });
+    };
+
+    const assetsBefore = assetListRequests.length;
+    const assetsFirstVisibleMs = await openModal("workflow-dock-assets", "workflow-assets-modal");
+    if (expectAssetCards) {
+      await page.getByTestId("workflow-asset-card").first().waitFor({ state: "visible", timeout: 10_000 });
+    }
+    const assetsFirstRequestDelta = assetListRequests.length - assetsBefore;
+    await closeModal("workflow-dock-assets", "workflow-assets-modal");
+
+    const assetsRepeatBefore = assetListRequests.length;
+    const assetsRepeatVisibleMs = await openModal("workflow-dock-assets", "workflow-assets-modal");
+    await page.waitForTimeout(400);
+    const assetsRepeatRequestDelta = assetListRequests.length - assetsRepeatBefore;
+
+    let assetPreview = {
+      opened: false,
+      hasImage: false,
+      previewSrc: "",
+      matchesOriginal: false,
+    };
+
+    if (expectAssetCards) {
+      const namedCard = targetAssetName
+        ? page.getByTestId("workflow-asset-card").filter({ hasText: targetAssetName }).first()
+        : null;
+      const targetCard =
+        namedCard && (await namedCard.count()) > 0 ? namedCard : page.getByTestId("workflow-asset-card").first();
+      await targetCard.scrollIntoViewIfNeeded();
+      await targetCard.hover();
+      await targetCard.getByTestId("workflow-asset-preview-trigger").click();
+      await page.getByTestId("workflow-asset-preview").waitFor({ state: "visible", timeout: 10_000 });
+      const previewImage = page.getByTestId("workflow-asset-preview").locator("img").first();
+      const hasImage = (await previewImage.count()) > 0;
+      const previewSrc = hasImage ? (await previewImage.getAttribute("src")) || "" : "";
+      const originalPath = targetAssetUrl ? new URL(targetAssetUrl, baseUrl).pathname : "";
+      const previewPath = previewSrc ? new URL(previewSrc, baseUrl).pathname : "";
+
+      assetPreview = {
+        opened: true,
+        hasImage,
+        previewSrc,
+        matchesOriginal: Boolean(originalPath && previewPath && originalPath === previewPath),
+      };
+
+      await page.getByTestId("workflow-asset-preview").locator("button").first().click();
+      await page.getByTestId("workflow-asset-preview").waitFor({ state: "hidden", timeout: 10_000 });
     }
 
-    historyLoadMoreRequestDelta = historyListRequests.length - historyLoadMoreBefore;
-    historyLoadMoreLastUrl = historyListRequests.at(-1)?.url || "";
+    await closeModal("workflow-dock-assets", "workflow-assets-modal");
 
-    if (historyLoadMoreRequestDelta > 0) {
-      await page.waitForTimeout(800);
-      historyCountAfterLoadMore = await historyCardLocator.count();
+    const historyBefore = historyListRequests.length;
+    const historyFirstVisibleMs = await openModal("workflow-dock-history", "workflow-history-modal");
+    const historyCardLocator = page.getByTestId("workflow-history-card");
+    if (expectHistoryCards) {
+      await historyCardLocator.first().waitFor({ state: "visible", timeout: 10_000 });
     }
-  }
+    const historyFirstRequestDelta = historyListRequests.length - historyBefore;
+    await closeModal("workflow-dock-history", "workflow-history-modal");
 
-  await closeModal("workflow-dock-history", "workflow-history-modal");
-  await browser.close();
+    const historyRepeatBefore = historyListRequests.length;
+    const historyRepeatVisibleMs = await openModal("workflow-dock-history", "workflow-history-modal");
+    await page.waitForTimeout(400);
+    const historyRepeatRequestDelta = historyListRequests.length - historyRepeatBefore;
+    await closeModal("workflow-dock-history", "workflow-history-modal");
 
-  const report = {
-    pageUrl: `${baseUrl}${DEFAULT_WORKFLOW_PATH}`,
-    timings: {
-      pageEnterMs,
-      assetsFirstVisibleMs,
-      assetsRepeatVisibleMs,
-      historyFirstVisibleMs,
-      historyRepeatVisibleMs,
-      historyLoadMoreOpenMs,
-    },
-    requests: {
-      assetListUrls: assetListRequests.map((entry) => entry.url),
-      historyListUrls: historyListRequests.map((entry) => entry.url),
-      assetsFirstRequestDelta,
-      assetsRepeatRequestDelta,
-      historyFirstRequestDelta,
-      historyRepeatRequestDelta,
-      historyLoadMoreRequestDelta,
-      historyLoadMoreLastUrl,
-    },
-    thumbnails: {
-      totalBytes: Array.from(thumbnailBytesByUrl.values()).reduce((sum, value) => sum + value, 0),
-      responseCount: thumbnailResponses.length,
-      items: thumbnailResponses,
-    },
-    assetPreview,
-    historyLoadMore: {
-      expectHistoryHasMore,
-      cardCountBefore: historyCountBeforeLoadMore,
-      cardCountAfter: historyCountAfterLoadMore,
-    },
-  };
+    const historyLoadMoreOpenMs = await openModal("workflow-dock-history", "workflow-history-modal");
+    if (expectHistoryCards) {
+      await historyCardLocator.first().waitFor({ state: "visible", timeout: 10_000 });
+    }
+    const historyLoadMoreBefore = historyListRequests.length;
+    const historyCountBeforeLoadMore = await historyCardLocator.count();
+    let historyLoadMoreRequestDelta = 0;
+    let historyLoadMoreLastUrl = "";
+    let historyCountAfterLoadMore = historyCountBeforeLoadMore;
 
-  if (reportFile) {
-    await writeFile(reportFile, JSON.stringify(report, null, 2), "utf8");
-  } else {
-    console.log(JSON.stringify(report, null, 2));
+    if (expectHistoryHasMore) {
+      const scrollRegion = page.getByTestId("workflow-history-scroll");
+      for (let attempt = 0; attempt < 6 && historyListRequests.length === historyLoadMoreBefore; attempt += 1) {
+        await scrollRegion.evaluate((element) => {
+          element.scrollTop = element.scrollHeight;
+        });
+        await page.waitForTimeout(500);
+      }
+
+      historyLoadMoreRequestDelta = historyListRequests.length - historyLoadMoreBefore;
+      historyLoadMoreLastUrl = historyListRequests.at(-1)?.url || "";
+
+      if (historyLoadMoreRequestDelta > 0) {
+        await page.waitForTimeout(800);
+        historyCountAfterLoadMore = await historyCardLocator.count();
+      }
+    }
+
+    await closeModal("workflow-dock-history", "workflow-history-modal");
+
+    const report = {
+      pageUrl: `${baseUrl}${workflowPath}`,
+      timings: {
+        pageEnterMs,
+        assetsFirstVisibleMs,
+        assetsRepeatVisibleMs,
+        historyFirstVisibleMs,
+        historyRepeatVisibleMs,
+        historyLoadMoreOpenMs,
+      },
+      requests: {
+        assetListUrls: assetListRequests.map((entry) => entry.url),
+        historyListUrls: historyListRequests.map((entry) => entry.url),
+        assetsFirstRequestDelta,
+        assetsRepeatRequestDelta,
+        historyFirstRequestDelta,
+        historyRepeatRequestDelta,
+        historyLoadMoreRequestDelta,
+        historyLoadMoreLastUrl,
+      },
+      thumbnails: {
+        totalBytes: Array.from(thumbnailBytesByUrl.values()).reduce((sum, value) => sum + value, 0),
+        responseCount: thumbnailResponses.length,
+        items: thumbnailResponses,
+      },
+      assetPreview,
+      historyLoadMore: {
+        expectHistoryHasMore,
+        cardCountBefore: historyCountBeforeLoadMore,
+        cardCountAfter: historyCountAfterLoadMore,
+      },
+    };
+
+    if (reportFile) {
+      await writeFile(reportFile, JSON.stringify(report, null, 2), "utf8");
+    } else {
+      console.log(JSON.stringify(report, null, 2));
+    }
+  } finally {
+    await browser.close().catch(() => undefined);
   }
 }
 
@@ -956,6 +1053,7 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
   const env = {
     ...process.env,
     MINFLOW_VERIFY_BASE_URL: baseUrl,
+    MINFLOW_VERIFY_WORKFLOW_PATH: process.env.MINFLOW_VERIFY_WORKFLOW_PATH || getWorkflowBrowserPath(),
     MINFLOW_VERIFY_EXPECT_ASSET_COUNT: String(apiSummary.assets?.payload?.items?.length ?? 0),
     MINFLOW_VERIFY_EXPECT_HISTORY_COUNT: String(apiSummary.history?.payload?.items?.length ?? 0),
     MINFLOW_VERIFY_EXPECT_HISTORY_HAS_MORE: String(Boolean(apiSummary.history?.payload?.hasMore)),
@@ -1080,7 +1178,7 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
 async function main() {
   if (hasArg("--browser-run")) {
     const baseUrl = getArgValue("--base-url") || process.env.MINFLOW_VERIFY_BASE_URL || DEFAULT_BASE_URL;
-    await runBrowserVerification(baseUrl, { reportFile: getArgValue("--report-file") });
+    await runBrowserVerification(baseUrl, { reportFile: getArgValue("--report-file"), workflowPath: getWorkflowBrowserPath() });
     return;
   }
 

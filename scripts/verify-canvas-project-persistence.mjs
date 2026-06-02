@@ -127,6 +127,16 @@ function stripVolatileHistoryForLocalStorageVerification(document) {
   };
 }
 
+function trimWorkflowDocumentHistoryForServerStorageVerification(document) {
+  return {
+    ...document,
+    history: {
+      undoStack: document.history.undoStack.slice(-10),
+      redoStack: document.history.redoStack.slice(-3),
+    },
+  };
+}
+
 function stripProjectCoverForLocalBackupVerification(meta) {
   if (typeof meta.coverUrl !== "string" || !meta.coverUrl.startsWith("data:")) return meta;
   return {
@@ -137,10 +147,14 @@ function stripProjectCoverForLocalBackupVerification(meta) {
 
 async function writeProject(projectsDir, project) {
   const projectId = assertSafeProjectId(project.meta.id);
+  const serverProject = {
+    ...project,
+    document: trimWorkflowDocumentHistoryForServerStorageVerification(project.document),
+  };
   await mkdir(projectsDir, { recursive: true });
   const filePath = path.join(projectsDir, `${projectId}.json`);
   const tempPath = path.join(projectsDir, `${projectId}.${process.pid}.${Date.now()}.tmp`);
-  await writeFile(tempPath, `${JSON.stringify(project, null, 2)}\n`, "utf8");
+  await writeFile(tempPath, `${JSON.stringify(serverProject, null, 2)}\n`, "utf8");
   await rename(tempPath, filePath);
 }
 
@@ -178,6 +192,7 @@ assertIncludes(storeSource, "writeFile(tempFilePath", "atomic temp write");
 assertIncludes(storeSource, "renameProjectFileWithRetry", "atomic rename retry");
 assertIncludes(storeSource, "projectWriteQueues", "per-project write queue");
 assertIncludes(storeSource, "const storageDocument = buildWorkflowDocument", "server project writes storage-sanitized documents");
+assertIncludes(storeSource, "trimWorkflowDocumentHistoryForServerStorage", "server project writes trim persisted history");
 assertIncludes(storeSource, ".agent-chat.json", "project list ignores agent chat files");
 assertIncludes(storeSource, "getMinflowProjectStoreDir", "project storage directory helper");
 assertIncludes(dataRootSource, ".minflow-data", "development project storage directory");
@@ -189,6 +204,7 @@ assertIncludes(itemRouteSource, "deleteCanvasProjectFile", "project delete API")
 assertIncludes(projectStorageSource, "migrateLocalCanvasProjectsToServer", "localStorage migration helper");
 assertIncludes(projectStorageSource, "stripVolatileHistoryForLocalStorage", "localStorage lightweight backup helper");
 assertIncludes(projectStorageSource, "history: { undoStack: [], redoStack: [] }", "localStorage history stripping");
+assertIncludes(projectStorageSource, "trimWorkflowDocumentHistoryForServerStorage(document.history)", "server save request trims persisted history");
 assertIncludes(projectStorageSource, "stripProjectCoverForLocalBackup", "localStorage project cover stripping");
 assertIncludes(projectStorageSource, "updateProjectMetaOnServer", "metadata updates preserve server document");
 assertIncludes(workflowCanvasSource, "readProjectDocumentFromServer", "server project load");
@@ -197,6 +213,8 @@ assertIncludes(workflowTypesSource, "canvasGroups: WorkflowCanvasGroup[]", "canv
 assertIncludes(workflowTypesSource, "canvasAssetRefs: WorkflowCanvasAssetRef[]", "canvas asset ref document field");
 assertIncludes(workflowDataSource, "normalizeWorkflowCanvasGroups(candidate.canvasGroups)", "canvas group document normalization");
 assertIncludes(workflowDataSource, "normalizeCanvasAssetRefs(candidate.canvasAssetRefs)", "canvas asset ref document normalization");
+assertIncludes(workflowDataSource, "SERVER_WORKFLOW_DOCUMENT_HISTORY_UNDO_LIMIT = 10", "server persisted undo history limit");
+assertIncludes(workflowDataSource, "SERVER_WORKFLOW_DOCUMENT_HISTORY_REDO_LIMIT = 3", "server persisted redo history limit");
 assertIncludes(workflowCanvasSource, "canvasGroups: document.canvasGroups", "canvas group import persistence");
 assertIncludes(workflowCanvasSource, "canvasAssetRefs: document.canvasAssetRefs", "canvas asset ref import persistence");
 assertIncludes(workflowCanvasSource, "浏览器兼容备份空间不足", "localStorage quota notice");
@@ -265,12 +283,19 @@ try {
   });
 
   const heavyRead = await readProject(projectsDir, projectId);
-  assert.equal(heavyRead.document.history.undoStack.length, 80);
+  assert.equal(heavyDocument.history.undoStack.length, 80);
+  assert.equal(heavyRead.document.history.undoStack.length, 10);
+  assert.equal(heavyRead.document.history.undoStack[0].label, "Heavy history action 70");
 
+  const untrimmedDocumentBytes = Buffer.byteLength(JSON.stringify(heavyDocument), "utf8");
   const fullDocumentBytes = Buffer.byteLength(JSON.stringify(heavyRead.document), "utf8");
   const localBackupDocument = stripVolatileHistoryForLocalStorageVerification(heavyRead.document);
   const localBackupBytes = Buffer.byteLength(JSON.stringify(localBackupDocument), "utf8");
 
+  assert.ok(
+    fullDocumentBytes < untrimmedDocumentBytes / 4,
+    `Expected server project history trim to reduce heavy document size (${fullDocumentBytes} vs ${untrimmedDocumentBytes})`
+  );
   assert.equal(localBackupDocument.history.undoStack.length, 0);
   assert.equal(localBackupDocument.history.redoStack.length, 0);
   assert.ok(
