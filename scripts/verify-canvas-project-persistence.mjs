@@ -137,6 +137,13 @@ function trimWorkflowDocumentHistoryForServerStorageVerification(document) {
   };
 }
 
+function createServerSaveRequestPayloadVerification(document, project) {
+  return {
+    document: trimWorkflowDocumentHistoryForServerStorageVerification(document),
+    ...(project ? { project } : {}),
+  };
+}
+
 function stripProjectCoverForLocalBackupVerification(meta) {
   if (typeof meta.coverUrl !== "string" || !meta.coverUrl.startsWith("data:")) return meta;
   return {
@@ -272,6 +279,17 @@ try {
 
   const heavyUpdatedAt = "2026-01-01T00:00:03.000Z";
   const heavyDocument = createHeavyHistoryDocument(projectId, "Persistence Test Heavy", heavyUpdatedAt);
+  const untrimmedSavePayloadBytes = Buffer.byteLength(JSON.stringify({ document: heavyDocument }), "utf8");
+  const serverSavePayload = createServerSaveRequestPayloadVerification(heavyDocument);
+  const serverSavePayloadBytes = Buffer.byteLength(JSON.stringify(serverSavePayload), "utf8");
+
+  assert.equal(serverSavePayload.document.history.undoStack.length, 10);
+  assert.equal(serverSavePayload.document.history.undoStack[0].label, "Heavy history action 70");
+  assert.ok(
+    serverSavePayloadBytes < untrimmedSavePayloadBytes / 4,
+    `Expected server save request payload to trim heavy history (${serverSavePayloadBytes} vs ${untrimmedSavePayloadBytes})`
+  );
+
   await writeProject(projectsDir, {
     meta: {
       id: projectId,
