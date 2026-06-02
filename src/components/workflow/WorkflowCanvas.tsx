@@ -1313,6 +1313,21 @@ function getNodeSnapGuideSignature(guides: NodeSnapGuide[]) {
   return guides.map((guide) => `${guide.orientation}:${guide.position}:${guide.start}:${guide.end}`).join("|");
 }
 
+function getWorkflowDocumentPersistenceSignature(document: WorkflowDocument) {
+  return JSON.stringify({
+    version: document.version,
+    id: document.id,
+    name: document.name,
+    nodes: document.nodes,
+    edges: document.edges,
+    canvasGroups: document.canvasGroups,
+    canvasAssetRefs: document.canvasAssetRefs,
+    assets: document.assets,
+    viewport: document.viewport,
+    history: document.history,
+  });
+}
+
 function readLegacyWorkflowDocument(): WorkflowDocument | null {
   if (typeof window === "undefined") return null;
 
@@ -3492,6 +3507,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const workflowIdRef = useRef("local-workflow");
   const restoredRef = useRef(false);
+  const lastPersistedWorkflowDocumentSignatureRef = useRef<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const connectionStartRef = useRef<OnConnectStartParams | null>(null);
   const successfulConnectionPairRef = useRef<string | null>(null);
@@ -5108,9 +5124,15 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   }, [activeModal, refreshHistory]);
 
   const persistProjectDocumentToServer = useCallback(
-    (targetProjectId: string, document: ReturnType<typeof createDocument>, manual: boolean) => {
+    (
+      targetProjectId: string,
+      document: ReturnType<typeof createDocument>,
+      manual: boolean,
+      documentSignature = getWorkflowDocumentPersistenceSignature(document)
+    ) => {
       void saveProjectDocumentToServer(targetProjectId, document).then(
         () => {
+          lastPersistedWorkflowDocumentSignatureRef.current = documentSignature;
           projectFileSaveNoticeShownRef.current = false;
         },
         (error) => {
@@ -5128,8 +5150,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const saveWorkflow = useCallback(
     (manual = false) => {
       const document = createDocument();
+      const documentSignature = getWorkflowDocumentPersistenceSignature(document);
+      if (!manual && lastPersistedWorkflowDocumentSignatureRef.current === documentSignature) {
+        return document;
+      }
+
       if (projectId) {
-        persistProjectDocumentToServer(projectId, document, manual);
+        persistProjectDocumentToServer(projectId, document, manual, documentSignature);
       }
       try {
         if (projectId) {
@@ -5154,6 +5181,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         workflowStorageQuotaNoticeShownRef.current = true;
         return document;
       }
+      if (!projectId) {
+        lastPersistedWorkflowDocumentSignatureRef.current = documentSignature;
+      }
       setLastSavedAt(new Date(document.updatedAt).toLocaleTimeString("zh-CN", { hour12: false }));
       if (manual) showNotice("工作流已保存到本地浏览器。");
       return document;
@@ -5164,13 +5194,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   useEffect(() => {
     let cancelled = false;
     restoredRef.current = false;
+    lastPersistedWorkflowDocumentSignatureRef.current = null;
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
           let document: ReturnType<typeof readLegacyWorkflowDocument> = null;
+          let documentLoadedFromServer = false;
           if (projectId) {
             try {
               document = await readProjectDocumentFromServer(projectId);
+              documentLoadedFromServer = Boolean(document);
             } catch (error) {
               console.warn("[workflow-canvas] failed to load project file; using localStorage fallback", error);
               showNotice("项目文件读取失败，正在尝试使用浏览器备份。");
@@ -5179,13 +5212,22 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             if (!document) {
               document = readProjectDocument(projectId);
               if (document) {
-                persistProjectDocumentToServer(projectId, document, false);
+                persistProjectDocumentToServer(
+                  projectId,
+                  document,
+                  false,
+                  getWorkflowDocumentPersistenceSignature(document)
+                );
               }
             }
           } else {
             document = readLegacyWorkflowDocument();
           }
           if (document && !cancelled) {
+            const persistedDocumentSignature = getWorkflowDocumentPersistenceSignature(document);
+            if (documentLoadedFromServer || !projectId) {
+              lastPersistedWorkflowDocumentSignatureRef.current = persistedDocumentSignature;
+            }
             const hydratedNodes = await hydrateWorkflowNodeAssets(document.nodes, trackAssetObjectUrl);
             if (cancelled) return;
             const restoredNodes = hydratedNodes.map((node) =>
@@ -7068,7 +7110,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
   const onNodeDragStart = useCallback<OnNodeDrag<WorkflowCanvasNode>>(
     (event, node) => {
-      if (!event.altKey || event.button !== 0) {
+      const isPrimaryPointerDrag = "button" in event ? event.button === 0 : true;
+      if (!event.altKey || !isPrimaryPointerDrag) {
         altDragDuplicateRef.current = null;
         const beforeSnapshot = getCurrentCanvasSnapshot();
         nodeDragSnapshotRef.current = beforeSnapshot;
@@ -7562,7 +7605,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           createdAt: completedAt,
           sourceNodeId: runTargetNode.id,
           sourceOutputId: "text",
-          text: content,
         };
 
         setNodes((current) =>
@@ -8735,7 +8777,14 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             width: cropPixelRect.width,
             height: cropPixelRect.height,
           })
-          .catch(() => undefined)
+          .catch((error) => {
+            console.warn("[workflow-canvas] failed to create crop history item", {
+              nodeId: resultNode.id,
+              runId,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            showNotice("裁剪已完成，但历史库写入失败。");
+          })
           .finally(() => {
             historyListCacheRef.current.clear();
             if (activeModal === "history") void refreshHistory({ force: true });
@@ -8880,6 +8929,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         }
 
         const generatedAt = Date.now();
+        let historyFailureNoticeShown = false;
         const generatedResults = await Promise.all(
           generatedImages.map(async (generatedImage, index) => {
             const resultNode = createWorkflowNode(
@@ -9025,7 +9075,18 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
                 width: fallbackDimensions.width,
                 height: fallbackDimensions.height,
               })
-              .catch(() => undefined)
+              .catch((error) => {
+                console.warn("[workflow-canvas] failed to create outpaint history item", {
+                  nodeId: resultNode.id,
+                  runId,
+                  batchIndex: index + 1,
+                  error: error instanceof Error ? error.message : String(error),
+                });
+                if (!historyFailureNoticeShown) {
+                  historyFailureNoticeShown = true;
+                  showNotice("扩图已完成，但历史库写入失败。");
+                }
+              })
               .finally(() => {
                 historyListCacheRef.current.clear();
                 if (activeModal === "history") void refreshHistory({ force: true });

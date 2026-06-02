@@ -182,7 +182,6 @@ function createArtifactFromNode(node: WorkflowCanvasNode, params: WorkflowNodePa
     createdAt,
     sourceNodeId: node.id,
     sourceOutputId: "text",
-    text,
   };
 }
 
@@ -342,20 +341,45 @@ function sanitizeWorkflowReferenceForStorage(reference: WorkflowNodeReference): 
   };
 }
 
-function sanitizeWorkflowArtifactForStorage(artifact: WorkflowArtifact): WorkflowArtifact {
-  const isIndexedDbBacked = artifact.metadata?.storage === "indexeddb";
-  if (!isIndexedDbBacked || !isTransientWorkflowAssetUrl(artifact.url)) return artifact;
+function sanitizeWorkflowArtifactForStorage(artifact: WorkflowArtifact, node: WorkflowCanvasNode): WorkflowArtifact {
+  let nextArtifact = artifact;
+
+  if (node.data.kind === "text" && artifact.kind === "text" && artifact.id === `artifact-${node.id}-text-current`) {
+    const textParams = node.data.params as WorkflowTextParams;
+    if (typeof artifact.text === "string" && artifact.text === textParams.prompt.trim()) {
+      nextArtifact = { ...artifact };
+      delete nextArtifact.text;
+    }
+  }
+
+  const isIndexedDbBacked = nextArtifact.metadata?.storage === "indexeddb";
+  if (!isIndexedDbBacked || !isTransientWorkflowAssetUrl(nextArtifact.url)) return nextArtifact;
 
   return {
-    ...artifact,
+    ...nextArtifact,
     url: undefined,
   };
 }
 
-function sanitizeWorkflowNodeForStorage(node: WorkflowCanvasNode): WorkflowCanvasNode {
+type WorkflowStorageSanitizeOptions = {
+  preserveUiState?: boolean;
+};
+
+function sanitizeWorkflowNodeForStorage(
+  node: WorkflowCanvasNode,
+  options: WorkflowStorageSanitizeOptions = {}
+): WorkflowCanvasNode {
   const references = (node.data.references ?? []).map(sanitizeWorkflowReferenceForStorage);
-  const artifacts = (node.data.artifacts ?? []).map(sanitizeWorkflowArtifactForStorage);
+  const artifacts = (node.data.artifacts ?? []).map((artifact) => sanitizeWorkflowArtifactForStorage(artifact, node));
+  const nextNode = { ...node };
   let params = node.data.params;
+
+  if (!options.preserveUiState) {
+    delete nextNode.selected;
+    delete nextNode.dragging;
+    delete nextNode.measured;
+    delete (nextNode as WorkflowCanvasNode & { resizing?: boolean }).resizing;
+  }
 
   if (node.data.kind === "image") {
     const imageParams = node.data.params as WorkflowImageParams;
@@ -368,7 +392,7 @@ function sanitizeWorkflowNodeForStorage(node: WorkflowCanvasNode): WorkflowCanva
   }
 
   return {
-    ...node,
+    ...nextNode,
     data: {
       ...node.data,
       params,
@@ -376,6 +400,17 @@ function sanitizeWorkflowNodeForStorage(node: WorkflowCanvasNode): WorkflowCanva
       artifacts,
     },
   };
+}
+
+function sanitizeWorkflowEdgeForStorage(
+  edge: WorkflowCanvasEdge,
+  options: WorkflowStorageSanitizeOptions = {}
+): WorkflowCanvasEdge {
+  if (options.preserveUiState) return edge;
+
+  const nextEdge = { ...edge };
+  delete nextEdge.selected;
+  return nextEdge;
 }
 
 function addWorkflowDocumentAsset(
@@ -422,7 +457,7 @@ export function collectWorkflowDocumentAssets(nodes: WorkflowCanvasNode[]): Work
     }
 
     for (const artifact of node.data.artifacts ?? []) {
-      if (!artifact.id) continue;
+      if (!artifact.id || artifact.kind === "text") continue;
       addWorkflowDocumentAsset(assets, {
         id: artifact.id,
         kind: artifact.kind,
@@ -440,8 +475,8 @@ export function collectWorkflowDocumentAssets(nodes: WorkflowCanvasNode[]): Work
 
 function sanitizeWorkflowDocumentSnapshot(snapshot: WorkflowDocumentSnapshot): WorkflowDocumentSnapshot {
   return {
-    nodes: snapshot.nodes.map(sanitizeWorkflowNodeForStorage),
-    edges: snapshot.edges,
+    nodes: snapshot.nodes.map((node) => sanitizeWorkflowNodeForStorage(node, { preserveUiState: true })),
+    edges: snapshot.edges.map((edge) => sanitizeWorkflowEdgeForStorage(edge, { preserveUiState: true })),
     canvasGroups: normalizeWorkflowCanvasGroups(snapshot.canvasGroups),
     canvasAssetRefs: normalizeCanvasAssetRefs(snapshot.canvasAssetRefs),
     selection: normalizeWorkflowDocumentSelection(snapshot.selection),
@@ -566,7 +601,8 @@ export function buildWorkflowDocument(input: {
   viewport: WorkflowDocument["viewport"];
   history?: WorkflowDocumentHistory;
 }): WorkflowDocument {
-  const sanitizedNodes = input.nodes.map(sanitizeWorkflowNodeForStorage);
+  const sanitizedNodes = input.nodes.map((node) => sanitizeWorkflowNodeForStorage(node));
+  const sanitizedEdges = input.edges.map((edge) => sanitizeWorkflowEdgeForStorage(edge));
   const nodeIds = sanitizedNodes.map((node) => node.id);
 
   return {
@@ -574,7 +610,7 @@ export function buildWorkflowDocument(input: {
     id: input.id,
     name: input.name,
     nodes: sanitizedNodes,
-    edges: input.edges,
+    edges: sanitizedEdges,
     canvasGroups: cleanupWorkflowCanvasGroups(normalizeWorkflowCanvasGroups(input.canvasGroups), nodeIds),
     canvasAssetRefs: cleanupCanvasAssetRefsAfterNodeDelete(normalizeCanvasAssetRefs(input.canvasAssetRefs), sanitizedNodes),
     assets: input.assets ?? collectWorkflowDocumentAssets(sanitizedNodes),

@@ -177,6 +177,7 @@ assertIncludes(storeSource, "assertSafeCanvasProjectId", "project id safety guar
 assertIncludes(storeSource, "writeFile(tempFilePath", "atomic temp write");
 assertIncludes(storeSource, "renameProjectFileWithRetry", "atomic rename retry");
 assertIncludes(storeSource, "projectWriteQueues", "per-project write queue");
+assertIncludes(storeSource, "const storageDocument = buildWorkflowDocument", "server project writes storage-sanitized documents");
 assertIncludes(storeSource, ".agent-chat.json", "project list ignores agent chat files");
 assertIncludes(storeSource, "getMinflowProjectStoreDir", "project storage directory helper");
 assertIncludes(dataRootSource, ".minflow-data", "development project storage directory");

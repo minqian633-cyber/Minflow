@@ -189,8 +189,18 @@ async function writeCanvasProjectFileNow(input: {
     updatedAt,
     coverUrl: input.meta?.coverUrl ?? existing?.meta.coverUrl,
   };
+  const storageDocument = buildWorkflowDocument({
+    id: projectPath.projectId,
+    name: meta.name,
+    nodes: normalizedDocument.nodes,
+    edges: normalizedDocument.edges,
+    canvasGroups: normalizedDocument.canvasGroups,
+    canvasAssetRefs: normalizedDocument.canvasAssetRefs,
+    viewport: normalizedDocument.viewport,
+    history: normalizedDocument.history,
+  });
   const document: WorkflowDocument = {
-    ...normalizedDocument,
+    ...storageDocument,
     id: projectPath.projectId,
     name: meta.name,
     updatedAt,

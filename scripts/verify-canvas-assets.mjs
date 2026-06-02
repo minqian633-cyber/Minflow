@@ -103,6 +103,42 @@ const imageNode = makeImageNode("image-a", {
   sourceImageHeight: 768,
 });
 const textNode = makeTextNode("text-a");
+const textArtifact = {
+  id: "artifact-text-a-text-current",
+  kind: "text",
+  label: "Text A",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  sourceNodeId: "text-a",
+  sourceOutputId: "text",
+  text: "hello",
+};
+const textArtifactNode = {
+  ...textNode,
+  data: {
+    ...textNode.data,
+    artifacts: [textArtifact],
+    outputs: [{ id: "text", label: "Text", kind: "text", artifactIds: [textArtifact.id] }],
+  },
+};
+const imageArtifact = {
+  id: "artifact-image-a-image-current",
+  kind: "image",
+  label: "Image A",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  sourceNodeId: "image-a",
+  sourceOutputId: "image",
+  url: "/api/history-media/history/originals/image-a.png",
+  width: 1024,
+  height: 768,
+};
+const imageArtifactNode = {
+  ...imageNode,
+  data: {
+    ...imageNode.data,
+    artifacts: [imageArtifact],
+    outputs: [{ id: "image", label: "Image", kind: "image", artifactIds: [imageArtifact.id] }],
+  },
+};
 
 assert.equal(assets.isImageAssetCandidate(imageNode), true, "image nodes are asset candidates");
 assert.equal(assets.isImageAssetCandidate(textNode), false, "non-image nodes are skipped");
@@ -187,17 +223,67 @@ assert.deepEqual(
 const document = workflowData.buildWorkflowDocument({
   id: "project-a",
   name: "Asset refs",
-  nodes: [imageNode],
-  edges: [],
+  nodes: [
+    {
+      ...imageNode,
+      selected: true,
+      dragging: true,
+      measured: { width: 360, height: 260 },
+      resizing: true,
+    },
+  ],
+  edges: [{ id: "edge-a", source: "image-a", target: "text-a", selected: true }],
   canvasAssetRefs: otherGroupAdd.refs,
   viewport: { x: 0, y: 0, zoom: 1 },
   history: { undoStack: [], redoStack: [] },
 });
 assert.equal(document.canvasAssetRefs.length, 2, "WorkflowDocument should include canvasAssetRefs");
+assert.equal(document.nodes[0].selected, undefined, "WorkflowDocument should not persist node selection UI state");
+assert.equal(document.nodes[0].dragging, undefined, "WorkflowDocument should not persist node dragging UI state");
+assert.equal(document.nodes[0].measured, undefined, "WorkflowDocument should not persist measured runtime dimensions");
+assert.equal(document.nodes[0].resizing, undefined, "WorkflowDocument should not persist node resizing UI state");
+assert.equal(document.edges[0].selected, undefined, "WorkflowDocument should not persist edge selection UI state");
 assert.deepEqual(
   workflowData.normalizeWorkflowDocument({ ...document, canvasAssetRefs: undefined })?.canvasAssetRefs,
   [],
   "WorkflowDocument normalize should default missing canvasAssetRefs to []"
+);
+
+const assetIndexDocument = workflowData.buildWorkflowDocument({
+  id: "project-assets",
+  name: "Asset index",
+  nodes: [imageArtifactNode, textArtifactNode],
+  edges: [],
+  viewport: { x: 0, y: 0, zoom: 1 },
+  history: { undoStack: [], redoStack: [] },
+});
+assert.equal(
+  Object.hasOwn(assetIndexDocument.nodes.find((node) => node.id === "text-a")?.data.artifacts?.[0] ?? {}, "text"),
+  false,
+  "persisted current text artifacts should omit text duplicated by params.prompt"
+);
+assert.deepEqual(
+  assetIndexDocument.nodes.find((node) => node.id === "text-a")?.data.outputs?.[0]?.artifactIds,
+  [textArtifact.id],
+  "text output artifact ids should remain on their source node"
+);
+assert.equal(
+  assetIndexDocument.assets.some((asset) => asset.id === imageArtifact.id),
+  true,
+  "image artifacts should remain in the top-level document asset index"
+);
+assert.equal(
+  assetIndexDocument.assets.some((asset) => asset.id === textArtifact.id),
+  false,
+  "text artifacts should not duplicate into the top-level document asset index"
+);
+assert.equal(
+  Object.hasOwn(
+    workflowData.normalizeWorkflowDocument(assetIndexDocument)?.nodes.find((node) => node.id === "text-a")?.data.artifacts?.[0] ?? {},
+    "text"
+  ),
+  false,
+  "normalized current text artifacts should not duplicate params.prompt"
 );
 
 const snapshot = history.createCanvasSnapshot(
