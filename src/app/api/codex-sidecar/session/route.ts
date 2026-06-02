@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCodexSidecarRegistry } from "@/lib/codex-sidecar/codex-runtime";
 import { assertSafeCanvasProjectId } from "@/lib/canvas-project-store";
+import { codexDiagnosticNow, logCodexDiagnosticDuration } from "@/lib/codex-sidecar/codex-diagnostics";
 
 export const runtime = "nodejs";
 
@@ -11,8 +12,10 @@ function textField(value: unknown) {
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => ({}));
+    const startedAt = codexDiagnosticNow();
     const projectId = assertSafeCanvasProjectId(textField(body.projectId));
     const sessionId = textField(body.sessionId);
+    const diagnosticTraceId = textField(body.diagnosticTraceId);
     if (!sessionId) {
       return NextResponse.json({ error: "sessionId is required." }, { status: 400 });
     }
@@ -21,6 +24,13 @@ export async function POST(request: Request) {
       projectId,
       sessionId,
       threadId: textField(body.threadId) || null,
+      diagnosticTraceId,
+    });
+    logCodexDiagnosticDuration(diagnosticTraceId, "route.session.started", startedAt, {
+      projectId,
+      sessionId,
+      status: snapshot.status,
+      hasThreadId: Boolean(snapshot.threadId),
     });
 
     return NextResponse.json({ session: snapshot }, { headers: { "Cache-Control": "no-store" } });

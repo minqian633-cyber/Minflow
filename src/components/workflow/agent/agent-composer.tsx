@@ -21,6 +21,7 @@ type AgentComposerTemplateAction = {
 };
 
 type AgentComposerProps = {
+  engine?: "minflow" | "codex";
   isSending: boolean;
   quickActions: string[];
   templateActions?: AgentComposerTemplateAction[];
@@ -36,11 +37,13 @@ type AgentComposerProps = {
       attachments?: AgentMessageAttachment[];
       imageGenerationSettings?: AgentImageGenerationSettings;
       webSearchEnabled?: boolean;
+      apiImageModeEnabled?: boolean;
     }
   ) => Promise<void>;
 };
 
 const WEB_SEARCH_STORAGE_KEY = "minflow.agent.webSearchEnabled";
+const CODEX_API_IMAGE_MODE_STORAGE_KEY = "minflow.codexAgent.apiImageModeEnabled";
 
 export type AgentComposerImageReference = {
   nodeId: string;
@@ -80,6 +83,7 @@ function formatCategory(value: unknown) {
 }
 
 export default function AgentComposer({
+  engine = "minflow",
   isSending,
   quickActions,
   templateActions = [],
@@ -98,6 +102,14 @@ export default function AgentComposer({
     if (typeof window === "undefined") return false;
     try {
       return window.localStorage.getItem(WEB_SEARCH_STORAGE_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [codexApiImageModeEnabled, setCodexApiImageModeEnabled] = useState(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.localStorage.getItem(CODEX_API_IMAGE_MODE_STORAGE_KEY) === "true";
     } catch {
       return false;
     }
@@ -149,6 +161,8 @@ export default function AgentComposer({
   const selectedImageModelLabel =
     agentImageModelOptions.find((option) => option.value === imageGenerationSettings.model)?.label ??
     safeText(imageGenerationSettings.model, DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS.model);
+  const isCodexEngine = engine === "codex";
+  const imageModelDisabled = isCodexEngine && !codexApiImageModeEnabled;
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
@@ -180,6 +194,14 @@ export default function AgentComposer({
     }
   }, [webSearchEnabled]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CODEX_API_IMAGE_MODE_STORAGE_KEY, codexApiImageModeEnabled ? "true" : "false");
+    } catch {
+      // Best effort only.
+    }
+  }, [codexApiImageModeEnabled]);
+
   const submit = async (message: string) => {
     const trimmed = message.trim();
     const hasImageReferences = imageReferences.length > 0;
@@ -202,6 +224,7 @@ export default function AgentComposer({
         id: reference.nodeId,
         type: "image" as const,
         label: reference.title || "Image",
+        nodeId: reference.nodeId,
         imageUrl: reference.imageUrl,
         artifactId: reference.artifactId,
       })),
@@ -214,7 +237,7 @@ export default function AgentComposer({
       requestMessage,
       attachments,
       imageGenerationSettings,
-      webSearchEnabled,
+      ...(isCodexEngine ? { apiImageModeEnabled: codexApiImageModeEnabled } : { webSearchEnabled }),
     });
     onClearImageReferences?.();
     await submitPromise;
@@ -354,15 +377,21 @@ export default function AgentComposer({
             />
             <button
               type="button"
-              onClick={() => setWebSearchEnabled((current) => !current)}
+              onClick={() => {
+                if (isCodexEngine) {
+                  setCodexApiImageModeEnabled((current) => !current);
+                  return;
+                }
+                setWebSearchEnabled((current) => !current);
+              }}
               className="mf-agent-web-mode inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2 text-zinc-200 transition hover:bg-white/[0.08] hover:text-white"
               role="switch"
-              aria-checked={webSearchEnabled}
-              aria-label="联网搜索"
-              data-enabled={webSearchEnabled ? "true" : "false"}
+              aria-checked={isCodexEngine ? codexApiImageModeEnabled : webSearchEnabled}
+              aria-label={isCodexEngine ? "API模式" : "联网搜索"}
+              data-enabled={(isCodexEngine ? codexApiImageModeEnabled : webSearchEnabled) ? "true" : "false"}
             >
               <Globe2 className="h-3 w-3" />
-              <span className="whitespace-nowrap">联网搜索</span>
+              <span className="whitespace-nowrap">{isCodexEngine ? "API模式" : "联网搜索"}</span>
               <span className="mf-agent-web-mode-switch ml-0.5 flex h-[13px] w-[23px] items-center rounded-full bg-white/12 p-[2px] transition">
                 <span className="mf-agent-web-mode-knob h-[9px] w-[9px] rounded-full bg-zinc-400 shadow-[0_1px_3px_rgba(0,0,0,0.28)] transition" />
               </span>
@@ -371,19 +400,24 @@ export default function AgentComposer({
               <button
                 type="button"
                 onClick={() => {
+                  if (imageModelDisabled) return;
                   setImageModelOpen((current) => !current);
                   setSkillsOpen(false);
                 }}
-                className="mf-agent-image-model inline-flex h-[22px] max-w-[150px] items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2 text-zinc-200 transition hover:bg-white/[0.08] hover:text-white"
+                disabled={imageModelDisabled}
+                className={[
+                  "mf-agent-image-model inline-flex h-[22px] max-w-[150px] items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2 text-zinc-200 transition hover:bg-white/[0.08] hover:text-white",
+                  imageModelDisabled ? "cursor-not-allowed opacity-45 hover:bg-white/[0.04] hover:text-zinc-200" : "",
+                ].join(" ")}
                 aria-haspopup="listbox"
-                aria-expanded={imageModelOpen}
+                aria-expanded={!imageModelDisabled && imageModelOpen}
                 aria-label="选择图片模型"
               >
                 <Box className="h-3 w-3 shrink-0 text-[#60a5fa]" />
                 <span className="min-w-0 truncate">{selectedImageModelLabel}</span>
                 <ChevronDown className={["h-3 w-3 shrink-0 text-zinc-500 transition", imageModelOpen ? "rotate-180" : ""].join(" ")} />
               </button>
-              {imageModelOpen ? (
+              {imageModelOpen && !imageModelDisabled ? (
                 <div
                   className="mf-agent-image-model-menu absolute bottom-[calc(100%+8px)] left-0 z-[80] w-[190px] overflow-hidden rounded-xl border border-white/12 bg-[#202124]/98 py-1 text-xs font-medium text-zinc-200 shadow-[0_18px_56px_rgba(0,0,0,0.48)] backdrop-blur-xl"
                   role="listbox"

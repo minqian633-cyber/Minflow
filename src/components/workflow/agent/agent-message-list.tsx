@@ -15,7 +15,7 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createWorkflowAssetObjectUrl, getWorkflowAsset } from "../workflow-storage";
 import type { AgentMessage, AgentMessageProcessBlock } from "./agent-types";
 
@@ -90,7 +90,10 @@ function AgentImageAttachmentCards({
   attachments: AgentMessage["attachments"];
   onImageAttachmentClick?: (attachment: NonNullable<AgentMessage["attachments"]>[number]) => void;
 }) {
-  const imageAttachments = (attachments ?? []).filter((attachment) => attachment.type === "image");
+  const imageAttachments = useMemo(
+    () => (attachments ?? []).filter((attachment) => attachment.type === "image"),
+    [attachments]
+  );
   const artifactIds = useMemo(
     () =>
       Array.from(
@@ -153,10 +156,10 @@ function AgentImageAttachmentCards({
               key={`image_card_${attachment.id}`}
               onClick={() => onImageAttachmentClick?.(attachment)}
               disabled={!canFocus}
-              className="group mt-1 block max-w-[180px] rounded-xl text-left transition disabled:cursor-default"
+              className="group mt-1 inline-block w-fit max-w-[180px] rounded-xl text-left transition disabled:cursor-default"
               title={canFocus ? "在画布中定位图片" : undefined}
             >
-              <span className="block overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100 shadow-sm transition group-enabled:hover:border-zinc-300 dark:border-white/10 dark:bg-zinc-900 dark:group-enabled:hover:border-white/20">
+              <span className="inline-flex max-w-[180px] items-center justify-center overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100 shadow-sm transition group-enabled:hover:border-zinc-300 dark:border-white/10 dark:bg-zinc-900 dark:group-enabled:hover:border-white/20">
                 {/* Preserve the generated image ratio instead of cropping it into a file-card square. */}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -593,7 +596,7 @@ function appendReferenceRow(rows: ProcessDisplayRow[], referenceCounts: Map<stri
       ? `${shortPath(entries[0][0])}${totalReads > 1 ? ` · 读取 ${totalReads} 次` : ""}`
       : `共读取 ${totalReads} 次`;
   rows.push({
-    id: "reference-images",
+    id: rows.some((row) => row.id === "reference-images") ? `reference-images-${rows.length}` : "reference-images",
     type: "row",
     status: "done",
     label,
@@ -761,12 +764,17 @@ function hasCodexProcessActivity(message: AgentMessage) {
 }
 
 function messageHasActiveProcess(message: AgentMessage) {
-  return Boolean(message.processBlocks?.some(isActiveProcessBlock) || hasGeneratingImageAttachment(message));
+  return Boolean(
+    message.processBlocks?.some(isActiveProcessBlock) ||
+      hasGeneratingImageAttachment(message) ||
+      (message.processMeta?.startedAt && !message.processMeta.completedAt)
+  );
 }
 
 function processActivityCount(message: AgentMessage) {
   const imageActivity = message.attachments?.filter((attachment) => attachment.type === "image" && attachment.placeholderId).length ?? 0;
-  return (message.processBlocks?.length ?? 0) + imageActivity;
+  const metaActivity = message.processMeta?.startedAt ? 1 : 0;
+  return (message.processBlocks?.length ?? 0) + imageActivity + metaActivity;
 }
 
 function pickStreamingPhrase(pool: readonly string[], seed: number) {
@@ -789,9 +797,9 @@ function buildProcessSummary(message: AgentMessage, now: number) {
   const durationMs = Math.max(0, completedAt - startedAt);
   const parts = [active ? `处理中 ${formatProcessDuration(durationMs)}` : `已处理 ${formatProcessDuration(durationMs)}`];
   const thinkingCount = rows.filter((row) => row.type === "thinking").length;
-  const toolCount = rows.filter((row) => row.type === "row" && row.id !== "reference-images" && row.label !== "生成图片" && row.label !== "计划更新").length;
+  const toolCount = rows.filter((row) => row.type === "row" && !row.id.startsWith("reference-images") && row.label !== "生成图片" && row.label !== "计划更新").length;
   const imageCount = countProcessImages(message);
-  const referenceRow = rows.find((row) => row.type === "row" && row.id === "reference-images");
+  const referenceRow = rows.find((row) => row.type === "row" && row.id.startsWith("reference-images"));
   const warningCount = rows.filter((row) => row.type === "note" && row.level !== "info").length;
 
   if (thinkingCount > 0) parts.push(`思考 ${thinkingCount} 次`);
@@ -817,6 +825,7 @@ function ProcessStatusDot({ active, tone = "neutral" }: { active?: boolean; tone
 function AgentProcessBlocks({ message, now }: { message: AgentMessage; now: number }) {
   const blocks = Array.isArray(message.processBlocks) ? message.processBlocks : [];
   const rows = buildProcessRows(blocks, now);
+  const hasProcessMeta = Boolean(message.processMeta?.startedAt);
   const [expandedById, setExpandedById] = useState<Record<string, boolean>>({});
   const [manualCollapseState, setManualCollapseState] = useState<{ key: string; value: boolean } | null>(null);
   const active = messageHasActiveProcess(message);
@@ -826,11 +835,17 @@ function AgentProcessBlocks({ message, now }: { message: AgentMessage; now: numb
   const collapsed = active ? false : (manualCollapsed ?? defaultCollapsed);
   const summary = buildProcessSummary(message, now);
 
-  if (rows.length === 0) return null;
+  if (rows.length === 0 && !hasProcessMeta) return null;
 
   return (
     <div className="mf-agent-process mb-2 max-w-[95%] text-xs text-zinc-500 dark:text-zinc-400">
-      {!active ? (
+      {rows.length === 0 ? (
+        <span className="mb-1 inline-flex max-w-full items-center gap-1.5 rounded-full border border-zinc-200 bg-white/70 px-2 py-1 text-[11px] leading-none text-zinc-600 dark:border-white/10 dark:bg-white/[0.035] dark:text-zinc-400">
+          <ProcessStatusDot active={active} tone={active ? "success" : "neutral"} />
+          <span className="truncate">{summary}</span>
+        </span>
+      ) : null}
+      {!active && rows.length > 0 ? (
         <button
           type="button"
           onClick={() =>
@@ -845,7 +860,7 @@ function AgentProcessBlocks({ message, now }: { message: AgentMessage; now: numb
           {collapsed ? <ChevronRight className="h-3 w-3 shrink-0" /> : <ChevronDown className="h-3 w-3 shrink-0" />}
         </button>
       ) : null}
-      {!collapsed ? (
+      {!collapsed && rows.length > 0 ? (
         <div className="space-y-0.5 pl-1">
           {rows.map((row) => {
             if (row.type === "thinking") {
@@ -1017,7 +1032,7 @@ function cleanAssistantDisplayContent(content: string, isCodexProcessMessage: bo
   return cleaned;
 }
 
-export default function AgentMessageList({ messages, isSending, onImageAttachmentClick }: AgentMessageListProps) {
+function AgentMessageList({ messages, isSending, onImageAttachmentClick }: AgentMessageListProps) {
   const endRef = useRef<HTMLDivElement | null>(null);
   const safeMessages = Array.isArray(messages)
     ? messages.filter((message): message is AgentMessage => Boolean(message) && typeof message === "object")
@@ -1128,7 +1143,7 @@ export default function AgentMessageList({ messages, isSending, onImageAttachmen
                     ))}
                   </div>
                 ) : null}
-                {hasProcessBlocks ? <AgentProcessBlocks message={message} now={processNow} /> : null}
+                {isCodexProcessMessage ? <AgentProcessBlocks message={message} now={processNow} /> : null}
                 {hasRenderableContent || (!hasProcessBlocks && attachments.length === 0) ? (
                   <AssistantMessageContent content={content} />
                 ) : null}
@@ -1169,3 +1184,9 @@ export default function AgentMessageList({ messages, isSending, onImageAttachmen
     </div>
   );
 }
+
+export default memo(AgentMessageList, (previous, next) =>
+  previous.messages === next.messages &&
+  previous.isSending === next.isSending &&
+  previous.onImageAttachmentClick === next.onImageAttachmentClick
+);

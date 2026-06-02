@@ -14,7 +14,6 @@ export const DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS: CompleteAgentImageGenerati
   multiplier: "1x",
 };
 
-const imageModels = ["gpt-image-2", "nano banana pro", "nano banana 2"] as const;
 const aspectRatios = ["auto", "1:1", "9:16", "16:9", "3:4", "4:3", "3:2", "2:3", "4:5", "5:4", "21:9", "9:21"] as const;
 const resolutions: Array<CompleteAgentImageGenerationSettings["resolution"]> = ["1k", "2k", "4k"];
 const qualityOptions: Array<{ value: CompleteAgentImageGenerationSettings["quality"]; label: string }> = [
@@ -115,7 +114,7 @@ export default function AgentImageSettingsPopover({
         }}
         aria-expanded={open}
         aria-label="出图设置"
-        title={`出图设置：${settings.model} · ${getRatioLabel(settings.aspectRatio)} · ${settings.resolution.toUpperCase()} · ${qualityLabel} · ${countLabel}`}
+        title={`出图设置：${getRatioLabel(settings.aspectRatio)} · ${settings.resolution.toUpperCase()} · ${qualityLabel} · ${countLabel}`}
         className="inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 text-zinc-200 transition hover:bg-white/[0.08] hover:text-white"
       >
         <SlidersHorizontal className="h-3 w-3 text-[#52ffd5]" />
@@ -136,25 +135,7 @@ export default function AgentImageSettingsPopover({
           </div>
 
           <div className="overflow-y-auto px-3 py-3" style={{ maxHeight: "min(420px, calc(100vh - 120px))" }}>
-            <label className="block">
-              <span className="mb-1.5 block text-[11px] font-medium text-zinc-400">模型</span>
-              <span className="flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.04] px-2 text-xs text-zinc-100">
-                <select
-                  value={settings.model}
-                  onChange={(event) => updateSettings({ model: event.target.value })}
-                  className="w-full bg-transparent outline-none"
-                >
-                  {imageModels.map((model) => (
-                    <option key={model} value={model} className="bg-[#202123] text-zinc-100">
-                      {model}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
-              </span>
-            </label>
-
-            <div className="mt-3">
+            <div>
               <div className="mb-1.5 text-[11px] font-medium text-zinc-400">尺寸</div>
               <div className="grid grid-cols-3 gap-1.5">
                 {resolutions.map((resolution) => (

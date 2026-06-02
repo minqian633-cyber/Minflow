@@ -32,7 +32,7 @@ export type CodexSidecarEvent =
   | { kind: "toolStart"; toolUseId: string; toolName: string; detail?: string | null }
   | { kind: "toolStop"; toolUseId: string }
   | { kind: "toolResult"; toolUseId: string; content: string }
-  | { kind: "generationStarted"; placeholderId: string; x: number; y: number; w: number; h: number }
+  | { kind: "generationStarted"; placeholderId: string; x: number; y: number; w: number; h: number; diagnosticTraceId?: string | null }
   | {
       kind: "imageGenerated";
       savedPath?: string | null;
@@ -40,7 +40,8 @@ export type CodexSidecarEvent =
       caption?: string | null;
       placeholderId?: string | null;
       final?: boolean;
-      source?: "final-marker";
+      source?: "final-marker" | "native-image-generation";
+      diagnosticTraceId?: string | null;
     }
   | { kind: "permissionRequest"; requestId: number; summary: string }
   | { kind: "turnComplete"; status: string; error?: string | null }

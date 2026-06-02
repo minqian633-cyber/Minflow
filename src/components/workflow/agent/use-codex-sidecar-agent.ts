@@ -16,6 +16,13 @@ import type {
   CodexSidecarPublicSettings,
   CodexSidecarRuntimePublicSettings,
 } from "@/lib/codex-sidecar/codex-settings-types";
+import {
+  codexDiagnosticNow,
+  createCodexDiagnosticTraceId,
+  logCodexDiagnostic,
+  logCodexDiagnosticDuration,
+} from "@/lib/codex-sidecar/codex-diagnostics";
+import { extractCodexApiImageRequests, type CodexApiImageRequest } from "@/lib/codex-sidecar/codex-api-image-request";
 import { createEmptyAgentChatSession, deriveAgentChatSessionTitle } from "@/lib/workflow-agent/agent-chat-sessions";
 import type { AgentImageGenerationSettings, AgentMessage, AgentMessageProcessBlock } from "@/lib/workflow-agent/agent-types";
 import { getWorkflowAsset } from "../workflow-storage";
@@ -24,6 +31,16 @@ type SendOptions = {
   requestMessage?: string;
   attachments?: AgentMessage["attachments"];
   imageGenerationSettings?: AgentImageGenerationSettings;
+  apiImageModeEnabled?: boolean;
+};
+
+export type CodexApiImageGenerationRequest = CodexApiImageRequest & {
+  placeholderId: string;
+  runId: string;
+  attachments?: AgentMessage["attachments"];
+  imageGenerationSettings?: AgentImageGenerationSettings;
+  signal?: AbortSignal;
+  diagnosticTraceId?: string;
 };
 
 type CodexReferenceImagePayload = {
@@ -53,6 +70,9 @@ type UseCodexSidecarAgentOptions = {
     event: CodexSidecarGenerationStartedEvent
   ) => Promise<CodexGeneratingImagePlacement | void> | CodexGeneratingImagePlacement | void;
   onImageGenerated?: (event: CodexSidecarGeneratedImageEvent) => Promise<CodexGeneratedImagePlacement | void> | CodexGeneratedImagePlacement | void;
+  onApiImageRequest?: (
+    request: CodexApiImageGenerationRequest
+  ) => Promise<CodexGeneratedImagePlacement | void> | CodexGeneratedImagePlacement | void;
 };
 
 type CodexGeneratingImagePlacement = {
@@ -66,6 +86,8 @@ type CodexGeneratedImagePlacement = {
   artifactId?: string;
 };
 
+type CodexImageDeliveryMode = "native" | "final-marker";
+
 const SAVE_DEBOUNCE_MS = 350;
 const POLL_INTERVAL_MS = 250;
 const MAX_CODEX_REFERENCE_IMAGES = 6;
@@ -78,7 +100,7 @@ const CODEX_ATTACH_IMAGE_SETTINGS_HINT_EVERY_TURN: boolean = false;
 const CODEX_IMAGE_FIXED_RATIOS = ["1:1", "3:4", "4:3", "2:3", "3:2", "4:5", "5:4", "16:9", "9:16", "21:9", "9:21"] as const;
 const CODEX_IMAGE_SETTING_RATIOS = ["auto", ...CODEX_IMAGE_FIXED_RATIOS] as const;
 const CODEX_IMAGE_SETTING_RESOLUTIONS = ["1k", "2k", "4k"] as const;
-const CODEX_DEFAULT_MINIMUM_RESOLUTION: (typeof CODEX_IMAGE_SETTING_RESOLUTIONS)[number] = "2k";
+const CODEX_FALLBACK_RESOLUTION: (typeof CODEX_IMAGE_SETTING_RESOLUTIONS)[number] = "1k";
 const CODEX_IMAGE_SETTING_QUALITIES = ["low", "medium", "high"] as const;
 const CODEX_IMAGE_SETTING_MULTIPLIERS = ["1x", "2x", "4x", "8x"] as const;
 const CODEX_TARGET_SIZE_BY_RESOLUTION_AND_RATIO: Record<
@@ -146,10 +168,22 @@ function createCodexImagePlaceholderId() {
   return `codex_placeholder_${Date.now()}_${randomId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 }
 
-function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMessage["attachments"]) {
-  const normalized = text.toLowerCase();
+type CodexImageIntent = "image_generation" | "image_edit" | "prompt_only" | "image_analysis" | "text_generation" | "normal_chat";
+
+function normalizeCodexIntentText(text: string) {
+  return text
+    .toLowerCase()
+    .replace(/[，。！？、；：]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function classifyCodexImageIntent(text: string, attachments?: AgentMessage["attachments"]): CodexImageIntent {
+  const normalized = normalizeCodexIntentText(text);
+  if (!normalized) return "normal_chat";
   const hasImageReference = (attachments ?? []).some((attachment) => attachment.type === "image");
   const includesAny = (terms: readonly string[]) => terms.some((term) => normalized.includes(term));
+  const matchesAny = (patterns: readonly RegExp[]) => patterns.some((pattern) => pattern.test(normalized));
   const explicitImageGenerationTerms = [
     "生成图片",
     "生成一张",
@@ -221,6 +255,17 @@ function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMe
     "换成主图",
     "换成壁纸",
     "换成插画",
+    "文生图",
+    "图生图",
+    "生成效果图",
+    "生成设计图",
+    "生成概念图",
+    "生成渲染图",
+    "做图",
+    "做个图",
+    "来张图",
+    "来一张",
+    "出图",
   ];
   const promptOnlyTerms = [
     "提示词",
@@ -231,10 +276,30 @@ function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMe
     "咒语",
     "出图词",
     "生图词",
-    "分镜",
-    "脚本",
-    "方案",
-    "规范",
+  ];
+  const promptOnlyPhrases = [
+    "生成提示词",
+    "写提示词",
+    "写一个提示词",
+    "写一段提示词",
+    "提供提示词",
+    "给我提示词",
+    "给我刚才生图的提示词",
+    "刚才生图的提示词",
+    "刚生图的提示词",
+    "生图提示词",
+    "出图提示词",
+    "优化提示词",
+    "改提示词",
+    "扩写提示词",
+    "整理提示词",
+    "生成 prompt",
+    "write a prompt",
+    "write prompts",
+    "give me the prompt",
+    "show me the prompt",
+    "optimize the prompt",
+    "improve the prompt",
   ];
   const directGenerationWithPromptTerms = [
     "用这个提示词生成",
@@ -247,6 +312,10 @@ function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMe
     "使用这段 prompt 生成",
     "use this prompt to generate",
     "generate from this prompt",
+  ];
+  const directGenerationWithPromptPatterns = [
+    /(用|按|根据|使用).{0,28}(提示词|prompt|咒语|出图词|生图词).{0,28}(生成|生图|出图|画|绘制|做图)/,
+    /(generate|create|make).{0,28}(from|using|with).{0,28}(prompt|prompts)/,
   ];
   const analysisOnlyTerms = [
     "分析",
@@ -286,6 +355,16 @@ function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMe
     "recommend",
   ];
   const textGenerationTerms = [
+    "写文案",
+    "写标题",
+    "写卖点",
+    "写报告",
+    "写方案",
+    "写脚本",
+    "写分镜",
+    "输出文案",
+    "输出标题",
+    "输出方案",
     "生成建议",
     "生成分析",
     "生成报告",
@@ -303,15 +382,44 @@ function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMe
     "generate keywords",
     "generate prompts",
   ];
+  const textualOutputNouns = [
+    "建议",
+    "分析",
+    "报告",
+    "文案",
+    "关键词",
+    "标题",
+    "卖点",
+    "方案",
+    "脚本",
+    "分镜",
+    "规范",
+    "计划",
+    "大纲",
+    "教程",
+    "步骤",
+    "清单",
+    "copy",
+    "report",
+    "keywords",
+    "title",
+    "outline",
+    "plan",
+  ];
   const creativeVerbTerms = [
     "生成",
     "制作",
     "绘制",
     "设计",
     "创建",
+    "画",
+    "做",
+    "来",
+    "出",
     "generate",
     "create",
     "make",
+    "draw",
   ];
   const editVerbTerms = [
     "改成",
@@ -339,6 +447,24 @@ function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMe
     "enhance",
     "outpaint",
   ];
+  const imageReferenceTerms = [
+    "这张图",
+    "这张图片",
+    "这张照片",
+    "这个图",
+    "当前图片",
+    "当前图",
+    "引用图片",
+    "引用图",
+    "选中的图",
+    "选中图片",
+    "节点图片",
+    "上面这张",
+    "this image",
+    "this picture",
+    "selected image",
+    "reference image",
+  ];
   const imageTerms = [
     "图",
     "图片",
@@ -357,6 +483,8 @@ function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMe
     "wallpaper",
     "cover",
     "illustration",
+    "render",
+    "rendering",
   ];
   const visualSubjectTerms = [
     "龙",
@@ -371,51 +499,220 @@ function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMe
     "城市",
     "建筑",
     "产品",
+    "商品",
+    "包装",
+    "主视觉",
+    "视觉",
+    "效果图",
+    "设计图",
+    "概念图",
+    "渲染图",
+    "电商图",
+    "详情页",
+    "小红书",
+    "banner",
     "logo",
     "icon",
+    "标志",
+    "头像",
+    "ip形象",
+    "吉祥物",
+    "美女",
+    "帅哥",
+    "女生",
+    "女孩",
+    "女人",
+    "男性",
+    "男生",
+    "男孩",
+    "男人",
+    "人像",
+    "肖像",
+    "模特",
+    "真人",
+    "全身",
+    "半身",
+    "露肩",
+    "肩膀",
+    "妆容",
+    "发型",
+    "服装",
+    "宫装",
+    "汉服",
+    "古风",
+    "赛博朋克",
+    "二次元",
+    "漫画",
+    "插画",
+    "油画",
+    "摄影",
+    "写实",
+    "3d",
+    "三维",
+    "室内",
+    "空间",
+    "家居",
+    "汽车",
+    "珠宝",
+    "美妆",
+    "食品",
+    "饮品",
     "character",
+    "portrait",
+    "model",
+    "person",
+    "human",
+    "product",
+    "packaging",
     "scene",
   ];
-  const isPromptOnlyRequest = includesAny(promptOnlyTerms) && !includesAny(directGenerationWithPromptTerms);
-  if (isPromptOnlyRequest) return false;
+  const creativeActionPatterns = [
+    /(帮我|给我|请|想要)?(生成|制作|绘制|设计|创建|画|做|来|出)(一|1)?(个|张|幅|套|款|组|版)/,
+    /(generate|create|make|draw)\s+(a|an|one|some)\s+/,
+  ];
+  const hasPromptToImageIntent = includesAny(directGenerationWithPromptTerms) || matchesAny(directGenerationWithPromptPatterns);
+  const hasPromptTerm = includesAny(promptOnlyTerms);
+  const hasPromptOnlyIntent = !hasPromptToImageIntent && (includesAny(promptOnlyPhrases) || hasPromptTerm);
+  if (hasPromptOnlyIntent) return "prompt_only";
 
-  const hasExplicitImageGeneration = includesAny(explicitImageGenerationTerms);
-  if (hasExplicitImageGeneration) return true;
+  const hasExplicitImageGeneration = includesAny(explicitImageGenerationTerms) || hasPromptToImageIntent;
+  if (hasExplicitImageGeneration) return "image_generation";
 
+  const hasTextGenerationIntent = includesAny(textGenerationTerms) || (includesAny(creativeVerbTerms) && includesAny(textualOutputNouns));
+  if (hasTextGenerationIntent) return "text_generation";
   const hasEditVerb = includesAny(editVerbTerms);
+  const hasTextImageReference = includesAny(imageReferenceTerms);
+  if (hasEditVerb && (hasImageReference || hasTextImageReference)) return "image_edit";
+
   const hasAnalysisOnlyIntent = includesAny(analysisOnlyTerms);
-  const hasTextGenerationIntent = includesAny(textGenerationTerms);
-  if (hasAnalysisOnlyIntent || hasTextGenerationIntent) return false;
+  if (hasAnalysisOnlyIntent && !hasEditVerb) return hasImageReference || hasTextImageReference ? "image_analysis" : "normal_chat";
 
   const hasImageTerm = includesAny(imageTerms);
   const hasVisualSubject = includesAny(visualSubjectTerms);
-  const hasCreativeVerb = includesAny(creativeVerbTerms);
-  return (hasCreativeVerb || hasEditVerb) && (hasImageReference || hasImageTerm || hasVisualSubject);
+  const hasCreativeVerb = includesAny(creativeVerbTerms) || matchesAny(creativeActionPatterns);
+  if (hasCreativeVerb && (hasImageTerm || hasVisualSubject)) return "image_generation";
+  if (hasEditVerb && (hasImageTerm || hasVisualSubject)) return "image_generation";
+
+  return "normal_chat";
+}
+
+function shouldExecuteCodexImageIntent(intent: CodexImageIntent) {
+  return intent === "image_generation" || intent === "image_edit";
+}
+
+function hasCodexInputImageAttachment(attachments?: AgentMessage["attachments"]) {
+  return (attachments ?? []).some((attachment) => attachment.type === "image");
+}
+
+function shouldRequireReadableCodexImageReferences(
+  text: string,
+  attachments: AgentMessage["attachments"] | undefined,
+  intent: CodexImageIntent
+) {
+  if (!hasCodexInputImageAttachment(attachments)) return false;
+  if (intent === "image_edit" || intent === "image_analysis") return true;
+  return hasCodexContextDependentImageRequest(text);
+}
+
+function hasCodexContextDependentImageRequest(text: string) {
+  const normalized = normalizeCodexIntentText(text);
+  if (!normalized) return false;
+  const contextTerms = [
+    "这张图",
+    "这张图片",
+    "这张照片",
+    "这个图",
+    "当前图",
+    "当前图片",
+    "引用图",
+    "引用图片",
+    "参考图",
+    "参考图片",
+    "参考这张",
+    "按这张",
+    "根据这张",
+    "选中的图",
+    "选中图片",
+    "节点图片",
+    "上面这张",
+    "上一张",
+    "刚才那张",
+    "刚生成",
+    "刚生图",
+    "同款",
+    "原图",
+    "素材图",
+    "图生图",
+    "改图",
+    "修图",
+    "重绘",
+    "扩图",
+    "换背景",
+    "去背景",
+    "去掉背景",
+    "添加背景",
+    "替换背景",
+    "风格化",
+    "优化图片",
+    "优化这张图",
+    "this image",
+    "this picture",
+    "selected image",
+    "reference image",
+    "same as",
+    "like the previous",
+    "previous image",
+    "edit image",
+    "edit this image",
+    "replace background",
+    "remove background",
+    "add background",
+    "outpaint",
+    "inpaint",
+    "restyle",
+    "enhance image",
+  ];
+  const contextPatterns = [
+    /(把|将|给).{0,20}(图|图片|照片|原图).{0,20}(改|换|修|去|加|扩|重绘|优化|美化)/,
+    /(参考|按照|根据|基于).{0,20}(上面|刚才|上一|这张|这个|选中|节点|引用)/,
+  ];
+  return contextTerms.some((term) => normalized.includes(term)) || contextPatterns.some((pattern) => pattern.test(normalized));
+}
+
+function shouldUseDirectCodexApiTextToImageRequest(
+  text: string,
+  attachments: AgentMessage["attachments"] | undefined,
+  intent: CodexImageIntent
+) {
+  return intent === "image_generation" && !hasCodexInputImageAttachment(attachments) && !hasCodexContextDependentImageRequest(text);
+}
+
+function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMessage["attachments"]) {
+  return shouldExecuteCodexImageIntent(classifyCodexImageIntent(text, attachments));
+}
+
+function shouldUseNativeCodexImageDelivery(input: {
+  imageExecutionMode: "codex" | "api";
+  likelyImageGenerationRequest: boolean;
+  imageGenerationSettings?: AgentImageGenerationSettings;
+}) {
+  if (input.imageExecutionMode !== "codex" || !input.likelyImageGenerationRequest) return false;
+  return normalizeCodexImageGenerationSettings(input.imageGenerationSettings).resolution === "1k";
 }
 
 function includesOption<T extends readonly string[]>(options: T, value: unknown): value is T[number] {
   return typeof value === "string" && (options as readonly string[]).includes(value);
 }
 
-function hasExplicitCodex4kRequest(text: string) {
-  const normalized = text.toLowerCase().replace(/[ｋ]/g, "k");
-  return /(?:^|[^\da-z])4\s*k(?:$|[^\da-z])/.test(normalized) || /(?:4|四)\s*千/.test(normalized);
-}
-
 function isCodexFixedAspectRatio(value: string): value is (typeof CODEX_IMAGE_FIXED_RATIOS)[number] {
   return includesOption(CODEX_IMAGE_FIXED_RATIOS, value);
 }
 
-function normalizeCodexImageGenerationSettings(settings?: AgentImageGenerationSettings, requestText = "") {
+function normalizeCodexImageGenerationSettings(settings?: AgentImageGenerationSettings) {
   const aspectRatio = includesOption(CODEX_IMAGE_SETTING_RATIOS, settings?.aspectRatio) ? settings.aspectRatio : "auto";
-  const selectedResolution = includesOption(CODEX_IMAGE_SETTING_RESOLUTIONS, settings?.resolution)
+  const resolution = includesOption(CODEX_IMAGE_SETTING_RESOLUTIONS, settings?.resolution)
     ? settings.resolution
-    : CODEX_DEFAULT_MINIMUM_RESOLUTION;
-  const resolution = hasExplicitCodex4kRequest(requestText)
-    ? "4k"
-    : selectedResolution === "4k"
-      ? "4k"
-      : CODEX_DEFAULT_MINIMUM_RESOLUTION;
+    : CODEX_FALLBACK_RESOLUTION;
   const quality = includesOption(CODEX_IMAGE_SETTING_QUALITIES, settings?.quality) ? settings.quality : "medium";
   const multiplier = includesOption(CODEX_IMAGE_SETTING_MULTIPLIERS, settings?.multiplier) ? settings.multiplier : "1x";
   const model = typeof settings?.model === "string" && settings.model.trim() ? settings.model.trim() : "";
@@ -470,34 +767,77 @@ function codexPlaceholderSizeForSettings(settings?: AgentImageGenerationSettings
   return { w: Math.max(minSide, Math.round(maxSide * (width / height))), h: maxSide };
 }
 
-function buildCodexImageSettingsInstruction(settings?: AgentImageGenerationSettings, requestText = "") {
-  const normalized = normalizeCodexImageGenerationSettings(settings, requestText);
+function buildCodexImageSettingsInstruction(
+  settings?: AgentImageGenerationSettings,
+  imageExecutionMode: "codex" | "api" = "codex",
+  imageDeliveryMode: CodexImageDeliveryMode = "final-marker"
+) {
+  const normalized = normalizeCodexImageGenerationSettings(settings);
   const orientationGuard = codexOrientationGuard(normalized.aspectRatio);
   const targetSizeDescription = normalized.targetSize
     ? `${normalized.resolution.toUpperCase()} (${normalized.targetSize})`
     : normalized.resolution.toUpperCase();
   const finalDeliveryTier = normalized.resolution.toUpperCase();
+  if (imageExecutionMode === "api") {
+    const lines = [
+      "Minflow API image mode is ON for this turn.",
+      "Use the fast path: do not inspect repository files, run shell commands, check dimensions, upscale locally, use MINFLOW_FINAL_IMAGE, or call the image-generation tool.",
+      `- Preferred aspect ratio: ${normalized.aspectRatio === "auto" ? "auto" : describeCodexAspectRatio(normalized.aspectRatio)}.`,
+      `- Preferred output tier: ${finalDeliveryTier}.`,
+      `- Preferred output count: ${normalized.count} image${normalized.count === 1 ? "" : "s"}.`,
+      "If the request needs image creation or editing, emit exactly one MINFLOW_API_IMAGE_REQUEST marker with a compact JSON object and nothing else inside the marker.",
+      "Use referenceImageIndexes only when the request depends on attached canvas images.",
+      "If the user is only chatting, analyzing, or asking for a prompt/text answer, answer naturally and do not emit the marker.",
+      "Keep the visible answer short, natural, and user-facing; do not mention sidecar routing or API plumbing.",
+    ];
+    if (normalized.model) lines.splice(3, 0, `- Preferred image model name: ${normalized.model}.`);
+    if (orientationGuard) lines.push(`- Composition preference: ${orientationGuard}`);
+    return lines.join("\n");
+  }
+
+  if (imageDeliveryMode === "native") {
+    const lines = [
+      "Minflow image output preferences:",
+      "Only apply these preferences if you independently decide this turn needs image generation or image editing. Ignore them for normal chat, image analysis, or prompt-writing requests.",
+      ...(normalized.aspectRatio === "auto" ? [] : [`- Preferred aspect ratio: ${describeCodexAspectRatio(normalized.aspectRatio)}.`]),
+      `- Preferred output tier: ${finalDeliveryTier}.`,
+      `- Preferred output count: ${normalized.count} image${normalized.count === 1 ? "" : "s"}.`,
+      "Use the normal Codex image-generation path for this 1K turn. Do not check dimensions, run local upscaling, or use MINFLOW_FINAL_IMAGE. Minflow will import the imageGeneration result directly.",
+      "Do not call an image-generation tool only because these preferences are present.",
+    ];
+    if (normalized.model) lines.splice(2, 0, `- Preferred image model if the tool supports choosing one: ${normalized.model}.`);
+    if (orientationGuard) lines.push(`- Composition preference: ${orientationGuard}`);
+    return lines.join("\n");
+  }
+
   const finalTargetLine = normalized.targetSize
     ? `- Exact final target size: ${targetSizeDescription}.`
     : `- Final target size: ${finalDeliveryTier} tier, preserving the generated image's natural aspect ratio.`;
+  const workflowLines = [
+    "- Generate the image directly at the selected final target size whenever possible.",
+    "- Check the generated image dimensions once.",
+    "- If the generated file already reaches the selected final target size, save and deliver it directly.",
+    "- If the generated file is smaller than the selected final target size, run one local high-quality upscaling step to the target size.",
+    "- After upscaling, save the upscaled file as the final image and immediately emit MINFLOW_FINAL_IMAGE.",
+    "- Do not run repeated dimension checks, clarity inspections, retries, or extra processing after the final file is ready.",
+  ];
+  const finalMarkerGuard =
+    "- Use MINFLOW_FINAL_IMAGE only for the final file from this workflow: the direct generated file if it reached the target size, or the upscaled file if upscaling was needed. Do not mark smaller drafts or intermediate files.";
   const lines = [
     "Minflow image output preferences:",
     "Only apply these preferences if you independently decide this turn needs image generation or image editing. Ignore them for normal chat, image analysis, or prompt-writing requests.",
     ...(normalized.aspectRatio === "auto" ? [] : [`- Preferred aspect ratio: ${describeCodexAspectRatio(normalized.aspectRatio)}.`]),
     "Final image delivery workflow:",
-    "- Generate a high-quality base image.",
-    `- Use local high-quality super-resolution/upscaling to reach the required final ${finalDeliveryTier} finished image.`,
-    "- Verify the final image dimensions and visual clarity before delivering it.",
-    "- Deliver only the final upscaled finished image to Minflow; raw/default imageGeneration output is a private intermediate and must never become a Minflow canvas image, chat thumbnail, history asset, or final answer. Minflow has no 1K fallback path.",
+    ...workflowLines,
     "- Save the final finished image under the working directory, preferably in outputs/.",
     "- After the final file is ready, include exactly one marker per final image: MINFLOW_FINAL_IMAGE: <relative-or-absolute-path-to-final-image>.",
-    "- Do not use MINFLOW_FINAL_IMAGE for the raw/default 1K source image.",
+    finalMarkerGuard,
     "- After providing the final image marker and a short final answer, stop instead of continuing to search or retry.",
     "- Do not narrate repeated progress steps in the final answer. Keep the visible final answer short.",
     `- Final delivery tier: ${finalDeliveryTier}.`,
     finalTargetLine,
     `- Preferred output count: ${normalized.count} image${normalized.count === 1 ? "" : "s"}.`,
-    "Do not call an image-generation tool only because these preferences are present. If you do use an image tool, the image returned to Minflow should be the final upscaled finished image.",
+    "Do not call an image-generation tool only because these preferences are present. If you do use an image tool, the image returned to Minflow should match the selected final delivery tier.",
   ];
   if (normalized.model) lines.splice(2, 0, `- Preferred image model if the tool supports choosing one: ${normalized.model}.`);
   if (orientationGuard) lines.push(`- Composition preference: ${orientationGuard}`);
@@ -508,13 +848,19 @@ function buildCodexRequestText(input: {
   text: string;
   attachments?: AgentMessage["attachments"];
   imageGenerationSettings?: AgentImageGenerationSettings;
+  imageExecutionMode?: "codex" | "api";
+  imageDeliveryMode?: CodexImageDeliveryMode;
 }) {
   if (!input.imageGenerationSettings) return input.text;
   if (!CODEX_ATTACH_IMAGE_SETTINGS_HINT_EVERY_TURN && !isLikelyCodexImageGenerationRequest(input.text, input.attachments)) {
     return input.text;
   }
 
-  return `${input.text}\n\nAdditional Minflow context:\n${buildCodexImageSettingsInstruction(input.imageGenerationSettings, input.text)}`;
+  return `${input.text}\n\nAdditional Minflow context:\n${buildCodexImageSettingsInstruction(
+    input.imageGenerationSettings,
+    input.imageExecutionMode ?? "codex",
+    input.imageDeliveryMode ?? "final-marker"
+  )}`;
 }
 
 function createEmptyCodexSession(): CodexSidecarChatSession {
@@ -956,7 +1302,9 @@ function hasActiveAssistantProcess(message: AgentMessage) {
   return Boolean(
     message.processBlocks?.some(
       (block) => (block.type === "thinking" && block.active) || (block.type === "tool" && block.status === "running")
-    ) || message.attachments?.some((attachment) => attachment.type === "image" && attachment.status === "generating")
+    ) ||
+      message.attachments?.some((attachment) => attachment.type === "image" && attachment.status === "generating") ||
+      (message.processMeta?.startedAt && !message.processMeta.completedAt)
   );
 }
 
@@ -974,6 +1322,10 @@ function settleAllActiveAssistantProcessBlocks(messages: AgentMessage[]) {
     if (message.role !== "assistant" || !hasActiveAssistantProcess(message)) return nextMessages;
     return settleAssistantProcessBlocks(nextMessages, message.id);
   }, messages);
+}
+
+function settleAssistantImageActivity(messages: AgentMessage[], targetMessageId?: string | null) {
+  return targetMessageId ? settleAssistantProcessBlocks(messages, targetMessageId) : settleAllActiveAssistantProcessBlocks(messages);
 }
 
 function appendAssistantText(messages: AgentMessage[], text: string, targetMessageId?: string | null) {
@@ -1008,6 +1360,46 @@ function removeEmptyAssistantMessage(messages: AgentMessage[], targetMessageId?:
 
 function removeCodexImageGeneratingText(content: string) {
   return content.split(CODEX_IMAGE_GENERATING_TEXT).join("");
+}
+
+function isInternalApiImageVisibleText(content: string) {
+  const normalized = content.toLowerCase();
+  return (
+    normalized.includes("api image mode") ||
+    normalized.includes("minflow api") ||
+    normalized.includes("api 出图") ||
+    normalized.includes("api 生图") ||
+    normalized.includes("api模式") ||
+    normalized.includes("api 模式") ||
+    normalized.includes("不调用内置生图工具") ||
+    normalized.includes("整理成") && normalized.includes("api")
+  );
+}
+
+function isApiImageProgressVisibleText(content: string) {
+  const normalized = content.replace(/\s+/g, "").toLowerCase();
+  return content.length <= 80 && (normalized.includes("正在生成图片") || normalized.includes("generatingimage"));
+}
+
+function cleanApiImageVisibleText(content: string | null | undefined, fallback: string) {
+  const cleaned = removeCodexImageGeneratingText(content ?? "").trim();
+  if (!cleaned || isInternalApiImageVisibleText(cleaned) || isApiImageProgressVisibleText(cleaned)) return fallback;
+  return cleaned;
+}
+
+function completeAssistantApiImageMessage(messages: AgentMessage[], targetMessageId?: string | null) {
+  const next = [...messages];
+  const index = findAssistantMessageIndex(next, targetMessageId);
+  if (index < 0) return messages;
+  const message = next[index];
+  const completionText = "已生成，图片已放到画布。";
+  const currentContent = cleanApiImageVisibleText(message.content, "");
+  const content =
+    currentContent && !/已生成|生成完成|已放到画布/.test(currentContent)
+      ? `${currentContent}\n\n${completionText}`
+      : currentContent || completionText;
+  next[index] = { ...message, content };
+  return next;
 }
 
 function codexPlaceholderAttachmentId(placeholderId: string) {
@@ -1077,7 +1469,10 @@ function hasCodexImageAttachment(messages: AgentMessage[], eventId: number, plac
 }
 
 function isFinalCodexGeneratedImageEvent(event: CodexSidecarGeneratedImageEvent) {
-  return event.final === true && event.source === "final-marker" && typeof event.savedPath === "string" && event.savedPath.trim().length > 0;
+  const hasImagePayload =
+    (typeof event.savedPath === "string" && event.savedPath.trim().length > 0) ||
+    (typeof event.result === "string" && event.result.trim().length > 0);
+  return event.final === true && (event.source === "final-marker" || event.source === "native-image-generation") && hasImagePayload;
 }
 
 function appendAssistantGeneratedImage(
@@ -1147,6 +1542,119 @@ function markAssistantGeneratedImageFailed(messages: AgentMessage[], placeholder
   return next;
 }
 
+function hasCompletedAssistantImage(message?: AgentMessage | null) {
+  return Boolean(
+    message?.attachments?.some(
+      (attachment) =>
+        attachment.type === "image" &&
+        attachment.status === "completed" &&
+        Boolean(attachment.imageUrl || attachment.artifactId || attachment.nodeId)
+    )
+  );
+}
+
+function removeAssistantPendingImagePlaceholder(
+  messages: AgentMessage[],
+  placeholderId: string | null | undefined,
+  targetMessageId?: string | null
+) {
+  if (!placeholderId) return messages;
+  const next = [...messages];
+  const index = findAssistantMessageIndex(next, targetMessageId);
+  if (index < 0) return messages;
+  const message = next[index];
+  const attachments = (message.attachments ?? []).filter(
+    (attachment) => !(attachment.placeholderId === placeholderId && attachment.status !== "completed")
+  );
+  const nextMessage: AgentMessage = { ...message };
+  if (attachments.length > 0) {
+    nextMessage.attachments = attachments;
+  } else {
+    delete nextMessage.attachments;
+  }
+  next[index] = nextMessage;
+  return next;
+}
+
+function settlePendingAssistantImagePlaceholder(
+  messages: AgentMessage[],
+  placeholderId: string | null | undefined,
+  targetMessageId?: string | null
+) {
+  if (!placeholderId) return messages;
+  const index = findAssistantMessageIndex(messages, targetMessageId);
+  const message = index >= 0 ? messages[index] : null;
+  if (hasCompletedAssistantImage(message)) {
+    return removeAssistantPendingImagePlaceholder(messages, placeholderId, targetMessageId);
+  }
+  return markAssistantGeneratedImageFailed(messages, placeholderId, targetMessageId);
+}
+
+function sanitizeCodexContextLine(value: string, maxLength = 500) {
+  return sanitizeCodexProcessText(value, maxLength)
+    .replace(/```/g, "'''")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function findPreviousUserMessage(messages: AgentMessage[], beforeIndex: number) {
+  for (let index = beforeIndex - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role === "user") return message;
+  }
+  return null;
+}
+
+function buildRecentMinflowGenerationContext(messages: AgentMessage[]) {
+  const events: string[] = [];
+  for (let index = messages.length - 1; index >= 0 && events.length < 3; index -= 1) {
+    const assistantMessage = messages[index];
+    if (assistantMessage?.role !== "assistant" || !hasCompletedAssistantImage(assistantMessage)) continue;
+    const userMessage = findPreviousUserMessage(messages, index);
+    const prompt = sanitizeCodexContextLine(userMessage?.content ?? "");
+    const imageAttachments = (assistantMessage.attachments ?? []).filter(
+      (attachment) => attachment.type === "image" && attachment.status === "completed"
+    );
+    const imageSummary = imageAttachments
+      .slice(0, 3)
+      .map((attachment, imageIndex) => {
+        const parts = [
+          `image ${imageIndex + 1}`,
+          attachment.label ? `label=${sanitizeCodexContextLine(attachment.label, 120)}` : "",
+          attachment.nodeId ? `nodeId=${sanitizeCodexContextLine(attachment.nodeId, 120)}` : "",
+          attachment.artifactId ? `artifactId=${sanitizeCodexContextLine(attachment.artifactId, 120)}` : "",
+        ].filter(Boolean);
+        return parts.join(", ");
+      })
+      .join("; ");
+    events.push(
+      `- Recent generated image ${events.length + 1}: user prompt=${prompt ? `"${prompt}"` : "(unknown)"}; ${imageSummary || "image attachment completed"}.`
+    );
+  }
+
+  if (events.length === 0) return "";
+  return [
+    "Recent Minflow canvas generation context from this chat:",
+    ...events,
+    "Use this only to resolve natural references like just now, the previous image, this scene, or that generated image. Do not treat it as a new request.",
+  ].join("\n");
+}
+
+function withRecentMinflowGenerationContext(text: string, messages: AgentMessage[]) {
+  const context = buildRecentMinflowGenerationContext(messages);
+  if (!context) return text;
+  return `${context}\n\nCurrent user message:\n${text}`;
+}
+
+function replaceAssistantMessageContent(messages: AgentMessage[], targetMessageId: string | null | undefined, content: string) {
+  if (!targetMessageId) return messages;
+  const next = [...messages];
+  const index = findAssistantMessageIndex(next, targetMessageId);
+  if (index < 0) return messages;
+  next[index] = { ...next[index], content };
+  return next;
+}
+
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -1166,6 +1674,7 @@ async function imageAttachmentToCodexReference(
   attachment: NonNullable<AgentMessage["attachments"]>[number]
 ): Promise<CodexReferenceImagePayload | null> {
   if (attachment.type !== "image") return null;
+  if (attachment.referenceStatus === "unreadable") return null;
   const imageUrl = attachment.imageUrl?.trim() ?? "";
   const artifactId = attachment.artifactId?.trim() ?? "";
   if (!imageUrl && !artifactId) return null;
@@ -1176,8 +1685,9 @@ async function imageAttachmentToCodexReference(
       imageUrl,
     } satisfies CodexReferenceImagePayload;
   }
-  const dataUrl = imageUrl
-    ? imageUrl.startsWith("data:image/")
+  let dataUrl = "";
+  if (imageUrl) {
+    dataUrl = imageUrl.startsWith("data:image/")
       ? imageUrl
       : await fetch(imageUrl)
           .then((response) => {
@@ -1185,10 +1695,16 @@ async function imageAttachmentToCodexReference(
             return response.blob();
           })
           .then(blobToDataUrl)
-    : await getWorkflowAsset(artifactId).then((asset) => {
+          .catch(() => "");
+  }
+  if (!dataUrl && artifactId) {
+    dataUrl = await getWorkflowAsset(artifactId)
+      .then((asset) => {
         if (!asset?.blob || asset.kind !== "image") throw new Error("Failed to read Codex reference image.");
         return blobToDataUrl(asset.blob);
-      });
+      })
+      .catch(() => "");
+  }
   if (!dataUrl.startsWith("data:image/")) return null;
   return {
     id: attachment.id,
@@ -1197,12 +1713,31 @@ async function imageAttachmentToCodexReference(
   } satisfies CodexReferenceImagePayload;
 }
 
-async function prepareCodexReferenceImages(attachments?: AgentMessage["attachments"]) {
+async function prepareCodexReferenceImages(
+  attachments?: AgentMessage["attachments"],
+  diagnosticTraceId?: string,
+  options: { requireReadableReference?: boolean } = {}
+) {
   const imageAttachments = (attachments ?? []).filter((attachment) => attachment.type === "image").slice(0, MAX_CODEX_REFERENCE_IMAGES);
-  const references = await Promise.all(imageAttachments.map(imageAttachmentToCodexReference));
+  const readableImageAttachments = imageAttachments.filter((attachment) => attachment.referenceStatus !== "unreadable");
+  const references = await Promise.all(
+    readableImageAttachments.map(async (attachment) => {
+      try {
+        return await imageAttachmentToCodexReference(attachment);
+      } catch {
+        return null;
+      }
+    })
+  );
   const preparedReferences = references.filter((reference): reference is CodexReferenceImagePayload => Boolean(reference));
-  if (imageAttachments.length > 0 && preparedReferences.length === 0) {
-    throw new Error("引用图片没有可读取的本地图片地址，请重新把图片复制或拖动到画布后再试。");
+  logCodexDiagnostic(diagnosticTraceId, "client.references.converted", {
+    imageAttachments: imageAttachments.length,
+    skippedUnreadableImageAttachments: imageAttachments.length - readableImageAttachments.length,
+    preparedReferenceImages: preparedReferences.length,
+    requireReadableReference: options.requireReadableReference === true,
+  });
+  if (options.requireReadableReference && imageAttachments.length > 0 && preparedReferences.length === 0) {
+    throw new Error("图片引用没有可读取的 Minflow 本地图片地址，请重新复制或拖入图片后再试。");
   }
   return preparedReferences;
 }
@@ -1223,7 +1758,13 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
-export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStarted, onImageGenerated }: UseCodexSidecarAgentOptions) {
+export function useCodexSidecarAgent({
+  projectId,
+  enabled,
+  onImageGenerationStarted,
+  onImageGenerated,
+  onApiImageRequest,
+}: UseCodexSidecarAgentOptions) {
   const effectiveProjectId = useMemo(() => projectKey(projectId), [projectId]);
   const [chat, setChat] = useState<CodexSidecarState>(() => createEmptyState());
   const [loadedProjectId, setLoadedProjectId] = useState("");
@@ -1241,18 +1782,38 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
   const autoDetectKeyRef = useRef("");
   const onImageGenerationStartedRef = useRef(onImageGenerationStarted);
   const onImageGeneratedRef = useRef(onImageGenerated);
+  const onApiImageRequestRef = useRef(onApiImageRequest);
   const handledImageEventIdsRef = useRef(new Set<number>());
+  const codexApiImageEventIdRef = useRef(1_000_000);
   const chatRef = useRef(chat);
   const connectionModeRef = useRef<CodexSidecarConnectionMode>("default");
   const activeAssistantMessageIdRef = useRef<string | null>(null);
+  const activeDiagnosticTraceIdRef = useRef<string | null>(null);
+  const activeDiagnosticStartedAtRef = useRef(0);
+  const activeDiagnosticEventFlagsRef = useRef({
+    thinking: false,
+    text: false,
+    tool: false,
+    generation: false,
+    referenceImages: false,
+  });
   const assistantMessageIdByPlaceholderRef = useRef(new Map<string, string>());
   const pendingImagePlaceholderIdsRef = useRef(new Set<string>());
+  const activeApiImageTurnRef = useRef<{
+    assistantMessageId: string | null;
+    attachments?: AgentMessage["attachments"];
+    imageGenerationSettings?: AgentImageGenerationSettings;
+    diagnosticTraceId?: string;
+    handled: boolean;
+  } | null>(null);
+  const activeApiImageAbortControllerRef = useRef<AbortController | null>(null);
   const turnSubmittedRef = useRef(false);
 
   useEffect(() => {
     onImageGenerationStartedRef.current = onImageGenerationStarted;
     onImageGeneratedRef.current = onImageGenerated;
-  }, [onImageGenerated, onImageGenerationStarted]);
+    onApiImageRequestRef.current = onApiImageRequest;
+  }, [onApiImageRequest, onImageGenerated, onImageGenerationStarted]);
 
   useEffect(() => {
     chatRef.current = chat;
@@ -1389,21 +1950,43 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
     return () => window.clearTimeout(timer);
   }, [enabled, refreshModels, status]);
 
-  const startSession = useCallback(async (modeOverride?: CodexSidecarConnectionMode) => {
-    if (!enabled || loadedProjectId !== effectiveProjectId || !activeSession || !connectionSettingsLoaded) return;
+  const startSession = useCallback(async (modeOverride?: CodexSidecarConnectionMode, diagnosticTraceId?: string) => {
+    const startedAt = codexDiagnosticNow();
+    if (!enabled || loadedProjectId !== effectiveProjectId || !activeSession || !connectionSettingsLoaded) {
+      logCodexDiagnostic(diagnosticTraceId, "client.session.skip", {
+        reason: !enabled ? "disabled" : loadedProjectId !== effectiveProjectId ? "project-not-loaded" : !activeSession ? "no-session" : "settings-not-loaded",
+      });
+      return;
+    }
     const mode = modeOverride ?? connectionModeRef.current;
     const threadId = threadIdForConnectionMode(activeSession, mode);
     const startKey = `${effectiveProjectId}:${activeSession.id}:${mode}:${threadId}`;
-    if (startKeyRef.current === startKey) return;
+    if (startKeyRef.current === startKey) {
+      logCodexDiagnosticDuration(diagnosticTraceId, "client.session.reuse", startedAt, {
+        mode,
+        hasThreadId: Boolean(threadId),
+      });
+      return;
+    }
     setStatus("starting");
     setError(null);
+    logCodexDiagnostic(diagnosticTraceId, "client.session.start", {
+      mode,
+      hasThreadId: Boolean(threadId),
+    });
     const payload = await fetchJson<{ session: { threadId: string; status: CodexSidecarStatus } }>("/api/codex-sidecar/session", {
       method: "POST",
       body: JSON.stringify({
         projectId: effectiveProjectId,
         sessionId: activeSession.id,
         threadId: threadId || null,
+        diagnosticTraceId,
       }),
+    });
+    logCodexDiagnosticDuration(diagnosticTraceId, "client.session.ready", startedAt, {
+      mode,
+      status: payload.session.status,
+      returnedThreadId: Boolean(payload.session.threadId),
     });
     startKeyRef.current = `${effectiveProjectId}:${activeSession.id}:${mode}:${payload.session.threadId}`;
     setStatus(payload.session.status === "running" ? "running" : "ready");
@@ -1414,6 +1997,217 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
     );
     void refreshModels();
   }, [activeSession, connectionSettingsLoaded, effectiveProjectId, enabled, loadedProjectId, refreshModels]);
+
+  const launchCodexApiImageRequest = useCallback((input: {
+    request: CodexApiImageRequest;
+    targetMessageId?: string | null;
+    attachments?: AgentMessage["attachments"];
+    imageGenerationSettings?: AgentImageGenerationSettings;
+    visibleText?: string | null;
+    diagnosticTraceId?: string | null;
+  }) => {
+    const targetMessageId = input.targetMessageId ?? activeAssistantMessageIdRef.current;
+    const placeholderId = createCodexImagePlaceholderId();
+    const runId = `codex-api-${placeholderId}`;
+    const launchedAt = Date.now();
+    const placeholderSize = codexPlaceholderSizeForSettings(input.imageGenerationSettings);
+      const startedEvent: CodexSidecarGenerationStartedEvent = {
+        kind: "generationStarted",
+        placeholderId,
+        x: 0,
+        y: 0,
+        w: placeholderSize.w,
+        h: placeholderSize.h,
+        diagnosticTraceId: input.diagnosticTraceId ?? null,
+      };
+    const abortController = new AbortController();
+    activeApiImageAbortControllerRef.current = abortController;
+    assistantMessageIdByPlaceholderRef.current.set(placeholderId, targetMessageId ?? "");
+    pendingImagePlaceholderIdsRef.current.add(placeholderId);
+
+    setChat((current) => {
+      const cleanedContent = cleanApiImageVisibleText(input.visibleText, "正在生成图片。");
+      const cleanedMessages = replaceAssistantMessageContent(current.messages, targetMessageId, cleanedContent);
+      const next = syncActiveSession(
+        current,
+        appendAssistantImageGenerationStarted(cleanedMessages, placeholderId, targetMessageId)
+      );
+      chatRef.current = next;
+      return next;
+    });
+
+    const startedHandler = onImageGenerationStartedRef.current;
+    if (startedHandler) {
+      void Promise.resolve(startedHandler(startedEvent)).then(
+        (placement) => {
+          setChat((current) => {
+            const next = syncActiveSession(
+              current,
+              appendAssistantImageGenerationStarted(current.messages, placeholderId, targetMessageId, placement)
+            );
+            chatRef.current = next;
+            return next;
+          });
+        },
+        () => undefined
+      );
+    }
+
+    const imageHandler = onApiImageRequestRef.current;
+    if (!imageHandler) {
+      setChat((current) => {
+        const next = syncActiveSession(
+          current,
+          settleAssistantImageActivity(
+            markAssistantGeneratedImageFailed(
+              appendAssistantText(current.messages, "\n\nAPI 出图入口还没有准备好。", targetMessageId),
+              placeholderId,
+              targetMessageId
+            ),
+            targetMessageId
+          )
+        );
+        chatRef.current = next;
+        return next;
+      });
+      pendingImagePlaceholderIdsRef.current.delete(placeholderId);
+      assistantMessageIdByPlaceholderRef.current.delete(placeholderId);
+      activeApiImageTurnRef.current = null;
+      activeApiImageAbortControllerRef.current = null;
+      activeAssistantMessageIdRef.current = null;
+      activeDiagnosticTraceIdRef.current = null;
+      activeDiagnosticStartedAtRef.current = 0;
+      setIsSending(false);
+      setStatus("error");
+      setError("API 出图入口还没有准备好。");
+      return true;
+    }
+
+    void Promise.resolve(
+      imageHandler({
+        ...input.request,
+        placeholderId,
+        runId,
+        attachments: input.attachments,
+        imageGenerationSettings: input.imageGenerationSettings,
+        signal: abortController.signal,
+        diagnosticTraceId: input.diagnosticTraceId ?? undefined,
+      })
+    ).then(
+      (placement) => {
+        pendingImagePlaceholderIdsRef.current.delete(placeholderId);
+        assistantMessageIdByPlaceholderRef.current.delete(placeholderId);
+        const eventId = codexApiImageEventIdRef.current++;
+        setChat((current) => {
+          const next = syncActiveSession(
+            current,
+            settleAssistantImageActivity(
+              completeAssistantApiImageMessage(
+                appendAssistantGeneratedImage(current.messages, eventId, placement, targetMessageId, placeholderId),
+                targetMessageId
+              ),
+              targetMessageId
+            )
+          );
+          chatRef.current = next;
+          return next;
+        });
+        activeApiImageTurnRef.current = null;
+        activeApiImageAbortControllerRef.current = null;
+        activeAssistantMessageIdRef.current = null;
+        activeDiagnosticTraceIdRef.current = null;
+        activeDiagnosticStartedAtRef.current = 0;
+        turnSubmittedRef.current = false;
+        setIsSending(false);
+        setStatus("ready");
+        setError(null);
+        console.info("[codex-api-image] completed", {
+          runId,
+          elapsedMs: Date.now() - launchedAt,
+        });
+        logCodexDiagnosticDuration(input.diagnosticTraceId, "client.api_image.completed", launchedAt, {
+          runId,
+          hasPlacement: Boolean(placement),
+        });
+      },
+      (imageError) => {
+        pendingImagePlaceholderIdsRef.current.delete(placeholderId);
+        assistantMessageIdByPlaceholderRef.current.delete(placeholderId);
+        const cancelled = abortController.signal.aborted;
+        const message = cancelled ? "API 出图已取消。" : imageError instanceof Error ? imageError.message : "API 出图失败。";
+        setChat((current) => {
+          const next = syncActiveSession(
+            current,
+            settleAssistantImageActivity(
+              markAssistantGeneratedImageFailed(
+                appendAssistantText(current.messages, `\n\n${message}`, targetMessageId),
+                placeholderId,
+                targetMessageId
+              ),
+              targetMessageId
+            )
+          );
+          chatRef.current = next;
+          return next;
+        });
+        activeApiImageTurnRef.current = null;
+        activeApiImageAbortControllerRef.current = null;
+        activeAssistantMessageIdRef.current = null;
+        activeDiagnosticTraceIdRef.current = null;
+        activeDiagnosticStartedAtRef.current = 0;
+        turnSubmittedRef.current = false;
+        setIsSending(false);
+        setStatus(cancelled ? "stopped" : "error");
+        setError(cancelled ? null : message);
+        console.info("[codex-api-image] ended", {
+          runId,
+          status: cancelled ? "cancelled" : "failed",
+          elapsedMs: Date.now() - launchedAt,
+        });
+        logCodexDiagnosticDuration(input.diagnosticTraceId, "client.api_image.ended", launchedAt, {
+          runId,
+          status: cancelled ? "cancelled" : "failed",
+          error: message,
+        });
+      }
+    );
+
+    setStatus("running");
+    setError(null);
+    setIsSending(true);
+    logCodexDiagnostic(input.diagnosticTraceId, "client.api_image.started", {
+      runId,
+      placeholderId,
+      promptLength: input.request.prompt.length,
+      referenceImageIndexes: input.request.referenceImageIndexes?.length ?? 0,
+      imageAttachmentCount: input.attachments?.filter((attachment) => attachment.type === "image").length ?? 0,
+    });
+    console.info("[codex-api-image] started", {
+      runId,
+      hasReferences: Boolean(input.attachments?.some((attachment) => attachment.type === "image")),
+    });
+    return true;
+  }, []);
+
+  const startActiveApiImageRequest = useCallback(() => {
+    const turn = activeApiImageTurnRef.current;
+    if (!turn || turn.handled) return false;
+    const targetMessageId = turn.assistantMessageId ?? activeAssistantMessageIdRef.current;
+    const targetMessage = targetMessageId ? chatRef.current.messages.find((message) => message.id === targetMessageId) : undefined;
+    const extracted = extractCodexApiImageRequests(targetMessage?.content ?? "");
+    const request = extracted.requests[0];
+    if (!request) return false;
+
+    turn.handled = true;
+    return launchCodexApiImageRequest({
+      request,
+      targetMessageId,
+      attachments: turn.attachments,
+      imageGenerationSettings: turn.imageGenerationSettings,
+      visibleText: extracted.cleanedText,
+      diagnosticTraceId: turn.diagnosticTraceId,
+    });
+  }, [launchCodexApiImageRequest]);
 
   const handleEvents = useCallback((events: CodexSidecarEventEnvelope[]) => {
     if (events.length === 0) return;
@@ -1435,10 +2229,20 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
             );
             break;
           case "textDelta":
+            if (!activeDiagnosticEventFlagsRef.current.text) {
+              activeDiagnosticEventFlagsRef.current.text = true;
+              logCodexDiagnosticDuration(activeDiagnosticTraceIdRef.current, "client.events.first_text", activeDiagnosticStartedAtRef.current);
+            }
             next = syncActiveSession(next, appendAssistantText(next.messages, envelope.event.text, targetMessageId));
             break;
           case "referenceImages":
             if (!targetMessageId) break;
+            if (!activeDiagnosticEventFlagsRef.current.referenceImages) {
+              activeDiagnosticEventFlagsRef.current.referenceImages = true;
+              logCodexDiagnosticDuration(activeDiagnosticTraceIdRef.current, "client.events.reference_images", activeDiagnosticStartedAtRef.current, {
+                count: envelope.event.count,
+              });
+            }
             next = syncActiveSession(
               next,
               appendAssistantReferenceImagesNote(next.messages, envelope.event.paths, targetMessageId)
@@ -1446,6 +2250,10 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
             break;
           case "thinkingStart":
             if (!targetMessageId) break;
+            if (!activeDiagnosticEventFlagsRef.current.thinking) {
+              activeDiagnosticEventFlagsRef.current.thinking = true;
+              logCodexDiagnosticDuration(activeDiagnosticTraceIdRef.current, "client.events.first_thinking", activeDiagnosticStartedAtRef.current);
+            }
             next = syncActiveSession(next, appendAssistantThinkingStart(next.messages, targetMessageId));
             break;
           case "thinkingDelta":
@@ -1458,6 +2266,12 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
             break;
           case "toolStart":
             if (!targetMessageId) break;
+            if (!activeDiagnosticEventFlagsRef.current.tool) {
+              activeDiagnosticEventFlagsRef.current.tool = true;
+              logCodexDiagnosticDuration(activeDiagnosticTraceIdRef.current, "client.events.first_tool", activeDiagnosticStartedAtRef.current, {
+                toolName: envelope.event.toolName,
+              });
+            }
             next = syncActiveSession(
               next,
               appendAssistantToolStart(
@@ -1518,6 +2332,7 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
             break;
         }
       }
+      chatRef.current = next;
       return next;
     });
 
@@ -1526,7 +2341,14 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
       switch (envelope.event.kind) {
         case "generationStarted": {
           if (!isActiveSessionEvent) break;
+          if (activeApiImageTurnRef.current) break;
           const event = envelope.event;
+          if (!activeDiagnosticEventFlagsRef.current.generation) {
+            activeDiagnosticEventFlagsRef.current.generation = true;
+            logCodexDiagnosticDuration(activeDiagnosticTraceIdRef.current, "client.events.generation_started", activeDiagnosticStartedAtRef.current, {
+              placeholderId: event.placeholderId,
+            });
+          }
           const targetMessageId = activeAssistantMessageIdRef.current;
           if (targetMessageId) {
             assistantMessageIdByPlaceholderRef.current.set(event.placeholderId, targetMessageId);
@@ -1556,10 +2378,17 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
         }
         case "imageGenerated": {
           if (!isActiveSessionEvent) break;
+          if (activeApiImageTurnRef.current) break;
           const event = envelope.event;
           if (!isFinalCodexGeneratedImageEvent(event)) break;
           if (handledImageEventIdsRef.current.has(envelope.id)) break;
           if (hasCodexImageAttachment(chatRef.current.messages, envelope.id, event.placeholderId)) break;
+          logCodexDiagnosticDuration(activeDiagnosticTraceIdRef.current, "client.events.image_generated", activeDiagnosticStartedAtRef.current, {
+            source: event.source,
+            hasSavedPath: Boolean(event.savedPath),
+            hasResult: Boolean(event.result),
+            placeholderId: event.placeholderId,
+          });
           handledImageEventIdsRef.current.add(envelope.id);
           if (event.placeholderId) pendingImagePlaceholderIdsRef.current.delete(event.placeholderId);
           const handler = onImageGeneratedRef.current;
@@ -1607,12 +2436,22 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
           break;
         }
         case "turnComplete":
+          if (startActiveApiImageRequest()) {
+            turnSubmittedRef.current = false;
+            setStatus("running");
+            setError(null);
+            break;
+          }
+          logCodexDiagnosticDuration(activeDiagnosticTraceIdRef.current, "client.turn.complete", activeDiagnosticStartedAtRef.current, {
+            status: envelope.event.status,
+            error: envelope.event.error,
+          });
           if (pendingImagePlaceholderIdsRef.current.size > 0) {
             const pendingPlaceholderIds = Array.from(pendingImagePlaceholderIdsRef.current);
             const fallbackMessageId = activeAssistantMessageIdRef.current;
             setChat((current) => {
               const nextMessages = pendingPlaceholderIds.reduce((messages, placeholderId) => {
-                return markAssistantGeneratedImageFailed(
+                return settlePendingAssistantImagePlaceholder(
                   messages,
                   placeholderId,
                   assistantMessageIdByPlaceholderRef.current.get(placeholderId) ?? fallbackMessageId
@@ -1626,31 +2465,49 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
           setIsSending(false);
           turnSubmittedRef.current = false;
           activeAssistantMessageIdRef.current = null;
+          activeDiagnosticTraceIdRef.current = null;
+          activeDiagnosticStartedAtRef.current = 0;
+          activeApiImageTurnRef.current = null;
           setStatus(envelope.event.status === "completed" ? "ready" : "error");
           setError(envelope.event.error ?? null);
           break;
         case "error":
+          logCodexDiagnosticDuration(activeDiagnosticTraceIdRef.current, "client.turn.error", activeDiagnosticStartedAtRef.current, {
+            error: envelope.event.message,
+          });
           setIsSending(false);
           turnSubmittedRef.current = false;
           activeAssistantMessageIdRef.current = null;
+          activeDiagnosticTraceIdRef.current = null;
+          activeDiagnosticStartedAtRef.current = 0;
+          activeApiImageTurnRef.current = null;
           setStatus("error");
           setError(envelope.event.message);
           break;
         case "sessionComplete":
+          logCodexDiagnosticDuration(activeDiagnosticTraceIdRef.current, "client.session.complete", activeDiagnosticStartedAtRef.current, {
+            ok: envelope.event.ok,
+            message: envelope.event.message,
+          });
           setIsSending(false);
           turnSubmittedRef.current = false;
           activeAssistantMessageIdRef.current = null;
+          activeDiagnosticTraceIdRef.current = null;
+          activeDiagnosticStartedAtRef.current = 0;
+          activeApiImageTurnRef.current = null;
           setStatus(envelope.event.ok ? "stopped" : "error");
           setError(envelope.event.ok ? null : envelope.event.message);
           break;
         case "status":
-          setStatus(envelope.event.state === "running" ? "running" : "ready");
+          setStatus(activeApiImageAbortControllerRef.current && !activeApiImageAbortControllerRef.current.signal.aborted
+            ? "running"
+            : envelope.event.state === "running" ? "running" : "ready");
           break;
         default:
           break;
       }
     }
-  }, []);
+  }, [startActiveApiImageRequest]);
 
   const pollEvents = useCallback(async () => {
     const payload = await fetchJson<{ events: CodexSidecarEventEnvelope[]; cursor: number; session: CodexSidecarSessionSnapshot }>(
@@ -1660,7 +2517,13 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
     handleEvents(payload.events);
     const snapshotStatus = payload.session?.status ?? null;
     if (payload.events.length === 0 && snapshotStatus) {
-      setStatus((current) => (current === "running" || current === "starting" || snapshotStatus === "running" ? snapshotStatus : current));
+      setStatus((current) =>
+        activeApiImageAbortControllerRef.current && !activeApiImageAbortControllerRef.current.signal.aborted
+          ? "running"
+          : current === "running" || current === "starting" || snapshotStatus === "running"
+            ? snapshotStatus
+            : current
+      );
       if (snapshotStatus === "ready" || snapshotStatus === "stopped") setError(null);
     }
     if (payload.events.length === 0 && isSending && turnSubmittedRef.current && (!snapshotStatus || isSettledCodexRuntimeStatus(snapshotStatus))) {
@@ -1811,15 +2674,56 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
       const now = new Date().toISOString();
       const rawRequestText = options?.requestMessage?.trim() || displayMessage.trim();
       if (!rawRequestText || !activeSession) return;
-      const requestText = buildCodexRequestText({
+      const diagnosticTraceId = createCodexDiagnosticTraceId("codex_turn");
+      const sendStartedAt = codexDiagnosticNow();
+      const codexImageIntent = classifyCodexImageIntent(rawRequestText, options?.attachments);
+      const likelyImageGenerationRequest = shouldExecuteCodexImageIntent(codexImageIntent);
+      const readableImageReferencesRequired = shouldRequireReadableCodexImageReferences(
+        rawRequestText,
+        options?.attachments,
+        codexImageIntent
+      );
+      const useDirectApiTextToImageRequest =
+        options?.apiImageModeEnabled === true &&
+        shouldUseDirectCodexApiTextToImageRequest(rawRequestText, options?.attachments, codexImageIntent);
+      const imageExecutionMode = options?.apiImageModeEnabled && likelyImageGenerationRequest ? "api" : "codex";
+      const imageDeliveryMode: CodexImageDeliveryMode = shouldUseNativeCodexImageDelivery({
+        imageExecutionMode,
+        likelyImageGenerationRequest,
+        imageGenerationSettings: options?.imageGenerationSettings,
+      })
+        ? "native"
+        : "final-marker";
+      const requestText = withRecentMinflowGenerationContext(buildCodexRequestText({
         text: rawRequestText,
         attachments: options?.attachments,
         imageGenerationSettings: options?.imageGenerationSettings,
+        imageExecutionMode,
+        imageDeliveryMode,
+      }), chatRef.current.messages);
+      const imageAttachmentCount = options?.attachments?.filter((attachment) => attachment.type === "image").length ?? 0;
+      logCodexDiagnostic(diagnosticTraceId, "client.turn.submit", {
+        projectId: effectiveProjectId,
+        sessionId: activeSession.id,
+        messageLength: rawRequestText.length,
+        requestLength: requestText.length,
+        attachmentCount: options?.attachments?.length ?? 0,
+        imageAttachmentCount,
+        intent: codexImageIntent,
+        likelyImageGenerationRequest,
+        readableImageReferencesRequired,
+        apiImageModeEnabled: options?.apiImageModeEnabled === true,
+        directApiTextToImage: useDirectApiTextToImageRequest,
+        imageExecutionMode,
+        imageDeliveryMode,
+        settingsRatio: options?.imageGenerationSettings?.aspectRatio,
+        settingsResolution: options?.imageGenerationSettings?.resolution,
+        settingsCount: options?.imageGenerationSettings?.multiplier,
       });
       turnSubmittedRef.current = false;
       setIsSending(true);
       setError(null);
-      const anticipatedImagePlaceholderId = CODEX_PRECREATE_IMAGE_PLACEHOLDERS && isLikelyCodexImageGenerationRequest(rawRequestText, options?.attachments)
+      const anticipatedImagePlaceholderId = CODEX_PRECREATE_IMAGE_PLACEHOLDERS && likelyImageGenerationRequest
         ? createCodexImagePlaceholderId()
         : null;
       const userMessage: AgentMessage = {
@@ -1840,6 +2744,26 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
         },
       };
       activeAssistantMessageIdRef.current = assistantMessage.id;
+      activeDiagnosticTraceIdRef.current = diagnosticTraceId;
+      activeDiagnosticStartedAtRef.current = sendStartedAt;
+      activeDiagnosticEventFlagsRef.current = {
+        thinking: false,
+        text: false,
+        tool: false,
+        generation: false,
+        referenceImages: false,
+      };
+      activeApiImageAbortControllerRef.current = null;
+      activeApiImageTurnRef.current =
+        imageExecutionMode === "api" && !useDirectApiTextToImageRequest
+          ? {
+              assistantMessageId: assistantMessage.id,
+              attachments: options?.attachments,
+              imageGenerationSettings: options?.imageGenerationSettings,
+              diagnosticTraceId,
+              handled: false,
+            }
+          : null;
       if (anticipatedImagePlaceholderId) {
         assistantMessageIdByPlaceholderRef.current.set(anticipatedImagePlaceholderId, assistantMessage.id);
         pendingImagePlaceholderIdsRef.current.add(anticipatedImagePlaceholderId);
@@ -1862,6 +2786,7 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
           y: 0,
           w: placeholderSize.w,
           h: placeholderSize.h,
+          diagnosticTraceId,
         };
         const handler = onImageGenerationStartedRef.current;
         if (handler) {
@@ -1879,10 +2804,40 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
         }
       }
 
+      if (useDirectApiTextToImageRequest) {
+        logCodexDiagnostic(diagnosticTraceId, "client.turn.direct_api_text_to_image", {
+          reason: "api-mode-text-to-image-fast-path",
+        });
+        launchCodexApiImageRequest({
+          request: { prompt: rawRequestText },
+          targetMessageId: assistantMessage.id,
+          imageGenerationSettings: options?.imageGenerationSettings,
+          visibleText: "正在生成图片。",
+          diagnosticTraceId,
+        });
+        return;
+      }
+
       try {
-        const referenceImages = await prepareCodexReferenceImages(options?.attachments);
-        await startSession();
+        const referencePrepareStartedAt = codexDiagnosticNow();
+        const referenceImages = await prepareCodexReferenceImages(options?.attachments, diagnosticTraceId, {
+          requireReadableReference: readableImageReferencesRequired,
+        });
+        logCodexDiagnosticDuration(diagnosticTraceId, "client.references.prepared", referencePrepareStartedAt, {
+          requestedImageAttachments: imageAttachmentCount,
+          preparedReferenceImages: referenceImages.length,
+          readableImageReferencesRequired,
+        });
+        await startSession(undefined, diagnosticTraceId);
+        const cursorStartedAt = codexDiagnosticNow();
         await primeEventCursor();
+        logCodexDiagnosticDuration(diagnosticTraceId, "client.events.cursor_ready", cursorStartedAt);
+        const sendRouteStartedAt = codexDiagnosticNow();
+        logCodexDiagnostic(diagnosticTraceId, "client.sidecar_send.start", {
+          referenceImages: referenceImages.length,
+          imageExecutionMode,
+          imageDeliveryMode,
+        });
         await fetchJson("/api/codex-sidecar/send", {
           method: "POST",
           body: JSON.stringify({
@@ -1892,17 +2847,31 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
             text: requestText,
             referenceImages,
             anticipatedImagePlaceholderId,
+            imageExecutionMode,
+            imageDeliveryMode,
+            imageReferencesRequired: readableImageReferencesRequired,
+            diagnosticTraceId,
             ...(options?.attachments?.length ? { attachments: options.attachments } : {}),
           }),
+        });
+        logCodexDiagnosticDuration(diagnosticTraceId, "client.sidecar_send.accepted", sendRouteStartedAt, {
+          totalElapsedMs: codexDiagnosticNow() - sendStartedAt,
         });
         turnSubmittedRef.current = true;
         setStatus("running");
       } catch (sendError) {
         const message = sendError instanceof Error ? sendError.message : "Failed to send Codex message.";
+        logCodexDiagnosticDuration(diagnosticTraceId, "client.turn.failed_before_run", sendStartedAt, {
+          error: message,
+        });
         setIsSending(false);
         turnSubmittedRef.current = false;
         const targetMessageId = activeAssistantMessageIdRef.current;
         activeAssistantMessageIdRef.current = null;
+        activeDiagnosticTraceIdRef.current = null;
+        activeDiagnosticStartedAtRef.current = 0;
+        activeApiImageTurnRef.current = null;
+        activeApiImageAbortControllerRef.current = null;
         if (anticipatedImagePlaceholderId) {
           pendingImagePlaceholderIdsRef.current.delete(anticipatedImagePlaceholderId);
           assistantMessageIdByPlaceholderRef.current.delete(anticipatedImagePlaceholderId);
@@ -1919,7 +2888,7 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
         );
       }
     },
-    [activeSession, effectiveProjectId, primeEventCursor, startSession]
+    [activeSession, effectiveProjectId, launchCodexApiImageRequest, primeEventCursor, startSession]
   );
 
   const refreshChatSessions = useCallback(async () => {
@@ -1927,28 +2896,40 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
   }, [loadChat]);
 
   const interrupt = useCallback(async () => {
+    const diagnosticTraceId = activeDiagnosticTraceIdRef.current;
+    const diagnosticStartedAt = activeDiagnosticStartedAtRef.current;
+    activeApiImageAbortControllerRef.current?.abort();
     const targetMessageId = activeAssistantMessageIdRef.current ?? findLatestActiveAssistantMessageId(chatRef.current.messages);
     const pendingPlaceholderIds = Array.from(pendingImagePlaceholderIdsRef.current);
     const placeholderTargets = new Map(assistantMessageIdByPlaceholderRef.current);
     setIsSending(false);
     turnSubmittedRef.current = false;
     activeAssistantMessageIdRef.current = null;
+    activeDiagnosticTraceIdRef.current = null;
+    activeDiagnosticStartedAtRef.current = 0;
+    activeApiImageTurnRef.current = null;
+    activeApiImageAbortControllerRef.current = null;
     startKeyRef.current = "";
     autoDetectKeyRef.current = "";
     pendingImagePlaceholderIdsRef.current.clear();
     assistantMessageIdByPlaceholderRef.current.clear();
     setStatus("stopped");
     setError(null);
+    logCodexDiagnosticDuration(diagnosticTraceId, "client.turn.interrupted", diagnosticStartedAt, {
+      pendingPlaceholders: pendingPlaceholderIds.length,
+    });
     setChat((current) => {
       if (!targetMessageId && pendingPlaceholderIds.length === 0) return current;
       const settledMessages = targetMessageId ? settleAssistantProcessBlocks(current.messages, targetMessageId) : current.messages;
       const messagesWithFailedPlaceholders = pendingPlaceholderIds.reduce((messages, placeholderId) => {
-        return markAssistantGeneratedImageFailed(messages, placeholderId, placeholderTargets.get(placeholderId) ?? targetMessageId);
+        return settlePendingAssistantImagePlaceholder(messages, placeholderId, placeholderTargets.get(placeholderId) ?? targetMessageId);
       }, settledMessages);
-      return syncActiveSession(
+      const next = syncActiveSession(
         current,
         targetMessageId ? removeEmptyAssistantMessage(messagesWithFailedPlaceholders, targetMessageId) : messagesWithFailedPlaceholders
       );
+      chatRef.current = next;
+      return next;
     });
     await fetchJson("/api/codex-sidecar/interrupt", {
       method: "POST",
@@ -1957,8 +2938,15 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
   }, [effectiveProjectId]);
 
   const stopSession = useCallback(async () => {
+    const diagnosticTraceId = activeDiagnosticTraceIdRef.current;
+    const diagnosticStartedAt = activeDiagnosticStartedAtRef.current;
     setIsSending(false);
     turnSubmittedRef.current = false;
+    activeApiImageAbortControllerRef.current?.abort();
+    activeApiImageAbortControllerRef.current = null;
+    activeApiImageTurnRef.current = null;
+    activeDiagnosticTraceIdRef.current = null;
+    activeDiagnosticStartedAtRef.current = 0;
     startKeyRef.current = "";
     autoDetectKeyRef.current = "";
     await fetchJson("/api/codex-sidecar/session", {
@@ -1966,6 +2954,7 @@ export function useCodexSidecarAgent({ projectId, enabled, onImageGenerationStar
       body: JSON.stringify({ projectId: effectiveProjectId }),
     }).catch(() => undefined);
     setStatus("stopped");
+    logCodexDiagnosticDuration(diagnosticTraceId, "client.session.stopped", diagnosticStartedAt);
   }, [effectiveProjectId]);
 
   const reconnect = useCallback(async (mode?: CodexSidecarConnectionMode) => {

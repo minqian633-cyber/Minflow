@@ -21,7 +21,7 @@ import AgentComposer, { type AgentComposerImageReference } from "./agent/agent-c
 import AgentErrorBoundary from "./agent/agent-error-boundary";
 import AgentMessageList from "./agent/agent-message-list";
 import type { AgentMessageAttachment } from "./agent/agent-types";
-import { useCodexSidecarAgent } from "./agent/use-codex-sidecar-agent";
+import { useCodexSidecarAgent, type CodexApiImageGenerationRequest } from "./agent/use-codex-sidecar-agent";
 import type { WorkflowAgentController } from "./agent/use-workflow-agent";
 import type {
   CodexSidecarGeneratedImageEvent,
@@ -65,6 +65,10 @@ type AssistantPanelProps = {
     | Promise<{ imageUrl?: string; imageName?: string; nodeId?: string; artifactId?: string } | void>
     | { imageUrl?: string; imageName?: string; nodeId?: string; artifactId?: string }
     | void;
+  onCodexApiImageRequest?: (request: CodexApiImageGenerationRequest) =>
+    | Promise<{ imageUrl?: string; imageName?: string; nodeId?: string; artifactId?: string } | void>
+    | { imageUrl?: string; imageName?: string; nodeId?: string; artifactId?: string }
+    | void;
   onImageAttachmentClick?: (attachment: AgentMessageAttachment) => void;
 };
 
@@ -73,6 +77,9 @@ const AGENT_PANEL_STORAGE_KEY = "minflow.agentPanel.width";
 const AGENT_ENGINE_STORAGE_KEY = "minflow.agentPanel.engine";
 
 type AgentEngineId = "minflow" | "codex";
+type AssistantComposerSubmitOptions = NonNullable<Parameters<WorkflowAgentController["sendMessage"]>[1]> & {
+  apiImageModeEnabled?: boolean;
+};
 
 type NativeAgentStatusView = {
   label: string;
@@ -921,6 +928,7 @@ export default function AssistantPanel({
   onCodexSubmitImageReferences,
   onCodexImageGenerationStarted,
   onCodexImageGenerated,
+  onCodexApiImageRequest,
   onImageAttachmentClick,
 }: AssistantPanelProps) {
   const [panelWidth, setPanelWidth] = useState(AGENT_PANEL_MIN_WIDTH);
@@ -933,6 +941,7 @@ export default function AssistantPanel({
     enabled: open && isCodexEngine,
     onImageGenerationStarted: onCodexImageGenerationStarted,
     onImageGenerated: onCodexImageGenerated,
+    onApiImageRequest: onCodexApiImageRequest,
   });
   const isResizingRef = useRef(false);
 
@@ -1101,7 +1110,7 @@ export default function AssistantPanel({
     await agent.refreshChatSessions();
   }, [agent, codexAgent, isCodexEngine]);
   const handleSubmitMessage = useCallback(
-    async (message: string, options?: Parameters<WorkflowAgentController["sendMessage"]>[1]) => {
+    async (message: string, options?: AssistantComposerSubmitOptions) => {
       const preparedAttachments = onPrepareImageReferenceAttachments
         ? await onPrepareImageReferenceAttachments(options?.attachments ?? [])
         : options?.attachments;
@@ -1284,6 +1293,7 @@ export default function AssistantPanel({
 
       <AgentErrorBoundary label="输入区">
         <AgentComposer
+          engine={isCodexEngine ? "codex" : "minflow"}
           isSending={activeIsSending}
           quickActions={quickActions}
           templateActions={activeTemplateActions}

@@ -8,6 +8,8 @@ import type { Readable } from "node:stream";
 import { assetMediaUrlToRef, resolveAssetMediaPath } from "@/lib/asset-media-store";
 import { assertSafeCanvasProjectId } from "@/lib/canvas-project-store";
 import { historyMediaUrlToRef, resolveHistoryMediaPath } from "@/lib/history-media-store";
+import { codexDiagnosticNow, logCodexDiagnostic, logCodexDiagnosticDuration } from "./codex-diagnostics";
+import { MINFLOW_API_IMAGE_REQUEST_MARKER } from "./codex-api-image-request";
 import type {
   CodexSidecarEvent,
   CodexSidecarEventEnvelope,
@@ -33,6 +35,7 @@ type StartSessionInput = {
   projectId: string;
   sessionId: string;
   threadId?: string | null;
+  diagnosticTraceId?: string;
 };
 
 type SendMessageInput = {
@@ -41,7 +44,13 @@ type SendMessageInput = {
   text: string;
   referenceImages?: CodexSidecarReferenceImageInput[];
   anticipatedImagePlaceholderId?: string;
+  imageExecutionMode?: "codex" | "api";
+  imageDeliveryMode?: CodexImageDeliveryMode;
+  imageReferencesRequired?: boolean;
+  diagnosticTraceId?: string;
 };
+
+type CodexImageDeliveryMode = "native" | "final-marker";
 
 type CodexSidecarReferenceImageInput = {
   id?: string;
@@ -130,17 +139,16 @@ function developerInstructions() {
   return [
     "You are the Codex Sidecar agent inside Minflow, a node-based infinite canvas.",
     "The user may chat normally, analyze images, or ask for generated image/canvas work. Use your own judgment.",
-    "Referenced canvas images are copied into your working directory and listed in the user's prompt. Read those files when the user asks about the selected/current/referenced image.",
-    "For generative image work, prefer your image-generation tool and produce a new image. Never overwrite source files.",
-    "When the user's request is clearly to create, edit, restyle, or enhance an image, call the image-generation tool promptly instead of first writing a long explanation or prompt draft.",
-    "Final image delivery workflow: raw/default imageGeneration output is a private intermediate only, never a Minflow deliverable. Generate a high-quality base image, use local high-quality super-resolution/upscaling to reach the required final size, verify final dimensions and clarity, then deliver only the final finished image.",
-    "Default final delivery is 2K. If the user's text or Minflow preferences specify 4K, final delivery is 4K. Never expose, return, or treat a raw/default 1K source image as a user-visible result, canvas image, chat thumbnail, history asset, or final answer. Minflow has no 1K fallback path.",
-    `Save final finished images under the working directory, preferably in outputs/. After each final upscaled image file is ready, include exactly one marker anywhere in the final answer: ${MINFLOW_FINAL_IMAGE_MARKER}: <relative-or-absolute-path-to-final-image>. Do not use this marker for raw/default 1K images.`,
-    "After you provide the final image marker(s) and a short final answer, stop. Do not keep searching, reprocessing, or retrying after the final deliverable is ready.",
+    "Referenced canvas images may be copied into your working directory and listed in the user's prompt. Read those files when the user asks to analyze the selected/current/referenced image, unless Minflow API image mode is ON for an image generation/editing request.",
+    "When Minflow API image mode is ON, do not read reference image files just to prepare generation/editing prompts. Pass the selected image indexes to Minflow and let the Minflow image API inspect the images.",
+    "For generative image work, prefer your image-generation tool and produce a new image unless the current turn explicitly says Minflow API image mode is ON. Never overwrite source files.",
+    "When the user's request is clearly to create, edit, restyle, or enhance an image, call the image-generation tool promptly instead of first writing a long explanation or prompt draft, unless Minflow API image mode is ON for the current turn.",
+    `Minflow may provide an explicit ${MINFLOW_FINAL_IMAGE_MARKER} delivery workflow in the current turn when high-resolution final files are required. Follow that workflow only when the current turn asks for it.`,
+    `If the current turn does not ask for ${MINFLOW_FINAL_IMAGE_MARKER}, do not invent that marker, do not check dimensions, and do not run local upscaling. Minflow will import normal imageGeneration output directly.`,
     "Do not narrate repeated progress steps in the final answer. Keep progress in tool/reasoning events, and make the visible final answer a concise result summary.",
     "For normal chat, analysis, and prompt-writing requests, answer naturally as Codex. Do not mention hidden routing, sidecar plumbing, or Minflow preferences unless the user asks.",
     "When you provide reusable prompts, wrap each prompt in a fenced text code block so the client can show a copy button.",
-    "Minflow owns canvas layout. If you generate images, Minflow will place final finished images on the canvas from the final image marker(s).",
+    "Minflow owns canvas layout. If you generate images, Minflow will place the generated result on the canvas.",
     "Be concise by default, but include enough structure and detail when the user asks for prompts, analysis, or steps. Ask one brief clarifying question if the request is ambiguous.",
   ].join("\n");
 }
@@ -188,6 +196,41 @@ function buildTurnPrompt(text: string, refs: PreparedReferenceImage[]) {
     text,
   ];
   return lines.join("\n");
+}
+
+function buildApiImageModeTurnPrompt(text: string, refs: PreparedReferenceImage[]) {
+  const referenceContextLines = refs.length
+    ? [
+        "Reference image(s) from the Minflow canvas are selected for the Minflow image API:",
+        ...refs.map((ref, index) => `- Image ${index + 1}${ref.label ? ` (label: ${ref.label})` : ""}`),
+        "Use the Image 1, Image 2, ... order above when setting referenceImageIndexes.",
+      ]
+    : [];
+  const modeLines = refs.length
+    ? [
+        "Minflow API image mode is ON for this turn.",
+        "Fast path: do not inspect repository files, do not run shell commands, do not check dimensions, and do not call the image-generation tool.",
+        "Do not read the copied reference image files, and do not reuse earlier references/... paths, just to prepare an image request. Pass their indexes to Minflow instead.",
+        "Only read a reference image if the user explicitly asks for image analysis before any generation/editing request.",
+        "Do not use MINFLOW_FINAL_IMAGE in this mode.",
+        "If the request needs image creation or editing, output exactly one structured request for Minflow using this marker:",
+        `${MINFLOW_API_IMAGE_REQUEST_MARKER}: {"prompt":"...","referenceImageIndexes":[1]}`,
+        "Use referenceImageIndexes to point at the copied reference images by the Image 1, Image 2, ... order above.",
+        "If the user is only chatting, analyzing, or asking for a prompt/text answer, answer naturally and do not emit the marker.",
+        "Keep any visible answer short, natural, and user-facing; do not mention sidecar routing or API plumbing.",
+      ]
+    : [
+        "Minflow API image mode is ON for this turn.",
+        "Fast path: do not inspect repository files, do not run shell commands, do not check dimensions, and do not call the image-generation tool.",
+        "Do not reuse earlier references/... paths for this API image request.",
+        "Do not use MINFLOW_FINAL_IMAGE in this mode.",
+        "If the request needs image creation or editing, output exactly one structured request for Minflow using this marker:",
+        `${MINFLOW_API_IMAGE_REQUEST_MARKER}: {"prompt":"..."}`,
+        "If the user asks to edit, replace, restyle, or enhance an existing image but no reference image is listed, ask them to attach or select the image and do not emit the marker.",
+        "If the user is only chatting, analyzing, or asking for a prompt/text answer, answer naturally and do not emit the marker.",
+        "Keep any visible answer short, natural, and user-facing; do not mention sidecar routing or API plumbing.",
+      ];
+  return [...referenceContextLines, "", text, "", ...modeLines].join("\n");
 }
 
 function normalizeFinalImageMarkerPath(value: string) {
@@ -514,6 +557,8 @@ class CodexSidecarSession {
   private rawIntermediateImages: RawIntermediateImage[] = [];
   private emittedFinalImageKeys = new Set<string>();
   private anticipatedGenerationPlaceholderIds: string[] = [];
+  private imageDeliveryMode: CodexImageDeliveryMode = "final-marker";
+  private activeDiagnosticTraceId: string | null = null;
   private outputIndex = 0;
   private status: CodexSidecarStatus = "starting";
   private threadId = "";
@@ -591,18 +636,43 @@ class CodexSidecarSession {
     return models;
   }
 
-  async send(text: string, referenceImages: CodexSidecarReferenceImageInput[] = [], anticipatedImagePlaceholderId = "") {
+  async send(
+    text: string,
+    referenceImages: CodexSidecarReferenceImageInput[] = [],
+    anticipatedImagePlaceholderId = "",
+    imageExecutionMode: "codex" | "api" = "codex",
+    imageDeliveryMode: CodexImageDeliveryMode = "final-marker",
+    imageReferencesRequired = false,
+    diagnosticTraceId?: string
+  ) {
     if (!this.threadId) throw new Error("Codex session has no thread.");
-    const input = await this.buildInput(text, referenceImages).catch((error: Error) => {
+    const sendStartedAt = codexDiagnosticNow();
+    logCodexDiagnostic(diagnosticTraceId, "runtime.send.start", {
+      projectId: this.projectId,
+      sessionId: this.sessionId,
+      textLength: text.length,
+      referenceImages: referenceImages.length,
+      imageExecutionMode,
+      imageDeliveryMode,
+      imageReferencesRequired,
+    });
+    this.activeDiagnosticTraceId = diagnosticTraceId ?? null;
+    const input = await this.buildInput(text, referenceImages, imageExecutionMode, imageReferencesRequired, diagnosticTraceId).catch((error: Error) => {
       this.emit({ kind: "error", message: error.message });
+      logCodexDiagnosticDuration(diagnosticTraceId, "runtime.input.failed", sendStartedAt, {
+        error: error.message,
+      });
       throw error;
     });
+    logCodexDiagnosticDuration(diagnosticTraceId, "runtime.input.ready", sendStartedAt);
     if (this.turnInFlight && this.currentTurnId) {
+      const steerStartedAt = codexDiagnosticNow();
       await this.call(
         "turn/steer",
         { threadId: this.threadId, expectedTurnId: this.currentTurnId, input },
         RPC_TURN_TIMEOUT_MS
       );
+      logCodexDiagnosticDuration(diagnosticTraceId, "runtime.turn.steered", steerStartedAt);
       return;
     }
     if (this.turnInFlight) {
@@ -615,17 +685,26 @@ class CodexSidecarSession {
     this.rawIntermediateImages = [];
     this.emittedFinalImageKeys.clear();
     this.anticipatedGenerationPlaceholderIds = anticipatedImagePlaceholderId ? [anticipatedImagePlaceholderId] : [];
+    this.imageDeliveryMode = imageDeliveryMode;
     this.status = "running";
+    const turnStartedAt = codexDiagnosticNow();
     const result = await this.call(
       "turn/start",
       { threadId: this.threadId, input, ...codexTurnOverrides(this.runtimeConfig) },
       RPC_TURN_TIMEOUT_MS
     ).catch((error: Error) => {
       this.clearTurn();
+      logCodexDiagnosticDuration(diagnosticTraceId, "runtime.turn.start_failed", turnStartedAt, {
+        error: error.message,
+      });
       throw error;
     });
     const turnId = turnIdOf(result);
     if (turnId) this.currentTurnId = turnId;
+    logCodexDiagnosticDuration(diagnosticTraceId, "runtime.turn.started", turnStartedAt, {
+      hasTurnId: Boolean(turnId),
+      totalElapsedMs: codexDiagnosticNow() - sendStartedAt,
+    });
   }
 
   async interrupt() {
@@ -656,7 +735,7 @@ class CodexSidecarSession {
     this.status = "stopped";
   }
 
-  private async prepareReferenceImages(referenceImages: CodexSidecarReferenceImageInput[]) {
+  private async prepareReferenceImages(referenceImages: CodexSidecarReferenceImageInput[], diagnosticTraceId?: string) {
     const limitedImages = referenceImages.slice(0, MAX_REFERENCE_IMAGES);
     if (limitedImages.length === 0) return [];
 
@@ -670,42 +749,66 @@ class CodexSidecarSession {
       const stem = sanitizeFileStem(label, `image-${index + 1}`);
       let fileName: string;
 
-      if (image.imageUrl) {
-        const sourcePath = resolveReferenceImageUrlPath(image.imageUrl);
-        if (!sourcePath) throw new Error("Codex reference image URL is not a readable Minflow media file.");
-        const sourceExtension = REFERENCE_ROUTE_EXTENSIONS[path.extname(sourcePath).toLowerCase()];
-        if (!sourceExtension) throw new Error("Unsupported Codex reference image file type.");
-        const buffer = await readFile(sourcePath);
-        if (buffer.length === 0) throw new Error("Codex reference image is empty.");
-        if (buffer.length > MAX_REFERENCE_IMAGE_BYTES) throw new Error("Codex reference image is too large.");
-        fileName = `${stamp}-${index + 1}-${stem}.${sourceExtension}`;
-        await writeFile(path.join(referenceDir, fileName), buffer);
-      } else if (image.dataUrl) {
-        const { buffer, extension } = parseReferenceImageDataUrl(image.dataUrl);
-        fileName = `${stamp}-${index + 1}-${stem}.${extension}`;
-        await writeFile(path.join(referenceDir, fileName), buffer);
-      } else {
-        continue;
-      }
+      try {
+        if (image.imageUrl) {
+          const sourcePath = resolveReferenceImageUrlPath(image.imageUrl);
+          if (!sourcePath) throw new Error("Codex reference image URL is not a readable Minflow media file.");
+          const sourceExtension = REFERENCE_ROUTE_EXTENSIONS[path.extname(sourcePath).toLowerCase()];
+          if (!sourceExtension) throw new Error("Unsupported Codex reference image file type.");
+          const buffer = await readFile(sourcePath);
+          if (buffer.length === 0) throw new Error("Codex reference image is empty.");
+          if (buffer.length > MAX_REFERENCE_IMAGE_BYTES) throw new Error("Codex reference image is too large.");
+          fileName = `${stamp}-${index + 1}-${stem}.${sourceExtension}`;
+          await writeFile(path.join(referenceDir, fileName), buffer);
+        } else if (image.dataUrl) {
+          const { buffer, extension } = parseReferenceImageDataUrl(image.dataUrl);
+          fileName = `${stamp}-${index + 1}-${stem}.${extension}`;
+          await writeFile(path.join(referenceDir, fileName), buffer);
+        } else {
+          continue;
+        }
 
-      prepared.push({
-        label,
-        relativePath: path.posix.join("references", fileName),
-      });
+        prepared.push({
+          label,
+          relativePath: path.posix.join("references", fileName),
+        });
+      } catch (error) {
+        logCodexDiagnostic(diagnosticTraceId, "runtime.references.skipped", {
+          index: index + 1,
+          reason: error instanceof Error ? error.message : "Failed to prepare reference image.",
+        });
+      }
     }
 
     return prepared;
   }
 
-  private async buildInput(text: string, referenceImages: CodexSidecarReferenceImageInput[] = []) {
-    const refs = await this.prepareReferenceImages(referenceImages);
-    if (referenceImages.length > 0 && refs.length === 0) {
+  private async buildInput(
+    text: string,
+    referenceImages: CodexSidecarReferenceImageInput[] = [],
+    imageExecutionMode: "codex" | "api" = "codex",
+    imageReferencesRequired = false,
+    diagnosticTraceId?: string
+  ) {
+    const refs = await this.prepareReferenceImages(referenceImages, diagnosticTraceId);
+    if (imageReferencesRequired && referenceImages.length > 0 && refs.length === 0) {
       throw new Error("Codex reference images were provided, but no readable reference files were prepared.");
+    }
+    if (!imageReferencesRequired && referenceImages.length > 0 && refs.length === 0) {
+      logCodexDiagnostic(diagnosticTraceId, "runtime.references.soft_missing", {
+        requestedReferenceImages: referenceImages.length,
+      });
     }
     if (refs.length > 0) {
       this.emit({ kind: "referenceImages", count: refs.length, paths: refs.map((ref) => ref.relativePath) });
     }
-    return [{ type: "text", text: buildTurnPrompt(text, refs), text_elements: [] }];
+    return [
+      {
+        type: "text",
+        text: imageExecutionMode === "api" ? buildApiImageModeTurnPrompt(text, refs) : buildTurnPrompt(text, refs),
+        text_elements: [],
+      },
+    ];
   }
 
   private emit(event: CodexSidecarEvent) {
@@ -832,6 +935,7 @@ class CodexSidecarSession {
           y: 0,
           w: IMAGE_PLACEHOLDER_SIZE,
           h: IMAGE_PLACEHOLDER_SIZE,
+          diagnosticTraceId: this.activeDiagnosticTraceId,
         });
       } else if (type && type !== "agentMessage" && type !== "userMessage" && type !== "contextCompaction") {
         this.emit({ kind: "toolStart", toolUseId: id, toolName: codexToolLabel(type, item), detail: codexToolDetail(type, item) });
@@ -899,10 +1003,27 @@ class CodexSidecarSession {
       this.emit({ kind: "toolStop", toolUseId: id });
       const pending = this.generationByItem.get(id);
       this.generationByItem.delete(id);
+      const savedPath = stringField(item, "savedPath") || null;
+      const result = stringField(item, "result") || null;
+      const caption = stringField(item, "revisedPrompt") || null;
+      if (this.imageDeliveryMode === "native" && (savedPath || result)) {
+        if (savedPath) this.emittedFinalImageKeys.add(finalImageMarkerKey(this.cwd, savedPath));
+        this.emit({
+          kind: "imageGenerated",
+          savedPath,
+          result,
+          caption,
+          placeholderId: pending?.placeholderId ?? null,
+          final: true,
+          source: "native-image-generation",
+          diagnosticTraceId: this.activeDiagnosticTraceId,
+        });
+        return;
+      }
       this.rawIntermediateImages.push({
-        savedPath: stringField(item, "savedPath") || null,
-        result: stringField(item, "result") || null,
-        caption: stringField(item, "revisedPrompt") || null,
+        savedPath,
+        result,
+        caption,
         placeholderId: pending?.placeholderId ?? null,
         delivered: false,
       });
@@ -952,6 +1073,7 @@ class CodexSidecarSession {
         placeholderId: pending?.placeholderId ?? null,
         final: true,
         source: "final-marker",
+        diagnosticTraceId: this.activeDiagnosticTraceId,
       });
     }
   }
@@ -995,6 +1117,8 @@ class CodexSidecarSession {
     this.rawIntermediateImages = [];
     this.emittedFinalImageKeys.clear();
     this.anticipatedGenerationPlaceholderIds = [];
+    this.imageDeliveryMode = "final-marker";
+    this.activeDiagnosticTraceId = null;
   }
 
   private call(method: string, params: unknown, timeoutMs: number) {
@@ -1030,18 +1154,34 @@ class CodexSidecarRegistry {
 
   async start(input: StartSessionInput) {
     const projectId = assertSafeCanvasProjectId(input.projectId);
+    const startedAt = codexDiagnosticNow();
     const sessionKey = this.key(projectId);
     const existing = this.sessions.get(sessionKey);
     if (existing?.snapshot.sessionId === input.sessionId && existing.snapshot.threadId) {
+      logCodexDiagnosticDuration(input.diagnosticTraceId, "runtime.session.reuse", startedAt, {
+        projectId,
+        sessionId: input.sessionId,
+        status: existing.snapshot.status,
+      });
       return existing.snapshot;
     }
     existing?.stop();
 
+    logCodexDiagnostic(input.diagnosticTraceId, "runtime.session.resolve_cli.start", {
+      projectId,
+      sessionId: input.sessionId,
+      hasPreviousThreadId: Boolean(input.threadId),
+    });
     const resolved = await resolveCodexPath();
     const runtimeConfig = await getActiveCodexSidecarRuntimeConfig();
+    const preflightStartedAt = codexDiagnosticNow();
     const preflight = await runCommand(resolved.path, ["--version"], {
       env: codexEnv(resolved.searchPath, runtimeConfig),
       timeoutMs: VERSION_TIMEOUT_MS,
+    });
+    logCodexDiagnosticDuration(input.diagnosticTraceId, "runtime.session.preflight", preflightStartedAt, {
+      ok: preflight.code === 0,
+      mode: runtimeConfig.mode,
     });
     if (preflight.code !== 0) {
       const detail = (preflight.stderr || preflight.stdout).trim() || "Codex CLI could not be started.";
@@ -1053,11 +1193,20 @@ class CodexSidecarRegistry {
     const session = new CodexSidecarSession(projectId, input.sessionId, resolved.path, resolved.searchPath, cwd, runtimeConfig);
     this.sessions.set(sessionKey, session);
     try {
+      const initializeStartedAt = codexDiagnosticNow();
       await session.initialize(input.threadId);
+      logCodexDiagnosticDuration(input.diagnosticTraceId, "runtime.session.initialized", initializeStartedAt, {
+        status: session.snapshot.status,
+        hasThreadId: Boolean(session.snapshot.threadId),
+        totalElapsedMs: codexDiagnosticNow() - startedAt,
+      });
       return session.snapshot;
     } catch (error) {
       session.stop();
       this.sessions.delete(sessionKey);
+      logCodexDiagnosticDuration(input.diagnosticTraceId, "runtime.session.failed", startedAt, {
+        error: error instanceof Error ? error.message : "session-start-failed",
+      });
       throw error;
     }
   }
@@ -1067,7 +1216,15 @@ class CodexSidecarRegistry {
     if (!session || session.snapshot.sessionId !== input.sessionId) {
       throw new Error("Codex session is not started.");
     }
-    await session.send(input.text, input.referenceImages, input.anticipatedImagePlaceholderId);
+    await session.send(
+      input.text,
+      input.referenceImages,
+      input.anticipatedImagePlaceholderId,
+      input.imageExecutionMode,
+      input.imageDeliveryMode,
+      input.imageReferencesRequired,
+      input.diagnosticTraceId
+    );
   }
 
   async listModels(projectId: string) {
