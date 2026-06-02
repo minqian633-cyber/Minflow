@@ -157,4 +157,19 @@ assertNotIncludes(cropWorkflowSource, 'fetch("/api/ai/image"', "crop workflow mu
 assertNotIncludes(cropWorkflowSource, "runOutpaintProvider", "crop workflow must not call the outpaint provider");
 assertNotIncludes(cropWorkflowSource, "runImageRedraw", "crop workflow must not call redraw execution");
 
+const cropSubmitStart = workflowCanvasSource.indexOf("const handleNodeImageCropSubmit = (event: Event) => {");
+const cropSubmitEnd = workflowCanvasSource.indexOf("window.addEventListener(NODE_IMAGE_CROP_EXIT_EVENT", cropSubmitStart);
+assert(cropSubmitStart > 0 && cropSubmitEnd > cropSubmitStart, "workflow canvas should have an isolated crop submit handler");
+const cropSubmitSource = workflowCanvasSource.slice(cropSubmitStart, cropSubmitEnd);
+const cropRunIndex = cropSubmitSource.indexOf("void runImageCrop({");
+assert(cropRunIndex > 0, "crop submit should call runImageCrop");
+assert(
+  !cropSubmitSource.slice(0, cropRunIndex).includes("setActiveCropNodeId"),
+  "crop submit should not close the crop overlay before the operation completes"
+);
+assert(
+  cropSubmitSource.slice(cropRunIndex).includes("setActiveCropNodeId"),
+  "crop submit should close the crop overlay after successful completion"
+);
+
 console.log("canvas crop verification passed");

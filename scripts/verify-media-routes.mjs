@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { cp, mkdir, mkdtemp, rm, stat, symlink, writeFile, unlink } from "node:fs/promises";
 import os from "node:os";
@@ -23,6 +24,34 @@ function pass(name, details = {}) {
 
 function fail(name, details = {}) {
   checks.push({ name, ok: false, ...details });
+}
+
+function readSource(relativePath) {
+  return readFileSync(path.join(appRoot, relativePath), "utf8");
+}
+
+function assertLocalImagePublicPathGuard() {
+  const files = [
+    "src/lib/comfly.ts",
+    "src/app/api/generate-screen/route.ts",
+    "src/features/detail-page/services/longpage/LongPageStitcher.ts",
+    "src/features/detail-page/services/longpage/stitch/JoinFeasibilityAnalyzer.ts",
+  ];
+
+  for (const file of files) {
+    const source = readSource(file);
+    const usesUnsafePrefixGuard = source.includes("publicPath.startsWith(publicRoot)") || source.includes("publicPath.startsWith(PUBLIC_ROOT)");
+    if (usesUnsafePrefixGuard) {
+      fail("local-image-public-path-guard", { file, reason: "unsafe-prefix-guard" });
+      continue;
+    }
+
+    if (source.includes("isPathInsideDirectory") && source.includes("relative(") && source.includes("isAbsolute(")) {
+      pass("local-image-public-path-guard", { file });
+    } else {
+      fail("local-image-public-path-guard", { file, reason: "missing-relative-path-guard" });
+    }
+  }
 }
 
 async function fetchText(url, init) {
@@ -456,6 +485,8 @@ async function runFixtureMode() {
 }
 
 async function main() {
+  assertLocalImagePublicPathGuard();
+
   const assets = await assertListApi("/api/assets?limit=5", "assets-api");
   const history = await assertListApi("/api/canvases/canvas_001/history?mediaType=image&limit=5", "history-api");
 

@@ -332,6 +332,21 @@ assert(workflowCanvasSource.includes("sourceRectInOutput"), "frontend result nod
 assert(workflowCanvasSource.includes("applyCanvasStateChange("), "frontend outpaint node creation should enter canvas history");
 assert(!workflowCanvasSource.includes("sourceCanvasSize: input.sourceFrameSize"), "frontend should not use the old sourceCanvasSize-only request");
 
+const expandSubmitStart = workflowCanvasSource.indexOf("const handleNodeImageExpandSubmit = (event: Event) => {");
+const expandSubmitEnd = workflowCanvasSource.indexOf("window.addEventListener(NODE_IMAGE_EXPAND_EXIT_EVENT", expandSubmitStart);
+assert(expandSubmitStart > 0 && expandSubmitEnd > expandSubmitStart, "workflow canvas should have an isolated expand submit handler");
+const expandSubmitSource = workflowCanvasSource.slice(expandSubmitStart, expandSubmitEnd);
+const expandRunIndex = expandSubmitSource.indexOf("void runImageExpand({");
+assert(expandRunIndex > 0, "expand submit should call runImageExpand");
+assert(
+  !expandSubmitSource.slice(0, expandRunIndex).includes("setActiveExpandNodeId"),
+  "expand submit should not close the expand overlay before the operation completes"
+);
+assert(
+  expandSubmitSource.slice(expandRunIndex).includes("setActiveExpandNodeId"),
+  "expand submit should close the expand overlay after successful completion"
+);
+
 const routeSource = read("src/app/api/ai/outpaint/route.ts");
 assert(routeSource.includes('trimmed.startsWith("blob:")'), "outpaint API should reject blob URLs");
 assert(routeSource.includes("prepareOutpaintEdit"), "outpaint API should prepare one global target canvas and mask");

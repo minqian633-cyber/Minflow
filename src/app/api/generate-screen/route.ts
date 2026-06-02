@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { extname, join, resolve } from "node:path";
+import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import sharp from "sharp";
 import { resolveApiSettingsRuntimeConfig } from "@/lib/api-settings-resolver";
 
@@ -268,6 +268,11 @@ function bufferToArrayBuffer(buffer: Buffer) {
   return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
 }
 
+function isPathInsideDirectory(root: string, targetPath: string) {
+  const relativePath = relative(root, targetPath);
+  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+}
+
 async function imageUrlToBlob(url: string, index: number) {
   if (url.startsWith("data:image/")) {
     const match = url.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
@@ -284,7 +289,7 @@ async function imageUrlToBlob(url: string, index: number) {
   if (url.startsWith("/")) {
     const publicRoot = resolve(process.cwd(), "public");
     const publicPath = resolve(publicRoot, url.split(/[?#]/)[0].replace(/^\/+/, ""));
-    if (!publicPath.startsWith(publicRoot)) {
+    if (!isPathInsideDirectory(publicRoot, publicPath)) {
       throw new Error(`Reference image ${index + 1} path is not allowed`);
     }
 

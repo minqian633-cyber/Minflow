@@ -1,7 +1,7 @@
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { readFileSync } from "node:fs";
-import { extname, resolve } from "node:path";
+import { extname, isAbsolute, relative, resolve } from "node:path";
 import {
   classifyImageUrl,
   isPotentiallyConsumableImageUrl,
@@ -468,6 +468,11 @@ function parseImageDataUrl(url: string, index: number) {
   };
 }
 
+function isPathInsideDirectory(root: string, targetPath: string) {
+  const relativePath = relative(root, targetPath);
+  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+}
+
 async function imageUrlToBlob(url: string, index: number) {
   if (url.startsWith("data:image/")) {
     const { mimeType, buffer } = parseImageDataUrl(url, index);
@@ -480,7 +485,7 @@ async function imageUrlToBlob(url: string, index: number) {
   if (url.startsWith("/")) {
     const publicRoot = resolve(process.cwd(), "public");
     const publicPath = resolve(publicRoot, url.split(/[?#]/)[0].replace(/^\/+/, ""));
-    if (!publicPath.startsWith(publicRoot)) {
+    if (!isPathInsideDirectory(publicRoot, publicPath)) {
       throw new Error(`Reference image ${index + 1} path is not allowed`);
     }
 

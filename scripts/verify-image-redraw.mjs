@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -49,6 +50,20 @@ assertIncludes(workflowCanvas, "addEdge(redrawEdge", "redraw result edge");
 assertIncludes(workflowCanvas, "局部重绘完成，已从原图接出新图片节点。", "redraw result node notice");
 assertIncludes(workflowCanvas, "局部重绘中，已从原图接出新的图片节点。", "redraw running result node notice");
 assertIncludes(workflowCanvas, "nodeId: resultBaseNode.id", "redraw history belongs to result node");
+const redrawSubmitStart = workflowCanvas.indexOf("const handleNodeImageRedrawSubmit = (event: Event) => {");
+const redrawSubmitEnd = workflowCanvas.indexOf("window.addEventListener(NODE_IMAGE_REDRAW_EXIT_EVENT", redrawSubmitStart);
+assert(redrawSubmitStart > 0 && redrawSubmitEnd > redrawSubmitStart, "workflow canvas should have an isolated redraw submit handler");
+const redrawSubmitSource = workflowCanvas.slice(redrawSubmitStart, redrawSubmitEnd);
+const redrawRunIndex = redrawSubmitSource.indexOf("void runImageRedraw({");
+assert(redrawRunIndex > 0, "redraw submit should call runImageRedraw");
+assert(
+  !redrawSubmitSource.slice(0, redrawRunIndex).includes("setActiveRedrawNodeId"),
+  "redraw submit should not close the redraw overlay before the operation completes"
+);
+assert(
+  redrawSubmitSource.slice(redrawRunIndex).includes("setActiveRedrawNodeId"),
+  "redraw submit should close the redraw overlay after successful completion"
+);
 assertIncludes(overlay, "/ rect.width) * frameSize.width", "zoom-aware pointer x mapping");
 assertIncludes(overlay, "/ rect.height) * frameSize.height", "zoom-aware pointer y mapping");
 assertIncludes(mask, "redrawBrushSliderValueToSize", "nonlinear brush slider mapping");

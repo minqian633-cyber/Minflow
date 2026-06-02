@@ -9707,7 +9707,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         return;
       }
 
-      setActiveRedrawNodeId((current) => (current === detail.nodeId ? null : current));
       void runImageRedraw({
         nodeId: detail.nodeId,
         prompt: typeof detail.prompt === "string" ? detail.prompt : "",
@@ -9749,7 +9748,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         return;
       }
 
-      setActiveExpandNodeId((current) => (current === detail.nodeId ? null : current));
       void runImageExpand({
         nodeId: detail.nodeId,
         prompt: typeof detail.prompt === "string" ? detail.prompt : "",
@@ -9797,7 +9795,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         return;
       }
 
-      setActiveCropNodeId((current) => (current === detail.nodeId ? null : current));
       void runImageCrop({
         nodeId: detail.nodeId,
         sourceFrameSize: detail.sourceFrameSize,

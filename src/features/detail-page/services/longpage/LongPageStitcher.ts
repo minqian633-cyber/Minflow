@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import sharp from "sharp";
 import { assetMediaUrlToRef, resolveAssetMediaPath } from "@/lib/asset-media-store";
 import { historyMediaUrlToRef, resolveHistoryMediaPath } from "@/lib/history-media-store";
@@ -28,6 +28,11 @@ function resolveStoredImagePath(imageUrl: string) {
   return null;
 }
 
+function isPathInsideDirectory(root: string, targetPath: string) {
+  const relativePath = relative(root, targetPath);
+  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+}
+
 async function bufferFromUrl(imageUrl: string) {
   if (imageUrl.startsWith("data:image/")) {
     const base64 = imageUrl.split(",")[1];
@@ -44,7 +49,7 @@ async function bufferFromUrl(imageUrl: string) {
   if (imageUrl.startsWith("/")) {
     const publicRoot = resolve(process.cwd(), "public");
     const publicPath = resolve(publicRoot, imageUrl.split(/[?#]/)[0].replace(/^\/+/, ""));
-    if (!publicPath.startsWith(publicRoot)) throw new Error("Image path is not allowed");
+    if (!isPathInsideDirectory(publicRoot, publicPath)) throw new Error("Image path is not allowed");
     return readFile(publicPath);
   }
 

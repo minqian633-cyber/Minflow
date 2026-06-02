@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import sharp from "sharp";
 import { assetMediaUrlToRef, resolveAssetMediaPath } from "@/lib/asset-media-store";
 import { historyMediaUrlToRef, resolveHistoryMediaPath } from "@/lib/history-media-store";
@@ -53,6 +53,11 @@ function resolveStoredImagePath(imageUrl: string) {
   return null;
 }
 
+function isPathInsideDirectory(root: string, targetPath: string) {
+  const relativePath = relative(root, targetPath);
+  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+}
+
 async function bufferFromUrl(imageUrl: string) {
   if (imageUrl.startsWith("data:image/")) {
     const base64 = imageUrl.split(",")[1];
@@ -68,7 +73,7 @@ async function bufferFromUrl(imageUrl: string) {
 
   if (imageUrl.startsWith("/")) {
     const publicPath = resolve(PUBLIC_ROOT, imageUrl.split(/[?#]/)[0].replace(/^\/+/, ""));
-    if (!publicPath.startsWith(PUBLIC_ROOT)) throw new Error("Image path is not allowed");
+    if (!isPathInsideDirectory(PUBLIC_ROOT, publicPath)) throw new Error("Image path is not allowed");
     return readFile(publicPath);
   }
 
