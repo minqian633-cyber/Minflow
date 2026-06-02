@@ -79,6 +79,7 @@ import type { CodexSidecarGeneratedImageEvent, CodexSidecarGenerationStartedEven
 import { codexDiagnosticNow, createCodexDiagnosticTraceId, logCodexDiagnostic, logCodexDiagnosticDuration } from "@/lib/codex-sidecar/codex-diagnostics";
 import { assetService, historyService } from "./asset-history-service";
 import {
+  buildServerWorkflowDocument,
   buildWorkflowDocument,
   createWorkflowNode,
   normalizeWorkflowDocument,
@@ -1314,17 +1315,18 @@ function getNodeSnapGuideSignature(guides: NodeSnapGuide[]) {
 }
 
 function getWorkflowDocumentPersistenceSignature(document: WorkflowDocument) {
+  const serverDocument = buildServerWorkflowDocument(document);
   return JSON.stringify({
-    version: document.version,
-    id: document.id,
-    name: document.name,
-    nodes: document.nodes,
-    edges: document.edges,
-    canvasGroups: document.canvasGroups,
-    canvasAssetRefs: document.canvasAssetRefs,
-    assets: document.assets,
-    viewport: document.viewport,
-    history: document.history,
+    version: serverDocument.version,
+    id: serverDocument.id,
+    name: serverDocument.name,
+    nodes: serverDocument.nodes,
+    edges: serverDocument.edges,
+    canvasGroups: serverDocument.canvasGroups,
+    canvasAssetRefs: serverDocument.canvasAssetRefs,
+    assets: serverDocument.assets,
+    viewport: serverDocument.viewport,
+    history: serverDocument.history,
   });
 }
 

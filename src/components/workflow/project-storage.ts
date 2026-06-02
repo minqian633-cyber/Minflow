@@ -1,7 +1,7 @@
 import {
+  buildServerWorkflowDocument,
   buildWorkflowDocument,
   normalizeWorkflowDocument,
-  trimWorkflowDocumentHistoryForServerStorage,
 } from "./workflow-data";
 import type { WorkflowArtifact, WorkflowCanvasNode, WorkflowDocument, WorkflowImageParams } from "./workflow-types";
 import type { AgentMessage } from "./agent/agent-types";
@@ -459,10 +459,7 @@ export async function saveProjectDocumentToServer(
   document: WorkflowDocument,
   project?: Partial<CanvasProjectMeta>
 ): Promise<CanvasProjectMeta> {
-  const serverDocument: WorkflowDocument = {
-    ...document,
-    history: trimWorkflowDocumentHistoryForServerStorage(document.history),
-  };
+  const serverDocument = buildServerWorkflowDocument(document);
   const requestBody = JSON.stringify({
     document: serverDocument,
     ...(project ? { project } : {}),

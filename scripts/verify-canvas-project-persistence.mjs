@@ -131,33 +131,55 @@ function stripVolatileHistoryForLocalStorageVerification(document) {
 }
 
 function trimWorkflowDocumentHistoryForServerStorageVerification(document) {
-  const trimmedDocument = {
-    ...document,
-    history: {
-      undoStack: document.history.undoStack.slice(-SERVER_WORKFLOW_DOCUMENT_HISTORY_UNDO_LIMIT),
-      redoStack: document.history.redoStack.slice(-SERVER_WORKFLOW_DOCUMENT_HISTORY_REDO_LIMIT),
-    },
+  const history = {
+    undoStack: document.history.undoStack.slice(-SERVER_WORKFLOW_DOCUMENT_HISTORY_UNDO_LIMIT),
+    redoStack: document.history.redoStack.slice(-SERVER_WORKFLOW_DOCUMENT_HISTORY_REDO_LIMIT),
   };
+  let undoStack = history.undoStack.map((action) => ({ action, bytes: getJsonBytes(action) }));
+  let redoStack = history.redoStack.map((action) => ({ action, bytes: getJsonBytes(action) }));
+  let historyBytes = getHistoryEntryBytes(undoStack, redoStack);
 
-  while (getHistoryBytes(trimmedDocument.history) > SERVER_WORKFLOW_DOCUMENT_HISTORY_BYTE_LIMIT) {
-    if (trimmedDocument.history.redoStack.length > 1) {
-      trimmedDocument.history.redoStack.shift();
+  while (historyBytes > SERVER_WORKFLOW_DOCUMENT_HISTORY_BYTE_LIMIT) {
+    if (redoStack.length > 1) {
+      const [removed] = redoStack.splice(0, 1);
+      historyBytes -= removed.bytes + 1;
       continue;
     }
 
-    if (trimmedDocument.history.undoStack.length > 1) {
-      trimmedDocument.history.undoStack.shift();
+    if (undoStack.length > 1) {
+      const [removed] = undoStack.splice(0, 1);
+      historyBytes -= removed.bytes + 1;
       continue;
     }
 
     break;
   }
 
-  return trimmedDocument;
+  return {
+    ...document,
+    history: {
+      undoStack: undoStack.map((item) => item.action),
+      redoStack: redoStack.map((item) => item.action),
+    },
+  };
+}
+
+function getJsonBytes(value) {
+  return Buffer.byteLength(JSON.stringify(value), "utf8");
+}
+
+function getHistoryEntryBytes(undoStack, redoStack) {
+  return (
+    getJsonBytes({ undoStack: [], redoStack: [] }) +
+    undoStack.reduce((total, item) => total + item.bytes, 0) +
+    redoStack.reduce((total, item) => total + item.bytes, 0) +
+    (undoStack.length > 1 ? undoStack.length - 1 : 0) +
+    (redoStack.length > 1 ? redoStack.length - 1 : 0)
+  );
 }
 
 function getHistoryBytes(history) {
-  return Buffer.byteLength(JSON.stringify(history), "utf8");
+  return getJsonBytes(history);
 }
 
 function createServerSaveRequestPayloadVerification(document, project) {
@@ -234,7 +256,7 @@ assertIncludes(itemRouteSource, "deleteCanvasProjectFile", "project delete API")
 assertIncludes(projectStorageSource, "migrateLocalCanvasProjectsToServer", "localStorage migration helper");
 assertIncludes(projectStorageSource, "stripVolatileHistoryForLocalStorage", "localStorage lightweight backup helper");
 assertIncludes(projectStorageSource, "history: { undoStack: [], redoStack: [] }", "localStorage history stripping");
-assertIncludes(projectStorageSource, "trimWorkflowDocumentHistoryForServerStorage(document.history)", "server save request trims persisted history");
+assertIncludes(projectStorageSource, "buildServerWorkflowDocument(document)", "server save request trims persisted history");
 assertIncludes(projectStorageSource, "stripProjectCoverForLocalBackup", "localStorage project cover stripping");
 assertIncludes(projectStorageSource, "updateProjectMetaOnServer", "metadata updates preserve server document");
 assertIncludes(workflowCanvasSource, "readProjectDocumentFromServer", "server project load");
@@ -247,6 +269,8 @@ assertIncludes(workflowDataSource, "SERVER_WORKFLOW_DOCUMENT_HISTORY_UNDO_LIMIT 
 assertIncludes(workflowDataSource, "SERVER_WORKFLOW_DOCUMENT_HISTORY_REDO_LIMIT = 3", "server persisted redo history limit");
 assertIncludes(workflowDataSource, "SERVER_WORKFLOW_DOCUMENT_HISTORY_BYTE_LIMIT = 3 * 1024 * 1024", "server persisted history byte limit");
 assertIncludes(workflowDataSource, "trimWorkflowDocumentHistoryByByteLimit", "server persisted history byte-budget helper");
+assertIncludes(workflowDataSource, "export function buildServerWorkflowDocument", "server workflow document builder");
+assertIncludes(workflowCanvasSource, "const serverDocument = buildServerWorkflowDocument(document)", "project persistence signature uses server document");
 assertIncludes(workflowCanvasSource, "canvasGroups: document.canvasGroups", "canvas group import persistence");
 assertIncludes(workflowCanvasSource, "canvasAssetRefs: document.canvasAssetRefs", "canvas asset ref import persistence");
 assertIncludes(workflowCanvasSource, "浏览器兼容备份空间不足", "localStorage quota notice");
