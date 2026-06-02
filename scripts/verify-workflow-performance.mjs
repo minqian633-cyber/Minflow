@@ -708,6 +708,7 @@ async function assertWorkflowCacheSourceGuards(recorder) {
     { name: "source:asset-cache-fresh-return", ok: /!options\.force\s*&&\s*isFresh\)\s*return/.test(content) },
     { name: "source:asset-inflight-dedupe", ok: /cached\?\.isFetching\s*&&\s*cached\.inFlightPromise/.test(content) },
     { name: "source:history-load-more-cursor", ok: /cursor,\s*\n\s*}\);/.test(content) && /limit:\s*ASSET_HISTORY_PAGE_LIMIT/.test(content) },
+    { name: "source:workflow-visible-render-window", ok: /<ReactFlow[\s\S]*onlyRenderVisibleElements/.test(content) },
   ];
 
   for (const check of checks) {

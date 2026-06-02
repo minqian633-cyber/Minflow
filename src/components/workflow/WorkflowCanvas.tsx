@@ -10235,6 +10235,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         fitViewOptions={{ padding: 0.25 }}
         minZoom={CANVAS_MIN_ZOOM}
         maxZoom={CANVAS_MAX_ZOOM}
+        onlyRenderVisibleElements
         zoomOnDoubleClick={false}
         panOnScroll
         selectionKeyCode="Control"
