@@ -53,9 +53,17 @@ function refToPath(ref) {
   return null;
 }
 
+function collectDeletedArchiveRefs(record) {
+  const refs = record?.metadata?.deletedMediaArchiveRefs;
+  if (!refs || typeof refs !== "object") return [];
+  return Object.values(refs).filter((value) => typeof value === "string");
+}
+
 function collectRefs(record) {
-  return ["mediaRef", "thumbnailRef", "previewRef", "url", "thumbnailUrl", "previewUrl"]
-    .map((key) => record?.[key])
+  return [
+    ...["mediaRef", "thumbnailRef", "previewRef", "url", "thumbnailUrl", "previewUrl"].map((key) => record?.[key]),
+    ...collectDeletedArchiveRefs(record),
+  ]
     .filter((value) => typeof value === "string")
     .map(refToPath)
     .filter(Boolean);

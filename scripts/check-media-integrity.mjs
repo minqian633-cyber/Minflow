@@ -67,6 +67,13 @@ function refToPath(ref) {
 }
 
 function collectRefsFromRecord(record) {
+  const archiveRefs = record?.metadata?.deletedMediaArchiveRefs;
+  if (record?.isDeleted && archiveRefs && typeof archiveRefs === "object") {
+    return Object.entries(archiveRefs).flatMap(([key, value]) =>
+      typeof value === "string" ? [{ key: `metadata.deletedMediaArchiveRefs.${key}`, value }] : []
+    );
+  }
+
   const refs = [];
   for (const key of ["mediaRef", "thumbnailRef", "previewRef", "url", "thumbnailUrl", "previewUrl"]) {
     const value = record?.[key];
