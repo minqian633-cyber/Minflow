@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { cp, mkdir, readdir, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const repoRoot = process.cwd();
@@ -28,6 +28,21 @@ const tracedRuntimeCopies = [
     source: path.join(repoRoot, "node_modules", "next"),
     target: path.join("node_modules", "next"),
   },
+];
+
+const runtimeTracePathMarkers = [
+  ".codex-runlogs/",
+  ".minflow-data/",
+  "Minflow-portable/",
+  "data/",
+  "dist-electron/",
+  "logs/",
+  "release/",
+  "public/minflow-assets/",
+  "public/minflow-detail-reference-slices/",
+  "public/minflow-detail-results/",
+  "public/minflow-detail-longpages/",
+  "public/minflow-jobs/",
 ];
 
 function ensureInsideStandalone(targetPath) {
@@ -77,6 +92,72 @@ async function copyMissingRuntimeDependencies(copied) {
   }
 }
 
+function normalizeTraceEntry(value) {
+  return String(value).replace(/\\/g, "/");
+}
+
+function isRuntimeTraceEntry(value) {
+  const normalized = normalizeTraceEntry(value);
+  if (runtimeTracePathMarkers.some((marker) => normalized.includes(marker))) return true;
+  if (/[A-Z]:\/Users\/[^/]+\//i.test(normalized)) return true;
+  if (/(^|\/)Users\/[^/]+\//.test(normalized)) return true;
+  if (/(^|\/)home\/[^/]+\//.test(normalized)) return true;
+  if (/(^|\/)\.env[^/]*$/.test(normalized)) return true;
+  if (/\.zip$/i.test(normalized)) return true;
+  return false;
+}
+
+async function collectTraceFiles(dir, files = []) {
+  if (!existsSync(dir)) return files;
+
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const entryPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await collectTraceFiles(entryPath, files);
+    } else if (entry.isFile() && entry.name.endsWith(".nft.json")) {
+      files.push(entryPath);
+    }
+  }
+
+  return files;
+}
+
+async function sanitizeTraceFiles() {
+  const traceRoots = [path.join(repoRoot, ".next")];
+  const traceFiles = [];
+  for (const traceRoot of traceRoots) {
+    await collectTraceFiles(traceRoot, traceFiles);
+  }
+
+  let changedFiles = 0;
+  let removedEntries = 0;
+
+  for (const traceFile of traceFiles) {
+    const raw = await readFile(traceFile, "utf8").catch(() => null);
+    if (!raw) continue;
+
+    let trace;
+    try {
+      trace = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+
+    if (!Array.isArray(trace.files)) continue;
+
+    const files = trace.files.filter((entry) => typeof entry === "string" && !isRuntimeTraceEntry(entry));
+    const removed = trace.files.length - files.length;
+    if (removed <= 0) continue;
+
+    removedEntries += removed;
+    changedFiles += 1;
+    await writeFile(traceFile, JSON.stringify({ ...trace, files }, null, 0));
+  }
+
+  return { changedFiles, removedEntries };
+}
+
 if (!existsSync(standaloneRoot)) {
   console.log("No .next/standalone output found; skipping standalone sanitization.");
   process.exit(0);
@@ -95,6 +176,7 @@ for (const directory of generatedPublicDirectories) {
 
 await removeMatchingRootFiles(removed);
 await copyMissingRuntimeDependencies(copied);
+const sanitizedTraces = await sanitizeTraceFiles();
 
 if (removed.length > 0) {
   console.log(`Sanitized .next/standalone runtime data copies: ${removed.join(", ")}`);
@@ -104,4 +186,10 @@ if (removed.length > 0) {
 
 if (copied.length > 0) {
   console.log(`Restored traced Next runtime dependencies: ${copied.join(", ")}`);
+}
+
+if (sanitizedTraces.removedEntries > 0) {
+  console.log(`Sanitized .next trace runtime references: ${sanitizedTraces.removedEntries} entries from ${sanitizedTraces.changedFiles} trace files`);
+} else {
+  console.log("No runtime data references found in .next traces.");
 }

@@ -23,14 +23,17 @@ const runtimeDataTracingExcludes = [
   "public/minflow-detail-results/**/*",
   "public/minflow-detail-longpages/**/*",
   "public/minflow-jobs/**/*",
+  // Server-only runtime helpers can reference user-home paths; never trace those into the packaged app.
+  "C:/Users/*/**/*",
+  "/Users/*/**/*",
+  "/home/*/**/*",
 ];
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   output: "standalone",
   outputFileTracingExcludes: {
-    "next-server": runtimeDataTracingExcludes,
-    "**/*": runtimeDataTracingExcludes,
+    "/*": runtimeDataTracingExcludes,
   },
   webpack(config, { dev }) {
     if (dev) {

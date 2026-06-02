@@ -1,7 +1,6 @@
 import { createInterface } from "node:readline";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { spawn, type ChildProcessByStdio, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { Readable } from "node:stream";
@@ -105,6 +104,14 @@ const REFERENCE_ROUTE_EXTENSIONS: Record<string, string> = {
   ".png": "png",
   ".webp": "webp",
 };
+
+function runtimeEnv(name: string) {
+  return process.env[name];
+}
+
+function runtimeProcessEnv() {
+  return process.env;
+}
 
 function asRecord(value: unknown): JsonRecord | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : null;
@@ -313,7 +320,7 @@ function runCommand(file: string, args: string[], options: { env?: NodeJS.Proces
 }
 
 function codexEnv(searchPath: string, runtimeConfig?: CodexSidecarRuntimeConfig): NodeJS.ProcessEnv {
-  return { ...process.env, PATH: searchPath, Path: searchPath, ...(runtimeConfig?.env ?? {}) };
+  return { ...runtimeProcessEnv(), PATH: searchPath, Path: searchPath, ...(runtimeConfig?.env ?? {}) };
 }
 
 function pathParts() {
@@ -325,39 +332,17 @@ function pathParts() {
     });
   };
 
-  const home = os.homedir();
   if (process.platform === "win32") {
-    const appData = process.env.APPDATA;
-    const localAppData = process.env.LOCALAPPDATA;
-    if (appData) parts.add(path.join(appData, "npm"));
-    if (localAppData) {
-      parts.add(path.join(localAppData, "pnpm"));
-      parts.add(path.join(localAppData, "Volta", "bin"));
-      parts.add(path.join(localAppData, "Microsoft", "WindowsApps"));
-    }
-    for (const root of [process.env.ProgramFiles, process.env["ProgramFiles(x86)"]]) {
+    for (const root of [runtimeEnv("ProgramFiles"), runtimeEnv("ProgramFiles(x86)")]) {
       if (root) parts.add(path.join(root, "nodejs"));
     }
-    parts.add(path.join(home, "scoop", "shims"));
-    add(process.env.PATH);
-    add(process.env.Path);
-    if (localAppData) parts.add(path.join(localAppData, "Microsoft", "WindowsApps"));
+    add(runtimeEnv("PATH"));
+    add(runtimeEnv("Path"));
   } else {
-    [
-      ".local/bin",
-      ".cargo/bin",
-      ".bun/bin",
-      ".deno/bin",
-      ".npm-global/bin",
-      ".volta/bin",
-      "Library/pnpm",
-      ".asdf/shims",
-      ".local/share/mise/shims",
-    ].forEach((dir) => parts.add(path.join(home, dir)));
     ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/sbin", "/usr/bin", "/bin"].forEach((dir) =>
       parts.add(dir)
     );
-    add(process.env.PATH);
+    add(runtimeEnv("PATH"));
   }
 
   return [...parts];
@@ -365,14 +350,6 @@ function pathParts() {
 
 async function resolveCodexPath(): Promise<{ path: string; searchPath: string }> {
   const searchPath = pathParts().join(path.delimiter);
-  const names = process.platform === "win32" ? ["codex.cmd", "codex.exe", "codex.bat", "codex"] : ["codex"];
-
-  for (const dir of pathParts()) {
-    for (const name of names) {
-      const candidate = path.join(dir, name);
-      if (existsSync(candidate)) return { path: candidate, searchPath };
-    }
-  }
 
   if (process.platform === "win32") {
     const env = codexEnv(searchPath);
@@ -383,7 +360,7 @@ async function resolveCodexPath(): Promise<{ path: string; searchPath: string }>
       .find(Boolean);
     if (output.code === 0 && found) return { path: found, searchPath };
 
-    const powershellPath = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const powershellPath = path.join(runtimeEnv("SystemRoot") ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const powershellOutput = await runCommand(
       existsSync(powershellPath) ? powershellPath : "powershell.exe",
       ["-NoProfile", "-Command", "(Get-Command codex -ErrorAction SilentlyContinue).Source"],
@@ -394,6 +371,13 @@ async function resolveCodexPath(): Promise<{ path: string; searchPath: string }>
       .map((line) => line.trim())
       .find(Boolean);
     if (powershellOutput.code === 0 && powershellFound) return { path: powershellFound, searchPath };
+  } else {
+    const output = await runCommand("sh", ["-lc", "command -v codex"], { env: codexEnv(searchPath), timeoutMs: VERSION_TIMEOUT_MS });
+    const found = output.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
+    if (output.code === 0 && found) return { path: found, searchPath };
   }
 
   return { path: "codex", searchPath };
