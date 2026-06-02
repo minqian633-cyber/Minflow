@@ -29,6 +29,7 @@ export const WORKFLOW_STORAGE_KEY = "minflow.workflow.local.v1";
 const MAX_NODE_HISTORY = 20;
 export const SERVER_WORKFLOW_DOCUMENT_HISTORY_UNDO_LIMIT = 10;
 export const SERVER_WORKFLOW_DOCUMENT_HISTORY_REDO_LIMIT = 3;
+export const SERVER_WORKFLOW_DOCUMENT_HISTORY_BYTE_LIMIT = 3 * 1024 * 1024;
 
 export const defaultTextParams: WorkflowTextParams = {
   prompt: "",
@@ -502,13 +503,41 @@ function sanitizeWorkflowDocumentHistory(history?: WorkflowDocumentHistory): Wor
   };
 }
 
+function getWorkflowDocumentHistoryByteLength(history: WorkflowDocumentHistory) {
+  return new TextEncoder().encode(JSON.stringify(history)).length;
+}
+
+function trimWorkflowDocumentHistoryByByteLimit(history: WorkflowDocumentHistory): WorkflowDocumentHistory {
+  const nextHistory: WorkflowDocumentHistory = {
+    undoStack: [...history.undoStack],
+    redoStack: [...history.redoStack],
+  };
+
+  while (getWorkflowDocumentHistoryByteLength(nextHistory) > SERVER_WORKFLOW_DOCUMENT_HISTORY_BYTE_LIMIT) {
+    if (nextHistory.redoStack.length > 1) {
+      nextHistory.redoStack.shift();
+      continue;
+    }
+
+    if (nextHistory.undoStack.length > 1) {
+      nextHistory.undoStack.shift();
+      continue;
+    }
+
+    break;
+  }
+
+  return nextHistory;
+}
+
 export function trimWorkflowDocumentHistoryForServerStorage(history?: WorkflowDocumentHistory): WorkflowDocumentHistory {
   const sanitizedHistory = sanitizeWorkflowDocumentHistory(history);
-
-  return {
+  const limitedHistory = {
     undoStack: sanitizedHistory.undoStack.slice(-SERVER_WORKFLOW_DOCUMENT_HISTORY_UNDO_LIMIT),
     redoStack: sanitizedHistory.redoStack.slice(-SERVER_WORKFLOW_DOCUMENT_HISTORY_REDO_LIMIT),
   };
+
+  return trimWorkflowDocumentHistoryByByteLimit(limitedHistory);
 }
 
 function normalizeWorkflowDocumentSelection(value: unknown): WorkflowDocumentSelection {

@@ -5,6 +5,9 @@ import path from "node:path";
 import assert from "node:assert/strict";
 
 const repoRoot = process.cwd();
+const SERVER_WORKFLOW_DOCUMENT_HISTORY_UNDO_LIMIT = 10;
+const SERVER_WORKFLOW_DOCUMENT_HISTORY_REDO_LIMIT = 3;
+const SERVER_WORKFLOW_DOCUMENT_HISTORY_BYTE_LIMIT = 3 * 1024 * 1024;
 
 function readSource(relativePath) {
   const filePath = path.join(repoRoot, relativePath);
@@ -74,7 +77,7 @@ function createHeavyHistoryDocument(projectId, name, updatedAt) {
       status: "idle",
     },
   };
-  const heavyText = "x".repeat(120_000);
+  const heavyText = "x".repeat(420_000);
 
   document.nodes = [node];
   document.history = {
@@ -128,13 +131,33 @@ function stripVolatileHistoryForLocalStorageVerification(document) {
 }
 
 function trimWorkflowDocumentHistoryForServerStorageVerification(document) {
-  return {
+  const trimmedDocument = {
     ...document,
     history: {
-      undoStack: document.history.undoStack.slice(-10),
-      redoStack: document.history.redoStack.slice(-3),
+      undoStack: document.history.undoStack.slice(-SERVER_WORKFLOW_DOCUMENT_HISTORY_UNDO_LIMIT),
+      redoStack: document.history.redoStack.slice(-SERVER_WORKFLOW_DOCUMENT_HISTORY_REDO_LIMIT),
     },
   };
+
+  while (getHistoryBytes(trimmedDocument.history) > SERVER_WORKFLOW_DOCUMENT_HISTORY_BYTE_LIMIT) {
+    if (trimmedDocument.history.redoStack.length > 1) {
+      trimmedDocument.history.redoStack.shift();
+      continue;
+    }
+
+    if (trimmedDocument.history.undoStack.length > 1) {
+      trimmedDocument.history.undoStack.shift();
+      continue;
+    }
+
+    break;
+  }
+
+  return trimmedDocument;
+}
+
+function getHistoryBytes(history) {
+  return Buffer.byteLength(JSON.stringify(history), "utf8");
 }
 
 function createServerSaveRequestPayloadVerification(document, project) {
@@ -222,6 +245,8 @@ assertIncludes(workflowDataSource, "normalizeWorkflowCanvasGroups(candidate.canv
 assertIncludes(workflowDataSource, "normalizeCanvasAssetRefs(candidate.canvasAssetRefs)", "canvas asset ref document normalization");
 assertIncludes(workflowDataSource, "SERVER_WORKFLOW_DOCUMENT_HISTORY_UNDO_LIMIT = 10", "server persisted undo history limit");
 assertIncludes(workflowDataSource, "SERVER_WORKFLOW_DOCUMENT_HISTORY_REDO_LIMIT = 3", "server persisted redo history limit");
+assertIncludes(workflowDataSource, "SERVER_WORKFLOW_DOCUMENT_HISTORY_BYTE_LIMIT = 3 * 1024 * 1024", "server persisted history byte limit");
+assertIncludes(workflowDataSource, "trimWorkflowDocumentHistoryByByteLimit", "server persisted history byte-budget helper");
 assertIncludes(workflowCanvasSource, "canvasGroups: document.canvasGroups", "canvas group import persistence");
 assertIncludes(workflowCanvasSource, "canvasAssetRefs: document.canvasAssetRefs", "canvas asset ref import persistence");
 assertIncludes(workflowCanvasSource, "浏览器兼容备份空间不足", "localStorage quota notice");
@@ -283,8 +308,13 @@ try {
   const serverSavePayload = createServerSaveRequestPayloadVerification(heavyDocument);
   const serverSavePayloadBytes = Buffer.byteLength(JSON.stringify(serverSavePayload), "utf8");
 
-  assert.equal(serverSavePayload.document.history.undoStack.length, 10);
-  assert.equal(serverSavePayload.document.history.undoStack[0].label, "Heavy history action 70");
+  assert.ok(serverSavePayload.document.history.undoStack.length >= 1);
+  assert.ok(serverSavePayload.document.history.undoStack.length < 10);
+  assert.equal(serverSavePayload.document.history.undoStack.at(-1).label, "Heavy history action 79");
+  assert.ok(
+    getHistoryBytes(serverSavePayload.document.history) <= SERVER_WORKFLOW_DOCUMENT_HISTORY_BYTE_LIMIT,
+    `Expected server save request history to fit byte budget (${getHistoryBytes(serverSavePayload.document.history)})`
+  );
   assert.ok(
     serverSavePayloadBytes < untrimmedSavePayloadBytes / 4,
     `Expected server save request payload to trim heavy history (${serverSavePayloadBytes} vs ${untrimmedSavePayloadBytes})`
@@ -302,8 +332,13 @@ try {
 
   const heavyRead = await readProject(projectsDir, projectId);
   assert.equal(heavyDocument.history.undoStack.length, 80);
-  assert.equal(heavyRead.document.history.undoStack.length, 10);
-  assert.equal(heavyRead.document.history.undoStack[0].label, "Heavy history action 70");
+  assert.ok(heavyRead.document.history.undoStack.length >= 1);
+  assert.ok(heavyRead.document.history.undoStack.length < 10);
+  assert.equal(heavyRead.document.history.undoStack.at(-1).label, "Heavy history action 79");
+  assert.ok(
+    getHistoryBytes(heavyRead.document.history) <= SERVER_WORKFLOW_DOCUMENT_HISTORY_BYTE_LIMIT,
+    `Expected stored project history to fit byte budget (${getHistoryBytes(heavyRead.document.history)})`
+  );
 
   const untrimmedDocumentBytes = Buffer.byteLength(JSON.stringify(heavyDocument), "utf8");
   const fullDocumentBytes = Buffer.byteLength(JSON.stringify(heavyRead.document), "utf8");
