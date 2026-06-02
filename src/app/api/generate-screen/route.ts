@@ -366,12 +366,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "请求体解析失败" }, { status: 400 });
     }
 
-    console.log("[generate-screen] Request received:", {
-      screenIndex: body.screenIndex,
-      productName: body.productName,
-      refImagesCount: body.referenceImages?.length,
-      firstRefImageLength: body.referenceImages?.[0]?.length,
-    });
+    if (process.env.NODE_ENV === "development") {
+      const rawReferenceImages = Array.isArray(body.referenceImages) ? body.referenceImages : [];
+      const firstReferenceImage = rawReferenceImages[0];
+      console.info("[generate-screen] request received", {
+        screenIndex: body.screenIndex,
+        hasProductName: typeof body.productName === "string" && body.productName.trim().length > 0,
+        productNameLength: typeof body.productName === "string" ? body.productName.length : undefined,
+        referenceImagesCount: rawReferenceImages.length,
+        firstReferenceImageLength: typeof firstReferenceImage === "string" ? firstReferenceImage.length : undefined,
+      });
+    }
 
     const {
       screenIndex,
@@ -388,7 +393,13 @@ export async function POST(req: NextRequest) {
       longPage,
     } = body;
 
-    console.log("[generate-screen] Received request:", { screenIndex, productName, referenceImagesCount: referenceImages?.length });
+    if (process.env.NODE_ENV === "development") {
+      console.info("[generate-screen] normalized request", {
+        screenIndex,
+        hasProductName: typeof productName === "string" && productName.trim().length > 0,
+        referenceImagesCount: Array.isArray(referenceImages) ? referenceImages.length : undefined,
+      });
+    }
 
     if (!screenIndex || screenIndex < 1 || screenIndex > screenNames.length) {
       return NextResponse.json({ success: false, error: `screenIndex 必须在 1-${screenNames.length} 之间` }, { status: 400 });

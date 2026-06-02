@@ -25,6 +25,12 @@ function inferImageMimeType(file: File) {
 }
 
 export async function POST(request: Request) {
+  const diagnostics: {
+    declaredMimeType?: string;
+    inferredMimeType?: string;
+    sizeBytes?: number;
+  } = {};
+
   try {
     const formData = await request.formData();
     const file = formData.get("file");
@@ -33,13 +39,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "file is required" }, { status: 400 });
     }
 
+    diagnostics.declaredMimeType = file.type || undefined;
+    diagnostics.sizeBytes = file.size;
+
     const mimeType = inferImageMimeType(file);
+    diagnostics.inferredMimeType = mimeType;
     const isImage = Boolean(mimeType) || imageFileNamePattern.test(file.name);
     if (!isImage) {
       return NextResponse.json({ error: "当前图片无法读取，请重新生成或保存为画布资产后再操作。" }, { status: 400 });
     }
 
     const bytes = Buffer.from(await file.arrayBuffer());
+    diagnostics.sizeBytes = bytes.length;
     if (bytes.length === 0) {
       return NextResponse.json({ error: "当前图片无法读取，请重新生成或保存为画布资产后再操作。" }, { status: 400 });
     }
@@ -64,7 +75,12 @@ export async function POST(request: Request) {
       thumbnailRef: stored.thumbnailRef,
       previewUrl: stored.previewUrl,
     });
-  } catch {
+  } catch (error) {
+    console.warn("[workflow/stable-image-source] failed to persist stable image source", {
+      ...diagnostics,
+      errorName: error instanceof Error ? error.name : typeof error,
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
     return NextResponse.json({ error: "当前图片无法读取，请重新生成或保存为画布资产后再操作。" }, { status: 500 });
   }
 }

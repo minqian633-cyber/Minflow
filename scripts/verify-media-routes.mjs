@@ -1,10 +1,17 @@
-import { mkdir, writeFile, unlink } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { cp, mkdir, mkdtemp, rm, symlink, writeFile, unlink } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const baseUrl = (process.env.MINFLOW_VERIFY_BASE_URL || "http://127.0.0.1:3020").replace(/\/+$/, "");
 const imageRoot = process.env.MINFLOW_IMAGE_ROOT || "D:\\AI\\Minflow-images";
 const base64Pattern = /data:image\/[^"'\\\s]+;base64,|;base64,/i;
 const checks = [];
+const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const scriptPath = fileURLToPath(import.meta.url);
+const fixtureMode = process.argv.includes("--fixture") || process.env.MINFLOW_VERIFY_MEDIA_FIXTURE === "1";
 
 function pass(name, details = {}) {
   checks.push({ name, ok: true, ...details });
@@ -73,16 +80,313 @@ async function withTempNonImageFile(relativePath, callback) {
   }
 }
 
+function spawnCommand(command, args, options = {}) {
+  return spawn(command, args, {
+    ...options,
+    shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(command),
+  });
+}
+
+function fixtureNodeOptions() {
+  return [process.env.NODE_OPTIONS, "--preserve-symlinks", "--preserve-symlinks-main"].filter(Boolean).join(" ");
+}
+
+async function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : null;
+      server.close(() => {
+        if (port) resolve(port);
+        else reject(new Error("failed-to-resolve-free-port"));
+      });
+    });
+  });
+}
+
+function createTimestamp(index) {
+  return new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString();
+}
+
+function toEnvPath(value) {
+  return value.replace(/\\/g, "/");
+}
+
+async function writeFixtureStore(dataRoot, fixtureImageRoot) {
+  const assetOriginalRef = "assets/originals/verify-asset.png";
+  const assetThumbRef = "assets/thumbnails/verify-asset.png";
+  const historyOriginalRef = "history/originals/verify-history.png";
+  const historyThumbRef = "history/thumbnails/verify-history.png";
+  const imageBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
+    "base64"
+  );
+  const now = createTimestamp(1);
+
+  await mkdir(path.join(fixtureImageRoot, "assets", "originals"), { recursive: true });
+  await mkdir(path.join(fixtureImageRoot, "assets", "thumbnails"), { recursive: true });
+  await mkdir(path.join(fixtureImageRoot, "history", "originals"), { recursive: true });
+  await mkdir(path.join(fixtureImageRoot, "history", "thumbnails"), { recursive: true });
+
+  for (const ref of [assetOriginalRef, assetThumbRef, historyOriginalRef, historyThumbRef]) {
+    await writeFile(path.join(fixtureImageRoot, ...ref.split("/")), imageBytes);
+  }
+
+  await mkdir(dataRoot, { recursive: true });
+  await writeFile(
+    path.join(dataRoot, "assets.json"),
+    JSON.stringify(
+      [
+        {
+          id: "asset_verify_001",
+          userId: "user_001",
+          projectId: null,
+          canvasId: "canvas_001",
+          name: "Verify Asset",
+          description: "media route verification asset",
+          mediaType: "image",
+          category: "object",
+          scope: "personal",
+          source: "imported",
+          url: "/api/asset-media/assets/originals/verify-asset.png",
+          thumbnailUrl: "/api/asset-media/assets/thumbnails/verify-asset.png",
+          previewUrl: "/api/asset-media/assets/originals/verify-asset.png",
+          mediaRef: assetOriginalRef,
+          thumbnailRef: assetThumbRef,
+          previewRef: assetOriginalRef,
+          mimeType: "image/png",
+          fileExt: "png",
+          sizeBytes: imageBytes.length,
+          width: 1,
+          height: 1,
+          tags: ["verify"],
+          isFavorite: false,
+          isDeleted: false,
+          sourceHistoryId: null,
+          sourceRunId: null,
+          sourceNodeId: null,
+          sourceAssetId: null,
+          usedCount: 0,
+          lastUsedAt: null,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+          metadata: { modelName: "verify" },
+        },
+      ],
+      null,
+      2
+    ),
+    "utf8"
+  );
+  await writeFile(
+    path.join(dataRoot, "history.json"),
+    JSON.stringify(
+      [
+        {
+          id: "history_verify_001",
+          userId: "user_001",
+          projectId: null,
+          canvasId: "canvas_001",
+          mediaType: "image",
+          status: "success",
+          source: "text_to_image",
+          title: "Verify History",
+          url: "/api/history-media/history/originals/verify-history.png",
+          thumbnailUrl: "/api/history-media/history/thumbnails/verify-history.png",
+          previewUrl: "/api/history-media/history/originals/verify-history.png",
+          mediaRef: historyOriginalRef,
+          thumbnailRef: historyThumbRef,
+          previewRef: historyOriginalRef,
+          mimeType: "image/png",
+          sizeBytes: imageBytes.length,
+          nodeId: "node_verify",
+          runId: "run_verify",
+          assetId: null,
+          prompt: "verify prompt",
+          negativePrompt: "",
+          modelName: "verify",
+          modelVersion: "test",
+          params: { ratio: "1:1" },
+          width: 1,
+          height: 1,
+          durationMs: 1,
+          seed: 1,
+          costCredits: 0,
+          isSavedToAsset: false,
+          savedAssetId: null,
+          isDeleted: false,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        },
+      ],
+      null,
+      2
+    ),
+    "utf8"
+  );
+  await writeFile(path.join(dataRoot, "usage.json"), "[]\n", "utf8");
+}
+
+async function copyProjectForFixture(tempProject) {
+  await mkdir(tempProject, { recursive: true });
+  await cp(path.join(appRoot, "src"), path.join(tempProject, "src"), { recursive: true });
+  await mkdir(path.join(tempProject, "public"), { recursive: true });
+
+  for (const file of ["next.config.ts", "tsconfig.json", "package.json", "package-lock.json", "postcss.config.mjs", "next-env.d.ts"]) {
+    await cp(path.join(appRoot, file), path.join(tempProject, file), { force: true }).catch(() => undefined);
+  }
+
+  await symlink(path.join(appRoot, "node_modules"), path.join(tempProject, "node_modules"), "junction");
+}
+
+async function writeFixtureEnv(tempProject, dataRoot, fixtureImageRoot) {
+  await writeFile(
+    path.join(tempProject, ".env.local"),
+    [
+      `MINFLOW_ASSET_HISTORY_ROOT=${toEnvPath(dataRoot)}`,
+      `MINFLOW_IMAGE_ROOT=${toEnvPath(fixtureImageRoot)}`,
+      `MINFLOW_HISTORY_MEDIA_ROOT=${toEnvPath(fixtureImageRoot)}`,
+      `MINFLOW_ASSET_MEDIA_ROOT=${toEnvPath(fixtureImageRoot)}`,
+      "",
+    ].join("\n"),
+    "utf8"
+  );
+}
+
+function startFixtureServer(tempProject, port) {
+  const nextBin = path.join(tempProject, "node_modules", "next", "dist", "bin", "next");
+  return spawnCommand(process.execPath, [nextBin, "dev", "--webpack", "-p", String(port), "-H", "127.0.0.1"], {
+    cwd: tempProject,
+    env: {
+      ...process.env,
+      NEXT_TELEMETRY_DISABLED: "1",
+      NODE_OPTIONS: fixtureNodeOptions(),
+    },
+    stdio: "pipe",
+    windowsHide: true,
+  });
+}
+
+function collectChildLogs(child) {
+  const lines = [];
+  const collect = (chunk) => {
+    lines.push(
+      ...String(chunk)
+        .split(/\r?\n/)
+        .filter((line) => line.trim())
+    );
+    if (lines.length > 80) lines.splice(0, lines.length - 80);
+  };
+  child.stdout?.on("data", collect);
+  child.stderr?.on("data", collect);
+  return () => lines.slice(-40);
+}
+
+async function waitForFixtureServer(fixtureBaseUrl, getServerLog, timeoutMs = 90_000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`${fixtureBaseUrl}/api/assets?limit=1`);
+      const payload = response.ok ? await response.json() : null;
+      if (response.status < 500 && payload?.total === 1) return;
+      lastError = `status=${response.status} total=${payload?.total ?? "unknown"}`;
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 750));
+  }
+  const logTail = getServerLog?.() ?? [];
+  throw new Error(
+    `fixture server not ready at ${fixtureBaseUrl}: ${lastError ?? "timeout"}${
+      logTail.length ? `\n--- fixture server log tail ---\n${logTail.join("\n")}` : ""
+    }`
+  );
+}
+
+async function stopServer(child) {
+  if (!child || child.killed) return;
+  child.kill("SIGTERM");
+  await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolve();
+    }, 5_000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+async function removeFixtureProject(tempRoot, tempProject) {
+  const nodeModulesLink = path.join(tempProject, "node_modules");
+  try {
+    await rm(nodeModulesLink, { force: true });
+  } catch (error) {
+    console.warn(`[verify-media] temp node_modules junction cleanup skipped: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+  await rm(tempRoot, { recursive: true, force: true });
+}
+
+async function runFixtureMode() {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "minflow-verify-media-"));
+  const tempProject = path.join(tempRoot, "project");
+  const dataRoot = path.join(tempRoot, "asset-history");
+  const fixtureImageRoot = path.join(tempRoot, "images");
+  const port = await findFreePort();
+  const fixtureBaseUrl = `http://127.0.0.1:${port}`;
+  let server = null;
+
+  try {
+    await writeFixtureStore(dataRoot, fixtureImageRoot);
+    await copyProjectForFixture(tempProject);
+    await writeFixtureEnv(tempProject, dataRoot, fixtureImageRoot);
+    server = startFixtureServer(tempProject, port);
+    const getServerLog = collectChildLogs(server);
+    await waitForFixtureServer(fixtureBaseUrl, getServerLog);
+
+    const env = {
+      ...process.env,
+      MINFLOW_VERIFY_BASE_URL: fixtureBaseUrl,
+      MINFLOW_IMAGE_ROOT: fixtureImageRoot,
+      MINFLOW_VERIFY_MEDIA_FIXTURE: "0",
+    };
+    const child = spawnCommand(process.execPath, [scriptPath], {
+      cwd: appRoot,
+      env,
+      stdio: "inherit",
+      windowsHide: true,
+    });
+    const exitCode = await new Promise((resolve) => {
+      child.once("exit", (code) => resolve(code ?? 1));
+    });
+    process.exitCode = exitCode;
+  } finally {
+    await stopServer(server);
+    await removeFixtureProject(tempRoot, tempProject);
+  }
+}
+
 async function main() {
   const assets = await assertListApi("/api/assets?limit=5", "assets-api");
   const history = await assertListApi("/api/canvases/canvas_001/history?mediaType=image&limit=5", "history-api");
 
-  const assetThumb = assets?.items?.find((item) => item.thumbnailUrl)?.thumbnailUrl;
+  const assetItems = assets?.items ?? [];
+  const historyItems = history?.items ?? [];
+  const assetThumb = assetItems.find((item) => item.thumbnailUrl)?.thumbnailUrl;
   if (assetThumb) await assertImage(assetThumb, "asset-thumbnail");
+  else if (assetItems.length === 0) pass("asset-thumbnail", { skipped: true, reason: "no-asset-sample" });
   else fail("asset-thumbnail", { reason: "no-thumbnail-url" });
 
-  const historyThumb = history?.items?.find((item) => item.thumbnailUrl)?.thumbnailUrl;
+  const historyThumb = historyItems.find((item) => item.thumbnailUrl)?.thumbnailUrl;
   if (historyThumb) await assertImage(historyThumb, "history-thumbnail");
+  else if (historyItems.length === 0) pass("history-thumbnail", { skipped: true, reason: "no-history-sample" });
   else fail("history-thumbnail", { reason: "no-thumbnail-url" });
 
   await assertBlocked("/api/asset-media/assets/thumbnails/%2e%2e/%2e%2e/package.json", "asset-traversal-dotdot");
@@ -104,7 +408,9 @@ async function main() {
   if (checks.some((check) => !check.ok)) process.exitCode = 1;
 }
 
-main().catch((error) => {
+const runner = fixtureMode ? runFixtureMode : main;
+
+runner().catch((error) => {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
 });
