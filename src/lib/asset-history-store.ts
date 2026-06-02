@@ -395,6 +395,9 @@ export async function softDeleteAsset(assetId: string) {
 
 export async function recordAssetUse(assetId: string, canvasId: string, action: UsageRecord["action"] = "click_use") {
   const database = await readAssetHistoryDatabase();
+  const targetAsset = database.assets.find((asset) => asset.id === assetId && !asset.isDeleted);
+  if (!targetAsset) return null;
+
   const now = new Date().toISOString();
   const nextAssets = database.assets.map((asset) =>
     asset.id === assetId
@@ -675,6 +678,9 @@ export async function batchSaveHistoryToAssets(historyIds: string[]) {
 
 export async function recordHistoryUse(historyId: string, canvasId: string) {
   const database = await readAssetHistoryDatabase();
+  const targetHistory = database.history.find((item) => item.id === historyId && !item.isDeleted);
+  if (!targetHistory) return null;
+
   const usage: UsageRecord = {
     id: createId("usage"),
     userId: DEFAULT_USER_ID,

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { cp, mkdir, mkdtemp, rm, symlink, writeFile, unlink } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, stat, symlink, writeFile, unlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,10 @@ import { fileURLToPath } from "node:url";
 const baseUrl = (process.env.MINFLOW_VERIFY_BASE_URL || "http://127.0.0.1:3020").replace(/\/+$/, "");
 const imageRoot = process.env.MINFLOW_IMAGE_ROOT || "D:\\AI\\Minflow-images";
 const base64Pattern = /data:image\/[^"'\\\s]+;base64,|;base64,/i;
+const verifyImageBytes = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
+  "base64"
+);
 const checks = [];
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const scriptPath = fileURLToPath(import.meta.url);
@@ -57,6 +61,87 @@ async function assertImage(url, name) {
     pass(name, { contentType, cacheControl });
   } else {
     fail(name, { status: response.status, contentType, cacheControl });
+  }
+}
+
+async function assertDownload(pathname, name) {
+  const { response, text } = await fetchText(`${baseUrl}${pathname}`, { method: "POST" });
+  const payload = text ? JSON.parse(text) : null;
+  const filePath = typeof payload?.filePath === "string" ? payload.filePath : "";
+  const fileInfo = filePath ? await stat(filePath).catch(() => null) : null;
+  if (response.ok && payload?.ok === true && fileInfo?.isFile() && fileInfo.size > 0) {
+    pass(name, { sizeBytes: fileInfo.size });
+  } else {
+    fail(name, {
+      status: response.status,
+      ok: payload?.ok,
+      hasFilePath: Boolean(filePath),
+      fileSize: fileInfo?.size,
+      error: payload?.error,
+    });
+  }
+}
+
+async function assertNodeImageDownload() {
+  const formData = new FormData();
+  formData.set("file", new Blob([verifyImageBytes], { type: "image/png" }), "verify-node.png");
+  formData.set("fileName", "verify-node.png");
+
+  const { response, text } = await fetchText(`${baseUrl}/api/workflow/node-image-download`, {
+    method: "POST",
+    body: formData,
+  });
+  const payload = text ? JSON.parse(text) : null;
+  const filePath = typeof payload?.filePath === "string" ? payload.filePath : "";
+  const fileInfo = filePath ? await stat(filePath).catch(() => null) : null;
+  if (response.ok && payload?.ok === true && fileInfo?.isFile() && fileInfo.size === verifyImageBytes.length) {
+    pass("node-image-download", { sizeBytes: fileInfo.size });
+  } else {
+    fail("node-image-download", {
+      status: response.status,
+      ok: payload?.ok,
+      hasFilePath: Boolean(filePath),
+      fileSize: fileInfo?.size,
+      error: payload?.error,
+    });
+  }
+}
+
+async function assertUseRecord(pathname, name, targetType, targetId) {
+  const { response, text } = await fetchText(`${baseUrl}${pathname}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ canvasId: "canvas_001", action: "click_use" }),
+  });
+  const payload = text ? JSON.parse(text) : null;
+  const item = payload?.item;
+  if (
+    response.ok &&
+    item?.targetType === targetType &&
+    item?.targetId === targetId &&
+    item?.canvasId === "canvas_001"
+  ) {
+    pass(name);
+  } else {
+    fail(name, {
+      status: response.status,
+      targetType: item?.targetType,
+      targetId: item?.targetId,
+      error: payload?.error,
+    });
+  }
+}
+
+async function assertPostBlocked(pathname, name) {
+  const response = await fetch(`${baseUrl}${pathname}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ canvasId: "canvas_001" }),
+  });
+  if (response.status >= 400 && response.status !== 500) {
+    pass(name, { status: response.status });
+  } else {
+    fail(name, { status: response.status });
   }
 }
 
@@ -119,10 +204,7 @@ async function writeFixtureStore(dataRoot, fixtureImageRoot) {
   const assetThumbRef = "assets/thumbnails/verify-asset.png";
   const historyOriginalRef = "history/originals/verify-history.png";
   const historyThumbRef = "history/thumbnails/verify-history.png";
-  const imageBytes = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
-    "base64"
-  );
+  const imageBytes = verifyImageBytes;
   const now = createTimestamp(1);
 
   await mkdir(path.join(fixtureImageRoot, "assets", "originals"), { recursive: true });
@@ -388,6 +470,29 @@ async function main() {
   if (historyThumb) await assertImage(historyThumb, "history-thumbnail");
   else if (historyItems.length === 0) pass("history-thumbnail", { skipped: true, reason: "no-history-sample" });
   else fail("history-thumbnail", { reason: "no-thumbnail-url" });
+
+  if (assetItems[0]?.id) await assertDownload(`/api/assets/${encodeURIComponent(assetItems[0].id)}/download`, "asset-download");
+  else pass("asset-download", { skipped: true, reason: "no-asset-sample" });
+
+  if (historyItems[0]?.id) await assertDownload(`/api/history/${encodeURIComponent(historyItems[0].id)}/download`, "history-download");
+  else pass("history-download", { skipped: true, reason: "no-history-sample" });
+
+  await assertNodeImageDownload();
+
+  if (assetItems[0]?.id) {
+    await assertUseRecord(`/api/assets/${encodeURIComponent(assetItems[0].id)}/use`, "asset-use-record", "asset", assetItems[0].id);
+  } else {
+    pass("asset-use-record", { skipped: true, reason: "no-asset-sample" });
+  }
+
+  if (historyItems[0]?.id) {
+    await assertUseRecord(`/api/history/${encodeURIComponent(historyItems[0].id)}/use`, "history-use-record", "history", historyItems[0].id);
+  } else {
+    pass("history-use-record", { skipped: true, reason: "no-history-sample" });
+  }
+
+  await assertPostBlocked("/api/assets/missing-asset/use", "asset-use-missing");
+  await assertPostBlocked("/api/history/missing-history/use", "history-use-missing");
 
   await assertBlocked("/api/asset-media/assets/thumbnails/%2e%2e/%2e%2e/package.json", "asset-traversal-dotdot");
   await assertBlocked("/api/history-media/history/thumbnails/%2e%2e/%2e%2e/package.json", "history-traversal-dotdot");

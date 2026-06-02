@@ -15,6 +15,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const action = parseUsageAction(body.action);
     const usage = await recordAssetUse(assetId, canvasId, action);
 
+    if (!usage) return NextResponse.json({ error: "asset not found" }, { status: 404 });
     return NextResponse.json({ item: usage });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Failed to record asset usage" }, { status: 500 });
