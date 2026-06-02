@@ -1314,9 +1314,9 @@ function getNodeSnapGuideSignature(guides: NodeSnapGuide[]) {
   return guides.map((guide) => `${guide.orientation}:${guide.position}:${guide.start}:${guide.end}`).join("|");
 }
 
-function getWorkflowDocumentPersistenceSignature(document: WorkflowDocument) {
+function createWorkflowDocumentPersistenceSnapshot(document: WorkflowDocument) {
   const serverDocument = buildServerWorkflowDocument(document);
-  return JSON.stringify({
+  const signature = JSON.stringify({
     version: serverDocument.version,
     id: serverDocument.id,
     name: serverDocument.name,
@@ -1328,6 +1328,12 @@ function getWorkflowDocumentPersistenceSignature(document: WorkflowDocument) {
     viewport: serverDocument.viewport,
     history: serverDocument.history,
   });
+
+  return { serverDocument, signature };
+}
+
+function getWorkflowDocumentPersistenceSignature(document: WorkflowDocument) {
+  return createWorkflowDocumentPersistenceSnapshot(document).signature;
 }
 
 function readLegacyWorkflowDocument(): WorkflowDocument | null {
@@ -5130,9 +5136,10 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       targetProjectId: string,
       document: ReturnType<typeof createDocument>,
       manual: boolean,
-      documentSignature = getWorkflowDocumentPersistenceSignature(document)
+      documentSignature = getWorkflowDocumentPersistenceSignature(document),
+      serverDocument?: WorkflowDocument
     ) => {
-      void saveProjectDocumentToServer(targetProjectId, document).then(
+      void saveProjectDocumentToServer(targetProjectId, document, undefined, { serverDocument }).then(
         () => {
           lastPersistedWorkflowDocumentSignatureRef.current = documentSignature;
           projectFileSaveNoticeShownRef.current = false;
@@ -5152,13 +5159,14 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const saveWorkflow = useCallback(
     (manual = false) => {
       const document = createDocument();
-      const documentSignature = getWorkflowDocumentPersistenceSignature(document);
+      const persistenceSnapshot = createWorkflowDocumentPersistenceSnapshot(document);
+      const documentSignature = persistenceSnapshot.signature;
       if (!manual && lastPersistedWorkflowDocumentSignatureRef.current === documentSignature) {
         return document;
       }
 
       if (projectId) {
-        persistProjectDocumentToServer(projectId, document, manual, documentSignature);
+        persistProjectDocumentToServer(projectId, document, manual, documentSignature, persistenceSnapshot.serverDocument);
       }
       try {
         if (projectId) {
@@ -5214,11 +5222,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             if (!document) {
               document = readProjectDocument(projectId);
               if (document) {
+                const persistenceSnapshot = createWorkflowDocumentPersistenceSnapshot(document);
                 persistProjectDocumentToServer(
                   projectId,
                   document,
                   false,
-                  getWorkflowDocumentPersistenceSignature(document)
+                  persistenceSnapshot.signature,
+                  persistenceSnapshot.serverDocument
                 );
               }
             }

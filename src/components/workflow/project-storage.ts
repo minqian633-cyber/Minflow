@@ -457,9 +457,10 @@ export async function readProjectDocumentFromServer(projectId: string): Promise<
 export async function saveProjectDocumentToServer(
   projectId: string,
   document: WorkflowDocument,
-  project?: Partial<CanvasProjectMeta>
+  project?: Partial<CanvasProjectMeta>,
+  options?: { serverDocument?: WorkflowDocument }
 ): Promise<CanvasProjectMeta> {
-  const serverDocument = buildServerWorkflowDocument(document);
+  const serverDocument = options?.serverDocument ?? buildServerWorkflowDocument(document);
   const requestBody = JSON.stringify({
     document: serverDocument,
     ...(project ? { project } : {}),
