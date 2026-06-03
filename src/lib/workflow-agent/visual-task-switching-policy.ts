@@ -236,6 +236,47 @@ function hasExplicitReferenceIntent(normalizedMessage: string, requestedImageLab
   );
 }
 
+function hasReferenceCompositionIntent(normalizedMessage: string, requestedImageLabels: number[]) {
+  const referencesMultipleImages =
+    requestedImageLabels.length >= 2 ||
+    (normalizedMessage.includes("图1") && normalizedMessage.includes("图2")) ||
+    (normalizedMessage.includes("image1") && normalizedMessage.includes("image2"));
+  if (!referencesMultipleImages) return false;
+
+  return includesAny(normalizedMessage, [
+    "让图",
+    "把图",
+    "用图",
+    "放入",
+    "放进",
+    "放到",
+    "合成",
+    "结合",
+    "融合",
+    "拿着",
+    "穿着",
+    "产品",
+    "人物",
+    "女人",
+    "场景",
+    "风格",
+    "背景",
+    "putimage",
+    "useimage",
+    "combineimage",
+    "mergeimage",
+    "blendimage",
+    "intoimage",
+    "image1product",
+    "image2scene",
+    "image2person",
+    "asproduct",
+    "asscene",
+    "asstyle",
+    "asreference",
+  ]);
+}
+
 function hasCurrentImageAnchor(normalizedMessage: string) {
   return includesAny(normalizedMessage, [
     "这张图",
@@ -351,6 +392,7 @@ export function decideTaskContextPolicy(input: VisualTaskSwitchingPolicyInput): 
   const visualBriefReferenceImageCount = input.visualBriefReferenceImageCount ?? 0;
   const hasAnyCurrentImage = messageImageCount + selectedImageCount + currentImageCandidateCount > 0;
   const explicitReferenceIntent = hasExplicitReferenceIntent(normalizedMessage, requestedImageLabels);
+  const referenceCompositionIntent = hasReferenceCompositionIntent(normalizedMessage, requestedImageLabels);
   const currentImageDeltaIntent = hasCurrentImageDeltaIntent(normalizedMessage);
   const imageQuestionIntent = hasImageQuestionIntent(normalizedMessage);
   const normalChatIntent = hasNormalChatIntent(normalizedMessage);
@@ -390,6 +432,30 @@ export function decideTaskContextPolicy(input: VisualTaskSwitchingPolicyInput): 
       shouldIgnoreHistoricalVisualContext: true,
       shouldClearPendingVisualContext: true,
       reason: "The message asks about capabilities or usage, so ambient visual context is ignored.",
+    });
+  }
+
+  if (referenceCompositionIntent) {
+    return createDecision({
+      explicitIntent: "reference_image_generation",
+      isNewTask: false,
+      hasInheritanceIntent: inheritanceIntent,
+      shouldUseCurrentTurnImages: messageImageCount > 0 || visualBriefReferenceImageCount > 0,
+      shouldUseSelectedImage: selectedImageCount > 0 && messageImageCount === 0 && visualBriefReferenceImageCount === 0,
+      shouldUseHistoricalVisualContext: inheritanceIntent,
+      shouldIgnoreHistoricalVisualContext: !inheritanceIntent,
+      reason: "The message explicitly describes a multi-image reference composition task.",
+    });
+  }
+
+  if (input.hasVisualBriefCorrection) {
+    return createDecision({
+      explicitIntent: "correction",
+      isNewTask: false,
+      hasInheritanceIntent: true,
+      shouldUseHistoricalVisualContext: true,
+      shouldUseSelectedImage: selectedImageCount > 0,
+      reason: "VisualBrief correction metadata is present, so the request belongs to the correction route.",
     });
   }
 
