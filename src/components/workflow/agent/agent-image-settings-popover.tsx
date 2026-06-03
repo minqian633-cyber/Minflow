@@ -14,6 +14,11 @@ export const DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS: CompleteAgentImageGenerati
   multiplier: "1x",
 };
 
+const agentImageModelOptions: Array<{ value: CompleteAgentImageGenerationSettings["model"]; label: string }> = [
+  { value: "gpt-image-2", label: "GPT-image-2" },
+  { value: "nano banana pro", label: "Nano Banana Pro" },
+  { value: "nano banana 2", label: "Nano Banana 2" },
+];
 const aspectRatios = ["auto", "1:1", "9:16", "16:9", "3:4", "4:3", "3:2", "2:3", "4:5", "5:4", "21:9", "9:21"] as const;
 const resolutions: Array<CompleteAgentImageGenerationSettings["resolution"]> = ["1k", "2k", "4k"];
 const qualityOptions: Array<{ value: CompleteAgentImageGenerationSettings["quality"]; label: string }> = [
@@ -79,6 +84,8 @@ export default function AgentImageSettingsPopover({
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const settings = normalizeAgentImageGenerationSettings(value);
+  const selectedImageModelLabel =
+    agentImageModelOptions.find((option) => option.value === settings.model)?.label ?? settings.model;
   const qualityLabel = qualityOptions.find((option) => option.value === settings.quality)?.label ?? "中";
   const countLabel = imageCountOptions.find((option) => option.value === settings.multiplier)?.label ?? "1张";
 
@@ -114,7 +121,7 @@ export default function AgentImageSettingsPopover({
         }}
         aria-expanded={open}
         aria-label="出图设置"
-        title={`出图设置：${getRatioLabel(settings.aspectRatio)} · ${settings.resolution.toUpperCase()} · ${qualityLabel} · ${countLabel}`}
+        title={`出图设置：${selectedImageModelLabel} · ${getRatioLabel(settings.aspectRatio)} · ${settings.resolution.toUpperCase()} · ${qualityLabel} · ${countLabel}`}
         className="inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 text-zinc-200 transition hover:bg-white/[0.08] hover:text-white"
       >
         <SlidersHorizontal className="h-3 w-3 text-[#52ffd5]" />
@@ -136,6 +143,27 @@ export default function AgentImageSettingsPopover({
 
           <div className="overflow-y-auto px-3 py-3" style={{ maxHeight: "min(420px, calc(100vh - 120px))" }}>
             <div>
+              <div className="mb-1.5 text-[11px] font-medium text-zinc-400">模型</div>
+              <div className="grid gap-1.5">
+                {agentImageModelOptions.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => updateSettings({ model: option.value })}
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-xs transition ${
+                      settings.model === option.value
+                        ? "border-white/60 bg-white/12 text-white"
+                        : "border-white/10 bg-white/[0.03] text-zinc-500 hover:bg-white/8 hover:text-zinc-200"
+                    }`}
+                  >
+                    <span className="min-w-0 truncate font-semibold">{option.label}</span>
+                    {settings.model === option.value ? <span className="shrink-0 text-[10px] text-[#52ffd5]">当前</span> : null}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-3">
               <div className="mb-1.5 text-[11px] font-medium text-zinc-400">尺寸</div>
               <div className="grid grid-cols-3 gap-1.5">
                 {resolutions.map((resolution) => (
