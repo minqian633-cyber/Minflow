@@ -72,6 +72,11 @@ import {
   type RedrawOperationImageInput,
 } from "./redraw/redraw-operation";
 import { buildImageOutpaintOperation, type OutpaintOperationImageInput } from "./expand/outpaint-operation";
+import {
+  buildImageGenerationSuccessPayload,
+  buildImageGenerationSuccessOperation,
+  type ImageGenerationOperationImageInput,
+} from "./generation/image-generation-operation";
 import type { ExpandAspectPreset, ExpandMargins, ExpandRect, ExpandSize } from "./expand/expand-geometry";
 import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
 import AssistantPanel from "./AssistantPanel";
@@ -9009,7 +9014,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         }
 
         const generatedAt = Date.now();
-        const generatedResults = await Promise.all(
+        const generatedResults: ImageGenerationOperationImageInput[] = await Promise.all(
           generatedImageUrls.map(async (url, index) => {
             const imageName =
               generatedImageUrls.length > 1 ? `generated-${generatedAt}-${index + 1}.png` : `generated-${generatedAt}.png`;
@@ -9025,210 +9030,83 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
               displayUrl = url;
             }
 
-            const artifact: WorkflowArtifact = {
-              id: imageArtifactId || `artifact-${generationTargetNode.id}-image-${generatedAt}-${index + 1}`,
-              kind: "image",
-              label: imageName,
-              createdAt: new Date().toISOString(),
-              sourceNodeId: generationTargetNode.id,
-              sourceOutputId: "image",
-              url: displayUrl,
-              width: dimensions.width,
-              height: dimensions.height,
-              metadata: {
-                ...(imageArtifactId ? { storage: "indexeddb" } : {}),
-                sourceKind: "generated",
-                sourcePrompt: prompt,
-                sourceModelName: imageParams.model,
-                batchIndex: index + 1,
-                batchCount: generatedImageUrls.length,
-              },
-            };
-
             return {
               sourceUrl: url,
               displayUrl,
               imageName,
               imageArtifactId,
               dimensions,
-              artifact,
+              artifactCreatedAt: new Date().toISOString(),
             };
           })
         );
         throwIfGenerationCancelled();
 
         const completedAt = new Date().toISOString();
-        const firstGeneratedResult = generatedResults[0];
-
-        if (!firstGeneratedResult) {
-          throw new Error("图片生成接口没有返回可用图片。");
-        }
+        const successPayload = buildImageGenerationSuccessPayload({
+          activeCanvasId,
+          targetNode: generationTargetNode,
+          imageParams,
+          prompt,
+          runId,
+          generatedAt,
+          historySource,
+          historyParams,
+          results: generatedResults,
+        });
 
         await Promise.all(
-          generatedResults.map(async (result, index) => {
-            const historyPatch = {
-              status: "success" as const,
-              title: generatedResults.length > 1 ? `${generationTargetNode.data.title} 结果 ${index + 1}` : result.imageName,
-              url: result.sourceUrl,
-              thumbnailUrl: result.sourceUrl,
-              previewUrl: result.sourceUrl,
-              assetId: result.imageArtifactId ?? null,
-              width: result.dimensions.width,
-              height: result.dimensions.height,
-            };
-
-            if (index === 0 && primaryHistoryId) {
-              return historyService.updateHistoryItem(primaryHistoryId, historyPatch);
+          successPayload.historyItemPayloads.map(async (entry) => {
+            if (entry.updateExistingPrimary && primaryHistoryId) {
+              return historyService.updateHistoryItem(primaryHistoryId, entry.patch);
             }
 
-            return historyService.createHistoryItem({
-              canvasId: activeCanvasId,
-              mediaType: "image",
-              status: "success",
-              source: historySource,
-              title: generatedResults.length > 1 ? `${generationTargetNode.data.title} 结果 ${index + 1}` : result.imageName,
-              url: result.sourceUrl,
-              thumbnailUrl: result.sourceUrl,
-              previewUrl: result.sourceUrl,
-              nodeId: generationTargetNode.id,
-              runId,
-              assetId: result.imageArtifactId ?? null,
-              prompt,
-              modelName: imageParams.model,
-              params: historyParams,
-              width: result.dimensions.width,
-              height: result.dimensions.height,
-            });
+            return historyService.createHistoryItem(entry.createPayload);
           })
         );
         historyListCacheRef.current.clear();
         if (activeModal === "history") void refreshHistory({ force: true });
 
         const currentSnapshot = getCurrentCanvasSnapshot();
-        const currentTargetNode = currentSnapshot.nodes.find((currentNode) => currentNode.id === generationTargetNode.id);
-        const originalTargetNode = generationBeforeSnapshot.nodes.find((currentNode) => currentNode.id === generationTargetNode.id);
+        const operation = buildImageGenerationSuccessOperation({
+          beforeSnapshot: generationBeforeSnapshot,
+          currentSnapshot,
+          targetNode: generationTargetNode,
+          imageParams,
+          prompt,
+          runId,
+          historyStartedAt,
+          completedAt,
+          inputArtifactIds,
+          successPayload,
+          createSnapshot: createCanvasSnapshotRef.current,
+          upsertNodeArtifact,
+          upsertNodeHistoryEntry,
+          updateNodeOutputArtifacts,
+        });
 
-        if (!currentTargetNode || currentTargetNode.data.kind !== "image") {
+        if (!operation.targetAvailable) {
           return {
             nodeId: generationTargetNode.id,
             status: "success" as const,
             prompt,
-            artifactIds: generatedResults.map((result) => result.artifact.id),
-            generatedImageUrl: firstGeneratedResult.displayUrl,
-            generatedCount: generatedResults.length,
+            artifactIds: operation.artifactIds,
+            generatedImageUrl: operation.generatedImageUrl,
+            generatedCount: operation.generatedImageCount,
             historyId: primaryHistoryId,
           };
         }
 
-        const artifactIds = generatedResults.map((result) => result.artifact.id);
-        const generatedNodeIds = [generationTargetNode.id];
-        const nextNodes = [
-          ...currentSnapshot.nodes.map((currentNode): WorkflowCanvasNode => {
-            if (currentNode.id === generationTargetNode.id && currentNode.data.kind === "image") {
-              const nextParams: WorkflowImageParams = {
-                ...(currentNode.data.params as WorkflowImageParams),
-                sourceKind: "generated",
-                sourcePrompt: prompt,
-                sourceModelName: imageParams.model,
-                sourceImageUrl: firstGeneratedResult.displayUrl,
-                sourceImageName: firstGeneratedResult.imageName,
-                sourceImageArtifactId: firstGeneratedResult.imageArtifactId,
-                sourceImageWidth: firstGeneratedResult.dimensions.width,
-                sourceImageHeight: firstGeneratedResult.dimensions.height,
-                displayImageWidth: undefined,
-                displayImageHeight: undefined,
-              };
-
-              return {
-                ...currentNode,
-                selected: true,
-                data: {
-                  ...currentNode.data,
-                  status: "success",
-                  runningStartedAt: undefined,
-                  canCancelGeneration: false,
-                  params: nextParams,
-                  artifacts: generatedResults.reduce(
-                    (artifacts, result) => upsertNodeArtifact(artifacts, result.artifact),
-                    currentNode.data.artifacts ?? []
-                  ),
-                  history: upsertNodeHistoryEntry(currentNode.data.history ?? [], {
-                    id: runId,
-                    status: "success",
-                    startedAt: historyStartedAt,
-                    completedAt,
-                    inputArtifactIds,
-                    outputArtifactIds: artifactIds,
-                    message: generatedResults.length > 1 ? `图片生成完成，共 ${generatedResults.length} 张` : "图片生成完成",
-                  }),
-                  outputs: updateNodeOutputArtifacts(currentNode.data.outputs, "image", artifactIds),
-                  error: undefined,
-                },
-              };
-            }
-
-            const currentReferences = currentNode.data.references ?? [];
-            let hasUpdatedReference = false;
-            const nextReferences = currentReferences.map((reference) => {
-              if (reference.sourceNodeId !== generationTargetNode.id) return reference;
-              hasUpdatedReference = true;
-
-              return {
-                ...reference,
-                label: firstGeneratedResult.imageName,
-                imageUrl: firstGeneratedResult.displayUrl,
-                imageName: firstGeneratedResult.imageName,
-                imageArtifactId: firstGeneratedResult.imageArtifactId,
-              };
-            });
-
-            if (!hasUpdatedReference) return currentNode;
-
-            return {
-              ...currentNode,
-              data: {
-                ...currentNode.data,
-                references: nextReferences,
-              },
-            };
-          }),
-        ];
-        const historyBeforeNodes = currentSnapshot.nodes.map((currentNode) => {
-          if (currentNode.id !== generationTargetNode.id || !originalTargetNode) {
-            return { ...currentNode, selected: false };
-          }
-
-          return {
-            ...originalTargetNode,
-            position: currentNode.position,
-            selected: false,
-          };
-        });
-        const historyBeforeSnapshot = createCanvasSnapshotRef.current(historyBeforeNodes, currentSnapshot.edges, generationBeforeSnapshot.selection);
-        const historyAfterSnapshot = createCanvasSnapshotRef.current(nextNodes, currentSnapshot.edges, {
-          selectedNodeId: generationTargetNode.id,
-          selectedNodeIds: generatedNodeIds,
-          selectedEdgeIds: [],
-        });
-
-        applyCanvasStateChange(
-          generatedResults.length > 1 ? `生成 ${generatedResults.length} 张图片` : "生成图片",
-          historyAfterSnapshot,
-          historyBeforeSnapshot
-        );
-        showNotice(
-          generatedResults.length > 1
-            ? `图片生成完成，已收纳为 ${generatedResults.length} 张结果。`
-            : "图片生成完成，结果已回填到 Image 节点并写入历史。"
-        );
+        applyCanvasStateChange(operation.historyLabel, operation.afterSnapshot, operation.beforeSnapshot);
+        showNotice(operation.noticeMessage);
         return {
           nodeId: generationTargetNode.id,
           status: "success" as const,
           prompt,
-          artifactIds,
-          generatedImageUrl: firstGeneratedResult.displayUrl,
-          generatedCount: generatedResults.length,
-          generatedNodeIds,
+          artifactIds: operation.artifactIds,
+          generatedImageUrl: operation.generatedImageUrl,
+          generatedCount: operation.generatedImageCount,
+          generatedNodeIds: operation.generatedNodeIds,
           historyId: primaryHistoryId,
         };
       } catch (error) {
