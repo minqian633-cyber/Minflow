@@ -1945,12 +1945,6 @@ export function useCodexSidecarAgent({
     }
   }, []);
 
-  useEffect(() => {
-    if (!isStaleCodexShimEnoentError(error, info)) return;
-    setError(null);
-    setStatus((current) => (current === "error" ? "available" : current));
-  }, [error, info]);
-
   const refreshModels = useCallback(async () => {
     try {
       const payload = await fetchJson<{ models: CodexSidecarModelInfo[] }>(
@@ -2994,15 +2988,19 @@ export function useCodexSidecarAgent({
     return detected;
   }, [detect, saveConnectionSettings, startSession, stopSession]);
 
+  const staleCodexShimEnoentError = isStaleCodexShimEnoentError(error, info);
+  const effectiveError = staleCodexShimEnoentError ? null : error;
+  const effectiveStatus = staleCodexShimEnoentError && status === "error" ? "available" : status;
+
   return {
     messages: chat.messages,
     chatSessions: chat.sessions,
     activeChatSessionId: chat.activeSessionId,
     activeThreadId: threadIdForConnectionMode(activeSession, connectionSettings?.mode ?? "default") || activeSession?.threadId || null,
     isSending,
-    error,
+    error: effectiveError,
     info,
-    status,
+    status: effectiveStatus,
     isDetecting,
     connectionSettings,
     connectionSettingsLoaded,
