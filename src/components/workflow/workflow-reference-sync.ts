@@ -156,40 +156,6 @@ export function ensureReferenceForEdge(
   return nodes.map((node) => (node.id === targetNode.id ? upsertWorkflowNodeReference(node, reference) : node));
 }
 
-export function remapNodeReferencesForCopiedNodes(
-  copiedNodes: WorkflowCanvasNode[],
-  oldToNewNodeIdMap: ReadonlyMap<string, string>
-) {
-  const nodeById = new Map(copiedNodes.map((node) => [node.id, node]));
-
-  return copiedNodes.map((node) => {
-    let nextNode = syncTextModeWithReferences(node, []);
-
-    for (const reference of node.data.references ?? []) {
-      const remappedSourceNodeId = oldToNewNodeIdMap.get(reference.sourceNodeId) ?? reference.sourceNodeId;
-      const remappedSourceNode = nodeById.get(remappedSourceNodeId);
-
-      const nextReference = remappedSourceNode
-        ? {
-            ...reference,
-            ...createWorkflowNodeReference(remappedSourceNode),
-            id: reference.id,
-            createdAt: reference.createdAt,
-          }
-        : remappedSourceNodeId === reference.sourceNodeId
-          ? { ...reference }
-          : {
-              ...reference,
-              sourceNodeId: remappedSourceNodeId,
-            };
-
-      nextNode = upsertWorkflowNodeReference(nextNode, nextReference);
-    }
-
-    return nextNode;
-  });
-}
-
 export function syncNodeReferencesWithEdges(
   nodes: WorkflowCanvasNode[],
   edges: Array<Pick<WorkflowCanvasEdge, "source" | "target">>

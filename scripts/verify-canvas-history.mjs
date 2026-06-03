@@ -6,8 +6,10 @@ import ts from "typescript";
 
 const repoRoot = process.cwd();
 const sourcePath = path.join(repoRoot, "src", "components", "workflow", "canvas-history.ts");
+const referenceSyncSourcePath = path.join(repoRoot, "src", "components", "workflow", "workflow-reference-sync.ts");
 const outputDir = path.join(repoRoot, ".codex-runlogs", "canvas-history");
 const outputPath = path.join(outputDir, "canvas-history.mjs");
+const referenceSyncOutputPath = path.join(outputDir, "workflow-reference-sync.mjs");
 
 const source = await readFile(sourcePath, "utf8");
 const transpiled = ts.transpileModule(source, {
@@ -19,8 +21,17 @@ const transpiled = ts.transpileModule(source, {
 
 await mkdir(outputDir, { recursive: true });
 await writeFile(outputPath, transpiled.outputText, "utf8");
+const referenceSyncSource = await readFile(referenceSyncSourcePath, "utf8");
+const referenceSyncTranspiled = ts.transpileModule(referenceSyncSource, {
+  compilerOptions: {
+    module: ts.ModuleKind.ES2022,
+    target: ts.ScriptTarget.ES2022,
+  },
+});
+await writeFile(referenceSyncOutputPath, referenceSyncTranspiled.outputText, "utf8");
 
 const history = await import(pathToFileURL(outputPath).href);
+const referenceSync = await import(pathToFileURL(referenceSyncOutputPath).href);
 
 function makeNode(id, position = { x: 0, y: 0 }) {
   return {
@@ -64,6 +75,34 @@ function makeEdge(id, source, target) {
   };
 }
 
+function makeTextNode(id, references = []) {
+  return {
+    id,
+    type: "workflowNode",
+    position: { x: 0, y: 0 },
+    selected: false,
+    data: {
+      kind: "text",
+      title: id,
+      eyebrow: "",
+      suggestions: [],
+      references,
+      inputs: [{ id: "text", sourceNodeIds: [] }],
+      outputs: [],
+      artifacts: [],
+      history: [],
+      params: {
+        prompt: "text",
+        model: "gpt-5.5",
+        mode: references.length ? "reverse-prompt" : "script",
+        textBoxWidth: 620,
+        textBoxHeight: 300,
+      },
+      status: "ready",
+    },
+  };
+}
+
 function snapshot(nodes, edges, selection = {}) {
   return history.createCanvasSnapshot(nodes, edges, {
     selectedNodeId: selection.selectedNodeId ?? null,
@@ -100,6 +139,25 @@ assert.equal(
   "redo",
   "Ctrl+Y should trigger redo"
 );
+
+const copiedTargetAlone = referenceSync.syncNodeReferencesWithEdges([makeTextNode("text-copy")], []);
+assert.deepEqual(copiedTargetAlone[0].data.references, [], "copying a target without copied edges should not preserve dangling references");
+assert.equal(copiedTargetAlone[0].data.params.mode, "script", "target-only copy should return text nodes to script mode");
+assert.equal(referenceSync.validateEdgeReferenceConsistency(copiedTargetAlone, []).issueCount, 0, "target-only copy should keep references edge-consistent");
+
+const copiedSource = makeNode("image-copy");
+const copiedTarget = makeTextNode("text-copy");
+const copiedEdge = makeEdge("edge-copy", "image-copy", "text-copy");
+const copiedPair = referenceSync.syncNodeReferencesWithEdges([copiedSource, copiedTarget], [copiedEdge]);
+const copiedPairTarget = copiedPair.find((node) => node.id === "text-copy");
+assert.deepEqual(
+  copiedPairTarget.data.references.map((reference) => reference.sourceNodeId),
+  ["image-copy"],
+  "copying connected selected nodes should rebuild references to the copied source"
+);
+assert.deepEqual(copiedPairTarget.data.inputs[0].sourceNodeIds, ["image-copy"], "copied references should sync input source ids");
+assert.equal(copiedPairTarget.data.params.mode, "reverse-prompt", "copied image references should keep text nodes in reverse-prompt mode");
+assert.equal(referenceSync.validateEdgeReferenceConsistency(copiedPair, [copiedEdge]).issueCount, 0, "copied internal references should match copied edges");
 
 let state = history.createCanvasHistoryState();
 const empty = snapshot([], [], emptySelection);
