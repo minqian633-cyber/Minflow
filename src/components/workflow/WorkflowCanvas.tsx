@@ -65,6 +65,12 @@ import { exportImageCropToBlob } from "./crop/crop-export";
 import { buildImageCropOperation } from "./crop/crop-operation";
 import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "./crop/crop-geometry";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
+import {
+  buildImageRedrawFailurePatch,
+  buildImageRedrawRunningOperation,
+  buildImageRedrawSuccessOperation,
+  type RedrawOperationImageInput,
+} from "./redraw/redraw-operation";
 import { buildImageOutpaintOperation, type OutpaintOperationImageInput } from "./expand/outpaint-operation";
 import type { ExpandAspectPreset, ExpandMargins, ExpandRect, ExpandSize } from "./expand/expand-geometry";
 import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
@@ -311,6 +317,9 @@ type RedrawSubmitEventDetail = {
   processMode?: RedrawProcessMode;
   onComplete?: (result: { ok: boolean; error?: string }) => void;
 };
+
+const REDRAW_RUNNING_NOTICE_MESSAGE = "局部重绘中，已从原图接出新的图片节点。";
+const REDRAW_SUCCESS_NOTICE_MESSAGE = "局部重绘完成，已从原图接出新图片节点。";
 type ExpandSubmitEventDetail = {
   nodeId?: string;
   prompt?: string;
@@ -8192,96 +8201,43 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       const startedAt = new Date().toISOString();
       const prompt = input.prompt.trim() || "根据周围内容自然修复/补全选中区域";
       const redrawProcessMode: RedrawProcessMode = input.processMode === "manual" ? "manual" : "auto";
-      const lockUnmaskedPixels = redrawProcessMode === "auto";
+      const redrawPixelLockMetadata =
+        redrawProcessMode === "auto"
+          ? { composeMode: "pixel_locked" as const, lockUnmaskedPixels: true }
+          : { lockUnmaskedPixels: false };
+      const lockUnmaskedPixels = redrawPixelLockMetadata.lockUnmaskedPixels;
       const redrawMultiplier = normalizeRedrawImageMultiplier(input.multiplier ?? imageParams.multiplier);
-      const inputArtifactIds = [imageParams.sourceImageArtifactId || generationTargetNode.id].filter((id): id is string => Boolean(id));
-      const resultBaseNode = createWorkflowNode(
-        "image",
-        getRedrawResultNodePosition(generationTargetNode, imageParams),
-        generationBeforeSnapshot.nodes.length
-      );
-      const historyParams = {
-        editMode: "redraw",
-        redrawProcessMode,
-        ...(lockUnmaskedPixels ? { composeMode: "pixel_locked", lockUnmaskedPixels: true } : { lockUnmaskedPixels: false }),
-        hasMask: true,
-        sourceNodeId: generationTargetNode.id,
-        resultNodeId: resultBaseNode.id,
+      const runningOperation = buildImageRedrawRunningOperation({
+        activeCanvasId,
+        beforeSnapshot: generationBeforeSnapshot,
+        sourceNode: generationTargetNode,
+        sourceImageParams: imageParams,
         sourceImageUrl,
-        sourceImageArtifactId: imageParams.sourceImageArtifactId,
         maskWidth: input.maskWidth,
         maskHeight: input.maskHeight,
-        aspectRatio: imageParams.aspectRatio,
-        quality: imageParams.quality,
-        resolution: imageParams.resolution,
-        multiplier: redrawMultiplier,
-      };
+        prompt,
+        redrawProcessMode,
+        lockUnmaskedPixels,
+        redrawMultiplier,
+        runId,
+        startedAt,
+        resultNodePosition: getRedrawResultNodePosition(generationTargetNode, imageParams),
+        edgeCreatedAt: Date.now(),
+        createImageNode: (position, index) => createWorkflowNode("image", position, index),
+        addRedrawEdge: (redrawEdge, currentEdges) => addEdge(redrawEdge, currentEdges),
+        ensureReferenceForRedrawEdge: ensureReferenceForEdge,
+      });
+      const { resultBaseNode, edge: redrawEdge, historyParams, inputArtifactIds } = runningOperation;
       let primaryHistoryId: string | null = null;
       let historyStartedAt = startedAt;
-      const runningHistoryEntry: WorkflowNodeRunHistoryEntry = {
-        id: runId,
-        status: "running",
-        startedAt,
-        inputArtifactIds,
-        outputArtifactIds: [],
-        message: "局部重绘中",
-      };
-      const runningResultParams: WorkflowImageParams = {
-        ...(resultBaseNode.data.params as WorkflowImageParams),
-        prompt,
-        model: imageParams.model,
-        aspectRatio: imageParams.aspectRatio,
-        quality: imageParams.quality,
-        resolution: imageParams.resolution,
-        multiplier: redrawMultiplier,
-        price: imageParams.price,
-      };
-      const runningResultNode: WorkflowCanvasNode = {
-        ...resultBaseNode,
-        selected: true,
-        data: {
-          ...resultBaseNode.data,
-          status: "running",
-          runningStartedAt: startedAt,
-          canCancelGeneration: false,
-          params: runningResultParams,
-          history: [runningHistoryEntry],
-          error: undefined,
-        },
-      };
-      const redrawEdge: WorkflowCanvasEdge = {
-        id: `edge-${generationTargetNode.id}-${resultBaseNode.id}-${Date.now()}`,
-        source: generationTargetNode.id,
-        sourceHandle: "right",
-        target: resultBaseNode.id,
-        targetHandle: "left",
-        type: "workflow",
-        animated: false,
-      };
-      const optimisticNodes = ensureReferenceForEdge(
-        [...generationBeforeSnapshot.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })), runningResultNode],
-        redrawEdge
-      );
-      const optimisticEdges = addEdge(redrawEdge, generationBeforeSnapshot.edges);
-      nodesRef.current = optimisticNodes;
-      edgesRef.current = optimisticEdges;
-      setNodes(optimisticNodes);
-      setEdges(optimisticEdges);
-      showNotice("局部重绘中，已从原图接出新的图片节点。");
+      nodesRef.current = runningOperation.runningNodes;
+      edgesRef.current = runningOperation.runningEdges;
+      setNodes(runningOperation.runningNodes);
+      setEdges(runningOperation.runningEdges);
+      showNotice(runningOperation.noticeMessage || REDRAW_RUNNING_NOTICE_MESSAGE);
 
       try {
-        const runningHistory = await historyService.createHistoryItem({
-          canvasId: activeCanvasId,
-          mediaType: "image",
-          status: "running",
-          source: "image_to_image",
-          title: `${generationTargetNode.data.title} 局部重绘中`,
-          nodeId: resultBaseNode.id,
-          runId,
-          prompt,
-          modelName: imageParams.model,
-          params: historyParams,
-        });
+        const runningHistory = await historyService.createHistoryItem(runningOperation.runningHistoryItemPayload);
         primaryHistoryId = runningHistory.id;
         historyStartedAt = runningHistory.createdAt;
         historyListCacheRef.current.clear();
@@ -8346,7 +8302,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         }
 
         const generatedAt = Date.now();
-        const generatedResults = await Promise.all(
+        const generatedResults: RedrawOperationImageInput[] = await Promise.all(
           generatedImages.map(async (generatedImage, index) => {
             const { url } = generatedImage;
             const imageName =
@@ -8363,189 +8319,62 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
               displayUrl = url;
             }
 
-            const artifact: WorkflowArtifact = {
-              id: imageArtifactId || `artifact-${resultBaseNode.id}-redraw-${generatedAt}-${index + 1}`,
-              kind: "image",
-              label: imageName,
-              createdAt: new Date().toISOString(),
-              sourceNodeId: resultBaseNode.id,
-              sourceOutputId: "image",
-              url: displayUrl,
-              width: dimensions.width,
-              height: dimensions.height,
-              metadata: {
-                ...(imageArtifactId ? { storage: "indexeddb" } : {}),
-                ...(generatedImage.metadata ?? {}),
-                sourceKind: "generated",
-                editMode: "redraw",
-                redrawProcessMode,
-                lockUnmaskedPixels,
-                ...(lockUnmaskedPixels ? { composeMode: "pixel_locked" } : {}),
-                hasMask: true,
-                sourceNodeId: generationTargetNode.id,
-                resultNodeId: resultBaseNode.id,
-                sourceImageUrl,
-                sourceImageArtifactId: imageParams.sourceImageArtifactId,
-                userPrompt: prompt,
-                sourcePrompt: prompt,
-                sourceModelName: imageParams.model,
-                quality: imageParams.quality,
-                resolution: imageParams.resolution,
-                batchIndex: index + 1,
-                batchCount: generatedImages.length,
-              },
-            };
-
             return {
               sourceUrl: url,
               displayUrl,
               imageName,
               imageArtifactId,
               dimensions,
-              artifact,
+              metadata: generatedImage.metadata,
+              artifactCreatedAt: new Date().toISOString(),
             };
           })
         );
 
         const completedAt = new Date().toISOString();
-        const firstGeneratedResult = generatedResults[0];
-        if (!firstGeneratedResult) {
-          throw new Error("图片重绘接口没有返回可用图片。");
-        }
+        const currentSnapshot = getCurrentCanvasSnapshot();
+        const successOperation = buildImageRedrawSuccessOperation({
+          activeCanvasId,
+          currentSnapshot,
+          sourceNode: generationTargetNode,
+          sourceImageParams: imageParams,
+          sourceImageUrl,
+          resultBaseNode,
+          edge: redrawEdge,
+          historyParams,
+          inputArtifactIds,
+          runId,
+          historyStartedAt,
+          completedAt,
+          generatedAt,
+          prompt,
+          redrawProcessMode,
+          lockUnmaskedPixels,
+          redrawMultiplier,
+          results: generatedResults,
+          addRedrawEdge: (redrawEdge, currentEdges) => addEdge(redrawEdge, currentEdges),
+          ensureReferenceForRedrawEdge: ensureReferenceForEdge,
+          createSnapshot: (snapshotNodes, snapshotEdges, selection) =>
+            createCanvasSnapshotRef.current(snapshotNodes, snapshotEdges, selection),
+          upsertNodeArtifact,
+          upsertNodeHistoryEntry,
+          updateNodeOutputArtifacts,
+        });
 
         await Promise.all(
-          generatedResults.map(async (result, index) => {
-            const resultHistoryParams = {
-              ...historyParams,
-              ...(result.artifact.metadata ?? {}),
-            };
-            const historyPatch = {
-              status: "success" as const,
-              title: generatedResults.length > 1 ? `${generationTargetNode.data.title} 重绘结果 ${index + 1}` : result.imageName,
-              nodeId: resultBaseNode.id,
-              url: result.sourceUrl,
-              thumbnailUrl: result.sourceUrl,
-              previewUrl: result.sourceUrl,
-              assetId: result.imageArtifactId ?? null,
-              width: result.dimensions.width,
-              height: result.dimensions.height,
-              params: resultHistoryParams,
-            };
-
-            if (index === 0 && primaryHistoryId) {
-              return historyService.updateHistoryItem(primaryHistoryId, historyPatch);
+          successOperation.historyItemPayloads.map(async (historyItem) => {
+            if (historyItem.updateExistingPrimary && primaryHistoryId) {
+              return historyService.updateHistoryItem(primaryHistoryId, historyItem.patch);
             }
 
-            return historyService.createHistoryItem({
-              canvasId: activeCanvasId,
-              mediaType: "image",
-              status: "success",
-              source: "image_to_image",
-              title: generatedResults.length > 1 ? `${generationTargetNode.data.title} 重绘结果 ${index + 1}` : result.imageName,
-              url: result.sourceUrl,
-              thumbnailUrl: result.sourceUrl,
-              previewUrl: result.sourceUrl,
-              nodeId: resultBaseNode.id,
-              runId,
-              assetId: result.imageArtifactId ?? null,
-              prompt,
-              modelName: imageParams.model,
-              params: resultHistoryParams,
-              width: result.dimensions.width,
-              height: result.dimensions.height,
-            });
+            return historyService.createHistoryItem(historyItem.createPayload);
           })
         );
         historyListCacheRef.current.clear();
         if (activeModal === "history") void refreshHistory({ force: true });
 
-        const currentSnapshot = getCurrentCanvasSnapshot();
-        const artifactIds = generatedResults.map((result) => result.artifact.id);
-        const currentSourceNode = currentSnapshot.nodes.find((currentNode) => currentNode.id === generationTargetNode.id);
-        if (!currentSourceNode || currentSourceNode.data.kind !== "image") {
-          throw new Error("源图片节点已不存在，无法接出重绘结果。");
-        }
-        const currentResultNode = currentSnapshot.nodes.find((currentNode) => currentNode.id === resultBaseNode.id);
-        if (!currentResultNode || currentResultNode.data.kind !== "image") {
-          throw new Error("重绘结果节点已不存在，无法写入生成结果。");
-        }
-
-        const resultHistoryEntry: WorkflowNodeRunHistoryEntry = {
-          id: runId,
-          status: "success",
-          startedAt: historyStartedAt,
-          completedAt,
-          inputArtifactIds,
-          outputArtifactIds: artifactIds,
-          message: generatedResults.length > 1 ? `局部重绘完成，共 ${generatedResults.length} 张` : "局部重绘完成",
-        };
-        const resultParams: WorkflowImageParams = {
-          ...(resultBaseNode.data.params as WorkflowImageParams),
-          prompt,
-          model: imageParams.model,
-          sourceKind: "generated",
-          sourcePrompt: prompt,
-          sourceModelName: imageParams.model,
-          sourceImageUrl: firstGeneratedResult.displayUrl,
-          sourceImageName: firstGeneratedResult.imageName,
-          sourceImageArtifactId: firstGeneratedResult.imageArtifactId,
-          sourceImageWidth: firstGeneratedResult.dimensions.width,
-          sourceImageHeight: firstGeneratedResult.dimensions.height,
-          aspectRatio: imageParams.aspectRatio,
-          quality: imageParams.quality,
-          resolution: imageParams.resolution,
-          multiplier: redrawMultiplier,
-          price: imageParams.price,
-          displayImageWidth: undefined,
-          displayImageHeight: undefined,
-        };
-        const nextEdges = currentSnapshot.edges.some((edge) => edge.id === redrawEdge.id)
-          ? currentSnapshot.edges
-          : addEdge(redrawEdge, currentSnapshot.edges);
-        const nextNodes = ensureReferenceForEdge(
-          currentSnapshot.nodes.map((currentNode): WorkflowCanvasNode => {
-            if (currentNode.id !== resultBaseNode.id || currentNode.data.kind !== "image") {
-              return { ...currentNode, selected: false };
-            }
-
-            return {
-              ...currentNode,
-              selected: true,
-              data: {
-                ...currentNode.data,
-                status: "success",
-                runningStartedAt: undefined,
-                canCancelGeneration: false,
-                params: resultParams,
-                artifacts: generatedResults.reduce(
-                  (artifacts, result) => upsertNodeArtifact(artifacts, result.artifact),
-                  currentNode.data.artifacts ?? []
-                ),
-                history: upsertNodeHistoryEntry(currentNode.data.history ?? [], resultHistoryEntry),
-                outputs: updateNodeOutputArtifacts(currentNode.data.outputs, "image", artifactIds),
-                error: undefined,
-              },
-            };
-          }),
-          redrawEdge
-        );
-
-        const historyAfterSnapshot = createCanvasSnapshotRef.current(nextNodes, nextEdges, {
-          selectedNodeId: resultBaseNode.id,
-          selectedNodeIds: [resultBaseNode.id],
-          selectedEdgeIds: [],
-        });
-
-        applyCanvasStateChange(
-          generatedResults.length > 1 ? `局部重绘接出 ${generatedResults.length} 张图片` : "局部重绘接出图片",
-          historyAfterSnapshot,
-          generationBeforeSnapshot
-        );
-        showNotice(
-          generatedResults.length > 1
-            ? `局部重绘完成，已从原图接出 ${generatedResults.length} 张结果。`
-            : "局部重绘完成，已从原图接出新图片节点。"
-        );
+        applyCanvasStateChange(successOperation.historyLabel, successOperation.afterSnapshot, generationBeforeSnapshot);
+        showNotice(successOperation.noticeMessage || REDRAW_SUCCESS_NOTICE_MESSAGE);
       } catch (error) {
         const message = normalizeWorkflowRunErrorMessage(error, "局部重绘失败");
         const completedAt = new Date().toISOString();
@@ -8564,33 +8393,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         }
 
         setNodes((current) =>
-          current.map((currentNode) =>
-            currentNode.id === resultBaseNode.id && currentNode.data.kind === "image"
-              ? {
-                  ...currentNode,
-                  data: {
-                    ...currentNode.data,
-                    status: "error",
-                    runningStartedAt: undefined,
-                    canCancelGeneration: false,
-                    history: upsertNodeHistoryEntry(currentNode.data.history ?? [], {
-                      id: runId,
-                      status: "error",
-                      startedAt,
-                      completedAt,
-                      inputArtifactIds,
-                      outputArtifactIds: [],
-                      message,
-                    }),
-                    error: {
-                      message,
-                      code: "image_redraw_failed",
-                      at: completedAt,
-                    },
-                  },
-                }
-              : currentNode
-          )
+          buildImageRedrawFailurePatch({
+            nodes: current,
+            resultNodeId: resultBaseNode.id,
+            runId,
+            startedAt,
+            completedAt,
+            inputArtifactIds,
+            message,
+            upsertNodeHistoryEntry,
+          }).nodes
         );
         showNotice(message);
         throw error instanceof Error ? error : new Error(message);
