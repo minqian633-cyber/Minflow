@@ -77,6 +77,7 @@ import {
   buildImageGenerationSuccessOperation,
   type ImageGenerationOperationImageInput,
 } from "./generation/image-generation-operation";
+import { prepareRemoteImageResultAsset } from "./image-result-asset";
 import type { ExpandAspectPreset, ExpandMargins, ExpandRect, ExpandSize } from "./expand/expand-geometry";
 import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
 import AssistantPanel from "./AssistantPanel";
@@ -8312,24 +8313,22 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             const { url } = generatedImage;
             const imageName =
               generatedImages.length > 1 ? `redraw-${generatedAt}-${index + 1}.png` : `redraw-${generatedAt}.png`;
-            const dimensions: { width?: number; height?: number } = await readImageDimensions(url).catch(() => ({}));
-            let displayUrl = url;
-            let imageArtifactId: string | undefined;
-
-            try {
-              const generatedAsset = await storeWorkflowImageUrl(url, imageName, dimensions, "generated");
-              displayUrl = trackAssetObjectUrl(createWorkflowAssetObjectUrl(generatedAsset));
-              imageArtifactId = generatedAsset.id;
-            } catch {
-              displayUrl = url;
-            }
+            const preparedAsset = await prepareRemoteImageResultAsset({
+              imageUrl: url,
+              imageName,
+              readImageDimensions,
+              trackAssetObjectUrl,
+            });
 
             return {
               sourceUrl: url,
-              displayUrl,
+              displayUrl: preparedAsset.displayUrl,
               imageName,
-              imageArtifactId,
-              dimensions,
+              imageArtifactId: preparedAsset.assetId,
+              dimensions: {
+                width: preparedAsset.width,
+                height: preparedAsset.height,
+              },
               metadata: generatedImage.metadata,
               artifactCreatedAt: new Date().toISOString(),
             };
@@ -8676,37 +8675,30 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           generatedImages.map(async (generatedImage, index) => {
             const imageName =
               generatedImages.length > 1 ? `outpaint-${generatedAt}-${index + 1}.png` : `outpaint-${generatedAt}.png`;
-            const dimensions = {
-              width: generatedImage.width,
-              height: generatedImage.height,
-            };
-            const fallbackDimensions: { width?: number; height?: number } =
-              dimensions.width && dimensions.height ? dimensions : await readImageDimensions(generatedImage.imageUrl).catch(() => ({}));
-            let displayUrl = generatedImage.imageUrl;
-            let imageArtifactId: string | undefined;
-
-            try {
-              const generatedAsset = await storeWorkflowImageUrl(generatedImage.imageUrl, imageName, fallbackDimensions, "generated");
-              displayUrl = trackAssetObjectUrl(createWorkflowAssetObjectUrl(generatedAsset));
-              imageArtifactId = generatedAsset.id;
-            } catch {
-              displayUrl = generatedImage.imageUrl;
-            }
+            const preparedAsset = await prepareRemoteImageResultAsset({
+              imageUrl: generatedImage.imageUrl,
+              imageName,
+              initialDimensions: {
+                width: generatedImage.width,
+                height: generatedImage.height,
+              },
+              readImageDimensions,
+              trackAssetObjectUrl,
+            });
 
             return {
               imageUrl: generatedImage.imageUrl,
-              displayUrl,
+              displayUrl: preparedAsset.displayUrl,
               imageName,
-              imageArtifactId,
-              width: fallbackDimensions.width,
-              height: fallbackDimensions.height,
+              imageArtifactId: preparedAsset.assetId,
+              width: preparedAsset.width,
+              height: preparedAsset.height,
               sourceRectInOutput: generatedImage.sourceRectInOutput,
               metadata: generatedImage.metadata,
               completedAt: new Date().toISOString(),
             };
           })
         );
-
         const createOutpaintImageNode = (position: { x: number; y: number }, index: number) =>
           createWorkflowNode("image", position, index);
         const addOutpaintEdge = (outpaintEdge: WorkflowCanvasEdge, currentEdges: WorkflowCanvasEdge[]) =>
@@ -9018,24 +9010,22 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           generatedImageUrls.map(async (url, index) => {
             const imageName =
               generatedImageUrls.length > 1 ? `generated-${generatedAt}-${index + 1}.png` : `generated-${generatedAt}.png`;
-            const dimensions: { width?: number; height?: number } = await readImageDimensions(url).catch(() => ({}));
-            let displayUrl = url;
-            let imageArtifactId: string | undefined;
-
-            try {
-              const generatedAsset = await storeWorkflowImageUrl(url, imageName, dimensions, "generated");
-              displayUrl = trackAssetObjectUrl(createWorkflowAssetObjectUrl(generatedAsset));
-              imageArtifactId = generatedAsset.id;
-            } catch {
-              displayUrl = url;
-            }
+            const preparedAsset = await prepareRemoteImageResultAsset({
+              imageUrl: url,
+              imageName,
+              readImageDimensions,
+              trackAssetObjectUrl,
+            });
 
             return {
               sourceUrl: url,
-              displayUrl,
+              displayUrl: preparedAsset.displayUrl,
               imageName,
-              imageArtifactId,
-              dimensions,
+              imageArtifactId: preparedAsset.assetId,
+              dimensions: {
+                width: preparedAsset.width,
+                height: preparedAsset.height,
+              },
               artifactCreatedAt: new Date().toISOString(),
             };
           })
