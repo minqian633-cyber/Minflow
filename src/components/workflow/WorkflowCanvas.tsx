@@ -62,6 +62,7 @@ import LeftDock from "./LeftDock";
 import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
 import BottomPromptBar from "./BottomPromptBar";
 import { exportImageCropToBlob } from "./crop/crop-export";
+import { buildImageCropOperation } from "./crop/crop-operation";
 import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "./crop/crop-geometry";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import type { ExpandAspectPreset, ExpandMargins, ExpandRect, ExpandSize } from "./expand/expand-geometry";
@@ -8663,7 +8664,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       const imageName = `crop-${generatedAt}.png`;
       const prompt = "本地裁剪";
       const aspectRatio = getCropAspectRatioLabel(cropPixelRect, input.aspectRatioPreset, imageParams.aspectRatio);
-      const inputArtifactIds = [imageParams.sourceImageArtifactId || generationTargetNode.id].filter((id): id is string => Boolean(id));
       const displayWidth = Math.min(720, Math.max(140, Math.round(input.cropFrameRect.width || Math.min(cropPixelRect.width, 360))));
       const displayHeight = Math.max(1, Math.round((displayWidth * cropPixelRect.height) / cropPixelRect.width));
 
@@ -8680,144 +8680,47 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           "generated"
         );
         const displayUrl = trackAssetObjectUrl(createWorkflowAssetObjectUrl(cropAsset));
-        const resultNode = createWorkflowNode("image", getRedrawResultNodePosition(generationTargetNode, imageParams), generationBeforeSnapshot.nodes.length);
         const completedAt = new Date().toISOString();
-        const artifact: WorkflowArtifact = {
-          id: cropAsset.id,
-          kind: "image",
-          label: imageName,
-          createdAt: completedAt,
-          sourceNodeId: resultNode.id,
-          sourceOutputId: "image",
-          url: displayUrl,
-          width: cropPixelRect.width,
-          height: cropPixelRect.height,
-          metadata: {
-            storage: "indexeddb",
-            sourceKind: "generated",
-            editMode: "crop",
-            sourceNodeId: generationTargetNode.id,
-            resultNodeId: resultNode.id,
-            sourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
-            sourceImageArtifactId: imageParams.sourceImageArtifactId,
-            sourceFrameSize: input.sourceFrameSize,
-            sourceNaturalSize: { width: sourceNaturalWidth, height: sourceNaturalHeight },
-            cropFrameRect: input.cropFrameRect,
-            cropPixelRect,
-            aspectRatioPreset: input.aspectRatioPreset,
-            targetAspectRatio: aspectRatio,
-          },
-        };
-        const historyEntry: WorkflowNodeRunHistoryEntry = {
-          id: runId,
-          status: "success",
+        const createImageNode = (position: { x: number; y: number }, index: number) => createWorkflowNode("image", position, index);
+        const addCropEdge = (cropEdge: WorkflowCanvasEdge, currentEdges: WorkflowCanvasEdge[]) => addEdge(cropEdge, currentEdges);
+        const operation = buildImageCropOperation({
+          activeCanvasId,
+          beforeSnapshot: generationBeforeSnapshot,
+          sourceNode: generationTargetNode,
+          sourceImageParams: imageParams,
+          safeSourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
+          sourceFrameSize: input.sourceFrameSize,
+          sourceNaturalSize: { width: sourceNaturalWidth, height: sourceNaturalHeight },
+          cropFrameRect: input.cropFrameRect,
+          cropPixelRect,
+          aspectRatioPreset: input.aspectRatioPreset,
+          cropAssetId: cropAsset.id,
+          displayUrl,
+          imageName,
+          generatedAt,
+          runId,
           startedAt,
           completedAt,
-          inputArtifactIds,
-          outputArtifactIds: [artifact.id],
-          message: "裁剪完成",
-        };
-        const resultParams: WorkflowImageParams = {
-          ...(resultNode.data.params as WorkflowImageParams),
           prompt,
-          model: "local-crop",
-          sourceKind: "generated",
-          sourcePrompt: prompt,
-          sourceModelName: "local-crop",
-          sourceImageUrl: displayUrl,
-          sourceImageName: imageName,
-          sourceImageArtifactId: cropAsset.id,
-          sourceImageWidth: cropPixelRect.width,
-          sourceImageHeight: cropPixelRect.height,
           aspectRatio,
-          quality: imageParams.quality,
-          resolution: imageParams.resolution,
-          multiplier: "1x",
-          price: imageParams.price,
-          displayImageWidth: displayWidth,
-          displayImageHeight: displayHeight,
-        };
-        const cropNode: WorkflowCanvasNode = {
-          ...resultNode,
-          selected: true,
-          data: {
-            ...resultNode.data,
-            title: "裁剪",
-            eyebrow: "图片",
-            status: "success",
-            runningStartedAt: undefined,
-            canCancelGeneration: false,
-            params: resultParams,
-            artifacts: [artifact],
-            history: [historyEntry],
-            outputs: updateNodeOutputArtifacts(resultNode.data.outputs, "image", [artifact.id]),
-            error: undefined,
-            visualOperation: "crop",
-            sourceNodeId: generationTargetNode.id,
-            sourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
-            cropPixelRect,
-          },
-        };
-        const cropEdge: WorkflowCanvasEdge = {
-          id: `edge-${generationTargetNode.id}-${resultNode.id}-crop-${generatedAt}`,
-          source: generationTargetNode.id,
-          sourceHandle: "right",
-          target: resultNode.id,
-          targetHandle: "left",
-          type: "workflow",
-          animated: false,
-        };
-        const nextEdges = addEdge(cropEdge, generationBeforeSnapshot.edges);
-        const nextNodes = ensureReferenceForEdge(
-          [
-            ...generationBeforeSnapshot.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })),
-            cropNode,
-          ],
-          cropEdge
-        );
-        const historyAfterSnapshot = createCanvasSnapshotRef.current(nextNodes, nextEdges, {
-          selectedNodeId: cropNode.id,
-          selectedNodeIds: [cropNode.id],
-          selectedEdgeIds: [],
+          displaySize: { width: displayWidth, height: displayHeight },
+          resultNodePosition: getRedrawResultNodePosition(generationTargetNode, imageParams),
+          visualOperation: "crop",
+          createImageNode,
+          addCropEdge,
+          ensureReferenceForCropEdge: ensureReferenceForEdge,
+          createSnapshot: (snapshotNodes, snapshotEdges, selection) =>
+            createCanvasSnapshotRef.current(snapshotNodes, snapshotEdges, selection),
         });
 
-        applyCanvasStateChange("裁剪图片", historyAfterSnapshot, generationBeforeSnapshot);
-        showNotice("裁剪完成，已从原图接出新图片节点。");
+        applyCanvasStateChange("裁剪图片", operation.afterSnapshot, generationBeforeSnapshot);
+        showNotice(operation.noticeMessage);
 
         void historyService
-          .createHistoryItem({
-            canvasId: activeCanvasId,
-            mediaType: "image",
-            status: "success",
-            source: "image_to_image",
-            title: imageName,
-            url: displayUrl,
-            thumbnailUrl: displayUrl,
-            previewUrl: displayUrl,
-            nodeId: resultNode.id,
-            runId,
-            assetId: cropAsset.id,
-            prompt,
-            modelName: "local-crop",
-            params: {
-              editMode: "crop",
-              sourceNodeId: generationTargetNode.id,
-              resultNodeId: resultNode.id,
-              sourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
-              sourceImageArtifactId: imageParams.sourceImageArtifactId,
-              sourceFrameSize: input.sourceFrameSize,
-              sourceNaturalSize: { width: sourceNaturalWidth, height: sourceNaturalHeight },
-              cropFrameRect: input.cropFrameRect,
-              cropPixelRect,
-              aspectRatioPreset: input.aspectRatioPreset,
-              targetAspectRatio: aspectRatio,
-            },
-            width: cropPixelRect.width,
-            height: cropPixelRect.height,
-          })
+          .createHistoryItem(operation.historyItemPayload)
           .catch((error) => {
             console.warn("[workflow-canvas] failed to create crop history item", {
-              nodeId: resultNode.id,
+              nodeId: operation.cropNodeId,
               runId,
               error: error instanceof Error ? error.message : String(error),
             });
