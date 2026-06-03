@@ -8234,12 +8234,35 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         ensureReferenceForRedrawEdge: ensureReferenceForEdge,
       });
       const { resultBaseNode, edge: redrawEdge, historyParams, inputArtifactIds } = runningOperation;
+      const shouldRestoreRedrawOverlayOnFailure = activeRedrawNodeId === generationTargetNode.id;
+      const runningNodes = shouldRestoreRedrawOverlayOnFailure
+        ? runningOperation.runningNodes.map((currentNode): WorkflowCanvasNode => {
+            if (currentNode.id === generationTargetNode.id) {
+              return { ...currentNode, selected: true };
+            }
+            if (currentNode.id === resultBaseNode.id) {
+              return { ...currentNode, selected: false };
+            }
+            return currentNode;
+          })
+        : runningOperation.runningNodes;
       let primaryHistoryId: string | null = null;
       let historyStartedAt = startedAt;
-      nodesRef.current = runningOperation.runningNodes;
+      nodesRef.current = runningNodes;
       edgesRef.current = runningOperation.runningEdges;
-      setNodes(runningOperation.runningNodes);
+      setNodes(runningNodes);
       setEdges(runningOperation.runningEdges);
+      if (shouldRestoreRedrawOverlayOnFailure) {
+        selectionRef.current = {
+          selectedNodeId: generationTargetNode.id,
+          selectedNodeIds: [generationTargetNode.id],
+          selectedEdgeIds: [],
+        };
+        setSelectedNodeId(generationTargetNode.id);
+        setSelectedNodeIds([generationTargetNode.id]);
+        setSelectedEdgeIds([]);
+        setSelectedGroupId(null);
+      }
       showNotice(runningOperation.noticeMessage || REDRAW_RUNNING_NOTICE_MESSAGE);
 
       try {
@@ -8396,8 +8419,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             });
         }
 
-        setNodes((current) =>
-          buildImageRedrawFailurePatch({
+        setNodes((current) => {
+          const failurePatch = buildImageRedrawFailurePatch({
             nodes: current,
             resultNodeId: resultBaseNode.id,
             runId,
@@ -8406,8 +8429,34 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             inputArtifactIds,
             message,
             upsertNodeHistoryEntry,
-          }).nodes
-        );
+          }).nodes;
+          const nextNodes = shouldRestoreRedrawOverlayOnFailure
+            ? failurePatch.map((currentNode): WorkflowCanvasNode => {
+                if (currentNode.id === generationTargetNode.id) {
+                  return { ...currentNode, selected: true };
+                }
+                if (currentNode.id === resultBaseNode.id) {
+                  return { ...currentNode, selected: false };
+                }
+                return currentNode;
+              })
+            : failurePatch;
+
+          nodesRef.current = nextNodes;
+          return nextNodes;
+        });
+        if (shouldRestoreRedrawOverlayOnFailure) {
+          selectionRef.current = {
+            selectedNodeId: generationTargetNode.id,
+            selectedNodeIds: [generationTargetNode.id],
+            selectedEdgeIds: [],
+          };
+          setSelectedNodeId(generationTargetNode.id);
+          setSelectedNodeIds([generationTargetNode.id]);
+          setSelectedEdgeIds([]);
+          setSelectedGroupId(null);
+          setActiveRedrawNodeId(generationTargetNode.id);
+        }
         showNotice(message);
         throw error instanceof Error ? error : new Error(message);
       }
@@ -8415,6 +8464,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [
       activeCanvasId,
       activeModal,
+      activeRedrawNodeId,
       applyCanvasStateChange,
       getCurrentCanvasSnapshot,
       refreshHistory,
