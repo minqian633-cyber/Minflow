@@ -799,6 +799,78 @@ function getImageQuestionStableSourceNodeIds(input: {
   return [...nodeIds];
 }
 
+function getAgentVisualStableSourceNodeIds(input: {
+  attachments?: AgentMessageAttachment[];
+  selectedNodeIds?: string[];
+  focusedNodeId?: string | null;
+}) {
+  const nodeIds = new Set<string>();
+
+  for (const attachment of getImageAttachments(input.attachments)) {
+    const nodeId = attachment.nodeId || attachment.id;
+    if (nodeId) nodeIds.add(nodeId);
+  }
+
+  for (const nodeId of input.selectedNodeIds ?? []) {
+    if (nodeId) nodeIds.add(nodeId);
+  }
+
+  if (input.focusedNodeId) nodeIds.add(input.focusedNodeId);
+
+  return [...nodeIds];
+}
+
+async function prepareAgentVisualStableSourceNodes(input: {
+  nodes: WorkflowCanvasNode[];
+  nodeIds: string[];
+}): Promise<{ nodes: WorkflowCanvasNode[]; attempted: boolean; changed: boolean; preparedNodeIds: string[]; failedNodeIds: string[] }> {
+  if (input.nodeIds.length === 0) {
+    return { nodes: input.nodes, attempted: false, changed: false, preparedNodeIds: [], failedNodeIds: [] };
+  }
+
+  const nodesById = new Map(input.nodes.map((node) => [node.id, node]));
+  const preparedNodeIds: string[] = [];
+  const failedNodeIds: string[] = [];
+  let attempted = false;
+  let changed = false;
+
+  for (const nodeId of input.nodeIds) {
+    const node = nodesById.get(nodeId);
+    if (!node || node.data.kind !== "image") continue;
+
+    const currentImageUrl = resolveAgentUsableImage(node)?.imageUrl;
+    if (isStableImageQuestionContextUrl(currentImageUrl)) {
+      preparedNodeIds.push(node.id);
+      continue;
+    }
+
+    attempted = true;
+    try {
+      const resolution = await ensureWorkflowImageStableSourceUrl(node);
+      if (!isStableImageQuestionContextUrl(resolution.imageUrl)) {
+        failedNodeIds.push(node.id);
+        continue;
+      }
+
+      preparedNodeIds.push(node.id);
+      if (resolution.changed) {
+        changed = true;
+        nodesById.set(node.id, applyWorkflowImageStableSourceToNode(node, resolution));
+      }
+    } catch {
+      failedNodeIds.push(node.id);
+    }
+  }
+
+  return {
+    nodes: changed ? input.nodes.map((node) => nodesById.get(node.id) ?? node) : input.nodes,
+    attempted,
+    changed,
+    preparedNodeIds,
+    failedNodeIds,
+  };
+}
+
 function shouldPrepareImageQuestionStableSource(input: {
   decision: ReturnType<typeof decideVisualTaskRoute>;
   taskSwitchingDecision: VisualTaskSwitchingDecision;
@@ -3619,6 +3691,19 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
 
       try {
         let nodesForRequest = config.nodes;
+        const visualStableSourceNodeIds = getAgentVisualStableSourceNodeIds({
+          attachments: args.attachments,
+          selectedNodeIds: selectedNodeIdsForRun,
+          focusedNodeId: focusedNodeIdForRun,
+        });
+        const visualStableSourcePreflight = await prepareAgentVisualStableSourceNodes({
+          nodes: nodesForRequest,
+          nodeIds: visualStableSourceNodeIds,
+        });
+        if (visualStableSourcePreflight.nodes !== nodesForRequest) {
+          nodesForRequest = visualStableSourcePreflight.nodes;
+          config.setNodes(visualStableSourcePreflight.nodes);
+        }
         let rawVisualTaskContextPack = await buildVisualTaskContextPack({
           userMessage: requestMessage,
           attachments: args.attachments,
