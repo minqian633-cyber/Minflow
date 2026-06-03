@@ -108,4 +108,13 @@ Optional Minflow storage paths:
 - Generated public assets use `public/minflow-*` folders.
 - Prompt files live in `tishici/` inside this project.
 
+## Maintenance Scripts
+
+The migration scripts in `scripts/` are manual maintenance tools. They are intentionally not listed as npm scripts because they can modify local runtime data.
+
+- `scripts/migrate-history-media.mjs` migrates embedded history media into `MINFLOW_IMAGE_ROOT` / `MINFLOW_HISTORY_MEDIA_ROOT` and updates the resolved asset-history `history.json`. It creates `history.backup.json` if no backup exists.
+- `scripts/migrate-asset-thumbnails.mjs` creates or reuses asset thumbnails under `MINFLOW_IMAGE_ROOT` / `MINFLOW_ASSET_MEDIA_ROOT` and updates the resolved asset-history `assets.json`. It creates `assets.backup.json` if no backup exists.
+
+Before running either script manually, confirm the target data root and image root. Do not run them as part of normal dev, build, lint, or verification flows.
+
 The project intentionally does not depend on its source workspace at runtime.
