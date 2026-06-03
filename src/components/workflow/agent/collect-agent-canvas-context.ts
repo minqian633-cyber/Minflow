@@ -4,6 +4,7 @@ import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams, Workf
 
 const MAX_CONTEXT_NODES = 80;
 const MAX_SUMMARY_IMAGE_URL_LENGTH = 8_192;
+const MAX_AGENT_IMAGE_MODEL_LENGTH = 120;
 
 function getPrompt(node: WorkflowCanvasNode) {
   if (node.data.kind === "text") {
@@ -40,17 +41,83 @@ function summarizeReferences(node: WorkflowCanvasNode): AgentNodeReferenceSummar
   }));
 }
 
-function summarizeImageGenerationSettings(params: WorkflowImageParams): AgentImageGenerationSettings {
-  return {
-    model: params.model,
-    aspectRatio: params.aspectRatio,
-    quality: params.quality,
-    resolution: params.resolution,
-    multiplier:
-      params.multiplier === "1x" || params.multiplier === "2x" || params.multiplier === "4x" || params.multiplier === "8x"
-        ? params.multiplier
-        : undefined,
-  };
+function sanitizeAgentImageModel(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  const model = value.trim();
+  if (!model || model.length > MAX_AGENT_IMAGE_MODEL_LENGTH) return undefined;
+  if (model.toLowerCase().startsWith("local-")) return undefined;
+  return model;
+}
+
+function sanitizeAgentImageAspectRatio(value: unknown) {
+  switch (value) {
+    case "auto":
+    case "1:1":
+    case "3:4":
+    case "4:3":
+    case "2:3":
+    case "3:2":
+    case "4:5":
+    case "5:4":
+    case "16:9":
+    case "9:16":
+    case "21:9":
+    case "9:21":
+      return value;
+    default:
+      return undefined;
+  }
+}
+
+function sanitizeAgentImageQuality(value: unknown): AgentImageGenerationSettings["quality"] | undefined {
+  switch (value) {
+    case "low":
+    case "medium":
+    case "high":
+      return value;
+    default:
+      return undefined;
+  }
+}
+
+function sanitizeAgentImageResolution(value: unknown): AgentImageGenerationSettings["resolution"] | undefined {
+  switch (value) {
+    case "1k":
+    case "2k":
+    case "4k":
+      return value;
+    default:
+      return undefined;
+  }
+}
+
+function sanitizeAgentImageMultiplier(value: unknown): AgentImageGenerationSettings["multiplier"] | undefined {
+  switch (value) {
+    case "1x":
+    case "2x":
+    case "4x":
+    case "8x":
+      return value;
+    default:
+      return undefined;
+  }
+}
+
+function summarizeImageGenerationSettings(params: WorkflowImageParams): AgentImageGenerationSettings | undefined {
+  const settings: AgentImageGenerationSettings = {};
+  const model = sanitizeAgentImageModel(params.model);
+  const aspectRatio = sanitizeAgentImageAspectRatio(params.aspectRatio);
+  const quality = sanitizeAgentImageQuality(params.quality);
+  const resolution = sanitizeAgentImageResolution(params.resolution);
+  const multiplier = sanitizeAgentImageMultiplier(params.multiplier);
+
+  if (model) settings.model = model;
+  if (aspectRatio) settings.aspectRatio = aspectRatio;
+  if (quality) settings.quality = quality;
+  if (resolution) settings.resolution = resolution;
+  if (multiplier) settings.multiplier = multiplier;
+
+  return Object.keys(settings).length > 0 ? settings : undefined;
 }
 
 function isUsableImageUrl(value: unknown) {
@@ -161,6 +228,7 @@ function summarizeNode(node: WorkflowCanvasNode): AgentCanvasNodeSummary {
 
   const params = node.data.params as WorkflowImageParams;
   const usableImage = resolveUsableImage(node);
+  const imageGenerationSettings = summarizeImageGenerationSettings(params);
   const hasAnyImageSignal =
     Boolean(params.sourceImageUrl || params.sourceImageArtifactId) ||
     (node.data.outputs ?? []).some((output) => output.kind === "image" && output.artifactIds.length > 0) ||
@@ -170,7 +238,7 @@ function summarizeNode(node: WorkflowCanvasNode): AgentCanvasNodeSummary {
   return {
     ...baseSummary,
     visualBrief: node.data.visualBrief,
-    imageGenerationSettings: summarizeImageGenerationSettings(params),
+    ...(imageGenerationSettings ? { imageGenerationSettings } : {}),
     imageSummary: {
       imageName: params.sourceImageName || undefined,
       hasImage: hasAnyImageSignal,
