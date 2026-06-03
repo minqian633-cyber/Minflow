@@ -65,6 +65,7 @@ import { exportImageCropToBlob } from "./crop/crop-export";
 import { buildImageCropOperation } from "./crop/crop-operation";
 import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "./crop/crop-geometry";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
+import { buildImageOutpaintOperation, type OutpaintOperationImageInput } from "./expand/outpaint-operation";
 import type { ExpandAspectPreset, ExpandMargins, ExpandRect, ExpandSize } from "./expand/expand-geometry";
 import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
 import AssistantPanel from "./AssistantPanel";
@@ -8798,22 +8799,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       const prompt = input.prompt.trim();
       const displayPrompt = prompt || "根据原图自然扩展画面";
       const aspectRatio = getOutpaintAspectRatioLabel(input.targetFrameRect, input.aspectRatioPreset, imageParams.aspectRatio);
-      const inputArtifactIds = [imageParams.sourceImageArtifactId || generationTargetNode.id].filter((id): id is string => Boolean(id));
-      const historyParams = {
-        editMode: "outpaint",
-        sourceNodeId: generationTargetNode.id,
-        sourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
-        sourceImageArtifactId: imageParams.sourceImageArtifactId,
-        sourceFrameSize: input.sourceFrameSize,
-        targetFrameRect: input.targetFrameRect,
-        expandMargins: input.marginsCanvas,
-        targetAspectRatio: aspectRatio,
-        aspectRatioPreset: input.aspectRatioPreset,
-        model: input.model,
-        resolution: input.resolution,
-        count,
-        prompt: displayPrompt,
-      };
 
       showNotice("扩图生成中，正在创建统一目标画布和合并 mask。");
 
@@ -8870,18 +8855,10 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         }
 
         const generatedAt = Date.now();
-        let historyFailureNoticeShown = false;
-        const generatedResults = await Promise.all(
+        const preparedResults: OutpaintOperationImageInput[] = await Promise.all(
           generatedImages.map(async (generatedImage, index) => {
-            const resultNode = createWorkflowNode(
-              "image",
-              {
-                x: generationTargetNode.position.x + input.targetFrameRect.x + index * (input.targetFrameRect.width + REDRAW_RESULT_NODE_GAP),
-                y: generationTargetNode.position.y + input.targetFrameRect.y,
-              },
-              generationBeforeSnapshot.nodes.length + index
-            );
-            const imageName = generatedImages.length > 1 ? `outpaint-${generatedAt}-${index + 1}.png` : `outpaint-${generatedAt}.png`;
+            const imageName =
+              generatedImages.length > 1 ? `outpaint-${generatedAt}-${index + 1}.png` : `outpaint-${generatedAt}.png`;
             const dimensions = {
               width: generatedImage.width,
               height: generatedImage.height,
@@ -8899,169 +8876,75 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
               displayUrl = generatedImage.imageUrl;
             }
 
-            const completedAt = new Date().toISOString();
-            const artifact: WorkflowArtifact = {
-              id: imageArtifactId || `artifact-${resultNode.id}-outpaint-${generatedAt}-${index + 1}`,
-              kind: "image",
-              label: imageName,
-              createdAt: completedAt,
-              sourceNodeId: resultNode.id,
-              sourceOutputId: "image",
-              url: displayUrl,
+            return {
+              imageUrl: generatedImage.imageUrl,
+              displayUrl,
+              imageName,
+              imageArtifactId,
               width: fallbackDimensions.width,
               height: fallbackDimensions.height,
-              metadata: {
-                ...(imageArtifactId ? { storage: "indexeddb" } : {}),
-                ...(generatedImage.metadata ?? {}),
-                sourceKind: "generated",
-                editMode: "outpaint",
-                sourceNodeId: generationTargetNode.id,
-                resultNodeId: resultNode.id,
-                sourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
-                sourceImageArtifactId: imageParams.sourceImageArtifactId,
-                sourceFrameSize: input.sourceFrameSize,
-                targetFrameRect: input.targetFrameRect,
-                expandMargins: input.marginsCanvas,
-                targetAspectRatio: aspectRatio,
-                aspectRatioPreset: input.aspectRatioPreset,
-                userPrompt: displayPrompt,
-                sourcePrompt: displayPrompt,
-                sourceModelName: input.model,
-                resolution: input.resolution,
-                count,
-                batchIndex: index + 1,
-                batchCount: generatedImages.length,
-              },
+              sourceRectInOutput: generatedImage.sourceRectInOutput,
+              metadata: generatedImage.metadata,
+              completedAt: new Date().toISOString(),
             };
-            const historyEntry: WorkflowNodeRunHistoryEntry = {
-              id: `${runId}-${index + 1}`,
-              status: "success",
-              startedAt,
-              completedAt,
-              inputArtifactIds,
-              outputArtifactIds: [artifact.id],
-              message: "扩图完成",
-            };
-            const resultParams: WorkflowImageParams = {
-              ...(resultNode.data.params as WorkflowImageParams),
-              prompt: displayPrompt,
-              model: input.model,
-              sourceKind: "generated",
-              sourcePrompt: displayPrompt,
-              sourceModelName: input.model,
-              sourceImageUrl: displayUrl,
-              sourceImageName: imageName,
-              sourceImageArtifactId: imageArtifactId,
-              sourceImageWidth: fallbackDimensions.width,
-              sourceImageHeight: fallbackDimensions.height,
-              aspectRatio,
-              quality: imageParams.quality,
-              resolution: input.resolution,
-              multiplier: `${count}x`,
-              price: imageParams.price,
-              displayImageWidth: input.targetFrameRect.width,
-              displayImageHeight: input.targetFrameRect.height,
-            };
-            const node: WorkflowCanvasNode = {
-              ...resultNode,
-              selected: index === 0,
-              data: {
-                ...resultNode.data,
-                status: "success",
-                runningStartedAt: undefined,
-                canCancelGeneration: false,
-                params: resultParams,
-                artifacts: [artifact],
-                history: [historyEntry],
-                outputs: updateNodeOutputArtifacts(resultNode.data.outputs, "image", [artifact.id]),
-                error: undefined,
-                visualOperation: "outpaint",
-                sourceNodeId: generationTargetNode.id,
-                sourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
-                sourceRectInOutput: generatedImage.sourceRectInOutput,
-                expandMargins: input.marginsCanvas,
-                marginsPixels: generatedImage.metadata?.marginsPixels,
-              },
-            };
-            const edge: WorkflowCanvasEdge = {
-              id: `edge-${generationTargetNode.id}-${resultNode.id}-${Date.now()}-${index + 1}`,
-              source: generationTargetNode.id,
-              sourceHandle: "right",
-              target: resultNode.id,
-              targetHandle: "left",
-              type: "workflow",
-              animated: false,
-            };
-
-            void historyService
-              .createHistoryItem({
-                canvasId: activeCanvasId,
-                mediaType: "image",
-                status: "success",
-                source: "image_to_image",
-                title: generatedImages.length > 1 ? `${generationTargetNode.data.title} 扩图结果 ${index + 1}` : imageName,
-                url: generatedImage.imageUrl,
-                thumbnailUrl: generatedImage.imageUrl,
-                previewUrl: generatedImage.imageUrl,
-                nodeId: resultNode.id,
-                runId,
-                assetId: imageArtifactId ?? null,
-                prompt: displayPrompt,
-                modelName: input.model,
-                params: {
-                  ...historyParams,
-                  ...(artifact.metadata ?? {}),
-                  resultNodeId: resultNode.id,
-                },
-                width: fallbackDimensions.width,
-                height: fallbackDimensions.height,
-              })
-              .catch((error) => {
-                console.warn("[workflow-canvas] failed to create outpaint history item", {
-                  nodeId: resultNode.id,
-                  runId,
-                  batchIndex: index + 1,
-                  error: error instanceof Error ? error.message : String(error),
-                });
-                if (!historyFailureNoticeShown) {
-                  historyFailureNoticeShown = true;
-                  showNotice("扩图已完成，但历史库写入失败。");
-                }
-              })
-              .finally(() => {
-                historyListCacheRef.current.clear();
-                if (activeModal === "history") void refreshHistory({ force: true });
-              });
-
-            return { node, edge, artifact };
           })
         );
 
-        const nextEdges = generatedResults.reduce((edges, result) => addEdge(result.edge, edges), generationBeforeSnapshot.edges);
-        const nextNodes = generatedResults.reduce(
-          (nodes, result) => ensureReferenceForEdge(nodes, result.edge),
-          [
-            ...generationBeforeSnapshot.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })),
-            ...generatedResults.map((result) => result.node),
-          ]
-        );
-        const selectedResultNodeId = generatedResults[0]?.node.id ?? null;
-        const historyAfterSnapshot = createCanvasSnapshotRef.current(nextNodes, nextEdges, {
-          selectedNodeId: selectedResultNodeId,
-          selectedNodeIds: selectedResultNodeId ? [selectedResultNodeId] : [],
-          selectedEdgeIds: [],
+        const createOutpaintImageNode = (position: { x: number; y: number }, index: number) =>
+          createWorkflowNode("image", position, index);
+        const addOutpaintEdge = (outpaintEdge: WorkflowCanvasEdge, currentEdges: WorkflowCanvasEdge[]) =>
+          addEdge(outpaintEdge, currentEdges);
+        const operation = buildImageOutpaintOperation({
+          activeCanvasId,
+          beforeSnapshot: generationBeforeSnapshot,
+          sourceNode: generationTargetNode,
+          sourceImageParams: imageParams,
+          safeSourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
+          sourceFrameSize: input.sourceFrameSize,
+          targetFrameRect: input.targetFrameRect,
+          marginsCanvas: input.marginsCanvas,
+          aspectRatioPreset: input.aspectRatioPreset,
+          model: input.model,
+          resolution: input.resolution,
+          requestedCount: count,
+          displayPrompt,
+          aspectRatio,
+          generatedAt,
+          runId,
+          startedAt,
+          resultNodeGap: REDRAW_RESULT_NODE_GAP,
+          visualOperation: "outpaint",
+          results: preparedResults,
+          createImageNode: createOutpaintImageNode,
+          addOutpaintEdge,
+          ensureReferenceForOutpaintEdge: ensureReferenceForEdge,
+          createSnapshot: (snapshotNodes, snapshotEdges, selection) =>
+            createCanvasSnapshotRef.current(snapshotNodes, snapshotEdges, selection),
+        });
+        let historyFailureNoticeShown = false;
+        operation.historyItemPayloads.forEach((historyItem) => {
+          void historyService
+            .createHistoryItem(historyItem.payload)
+            .catch((error) => {
+              console.warn("[workflow-canvas] failed to create outpaint history item", {
+                nodeId: historyItem.nodeId,
+                runId,
+                batchIndex: historyItem.batchIndex,
+                error: error instanceof Error ? error.message : String(error),
+              });
+              if (!historyFailureNoticeShown) {
+                historyFailureNoticeShown = true;
+                showNotice("扩图已完成，但历史库写入失败。");
+              }
+            })
+            .finally(() => {
+              historyListCacheRef.current.clear();
+              if (activeModal === "history") void refreshHistory({ force: true });
+            });
         });
 
-        applyCanvasStateChange(
-          generatedResults.length > 1 ? `扩图接出 ${generatedResults.length} 张图片` : "扩图接出图片",
-          historyAfterSnapshot,
-          generationBeforeSnapshot
-        );
-        showNotice(
-          generatedResults.length > 1
-            ? `扩图完成，已从原图接出 ${generatedResults.length} 张结果。`
-            : "扩图完成，已从原图接出新图片节点。"
-        );
+        applyCanvasStateChange(operation.historyLabel, operation.afterSnapshot, generationBeforeSnapshot);
+        showNotice(operation.noticeMessage);
       } catch (error) {
         const message = normalizeWorkflowRunErrorMessage(error, "扩图生成失败，请稍后重试。");
         showNotice(message);
