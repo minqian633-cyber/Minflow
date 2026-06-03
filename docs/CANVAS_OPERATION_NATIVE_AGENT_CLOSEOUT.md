@@ -39,6 +39,8 @@ Current recommendation:
   Added stable-source preflight for relevant native Agent image references before request construction.
 - `a468843 fix: preserve redraw overlay on failure`
   Preserved or restored the source Redraw overlay after Redraw request failure.
+- `8a1b13b fix: derive stale codex shim status`
+  Fixed the existing Codex Agent hook lint issue by deriving `effectiveError` and `effectiveStatus` instead of synchronously setting state inside an effect.
 
 ## Current Extracted File Boundaries
 
@@ -115,7 +117,7 @@ This phase should not continue into:
 - Canvas Command Executor work.
 - Large `src/features` directory moves.
 - Image layering.
-- Codex Agent lint fixes.
+- Further Codex Agent behavior changes beyond the completed lint-only hook cleanup.
 - Treating provider or relay API instability as a code regression.
 - Unifying Crop, Outpaint, Redraw, and Image Generation semantics just for consistency.
 
@@ -128,9 +130,9 @@ The canvas tools intentionally keep different semantics:
 
 ## Remaining Independent Issues
 
-- `npm run lint` still fails on an existing Codex Agent hook issue:
-  `src/components/workflow/agent/use-codex-sidecar-agent.ts:1950`
-  `react-hooks/set-state-in-effect`
+- The previous Codex Agent hook lint issue was fixed after the closeout in `8a1b13b fix: derive stale codex shim status`.
+  The fix touched only `src/components/workflow/agent/use-codex-sidecar-agent.ts` and replaced the stale Codex shim ENOENT correction effect with `effectiveError` / `effectiveStatus` derivation.
+  `npm.cmd run lint` is now fully green. This lint-only cleanup did not affect Canvas Operation, Native Canvas Agent, provider/API behavior, or lint configuration.
 - Relay API or provider success-rate instability remains an environment concern and was not treated as a phase code regression.
 - Future product features should be opened as separate tasks and should not be mixed into this phase.
 
@@ -156,6 +158,8 @@ The recent phase baseline includes:
 - `node scripts/verify-visual-route-e2e.mjs`
 - `node scripts/verify-canvas-agent-chat-persistence.mjs`
 - `npm.cmd run verify:canvas-history`
+- `npx.cmd eslint src/components/workflow/agent/use-codex-sidecar-agent.ts`
+- `npm.cmd run lint` now passes fully after `8a1b13b`
 - `npx.cmd tsc --noEmit`
 - `npm.cmd run build`
 - `git diff --check`
