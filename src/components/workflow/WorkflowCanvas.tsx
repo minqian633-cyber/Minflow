@@ -73,6 +73,7 @@ import { executeRedrawCommand } from "./redraw/redraw-command-executor";
 import { executeOutpaintCommand } from "./expand/outpaint-command-executor";
 import { planOutpaintCommandDryRun } from "./expand/outpaint-command-dry-run";
 import {
+  buildImageGenerationCommandFailureStatePatch,
   buildImageGenerationCommandRunningStatePatch,
   buildImageGenerationCommandSuccessOperation,
   executeImageGenerationCommand,
@@ -9068,37 +9069,24 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
               if (activeModal === "history") void refreshHistory({ force: true });
             });
         }
-        setNodes((current) =>
-          current.map((currentNode) =>
-            currentNode.id === generationTargetNode.id && currentNode.data.kind === "image"
-              ? {
-                  ...currentNode,
-                  data: {
-                    ...currentNode.data,
-                    status: cancelled ? getImageNodeRestingStatus(currentNode) : "error",
-                    runningStartedAt: undefined,
-                    canCancelGeneration: false,
-                    history: upsertNodeHistoryEntry(currentNode.data.history ?? [], {
-                      id: runId,
-                      status: cancelled ? "cancelled" : "error",
-                      startedAt: historyStartedAt,
-                      completedAt,
-                      inputArtifactIds,
-                      outputArtifactIds: [],
-                      message: finalMessageSafe,
-                    }),
-                    error: cancelled
-                      ? undefined
-                      : {
-                          message: finalMessageSafe,
-                          code: "image_generation_failed",
-                          at: completedAt,
-                        },
-                  },
-                }
-              : currentNode
-          )
-        );
+        const { patchNodes: patchFailureNodes } = buildImageGenerationCommandFailureStatePatch({
+          targetNodeId: generationTargetNode.id,
+          runId,
+          historyStartedAt,
+          completedAt,
+          inputArtifactIds,
+          finalMessage: finalMessageSafe,
+          cancelled,
+          adapters: {
+            failureStateBuilderAdapter: {
+              kind: "failure-state-builder",
+              canBuildFailureStatePatch: true,
+              getRestingStatus: getImageNodeRestingStatus,
+              upsertNodeHistoryEntry,
+            },
+          },
+        });
+        setNodes(patchFailureNodes);
         showNotice(finalMessageSafe);
         if (!cancelled) {
           throw error instanceof Error ? error : new Error(finalMessageSafe);

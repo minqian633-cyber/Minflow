@@ -49,6 +49,13 @@ export type ImageGenerationRunningStateBuilderAdapter = {
   upsertNodeHistoryEntry?: Parameters<typeof buildImageGenerationSuccessOperation>[0]["upsertNodeHistoryEntry"];
 };
 
+export type ImageGenerationFailureStateBuilderAdapter = {
+  kind: "failure-state-builder";
+  canBuildFailureStatePatch: boolean;
+  getRestingStatus?: (node: WorkflowCanvasNode) => WorkflowCanvasNode["data"]["status"];
+  upsertNodeHistoryEntry?: Parameters<typeof buildImageGenerationSuccessOperation>[0]["upsertNodeHistoryEntry"];
+};
+
 export type ImageGenerationSuccessOperationBuilderAdapter = {
   kind: "success-operation-builder";
   canBuildSuccessOperation: boolean;
@@ -75,6 +82,7 @@ export type ImageGenerationCommandExecutorAdapters = {
   resultAssetAdapter?: ImageGenerationResultAssetAdapter;
   successPayloadBuilderAdapter?: ImageGenerationSuccessPayloadBuilderAdapter;
   runningStateBuilderAdapter?: ImageGenerationRunningStateBuilderAdapter;
+  failureStateBuilderAdapter?: ImageGenerationFailureStateBuilderAdapter;
   successOperationBuilderAdapter?: ImageGenerationSuccessOperationBuilderAdapter;
   clockAdapter?: ImageGenerationExecutorClockAdapter;
   idAdapter?: ImageGenerationExecutorIdAdapter;
@@ -92,6 +100,7 @@ export type ImageGenerationExecutorAdapterDiagnostic = {
   hasResultAssetAdapter: boolean;
   hasSuccessPayloadBuilderAdapter: boolean;
   hasRunningStateBuilderAdapter: boolean;
+  hasFailureStateBuilderAdapter: boolean;
   hasSuccessOperationBuilderAdapter: boolean;
   hasClockAdapter: boolean;
   hasIdAdapter: boolean;
@@ -254,6 +263,31 @@ export type ImageGenerationCommandRunningStatePatchResult = {
   diagnostic: ImageGenerationCommandRunningStatePatchDiagnostic;
 };
 
+export type ImageGenerationCommandFailureStatePatchInput = {
+  targetNodeId: string;
+  runId: string;
+  historyStartedAt: string;
+  completedAt: string;
+  inputArtifactIds: string[];
+  finalMessage: string;
+  cancelled: boolean;
+  adapters: {
+    failureStateBuilderAdapter: ImageGenerationFailureStateBuilderAdapter;
+  };
+};
+
+export type ImageGenerationCommandFailureStatePatchDiagnostic = {
+  runId: string;
+  targetNodeId: string;
+  inputArtifactCount: number;
+  cancelled: boolean;
+};
+
+export type ImageGenerationCommandFailureStatePatchResult = {
+  patchNodes: (nodes: WorkflowCanvasNode[]) => WorkflowCanvasNode[];
+  diagnostic: ImageGenerationCommandFailureStatePatchDiagnostic;
+};
+
 export type ImageGenerationCommandSuccessOperationInput = {
   beforeSnapshot: CanvasSnapshot;
   currentSnapshot: CanvasSnapshot;
@@ -324,6 +358,7 @@ function createAdapterDiagnostic(
   const hasResultAssetAdapter = Boolean(adapters?.resultAssetAdapter?.canPrepareRemoteResultAsset);
   const hasSuccessPayloadBuilderAdapter = Boolean(adapters?.successPayloadBuilderAdapter?.canBuildSuccessPayload);
   const hasRunningStateBuilderAdapter = Boolean(adapters?.runningStateBuilderAdapter?.canBuildRunningStatePatch);
+  const hasFailureStateBuilderAdapter = Boolean(adapters?.failureStateBuilderAdapter?.canBuildFailureStatePatch);
   const hasSuccessOperationBuilderAdapter = Boolean(adapters?.successOperationBuilderAdapter?.canBuildSuccessOperation);
   const hasClockAdapter = Boolean(adapters?.clockAdapter?.canProvideTimestamp);
   const hasIdAdapter = Boolean(adapters?.idAdapter?.canProvideRunId);
@@ -333,6 +368,7 @@ function createAdapterDiagnostic(
   if (!hasResultAssetAdapter) warnings.push("missing-result-asset-adapter");
   if (!hasSuccessPayloadBuilderAdapter) warnings.push("missing-success-payload-builder-adapter");
   if (!hasRunningStateBuilderAdapter) warnings.push("missing-running-state-builder-adapter");
+  if (!hasFailureStateBuilderAdapter) warnings.push("missing-failure-state-builder-adapter");
   if (!hasSuccessOperationBuilderAdapter) warnings.push("missing-success-operation-builder-adapter");
   if (!hasClockAdapter) warnings.push("missing-clock-adapter");
   if (!hasIdAdapter) warnings.push("missing-id-adapter");
@@ -343,6 +379,7 @@ function createAdapterDiagnostic(
     hasResultAssetAdapter,
     hasSuccessPayloadBuilderAdapter,
     hasRunningStateBuilderAdapter,
+    hasFailureStateBuilderAdapter,
     hasSuccessOperationBuilderAdapter,
     hasClockAdapter,
     hasIdAdapter,
@@ -586,6 +623,17 @@ function requireRunningStateBuilderAdapter(adapter: ImageGenerationRunningStateB
   };
 }
 
+function requireFailureStateBuilderAdapter(adapter: ImageGenerationFailureStateBuilderAdapter) {
+  if (!adapter.canBuildFailureStatePatch) throw new Error("图片生成失败态构造适配器不可用。");
+  if (!adapter.getRestingStatus) throw new Error("图片生成失败态静止状态适配器不可用。");
+  if (!adapter.upsertNodeHistoryEntry) throw new Error("图片生成失败态节点历史适配器不可用。");
+
+  return {
+    getRestingStatus: adapter.getRestingStatus,
+    upsertNodeHistoryEntry: adapter.upsertNodeHistoryEntry,
+  };
+}
+
 function requireSuccessOperationBuilderAdapter(adapter: ImageGenerationSuccessOperationBuilderAdapter) {
   if (!adapter.canBuildSuccessOperation) throw new Error("图片生成成功操作构造适配器不可用。");
   if (!adapter.createSnapshot) throw new Error("图片生成快照适配器不可用。");
@@ -599,6 +647,51 @@ function requireSuccessOperationBuilderAdapter(adapter: ImageGenerationSuccessOp
     upsertNodeArtifact: adapter.upsertNodeArtifact,
     upsertNodeHistoryEntry: adapter.upsertNodeHistoryEntry,
     updateNodeOutputArtifacts: adapter.updateNodeOutputArtifacts,
+  };
+}
+
+export function buildImageGenerationCommandFailureStatePatch(
+  input: ImageGenerationCommandFailureStatePatchInput
+): ImageGenerationCommandFailureStatePatchResult {
+  const failureStateBuilderAdapter = requireFailureStateBuilderAdapter(input.adapters.failureStateBuilderAdapter);
+
+  return {
+    patchNodes: (nodes) =>
+      nodes.map((currentNode) =>
+        currentNode.id === input.targetNodeId && currentNode.data.kind === "image"
+          ? {
+              ...currentNode,
+              data: {
+                ...currentNode.data,
+                status: input.cancelled ? failureStateBuilderAdapter.getRestingStatus(currentNode) : "error",
+                runningStartedAt: undefined,
+                canCancelGeneration: false,
+                history: failureStateBuilderAdapter.upsertNodeHistoryEntry(currentNode.data.history ?? [], {
+                  id: input.runId,
+                  status: input.cancelled ? "cancelled" : "error",
+                  startedAt: input.historyStartedAt,
+                  completedAt: input.completedAt,
+                  inputArtifactIds: input.inputArtifactIds,
+                  outputArtifactIds: [],
+                  message: input.finalMessage,
+                }),
+                error: input.cancelled
+                  ? undefined
+                  : {
+                      message: input.finalMessage,
+                      code: "image_generation_failed",
+                      at: input.completedAt,
+                    },
+              },
+            }
+          : currentNode
+      ),
+    diagnostic: {
+      runId: input.runId,
+      targetNodeId: input.targetNodeId,
+      inputArtifactCount: input.inputArtifactIds.length,
+      cancelled: input.cancelled,
+    },
   };
 }
 

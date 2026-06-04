@@ -42,6 +42,7 @@ for (const typeName of ["CanvasCommand", "GenerateImageCanvasCommand"]) {
 for (const executorExport of [
   "executeImageGenerationCommandPilot",
   "executeImageGenerationCommand",
+  "buildImageGenerationCommandFailureStatePatch",
   "buildImageGenerationCommandRunningStatePatch",
   "buildImageGenerationCommandSuccessOperation",
   "executeImageGenerationCommandDryRunIntegration",
@@ -53,6 +54,9 @@ for (const executorExport of [
   "ImageGenerationCommandExecutionInput",
   "ImageGenerationCommandExecutionResult",
   "ImageGenerationCommandExecutionDiagnostic",
+  "ImageGenerationCommandFailureStatePatchInput",
+  "ImageGenerationCommandFailureStatePatchResult",
+  "ImageGenerationCommandFailureStatePatchDiagnostic",
   "ImageGenerationCommandRunningStatePatchInput",
   "ImageGenerationCommandRunningStatePatchResult",
   "ImageGenerationCommandRunningStatePatchDiagnostic",
@@ -69,6 +73,7 @@ for (const adapterType of [
   "ImageGenerationResultAssetAdapter",
   "ImageGenerationSuccessPayloadBuilderAdapter",
   "ImageGenerationRunningStateBuilderAdapter",
+  "ImageGenerationFailureStateBuilderAdapter",
   "ImageGenerationSuccessOperationBuilderAdapter",
   "ImageGenerationExecutorClockAdapter",
   "ImageGenerationExecutorIdAdapter",
@@ -133,6 +138,8 @@ for (const realExecutionNeedle of [
   "buildImageGenerationSuccessPayload",
   "buildImageGenerationCommandRunningStatePatch",
   "requireRunningStateBuilderAdapter",
+  "buildImageGenerationCommandFailureStatePatch",
+  "requireFailureStateBuilderAdapter",
   "buildImageGenerationSuccessOperation",
   "requireSuccessOperationBuilderAdapter",
   "requestImageGenerationWithFetch",
@@ -159,13 +166,19 @@ const runningPatchDiagnosticTypeSource = getBetween(
   "export type ImageGenerationCommandRunningStatePatchResult",
   "image generation running state patch diagnostic type"
 );
+const failurePatchDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type ImageGenerationCommandFailureStatePatchDiagnostic",
+  "export type ImageGenerationCommandFailureStatePatchResult",
+  "image generation failure state patch diagnostic type"
+);
 const successOperationDiagnosticTypeSource = getBetween(
   executorSource,
   "export type ImageGenerationCommandSuccessOperationDiagnostic",
   "export type ImageGenerationCommandSuccessOperationResult",
   "image generation success operation diagnostic type"
 );
-const diagnosticSafetySource = `${pilotDiagnosticTypeSource}\n${executionDiagnosticTypeSource}\n${runningPatchDiagnosticTypeSource}\n${successOperationDiagnosticTypeSource}`;
+const diagnosticSafetySource = `${pilotDiagnosticTypeSource}\n${executionDiagnosticTypeSource}\n${runningPatchDiagnosticTypeSource}\n${failurePatchDiagnosticTypeSource}\n${successOperationDiagnosticTypeSource}`;
 
 for (const leakNeedle of [
   "rawUrl",
@@ -210,6 +223,7 @@ assert(
 );
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandSuccessOperation", "WorkflowCanvas should import image generation success operation wrapper");
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandRunningStatePatch", "WorkflowCanvas should import image generation running patch wrapper");
+assertIncludes(workflowCanvasSource, "buildImageGenerationCommandFailureStatePatch", "WorkflowCanvas should import image generation failure patch wrapper");
 assertIncludes(workflowCanvasSource, "executeImageGenerationCommand", "WorkflowCanvas should import real image generation executor");
 assertNotIncludes(
   workflowCanvasSource,
@@ -225,6 +239,10 @@ const runningPatchStart = runImageGenerationSource.indexOf("imageGenerationContr
 const runningPatchEnd = runImageGenerationSource.indexOf("const historySource = resolvedImageUrls.length", runningPatchStart);
 assert(runningPatchStart > 0 && runningPatchEnd > runningPatchStart, "runImageGeneration should have an isolated running patch section");
 const runningPatchSource = runImageGenerationSource.slice(runningPatchStart, runningPatchEnd);
+const failurePatchStart = runImageGenerationSource.indexOf("const { patchNodes: patchFailureNodes }");
+const failurePatchEnd = runImageGenerationSource.indexOf("showNotice(finalMessageSafe)", failurePatchStart);
+assert(failurePatchStart > 0 && failurePatchEnd > failurePatchStart, "runImageGeneration should have an isolated failure patch section");
+const failurePatchSource = runImageGenerationSource.slice(failurePatchStart, failurePatchEnd);
 
 assertIncludes(runImageGenerationSource, "await executeImageGenerationCommand({", "WorkflowCanvas should delegate image generation payload execution");
 assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "WorkflowCanvas should keep history writes");
@@ -236,6 +254,15 @@ assertIncludes(
 assertIncludes(runningPatchSource, "setNodes(patchRunningNodes)", "WorkflowCanvas should still apply running patch");
 assertNotIncludes(runningPatchSource, "current.map((currentNode)", "WorkflowCanvas should not build running patch inline");
 assertNotIncludes(runningPatchSource, 'status: "running"', "WorkflowCanvas should not own running node status patch");
+assertIncludes(
+  failurePatchSource,
+  "buildImageGenerationCommandFailureStatePatch({",
+  "WorkflowCanvas should delegate failure patch construction"
+);
+assertIncludes(failurePatchSource, "setNodes(patchFailureNodes)", "WorkflowCanvas should still apply failure patch");
+assertNotIncludes(failurePatchSource, "current.map((currentNode)", "WorkflowCanvas should not build failure patch inline");
+assertNotIncludes(failurePatchSource, 'status: cancelled ?', "WorkflowCanvas should not own failure node status patch");
+assertNotIncludes(failurePatchSource, "error: cancelled", "WorkflowCanvas should not own failure node error patch");
 assertIncludes(
   runImageGenerationSource,
   "buildImageGenerationCommandSuccessOperation({",
@@ -263,6 +290,7 @@ for (const movedNeedle of [
 
 for (const callerOwnedNeedle of [
   "setNodes(patchRunningNodes)",
+  "setNodes(patchFailureNodes)",
   "buildImageGenerationCommandSuccessOperation({",
   "historyService",
   "applyCanvasStateChange(operation.historyLabel",
