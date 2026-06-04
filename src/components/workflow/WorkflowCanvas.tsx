@@ -142,6 +142,7 @@ import {
   type CanvasSnapshot,
 } from "./canvas-history";
 import { createHistorySuccessWriteRequest } from "./canvas-history-requests";
+import { createHistoryWriteFailureNotice, createSafeErrorDiagnostic } from "./canvas-operation-notices";
 import { createWorkflowCanvasSnapshotWithDefaults } from "./canvas-snapshot";
 import {
   cleanupWorkflowCanvasGroups,
@@ -8613,9 +8614,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             console.warn("[workflow-canvas] failed to create crop history item", {
               nodeId: operation.cropNodeId,
               runId,
-              error: error instanceof Error ? error.message : String(error),
+              ...createSafeErrorDiagnostic(error),
             });
-            showNotice("裁剪已完成，但历史库写入失败。");
+            showNotice(createHistoryWriteFailureNotice("crop"));
           })
           .finally(() => {
             historyListCacheRef.current.clear();
@@ -8813,11 +8814,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
                 nodeId: historyItem.nodeId,
                 runId,
                 batchIndex: historyItem.batchIndex,
-                error: error instanceof Error ? error.message : String(error),
+                ...createSafeErrorDiagnostic(error),
               });
               if (!historyFailureNoticeShown) {
                 historyFailureNoticeShown = true;
-                showNotice("扩图已完成，但历史库写入失败。");
+                showNotice(createHistoryWriteFailureNotice("outpaint"));
               }
             })
             .finally(() => {
