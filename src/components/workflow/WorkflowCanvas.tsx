@@ -86,7 +86,12 @@ import {
 } from "./image-edit-mode";
 import {
   createCanvasSelectionSnapshot,
+  getActiveEditPaneSelection,
   getPrimarySelectedImageNode,
+  shouldClearAgentImageReferencesOnPaneClick,
+  shouldClearRedrawModeOnPaneClick,
+  shouldOpenAddMenuForPaneClick,
+  shouldPreserveActiveEditSelectionOnPaneClick,
   shouldPreserveSelectionForActiveEditMode,
   shouldRestoreActiveEditSelectionOnEmptySelection,
 } from "./canvas-selection";
@@ -9762,8 +9767,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           }
 
           const activeImageEditNodeId = activeImageEditModeState.activeNodeId;
-          if (activeImageEditNodeId) {
-            applyCanvasSelectionState([activeImageEditNodeId], []);
+          if (shouldPreserveActiveEditSelectionOnPaneClick(activeImageEditNodeId)) {
+            const activeEditSelection = getActiveEditPaneSelection(activeImageEditNodeId);
+            applyCanvasSelectionState(activeEditSelection.nodeIds, activeEditSelection.edgeIds);
             setSelectedGroupId(null);
             setAddMenuPosition(null);
             setReferenceMenu(null);
@@ -9772,17 +9778,20 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             return;
           }
 
+          const shouldClearAgentReferences = shouldClearAgentImageReferencesOnPaneClick(agentImageReferencesPinned);
+          const shouldOpenAddMenu = shouldOpenAddMenuForPaneClick(event.detail);
+          const shouldClearRedrawMode = shouldClearRedrawModeOnPaneClick(activeImageEditNodeId);
           setSelectedGroupId(null);
-          if (event.detail === 2) {
-            if (!agentImageReferencesPinned) setAgentImageReferenceNodeIds([]);
-            setActiveRedrawNodeId(null);
+          if (shouldOpenAddMenu) {
+            if (shouldClearAgentReferences) setAgentImageReferenceNodeIds([]);
+            if (shouldClearRedrawMode) setActiveRedrawNodeId(null);
             setAddMenuPosition({ x: event.clientX, y: event.clientY });
             setReferenceMenu(null);
             setImageContextMenu(null);
             return;
           }
-          if (!agentImageReferencesPinned) setAgentImageReferenceNodeIds([]);
-          setActiveRedrawNodeId(null);
+          if (shouldClearAgentReferences) setAgentImageReferenceNodeIds([]);
+          if (shouldClearRedrawMode) setActiveRedrawNodeId(null);
           setAddMenuPosition(null);
           setReferenceMenu(null);
           setImageContextMenu(null);
