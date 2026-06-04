@@ -141,6 +141,7 @@ import {
   type CanvasSelectionSnapshot,
   type CanvasSnapshot,
 } from "./canvas-history";
+import { createHistorySuccessWriteRequest } from "./canvas-history-requests";
 import { createWorkflowCanvasSnapshotWithDefaults } from "./canvas-snapshot";
 import {
   cleanupWorkflowCanvasGroups,
@@ -8412,11 +8413,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
         await Promise.all(
           successOperation.historyItemPayloads.map(async (historyItem) => {
-            if (historyItem.updateExistingPrimary && primaryHistoryId) {
-              return historyService.updateHistoryItem(primaryHistoryId, historyItem.patch);
+            const request = createHistorySuccessWriteRequest(historyItem, primaryHistoryId);
+            if (request.kind === "update") {
+              return historyService.updateHistoryItem(request.historyId, request.patch);
             }
 
-            return historyService.createHistoryItem(historyItem.createPayload);
+            return historyService.createHistoryItem(request.payload);
           })
         );
         historyListCacheRef.current.clear();
@@ -9119,11 +9121,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
         await Promise.all(
           successPayload.historyItemPayloads.map(async (entry) => {
-            if (entry.updateExistingPrimary && primaryHistoryId) {
-              return historyService.updateHistoryItem(primaryHistoryId, entry.patch);
+            const request = createHistorySuccessWriteRequest(entry, primaryHistoryId);
+            if (request.kind === "update") {
+              return historyService.updateHistoryItem(request.historyId, request.patch);
             }
 
-            return historyService.createHistoryItem(entry.createPayload);
+            return historyService.createHistoryItem(request.payload);
           })
         );
         historyListCacheRef.current.clear();
