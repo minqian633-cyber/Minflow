@@ -8588,8 +8588,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       }
 
       try {
-        const createImageNode = (position: { x: number; y: number }, index: number) => createWorkflowNode("image", position, index);
-        const addCropEdge = (cropEdge: WorkflowCanvasEdge, currentEdges: WorkflowCanvasEdge[]) => addEdge(cropEdge, currentEdges);
         const { operation } = await executeCropCommand({
           activeCanvasId,
           beforeSnapshot: generationBeforeSnapshot,
@@ -8620,8 +8618,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             operationBuilderAdapter: {
               kind: "operation-builder",
               canBuildOperation: true,
-              createImageNode,
-              addCropEdge,
+              createImageNode: (position, index) => createWorkflowNode("image", position, index),
+              addCropEdge: (cropEdge, currentEdges) => addEdge(cropEdge, currentEdges),
               ensureReferenceForCropEdge: ensureReferenceForEdge,
               createSnapshot: (snapshotNodes, snapshotEdges, selection) =>
                 createCanvasSnapshotRef.current(snapshotNodes, snapshotEdges, selection),
