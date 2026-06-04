@@ -84,6 +84,12 @@ import {
   shouldClearActiveImageEditNode,
   shouldKeepRedrawOverlayAfterSubmit,
 } from "./image-edit-mode";
+import {
+  createCanvasSelectionSnapshot,
+  getPrimarySelectedImageNode,
+  shouldPreserveSelectionForActiveEditMode,
+  shouldRestoreActiveEditSelectionOnEmptySelection,
+} from "./canvas-selection";
 import type { ExpandAspectPreset, ExpandMargins, ExpandRect, ExpandSize } from "./expand/expand-geometry";
 import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
 import AssistantPanel from "./AssistantPanel";
@@ -6900,16 +6906,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     (nodeIds: string[], edgeIds: string[]) => {
       const selectedNodeIdSet = new Set(nodeIds);
       const selectedEdgeIdSet = new Set(edgeIds);
-      const nextSelection = {
-        selectedNodeId: nodeIds[0] ?? null,
-        selectedNodeIds: nodeIds,
-        selectedEdgeIds: edgeIds,
-      };
+      const nextSelection = createCanvasSelectionSnapshot(nodeIds, edgeIds);
 
       selectionRef.current = nextSelection;
       setSelectedNodeIds(nodeIds);
       setSelectedEdgeIds(edgeIds);
-      setSelectedNodeId(nodeIds[0] ?? null);
+      setSelectedNodeId(nextSelection.selectedNodeId);
       setSelectedGroupId(null);
 
       setNodes((current) => {
@@ -7103,11 +7105,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       if (selectionDrag?.active && onlySelectionChanges) return;
 
       const activeImageEditNodeId = activeImageEditModeState.activeNodeId;
-      const shouldPreserveActiveSelection =
-        Boolean(activeImageEditNodeId) &&
-        !changes.some((change) => change.type === "select" && change.selected && change.id !== activeImageEditNodeId);
+      const shouldPreserveActiveSelection = shouldPreserveSelectionForActiveEditMode(activeImageEditNodeId, changes);
       const nextChanges =
-        shouldPreserveActiveSelection && activeImageEditNodeId
+        shouldPreserveActiveSelection
           ? changes.map((change) =>
               change.type === "select" && change.id === activeImageEditNodeId && !change.selected
                 ? { ...change, selected: true }
@@ -7138,27 +7138,22 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     const nodeIds = selectedNodes.map((node) => node.id);
     const edgeIds = selectedEdges.map((edge) => edge.id);
     const activeImageEditNodeId = activeImageEditModeState.activeNodeId;
-    if (activeImageEditNodeId && nodeIds.length === 0 && edgeIds.length === 0) {
-      selectionRef.current = {
-        selectedNodeId: activeImageEditNodeId,
-        selectedNodeIds: [activeImageEditNodeId],
-        selectedEdgeIds: [],
-      };
-      setSelectedNodeIds([activeImageEditNodeId]);
-      setSelectedEdgeIds([]);
-      setSelectedNodeId(activeImageEditNodeId);
+    if (shouldRestoreActiveEditSelectionOnEmptySelection(activeImageEditNodeId, nodeIds, edgeIds)) {
+      const restoredNodeIds = [activeImageEditNodeId];
+      const nextSelection = createCanvasSelectionSnapshot(restoredNodeIds, []);
+      selectionRef.current = nextSelection;
+      setSelectedNodeIds(nextSelection.selectedNodeIds);
+      setSelectedEdgeIds(nextSelection.selectedEdgeIds);
+      setSelectedNodeId(nextSelection.selectedNodeId);
       setSelectedGroupId(null);
       return;
     }
 
-    selectionRef.current = {
-      selectedNodeId: nodeIds[0] ?? null,
-      selectedNodeIds: nodeIds,
-      selectedEdgeIds: edgeIds,
-    };
-    setSelectedNodeIds(nodeIds);
-    setSelectedEdgeIds(edgeIds);
-    setSelectedNodeId(nodeIds[0] ?? null);
+    const nextSelection = createCanvasSelectionSnapshot(nodeIds, edgeIds);
+    selectionRef.current = nextSelection;
+    setSelectedNodeIds(nextSelection.selectedNodeIds);
+    setSelectedEdgeIds(nextSelection.selectedEdgeIds);
+    setSelectedNodeId(nextSelection.selectedNodeId);
     setSelectedGroupId(null);
   }, [activeImageEditModeState.activeNodeId, getPreciseSelectionDragSnapshot]);
 
@@ -9411,10 +9406,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   }, [edges, nodes, runImageGeneration, runVisualReverse, selectedNodeId, setNodes, showNotice]);
 
   const selectedImageNodeForWorkflow = useMemo(() => {
-    const preferredIds = [selectedNodeId, ...selectedNodeIds].filter((id): id is string => Boolean(id));
-    return preferredIds
-      .map((id) => nodes.find((node) => node.id === id))
-      .find((node): node is WorkflowCanvasNode => Boolean(node && node.data.kind === "image")) ?? null;
+    return getPrimarySelectedImageNode(nodes, selectedNodeId, selectedNodeIds);
   }, [nodes, selectedNodeId, selectedNodeIds]);
 
   const insertOneClickDetailPageWorkflow = useCallback(() => {
