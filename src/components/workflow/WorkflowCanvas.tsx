@@ -134,7 +134,6 @@ import {
   cloneCanvasSnapshot,
   commitCanvasHistoryAction,
   createCanvasHistoryState,
-  createCanvasSnapshot,
   getCanvasHistoryKeyboardIntent,
   isCanvasEditableEventTarget,
   redoCanvasHistory,
@@ -142,6 +141,7 @@ import {
   type CanvasSelectionSnapshot,
   type CanvasSnapshot,
 } from "./canvas-history";
+import { createWorkflowCanvasSnapshotWithDefaults } from "./canvas-snapshot";
 import {
   cleanupWorkflowCanvasGroups,
   createCanvasGroup,
@@ -3724,12 +3724,18 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       snapshotGroups?: WorkflowCanvasGroup[],
       snapshotAssetRefs?: WorkflowCanvasAssetRef[]
     ) =>
-      createCanvasSnapshot(
+      createWorkflowCanvasSnapshotWithDefaults(
         snapshotNodes,
         snapshotEdges,
         selection,
-        snapshotGroups ?? canvasGroupsRef.current,
-        snapshotAssetRefs ?? canvasAssetRefsRef.current
+        {
+          canvasGroups: canvasGroupsRef.current,
+          canvasAssetRefs: canvasAssetRefsRef.current,
+        },
+        {
+          canvasGroups: snapshotGroups,
+          canvasAssetRefs: snapshotAssetRefs,
+        }
       )
   );
 
