@@ -1,4 +1,5 @@
 import type { GenerateImageCanvasCommand } from "../canvas-command-types";
+import type { CanvasSnapshot } from "../canvas-history";
 import type { HistorySource } from "../asset-history-types";
 import {
   prepareRemoteImageResultAsset,
@@ -6,8 +7,10 @@ import {
 } from "../image-result-asset";
 import type { WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 import {
+  buildImageGenerationSuccessOperation,
   buildImageGenerationSuccessPayload,
   type ImageGenerationOperationImageInput,
+  type ImageGenerationSuccessOperationResult,
   type ImageGenerationSuccessPayload,
 } from "./image-generation-operation";
 
@@ -43,6 +46,11 @@ export type ImageGenerationSuccessPayloadBuilderAdapter = {
 export type ImageGenerationSuccessOperationBuilderAdapter = {
   kind: "success-operation-builder";
   canBuildSuccessOperation: boolean;
+  buildSuccessOperation?: typeof buildImageGenerationSuccessOperation;
+  createSnapshot?: Parameters<typeof buildImageGenerationSuccessOperation>[0]["createSnapshot"];
+  upsertNodeArtifact?: Parameters<typeof buildImageGenerationSuccessOperation>[0]["upsertNodeArtifact"];
+  upsertNodeHistoryEntry?: Parameters<typeof buildImageGenerationSuccessOperation>[0]["upsertNodeHistoryEntry"];
+  updateNodeOutputArtifacts?: Parameters<typeof buildImageGenerationSuccessOperation>[0]["updateNodeOutputArtifacts"];
 };
 
 export type ImageGenerationExecutorClockAdapter = {
@@ -214,6 +222,35 @@ export type ImageGenerationCommandExecutionDiagnostic = {
 export type ImageGenerationCommandExecutionResult = {
   successPayload: ImageGenerationSuccessPayload;
   diagnostic: ImageGenerationCommandExecutionDiagnostic;
+};
+
+export type ImageGenerationCommandSuccessOperationInput = {
+  beforeSnapshot: CanvasSnapshot;
+  currentSnapshot: CanvasSnapshot;
+  targetNode: WorkflowCanvasNode;
+  imageParams: WorkflowImageParams;
+  prompt: string;
+  runId: string;
+  historyStartedAt: string;
+  completedAt: string;
+  inputArtifactIds: string[];
+  successPayload: ImageGenerationSuccessPayload;
+  adapters: {
+    successOperationBuilderAdapter: ImageGenerationSuccessOperationBuilderAdapter;
+  };
+};
+
+export type ImageGenerationCommandSuccessOperationDiagnostic = {
+  runId: string;
+  targetNodeId: string;
+  artifactCount: number;
+  generatedImageCount: number;
+  targetAvailable: boolean;
+};
+
+export type ImageGenerationCommandSuccessOperationResult = {
+  operation: ImageGenerationSuccessOperationResult;
+  diagnostic: ImageGenerationCommandSuccessOperationDiagnostic;
 };
 
 function toFiniteNumber(value: unknown): number {
@@ -504,6 +541,57 @@ function requireSuccessPayloadBuilderAdapter(adapter: ImageGenerationSuccessPayl
 
   return {
     buildSuccessPayload: adapter.buildSuccessPayload ?? buildImageGenerationSuccessPayload,
+  };
+}
+
+function requireSuccessOperationBuilderAdapter(adapter: ImageGenerationSuccessOperationBuilderAdapter) {
+  if (!adapter.canBuildSuccessOperation) throw new Error("图片生成成功操作构造适配器不可用。");
+  if (!adapter.createSnapshot) throw new Error("图片生成快照适配器不可用。");
+  if (!adapter.upsertNodeArtifact) throw new Error("图片生成节点资产适配器不可用。");
+  if (!adapter.upsertNodeHistoryEntry) throw new Error("图片生成节点历史适配器不可用。");
+  if (!adapter.updateNodeOutputArtifacts) throw new Error("图片生成节点输出适配器不可用。");
+
+  return {
+    buildSuccessOperation: adapter.buildSuccessOperation ?? buildImageGenerationSuccessOperation,
+    createSnapshot: adapter.createSnapshot,
+    upsertNodeArtifact: adapter.upsertNodeArtifact,
+    upsertNodeHistoryEntry: adapter.upsertNodeHistoryEntry,
+    updateNodeOutputArtifacts: adapter.updateNodeOutputArtifacts,
+  };
+}
+
+export function buildImageGenerationCommandSuccessOperation(
+  input: ImageGenerationCommandSuccessOperationInput
+): ImageGenerationCommandSuccessOperationResult {
+  const successOperationBuilderAdapter = requireSuccessOperationBuilderAdapter(
+    input.adapters.successOperationBuilderAdapter
+  );
+  const operation = successOperationBuilderAdapter.buildSuccessOperation({
+    beforeSnapshot: input.beforeSnapshot,
+    currentSnapshot: input.currentSnapshot,
+    targetNode: input.targetNode,
+    imageParams: input.imageParams,
+    prompt: input.prompt,
+    runId: input.runId,
+    historyStartedAt: input.historyStartedAt,
+    completedAt: input.completedAt,
+    inputArtifactIds: input.inputArtifactIds,
+    successPayload: input.successPayload,
+    createSnapshot: successOperationBuilderAdapter.createSnapshot,
+    upsertNodeArtifact: successOperationBuilderAdapter.upsertNodeArtifact,
+    upsertNodeHistoryEntry: successOperationBuilderAdapter.upsertNodeHistoryEntry,
+    updateNodeOutputArtifacts: successOperationBuilderAdapter.updateNodeOutputArtifacts,
+  });
+
+  return {
+    operation,
+    diagnostic: {
+      runId: input.runId,
+      targetNodeId: input.targetNode.id,
+      artifactCount: operation.artifactIds.length,
+      generatedImageCount: operation.generatedImageCount,
+      targetAvailable: operation.targetAvailable,
+    },
   };
 }
 

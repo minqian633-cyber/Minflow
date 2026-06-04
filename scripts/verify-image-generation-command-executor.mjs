@@ -42,6 +42,7 @@ for (const typeName of ["CanvasCommand", "GenerateImageCanvasCommand"]) {
 for (const executorExport of [
   "executeImageGenerationCommandPilot",
   "executeImageGenerationCommand",
+  "buildImageGenerationCommandSuccessOperation",
   "executeImageGenerationCommandDryRunIntegration",
   "ImageGenerationCommandExecutorInput",
   "ImageGenerationCommandExecutorResult",
@@ -51,6 +52,9 @@ for (const executorExport of [
   "ImageGenerationCommandExecutionInput",
   "ImageGenerationCommandExecutionResult",
   "ImageGenerationCommandExecutionDiagnostic",
+  "ImageGenerationCommandSuccessOperationInput",
+  "ImageGenerationCommandSuccessOperationResult",
+  "ImageGenerationCommandSuccessOperationDiagnostic",
 ]) {
   assertIncludes(executorSource, executorExport, `image generation command executor export ${executorExport}`);
 }
@@ -99,7 +103,6 @@ for (const plannedOperationField of [
 }
 
 for (const sideEffectNeedle of [
-  "buildImageGenerationSuccessOperation",
   "applyCanvasStateChange",
   "historyService",
   "showNotice",
@@ -123,6 +126,8 @@ for (const realExecutionNeedle of [
   "resolveModelImageUrl",
   "prepareRemoteImageResultAsset",
   "buildImageGenerationSuccessPayload",
+  "buildImageGenerationSuccessOperation",
+  "requireSuccessOperationBuilderAdapter",
   "requestImageGenerationWithFetch",
   "normalizeGeneratedImageUrls",
 ]) {
@@ -141,7 +146,13 @@ const executionDiagnosticTypeSource = getBetween(
   "export type ImageGenerationCommandExecutionResult",
   "image generation execution diagnostic type"
 );
-const diagnosticSafetySource = `${pilotDiagnosticTypeSource}\n${executionDiagnosticTypeSource}`;
+const successOperationDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type ImageGenerationCommandSuccessOperationDiagnostic",
+  "export type ImageGenerationCommandSuccessOperationResult",
+  "image generation success operation diagnostic type"
+);
+const diagnosticSafetySource = `${pilotDiagnosticTypeSource}\n${executionDiagnosticTypeSource}\n${successOperationDiagnosticTypeSource}`;
 
 for (const leakNeedle of [
   "rawUrl",
@@ -184,7 +195,13 @@ assert(
   !workflowCanvasSource.includes("executeImageGenerationCommandDryRunIntegration"),
   "WorkflowCanvas must not call image generation dry-run integration"
 );
-assertIncludes(workflowCanvasSource, "import { executeImageGenerationCommand }", "WorkflowCanvas should import real image generation executor");
+assertIncludes(workflowCanvasSource, "buildImageGenerationCommandSuccessOperation", "WorkflowCanvas should import image generation success operation wrapper");
+assertIncludes(workflowCanvasSource, "executeImageGenerationCommand", "WorkflowCanvas should import real image generation executor");
+assertNotIncludes(
+  workflowCanvasSource,
+  'from "./generation/image-generation-operation"',
+  "WorkflowCanvas should not import image generation operation directly"
+);
 
 const generationStart = workflowCanvasSource.indexOf("const runImageGeneration = useCallback(");
 const generationEnd = workflowCanvasSource.indexOf("const handleNodeImageRedrawExit = (event: Event) => {", generationStart);
@@ -193,7 +210,16 @@ const runImageGenerationSource = workflowCanvasSource.slice(generationStart, gen
 
 assertIncludes(runImageGenerationSource, "await executeImageGenerationCommand({", "WorkflowCanvas should delegate image generation payload execution");
 assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "WorkflowCanvas should keep history writes");
-assertIncludes(runImageGenerationSource, "buildImageGenerationSuccessOperation({", "WorkflowCanvas should keep success operation");
+assertIncludes(
+  runImageGenerationSource,
+  "buildImageGenerationCommandSuccessOperation({",
+  "WorkflowCanvas should delegate success operation construction"
+);
+assertNotIncludes(
+  runImageGenerationSource,
+  "buildImageGenerationSuccessOperation({",
+  "WorkflowCanvas should not build image generation success operation directly"
+);
 assertIncludes(runImageGenerationSource, "applyCanvasStateChange(operation.historyLabel", "WorkflowCanvas should keep canvas commit");
 assertIncludes(runImageGenerationSource, "showNotice(operation.noticeMessage)", "WorkflowCanvas should keep success notice");
 assertIncludes(runImageGenerationSource, "throwIfGenerationCancelled", "WorkflowCanvas should keep cancellation guard wiring");
@@ -210,7 +236,7 @@ for (const movedNeedle of [
 }
 
 for (const callerOwnedNeedle of [
-  "buildImageGenerationSuccessOperation({",
+  "buildImageGenerationCommandSuccessOperation({",
   "historyService",
   "applyCanvasStateChange(operation.historyLabel",
 ]) {

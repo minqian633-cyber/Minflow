@@ -72,8 +72,10 @@ import {
 import { executeRedrawCommand } from "./redraw/redraw-command-executor";
 import { executeOutpaintCommand } from "./expand/outpaint-command-executor";
 import { planOutpaintCommandDryRun } from "./expand/outpaint-command-dry-run";
-import { executeImageGenerationCommand } from "./generation/image-generation-command-executor";
-import { buildImageGenerationSuccessOperation } from "./generation/image-generation-operation";
+import {
+  buildImageGenerationCommandSuccessOperation,
+  executeImageGenerationCommand,
+} from "./generation/image-generation-command-executor";
 import {
   getActiveImageEditModeState,
   getActiveImageEditNodeIds,
@@ -9009,7 +9011,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         if (activeModal === "history") void refreshHistory({ force: true });
 
         const currentSnapshot = getCurrentCanvasSnapshot();
-        const operation = buildImageGenerationSuccessOperation({
+        const { operation } = buildImageGenerationCommandSuccessOperation({
           beforeSnapshot: generationBeforeSnapshot,
           currentSnapshot,
           targetNode: generationTargetNode,
@@ -9020,10 +9022,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           completedAt,
           inputArtifactIds,
           successPayload,
-          createSnapshot: createCanvasSnapshotRef.current,
-          upsertNodeArtifact,
-          upsertNodeHistoryEntry,
-          updateNodeOutputArtifacts,
+          adapters: {
+            successOperationBuilderAdapter: {
+              kind: "success-operation-builder",
+              canBuildSuccessOperation: true,
+              createSnapshot: createCanvasSnapshotRef.current,
+              upsertNodeArtifact,
+              upsertNodeHistoryEntry,
+              updateNodeOutputArtifacts,
+            },
+          },
         });
 
         if (!operation.targetAvailable) {

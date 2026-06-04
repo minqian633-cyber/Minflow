@@ -155,11 +155,20 @@ const generationEnd = workflowCanvasSource.indexOf("const handleNodeImageRedrawE
 assert(generationStart > 0 && generationEnd > generationStart, "workflow canvas should have an isolated runImageGeneration implementation");
 const runImageGenerationSource = workflowCanvasSource.slice(generationStart, generationEnd);
 
-assertIncludes(runImageGenerationSource, "await executeImageGenerationCommand({", "Phase 7-3 should delegate image generation payload execution");
-assertIncludes(runImageGenerationSource, "buildImageGenerationSuccessOperation({", "Phase 7-3 should keep success operation in WorkflowCanvas");
-assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "Phase 7-3 should keep history writes in WorkflowCanvas");
-assertIncludes(runImageGenerationSource, "applyCanvasStateChange(operation.historyLabel", "Phase 7-3 should keep canvas commit in WorkflowCanvas");
-assert(!runImageGenerationSource.includes("planImageGenerationCommandDryRun({"), "Phase 7-3 should not add runtime dry-run logging yet");
+assertIncludes(runImageGenerationSource, "await executeImageGenerationCommand({", "Phase 7-4 should delegate image generation payload execution");
+assertIncludes(
+  runImageGenerationSource,
+  "buildImageGenerationCommandSuccessOperation({",
+  "Phase 7-4 should delegate success operation construction"
+);
+assertNotIncludes(
+  runImageGenerationSource,
+  "buildImageGenerationSuccessOperation({",
+  "Phase 7-4 should not build success operation directly in WorkflowCanvas"
+);
+assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "Phase 7-4 should keep history writes in WorkflowCanvas");
+assertIncludes(runImageGenerationSource, "applyCanvasStateChange(operation.historyLabel", "Phase 7-4 should keep canvas commit in WorkflowCanvas");
+assert(!runImageGenerationSource.includes("planImageGenerationCommandDryRun({"), "Phase 7-4 should not add runtime dry-run logging yet");
 
 for (const executorNeedle of [
   "executeImageGenerationCommand",
