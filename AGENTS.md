@@ -195,6 +195,74 @@ npm.cmd run verify:canvas-history
 
 ---
 
+## Canvas Core / WorkflowCanvas Refactor Rules
+
+### Current Workstream
+
+- 当前工作不是 Agent 优化。
+- 当前工作是 Canvas Core / WorkflowCanvas 瘦身 / Canvas 操作执行链路结构化。
+- Agent 只是未来可能消费者，不是当前任务。
+- 除非用户明确切回 Agent，否则不要把任务解释成 Agent 路由、GPT 理解、Agent 自动工具执行。
+
+### Long-term Architecture Goal
+
+- WorkflowCanvas.tsx 最终只做 Canvas shell。
+- WorkflowCanvas 保留 React Flow 接线、状态入口、UI/overlay 生命周期、commit 调度。
+- Crop / Outpaint / Redraw / Image Generation 的执行链路逐步迁入 operation / executor / builder / asset-storage 层。
+- History / Notice / Selection / Overlay 这类高耦合行为必须受控迁移。
+- 任何迁移都必须保持 undo / redo、history、selection、overlay、notice 行为等价。
+
+### Small-step Rule
+
+- 每次只做一个 Phase，除非用户明确要求 Batch Phase。
+- 每个 Phase 必须有明确白名单文件。
+- 每个 Phase 必须单独 commit。
+- 不要一次性大拆 WorkflowCanvas。
+- 不要为了“顺手”修改无关模块。
+- 不要自动继续下一阶段，除非用户明确授权。
+
+### Default Prohibitions
+
+默认禁止：
+
+- 不要接 Agent。
+- 不要碰 provider/API。
+- 不要碰 Outpaint / Redraw / Image Generation，除非当前 Phase 明确允许。
+- 不要改 UI 行为。
+- 不要改 history / undo / redo。
+- 不要改 selection / notice / overlay。
+- 不要新增用户可见 UI。
+- 不要自动 merge。
+- 不要在验证失败后继续乱修。
+- 不要为了让测试通过而删除关键断言。
+
+### Validation Rules
+
+- 优先脚本验证。
+- 其次静态等价复核。
+- 真实执行链路变更时，优先浏览器自动化验证。
+- 只有高风险、发布前回归或自动化不可用时，才要求人工 UI。
+- 每次必须运行 git diff --check。
+- 每次必须汇报 git status --short。
+- 生产执行链路变更必须跑完整验证组。
+- 文档-only 变更不需要完整 build，但至少需要 git diff --check。
+
+### Stop Conditions
+
+遇到以下情况必须立即停止并汇报，不要继续：
+
+- git status 开始时不干净。
+- 需要修改白名单外文件。
+- 需要碰 Agent/provider/API。
+- 需要改变 UI/history/undo/redo/selection/notice/overlay 行为。
+- 验证失败且原因不明确。
+- 浏览器自动化无法确认真实行为。
+- 需要用户产品判断。
+- diff 明显超出当前 Phase 范围。
+- 需要自动进入下一阶段，但用户没有明确授权。
+
+---
+
 ## AI And Key Safety
 
 - 不要把私密 API key 暴露给前端。
