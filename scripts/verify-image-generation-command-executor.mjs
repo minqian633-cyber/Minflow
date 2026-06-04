@@ -51,6 +51,7 @@ for (const typeName of ["CanvasCommand", "GenerateImageCanvasCommand"]) {
 for (const executorExport of [
   "executeImageGenerationCommandPilot",
   "executeImageGenerationCommand",
+  "buildImageGenerationCommandEmptyPromptWarningStatePatch",
   "buildImageGenerationCommandFailureHistoryPatch",
   "buildImageGenerationCommandFailureStatePatch",
   "buildImageGenerationCommandHistoryParams",
@@ -67,6 +68,9 @@ for (const executorExport of [
   "ImageGenerationCommandExecutionInput",
   "ImageGenerationCommandExecutionResult",
   "ImageGenerationCommandExecutionDiagnostic",
+  "ImageGenerationCommandEmptyPromptWarningStatePatchInput",
+  "ImageGenerationCommandEmptyPromptWarningStatePatchResult",
+  "ImageGenerationCommandEmptyPromptWarningStatePatchDiagnostic",
   "ImageGenerationCommandFailureHistoryPatchInput",
   "ImageGenerationCommandFailureHistoryPatchResult",
   "ImageGenerationCommandFailureHistoryPatchDiagnostic",
@@ -167,6 +171,7 @@ for (const realExecutionNeedle of [
   "resolveModelImageUrl",
   "prepareRemoteImageResultAsset",
   "buildImageGenerationSuccessPayload",
+  "buildImageGenerationCommandEmptyPromptWarningStatePatch",
   "buildImageGenerationCommandRunningStatePatch",
   "requireRunningStateBuilderAdapter",
   "buildImageGenerationCommandFailureStatePatch",
@@ -195,6 +200,12 @@ const executionDiagnosticTypeSource = getBetween(
   "export type ImageGenerationCommandExecutionDiagnostic",
   "export type ImageGenerationCommandExecutionResult",
   "image generation execution diagnostic type"
+);
+const emptyPromptWarningPatchDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type ImageGenerationCommandEmptyPromptWarningStatePatchDiagnostic",
+  "export type ImageGenerationCommandEmptyPromptWarningStatePatchResult",
+  "image generation empty prompt warning patch diagnostic type"
 );
 const historyParamsDiagnosticTypeSource = getBetween(
   executorSource,
@@ -241,6 +252,7 @@ const successOperationDiagnosticTypeSource = getBetween(
 const diagnosticSafetySource = [
   pilotDiagnosticTypeSource,
   executionDiagnosticTypeSource,
+  emptyPromptWarningPatchDiagnosticTypeSource,
   historyParamsDiagnosticTypeSource,
   runningHistoryItemDiagnosticTypeSource,
   successHistoryWriteRequestsDiagnosticTypeSource,
@@ -291,6 +303,7 @@ assert(
   !workflowCanvasSource.includes("executeImageGenerationCommandDryRunIntegration"),
   "WorkflowCanvas must not call image generation dry-run integration"
 );
+assertIncludes(workflowCanvasSource, "buildImageGenerationCommandEmptyPromptWarningStatePatch", "WorkflowCanvas should import image generation empty prompt warning patch wrapper");
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandSuccessOperation", "WorkflowCanvas should import image generation success operation wrapper");
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandRunningStatePatch", "WorkflowCanvas should import image generation running patch wrapper");
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandFailureStatePatch", "WorkflowCanvas should import image generation failure patch wrapper");
@@ -349,7 +362,10 @@ assertIncludes(detailBranchSource, "runDetailPageScreenGeneration(node, options)
 assertIncludes(detailBranchSource, "isDetailPageStitchNode(node)", "WorkflowCanvas should keep long image stitch branch");
 assertIncludes(detailBranchSource, "runLongImageStitch(node", "WorkflowCanvas should keep long image stitch dispatch");
 assertIncludes(emptyPromptSource, "console.warn(\"[workflow-canvas] empty prompt diagnostic\"", "WorkflowCanvas should keep empty prompt diagnostics");
-assertIncludes(emptyPromptSource, "setNodes((current) =>", "WorkflowCanvas should keep empty prompt warning patch");
+assertIncludes(emptyPromptSource, "buildImageGenerationCommandEmptyPromptWarningStatePatch({", "WorkflowCanvas should delegate empty prompt warning patch construction");
+assertIncludes(emptyPromptSource, "setNodes(patchEmptyPromptWarningNodes)", "WorkflowCanvas should still apply empty prompt warning patch");
+assertNotIncludes(emptyPromptSource, "current.map((currentNode)", "WorkflowCanvas should not build empty prompt warning patch inline");
+assertNotIncludes(emptyPromptSource, 'status: "warning"', "WorkflowCanvas should not own empty prompt warning status patch");
 assertIncludes(emptyPromptSource, "showNotice(message)", "WorkflowCanvas should keep empty prompt notice");
 assertIncludes(emptyPromptSource, "throw new Error(message)", "WorkflowCanvas should keep empty prompt error boundary");
 assertIncludes(runImageGenerationSource, "const abortController = new AbortController();", "WorkflowCanvas should own image generation abort controller");
@@ -430,6 +446,7 @@ for (const movedNeedle of [
 }
 
 for (const callerOwnedNeedle of [
+  "setNodes(patchEmptyPromptWarningNodes)",
   "setNodes(patchRunningNodes)",
   "setNodes(patchFailureNodes)",
   "buildImageGenerationCommandSuccessOperation({",

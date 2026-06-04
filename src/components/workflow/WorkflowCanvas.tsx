@@ -73,6 +73,7 @@ import { executeRedrawCommand } from "./redraw/redraw-command-executor";
 import { executeOutpaintCommand } from "./expand/outpaint-command-executor";
 import { planOutpaintCommandDryRun } from "./expand/outpaint-command-dry-run";
 import {
+  buildImageGenerationCommandEmptyPromptWarningStatePatch,
   buildImageGenerationCommandFailureHistoryPatch,
   buildImageGenerationCommandFailureStatePatch,
   buildImageGenerationCommandHistoryParams,
@@ -8819,19 +8820,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           hasRefInstruction: diag.hasReferenceInstruction,
         });
 
-        setNodes((current) =>
-          current.map((currentNode) =>
-            currentNode.id === generationTargetNode.id
-              ? {
-                  ...currentNode,
-                  data: {
-                    ...currentNode.data,
-                    status: "warning",
-                  },
-                }
-              : currentNode
-          )
-        );
+        const { patchNodes: patchEmptyPromptWarningNodes } =
+          buildImageGenerationCommandEmptyPromptWarningStatePatch({
+            targetNodeId: generationTargetNode.id,
+          });
+        setNodes(patchEmptyPromptWarningNodes);
         const message = `Image 节点需要先填写生成描述，或接入带内容的文本节点。${detail ? `\n${detail}` : ""}`;
         showNotice(message);
         throw new Error(message);

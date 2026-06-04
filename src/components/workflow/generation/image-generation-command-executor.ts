@@ -247,6 +247,19 @@ export type ImageGenerationCommandExecutionResult = {
   diagnostic: ImageGenerationCommandExecutionDiagnostic;
 };
 
+export type ImageGenerationCommandEmptyPromptWarningStatePatchInput = {
+  targetNodeId: string;
+};
+
+export type ImageGenerationCommandEmptyPromptWarningStatePatchDiagnostic = {
+  targetNodeId: string;
+};
+
+export type ImageGenerationCommandEmptyPromptWarningStatePatchResult = {
+  patchNodes: (nodes: WorkflowCanvasNode[]) => WorkflowCanvasNode[];
+  diagnostic: ImageGenerationCommandEmptyPromptWarningStatePatchDiagnostic;
+};
+
 export type ImageGenerationCommandHistoryParams = Record<string, unknown> & {
   aspectRatio: WorkflowImageParams["aspectRatio"];
   quality: WorkflowImageParams["quality"];
@@ -729,6 +742,28 @@ function requireSuccessOperationBuilderAdapter(adapter: ImageGenerationSuccessOp
     upsertNodeArtifact: adapter.upsertNodeArtifact,
     upsertNodeHistoryEntry: adapter.upsertNodeHistoryEntry,
     updateNodeOutputArtifacts: adapter.updateNodeOutputArtifacts,
+  };
+}
+
+export function buildImageGenerationCommandEmptyPromptWarningStatePatch(
+  input: ImageGenerationCommandEmptyPromptWarningStatePatchInput
+): ImageGenerationCommandEmptyPromptWarningStatePatchResult {
+  return {
+    patchNodes: (nodes) =>
+      nodes.map((currentNode) =>
+        currentNode.id === input.targetNodeId
+          ? {
+              ...currentNode,
+              data: {
+                ...currentNode.data,
+                status: "warning",
+              },
+            }
+          : currentNode
+      ),
+    diagnostic: {
+      targetNodeId: input.targetNodeId,
+    },
   };
 }
 
