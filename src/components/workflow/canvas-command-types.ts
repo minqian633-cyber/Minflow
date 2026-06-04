@@ -133,4 +133,60 @@ export type RedrawImageCanvasCommand = {
   };
 };
 
-export type CanvasCommand = CropImageCanvasCommand | OutpaintImageCanvasCommand | RedrawImageCanvasCommand;
+export type GenerateImageCanvasCommand = {
+  type: "generate-image";
+  commandId: string;
+  canvasId: string;
+  targetNodeId: string;
+  targetNodeKind: "image" | "other";
+  prompt: {
+    present: boolean;
+    length: number;
+    finalPromptSectionCount: number;
+  };
+  references: {
+    directReferenceCount: number;
+    referencedTextPromptCount: number;
+    referencedImageCount: number;
+    inputArtifactCount: number;
+    imageSources: CanvasCommandImageSourceDiagnostic[];
+    resolvedFromOptionsNodes: boolean | "unknown";
+  };
+  generation: {
+    model: string;
+    ratio: string;
+    quality: WorkflowImageParams["quality"];
+    resolution: WorkflowImageParams["resolution"];
+    multiplier: string;
+    count: number;
+    mode: "text-to-image" | "image-to-image";
+  };
+  output: {
+    placement: {
+      kind: "update-target-node";
+    };
+    cancellation: {
+      canCancel: true;
+    };
+  };
+  history: {
+    runningLabel: "图片生成中";
+    successLabel: "生成图片" | "生成多张图片";
+    mediaSource: "text_to_image" | "image_to_image";
+    modelName: string;
+  };
+  selection: {
+    after: "select-target-node";
+  };
+  diagnosticMetadata: {
+    dryRun: true;
+    targetNodeKind: "image" | "other";
+    visualOperation: "image-generation";
+  };
+};
+
+export type CanvasCommand =
+  | CropImageCanvasCommand
+  | OutpaintImageCanvasCommand
+  | RedrawImageCanvasCommand
+  | GenerateImageCanvasCommand;

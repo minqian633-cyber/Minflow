@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+const repoRoot = process.cwd();
+
+function read(relativePath) {
+  const filePath = path.join(repoRoot, relativePath);
+  if (!existsSync(filePath)) {
+    throw new Error(`Missing required file: ${relativePath}`);
+  }
+
+  return readFileSync(filePath, "utf8");
+}
+
+function assertIncludes(source, needle, label) {
+  assert(source.includes(needle), `${label} is missing: ${needle}`);
+}
+
+function assertNotIncludes(source, needle, label) {
+  assert(!source.includes(needle), `${label} should not include: ${needle}`);
+}
+
+const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
+const dryRunSource = read("src/components/workflow/generation/image-generation-command-dry-run.ts");
+const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+
+for (const exportName of [
+  "CanvasCommand",
+  "GenerateImageCanvasCommand",
+  "CanvasCommandDiagnosticUrlKind",
+  "CanvasCommandImageSourceDiagnostic",
+]) {
+  assertIncludes(commandTypesSource, exportName, `command type export ${exportName}`);
+}
+
+for (const requiredShape of [
+  'type: "generate-image"',
+  "commandId: string",
+  "targetNodeId: string",
+  "targetNodeKind",
+  "prompt:",
+  "present: boolean",
+  "length: number",
+  "references:",
+  "directReferenceCount",
+  "referencedTextPromptCount",
+  "referencedImageCount",
+  "inputArtifactCount",
+  "imageSources: CanvasCommandImageSourceDiagnostic[]",
+  "generation:",
+  "mode: \"text-to-image\" | \"image-to-image\"",
+  "placement",
+  'kind: "update-target-node"',
+  "cancellation",
+  "canCancel: true",
+  "history:",
+  'runningLabel: "图片生成中"',
+  'successLabel: "生成图片" | "生成多张图片"',
+  'mediaSource: "text_to_image" | "image_to_image"',
+  "selection:",
+  'after: "select-target-node"',
+  "diagnosticMetadata",
+  'visualOperation: "image-generation"',
+]) {
+  assertIncludes(commandTypesSource, requiredShape, `GenerateImageCanvasCommand shape ${requiredShape}`);
+}
+
+for (const dangerousConcept of [
+  "Blob",
+  "displayUrl",
+  "objectUrl",
+  "resultNodeId",
+  "edgeId",
+  "afterSnapshot",
+  "historyService",
+  "showNotice",
+  "setState",
+  "HTMLCanvasElement",
+  "HTMLImageElement",
+]) {
+  assertNotIncludes(commandTypesSource, dangerousConcept, "image generation command type safety");
+}
+
+for (const helperName of [
+  "planImageGenerationCommandDryRun",
+  "normalizeImageGenerationCommandCount",
+  "ImageGenerationCommandDryRunDiagnostic",
+  "ImageGenerationCommandDryRunResult",
+]) {
+  assertIncludes(dryRunSource, helperName, `image generation dry-run helper ${helperName}`);
+}
+
+for (const sideEffectNeedle of [
+  "setState",
+  "setNodes",
+  "setEdges",
+  "applyCanvasStateChange",
+  "historyService",
+  "showNotice",
+  "fetch(",
+  "resolveModelImageUrl",
+  "prepareRemoteImageResultAsset",
+  "buildImageGenerationSuccessPayload",
+  "buildImageGenerationSuccessOperation",
+  "trackAssetObjectUrl",
+  "document.",
+  "window.",
+  "localStorage",
+  "indexedDB",
+  "useWorkflowAgent",
+  "workflow-agent",
+  "Agent",
+  "/api/",
+]) {
+  assertNotIncludes(dryRunSource, sideEffectNeedle, "image generation dry-run purity");
+}
+
+for (const leakNeedle of [
+  "rawUrl",
+  "base64",
+  "Blob",
+  "fullCommand",
+  "fullNodeData",
+  "sourceImageUrl:",
+  "imageUrl:",
+  "displayUrl",
+  "objectUrl",
+  "sourceUrl",
+  "promptPreview",
+  "fullPrompt",
+  "requestPayload",
+  "historyPayload",
+  "afterSnapshot",
+]) {
+  assertNotIncludes(dryRunSource, leakNeedle, "image generation dry-run diagnostic safety");
+}
+
+for (const allowedDiagnosticField of [
+  "referenceImageUrlKinds",
+  "referenceImageUrlLengths",
+  "promptPresent",
+  "promptLength",
+  "requestedCount",
+  "referenceImageCount",
+  "inputArtifactCount",
+  "historySource",
+  "outputPlacementIntent",
+]) {
+  assertIncludes(dryRunSource, allowedDiagnosticField, `safe image generation diagnostic field ${allowedDiagnosticField}`);
+}
+
+const generationStart = workflowCanvasSource.indexOf("const runImageGeneration = useCallback(");
+const generationEnd = workflowCanvasSource.indexOf("const handleNodeImageRedrawExit = (event: Event) => {", generationStart);
+assert(generationStart > 0 && generationEnd > generationStart, "workflow canvas should have an isolated runImageGeneration implementation");
+const runImageGenerationSource = workflowCanvasSource.slice(generationStart, generationEnd);
+
+assertIncludes(runImageGenerationSource, 'fetch("/api/ai/image"', "Phase 7-1 should not migrate real image generation fetch yet");
+assertIncludes(runImageGenerationSource, "buildImageGenerationSuccessPayload({", "Phase 7-1 should not migrate success payload yet");
+assertIncludes(runImageGenerationSource, "buildImageGenerationSuccessOperation({", "Phase 7-1 should not migrate success operation yet");
+assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "Phase 7-1 should not migrate history writes yet");
+assertIncludes(runImageGenerationSource, "applyCanvasStateChange(operation.historyLabel", "Phase 7-1 should not migrate canvas commit yet");
+assert(!runImageGenerationSource.includes("planImageGenerationCommandDryRun({"), "Phase 7-1 should not add runtime dry-run logging yet");
+
+for (const executorNeedle of [
+  "executeImageGenerationCommand",
+  "executeCanvasCommand",
+  "runCanvasCommand",
+  "CanvasCommandExecutor",
+  "useCanvasCommandExecutor",
+]) {
+  assertNotIncludes(dryRunSource, executorNeedle, "no executor takeover");
+}
+
+for (const agentNeedle of ["useWorkflowAgent", "agent", "Agent", "toolCall", "canvas action adapter", "workflow-agent"]) {
+  assertNotIncludes(dryRunSource, agentNeedle, "no Agent integration");
+}
+
+console.log("image generation command types: ok");
+console.log("image generation dry-run purity: ok");
+console.log("image generation diagnostic safety: ok");
+console.log("WorkflowCanvas remains unchanged for real image generation execution: ok");
+console.log("no executor takeover: ok");
+console.log("no Agent integration: ok");
