@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+const repoRoot = process.cwd();
+
+function read(relativePath) {
+  const filePath = path.join(repoRoot, relativePath);
+  if (!existsSync(filePath)) {
+    throw new Error(`Missing required file: ${relativePath}`);
+  }
+
+  return readFileSync(filePath, "utf8");
+}
+
+function assertIncludes(source, needle, label) {
+  assert(source.includes(needle), `${label} is missing: ${needle}`);
+}
+
+function assertNotIncludes(source, needle, label) {
+  assert(!source.includes(needle), `${label} should not include: ${needle}`);
+}
+
+function assertMatches(source, pattern, label) {
+  assert(pattern.test(source), `${label} is missing pattern: ${pattern}`);
+}
+
+const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
+const redrawDryRunSource = read("src/components/workflow/redraw/redraw-command-dry-run.ts");
+const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+
+for (const exportName of [
+  "CanvasCommand",
+  "RedrawImageCanvasCommand",
+  "CanvasCommandDiagnosticUrlKind",
+  "CanvasCommandImageSourceDiagnostic",
+]) {
+  assertIncludes(commandTypesSource, exportName, `command type export ${exportName}`);
+}
+
+for (const requiredShape of [
+  'type: "redraw-image"',
+  "commandId: string",
+  "sourceNodeId: string",
+  "sourceImage: CanvasCommandImageSourceDiagnostic",
+  "hasMaskPayload",
+  "maskPayloadLength",
+  "sourceSizeMatch",
+  "generation:",
+  "processMode",
+  "lockUnmaskedPixels",
+  "promptPresent",
+  "promptLength",
+  "placement",
+  'kind: "right-of-source"',
+  "runningResultNode",
+  "history:",
+  'runningLabel: "局部重绘中"',
+  'successLabel: "局部重绘接出图片" | "局部重绘接出多张图片"',
+  'mediaSource: "image_to_image"',
+  "selection:",
+  'after: "select-result-node"',
+  "diagnosticMetadata",
+  'visualOperation: "redraw"',
+]) {
+  assertIncludes(commandTypesSource, requiredShape, `RedrawImageCanvasCommand shape ${requiredShape}`);
+}
+
+for (const dangerousConcept of [
+  "Blob",
+  "displayUrl",
+  "objectUrl",
+  "resultNodeId",
+  "edgeId",
+  "afterSnapshot",
+  "historyService",
+  "showNotice",
+  "setState",
+  "HTMLCanvasElement",
+  "HTMLImageElement",
+]) {
+  assertNotIncludes(commandTypesSource, dangerousConcept, "redraw command type safety");
+}
+
+for (const helperName of [
+  "planRedrawCommandDryRun",
+  "normalizeRedrawCommandMultiplier",
+  "RedrawCommandDryRunDiagnostic",
+  "RedrawCommandDryRunResult",
+]) {
+  assertIncludes(redrawDryRunSource, helperName, `redraw dry-run helper ${helperName}`);
+}
+
+for (const sideEffectNeedle of [
+  "setState",
+  "setNodes",
+  "setEdges",
+  "applyCanvasStateChange",
+  "historyService",
+  "showNotice",
+  "fetch(",
+  "resolveModelImageUrl",
+  "prepareRemoteImageResultAsset",
+  "buildImageRedrawRunningOperation",
+  "buildImageRedrawSuccessOperation",
+  "buildImageRedrawFailurePatch",
+  "trackAssetObjectUrl",
+  "document.",
+  "window.",
+  "localStorage",
+  "indexedDB",
+  "useWorkflowAgent",
+  "workflow-agent",
+  "Agent",
+  "/api/",
+]) {
+  assertNotIncludes(redrawDryRunSource, sideEffectNeedle, "redraw dry-run purity");
+}
+
+for (const leakNeedle of [
+  "rawUrl",
+  "base64",
+  "Blob",
+  "fullCommand",
+  "fullNodeData",
+  "sourceImageUrl:",
+  "imageUrl:",
+  "displayUrl",
+  "objectUrl",
+  "sourceUrl",
+  "maskDataUrl",
+]) {
+  assertNotIncludes(redrawDryRunSource, leakNeedle, "redraw dry-run diagnostic safety");
+}
+
+for (const allowedDiagnosticField of [
+  "sourceImageUrlKind",
+  "sourceImageUrlLength",
+  "hasSourceImageUrl",
+  "maskWidth",
+  "maskHeight",
+  "sourceSizeMatch",
+  "normalizedMultiplier",
+  "requestedCount",
+  "outputPlacementIntent",
+]) {
+  assertIncludes(redrawDryRunSource, allowedDiagnosticField, `safe redraw diagnostic field ${allowedDiagnosticField}`);
+}
+
+assertMatches(
+  redrawDryRunSource,
+  /sourceImageUrlKind:\s*getSafeImageUrlKind\(value\)/,
+  "safe diagnostic should derive URL kind instead of exposing raw URL"
+);
+assertMatches(
+  redrawDryRunSource,
+  /sourceImageUrlLength:\s*value\.length/,
+  "safe diagnostic should expose only URL length"
+);
+
+const redrawStart = workflowCanvasSource.indexOf("const runImageRedraw = useCallback(");
+const redrawEnd = workflowCanvasSource.indexOf("const runImageCrop = useCallback(", redrawStart);
+assert(redrawStart > 0 && redrawEnd > redrawStart, "workflow canvas should still have an isolated runImageRedraw implementation");
+const runImageRedrawSource = workflowCanvasSource.slice(redrawStart, redrawEnd);
+
+assertIncludes(runImageRedrawSource, 'fetch("/api/ai/image"', "Phase 6-1 should not migrate real redraw fetch yet");
+assertIncludes(runImageRedrawSource, "buildImageRedrawRunningOperation({", "Phase 6-1 should not migrate running builder yet");
+assertIncludes(runImageRedrawSource, "buildImageRedrawSuccessOperation({", "Phase 6-1 should not migrate success builder yet");
+assert(!runImageRedrawSource.includes("planRedrawCommandDryRun({"), "Phase 6-1 should not add runtime dry-run logging yet");
+
+for (const executorNeedle of [
+  "executeCanvasCommand",
+  "executeRedrawCommand",
+  "runCanvasCommand",
+  "CanvasCommandExecutor",
+  "useCanvasCommandExecutor",
+]) {
+  assertNotIncludes(redrawDryRunSource, executorNeedle, "no executor takeover");
+}
+
+for (const agentNeedle of ["useWorkflowAgent", "agent", "Agent", "toolCall", "canvas action adapter", "workflow-agent"]) {
+  assertNotIncludes(redrawDryRunSource, agentNeedle, "no Agent integration");
+}
+
+console.log("redraw command types: ok");
+console.log("redraw dry-run purity: ok");
+console.log("redraw diagnostic safety: ok");
+console.log("WorkflowCanvas remains unchanged for real redraw execution: ok");
+console.log("no executor takeover: ok");
+console.log("no Agent integration: ok");

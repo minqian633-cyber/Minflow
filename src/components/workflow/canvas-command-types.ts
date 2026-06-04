@@ -1,5 +1,6 @@
 import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "./crop/crop-geometry";
 import type { ExpandAspectPreset, ExpandMargins, ExpandRect, ExpandSize } from "./expand/expand-geometry";
+import type { RedrawProcessMode } from "./redraw/redraw-operation";
 import type { WorkflowImageParams } from "./workflow-types";
 
 export type CanvasCommandDiagnosticUrlKind = "missing" | "data" | "blob" | "local" | "remote" | "unknown";
@@ -85,4 +86,51 @@ export type OutpaintImageCanvasCommand = {
   };
 };
 
-export type CanvasCommand = CropImageCanvasCommand | OutpaintImageCanvasCommand;
+export type RedrawImageCanvasCommand = {
+  type: "redraw-image";
+  commandId: string;
+  canvasId: string;
+  sourceNodeId: string;
+  sourceImage: CanvasCommandImageSourceDiagnostic;
+  mask: {
+    hasMaskPayload: boolean;
+    maskPayloadLength: number;
+    width: number;
+    height: number;
+    sourceSizeMatch: boolean | "unknown";
+  };
+  generation: {
+    model: string;
+    ratio: string;
+    quality: WorkflowImageParams["quality"];
+    resolution: WorkflowImageParams["resolution"];
+    multiplier: "1x" | "2x" | "4x" | "8x";
+    count: number;
+    promptPresent: boolean;
+    promptLength: number;
+    processMode: RedrawProcessMode;
+    lockUnmaskedPixels: boolean;
+  };
+  output: {
+    placement: {
+      kind: "right-of-source";
+    };
+    runningResultNode: true;
+  };
+  history: {
+    runningLabel: "局部重绘中";
+    successLabel: "局部重绘接出图片" | "局部重绘接出多张图片";
+    mediaSource: "image_to_image";
+    modelName: string;
+  };
+  selection: {
+    after: "select-result-node";
+  };
+  diagnosticMetadata: {
+    dryRun: true;
+    sourceNodeKind: "image" | "other";
+    visualOperation: "redraw";
+  };
+};
+
+export type CanvasCommand = CropImageCanvasCommand | OutpaintImageCanvasCommand | RedrawImageCanvasCommand;
