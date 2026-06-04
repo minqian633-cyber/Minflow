@@ -1,6 +1,10 @@
 import type { GenerateImageCanvasCommand } from "../canvas-command-types";
 import type { CanvasSnapshot } from "../canvas-history";
-import type { HistorySource } from "../asset-history-types";
+import type { HistorySource, HistoryUpdateInput } from "../asset-history-types";
+import {
+  createHistorySuccessWriteRequest,
+  type CanvasHistorySuccessWriteRequest,
+} from "../canvas-history-requests";
 import {
   prepareRemoteImageResultAsset,
   type PreparedRemoteImageResultAsset,
@@ -9,6 +13,8 @@ import type { WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types"
 import {
   buildImageGenerationSuccessOperation,
   buildImageGenerationSuccessPayload,
+  type ImageGenerationHistoryItemPayload,
+  type ImageGenerationHistoryItemPayloadEntry,
   type ImageGenerationOperationImageInput,
   type ImageGenerationSuccessOperationResult,
   type ImageGenerationSuccessPayload,
@@ -239,6 +245,82 @@ export type ImageGenerationCommandExecutionDiagnostic = {
 export type ImageGenerationCommandExecutionResult = {
   successPayload: ImageGenerationSuccessPayload;
   diagnostic: ImageGenerationCommandExecutionDiagnostic;
+};
+
+export type ImageGenerationCommandHistoryParams = Record<string, unknown> & {
+  aspectRatio: WorkflowImageParams["aspectRatio"];
+  quality: WorkflowImageParams["quality"];
+  resolution: WorkflowImageParams["resolution"];
+  multiplier: WorkflowImageParams["multiplier"];
+  referenceCount: number;
+};
+
+export type ImageGenerationCommandHistoryParamsInput = {
+  imageParams: WorkflowImageParams;
+  referenceImageCount: number;
+};
+
+export type ImageGenerationCommandHistoryParamsDiagnostic = {
+  referenceImageCount: number;
+};
+
+export type ImageGenerationCommandHistoryParamsResult = {
+  historyParams: ImageGenerationCommandHistoryParams;
+  diagnostic: ImageGenerationCommandHistoryParamsDiagnostic;
+};
+
+export type ImageGenerationCommandRunningHistoryItemInput = {
+  activeCanvasId: string;
+  targetNode: WorkflowCanvasNode;
+  imageParams: WorkflowImageParams;
+  prompt: string;
+  runId: string;
+  historySource: HistorySource;
+  historyParams: ImageGenerationCommandHistoryParams;
+};
+
+export type ImageGenerationCommandRunningHistoryItemDiagnostic = {
+  runId: string;
+  targetNodeId: string;
+  source: HistorySource;
+};
+
+export type ImageGenerationCommandRunningHistoryItemResult = {
+  payload: ImageGenerationHistoryItemPayload;
+  diagnostic: ImageGenerationCommandRunningHistoryItemDiagnostic;
+};
+
+export type ImageGenerationCommandSuccessHistoryWriteRequestsInput = {
+  historyItemPayloads: ImageGenerationHistoryItemPayloadEntry[];
+  primaryHistoryId: string | null;
+};
+
+export type ImageGenerationCommandSuccessHistoryWriteRequestsDiagnostic = {
+  requestCount: number;
+  updateCount: number;
+  createCount: number;
+  hasPrimaryHistoryId: boolean;
+};
+
+export type ImageGenerationCommandSuccessHistoryWriteRequestsResult = {
+  requests: CanvasHistorySuccessWriteRequest<ImageGenerationHistoryItemPayload>[];
+  diagnostic: ImageGenerationCommandSuccessHistoryWriteRequestsDiagnostic;
+};
+
+export type ImageGenerationCommandFailureHistoryPatchInput = {
+  targetNode: WorkflowCanvasNode;
+  cancelled: boolean;
+  finalMessage: string;
+};
+
+export type ImageGenerationCommandFailureHistoryPatchDiagnostic = {
+  targetNodeId: string;
+  cancelled: boolean;
+};
+
+export type ImageGenerationCommandFailureHistoryPatchResult = {
+  patch: HistoryUpdateInput;
+  diagnostic: ImageGenerationCommandFailureHistoryPatchDiagnostic;
 };
 
 export type ImageGenerationCommandRunningStatePatchInput = {
@@ -647,6 +729,83 @@ function requireSuccessOperationBuilderAdapter(adapter: ImageGenerationSuccessOp
     upsertNodeArtifact: adapter.upsertNodeArtifact,
     upsertNodeHistoryEntry: adapter.upsertNodeHistoryEntry,
     updateNodeOutputArtifacts: adapter.updateNodeOutputArtifacts,
+  };
+}
+
+export function buildImageGenerationCommandHistoryParams(
+  input: ImageGenerationCommandHistoryParamsInput
+): ImageGenerationCommandHistoryParamsResult {
+  return {
+    historyParams: {
+      aspectRatio: input.imageParams.aspectRatio,
+      quality: input.imageParams.quality,
+      resolution: input.imageParams.resolution,
+      multiplier: input.imageParams.multiplier,
+      referenceCount: input.referenceImageCount,
+    },
+    diagnostic: {
+      referenceImageCount: input.referenceImageCount,
+    },
+  };
+}
+
+export function buildImageGenerationCommandRunningHistoryItem(
+  input: ImageGenerationCommandRunningHistoryItemInput
+): ImageGenerationCommandRunningHistoryItemResult {
+  return {
+    payload: {
+      canvasId: input.activeCanvasId,
+      mediaType: "image",
+      status: "running",
+      source: input.historySource,
+      title: `${input.targetNode.data.title} 生成中`,
+      nodeId: input.targetNode.id,
+      runId: input.runId,
+      prompt: input.prompt,
+      modelName: input.imageParams.model,
+      params: input.historyParams,
+    },
+    diagnostic: {
+      runId: input.runId,
+      targetNodeId: input.targetNode.id,
+      source: input.historySource,
+    },
+  };
+}
+
+export function buildImageGenerationCommandSuccessHistoryWriteRequests(
+  input: ImageGenerationCommandSuccessHistoryWriteRequestsInput
+): ImageGenerationCommandSuccessHistoryWriteRequestsResult {
+  const requests = input.historyItemPayloads.map((entry) =>
+    createHistorySuccessWriteRequest(entry, input.primaryHistoryId)
+  );
+  const updateCount = requests.filter((request) => request.kind === "update").length;
+
+  return {
+    requests,
+    diagnostic: {
+      requestCount: requests.length,
+      updateCount,
+      createCount: requests.length - updateCount,
+      hasPrimaryHistoryId: Boolean(input.primaryHistoryId),
+    },
+  };
+}
+
+export function buildImageGenerationCommandFailureHistoryPatch(
+  input: ImageGenerationCommandFailureHistoryPatchInput
+): ImageGenerationCommandFailureHistoryPatchResult {
+  return {
+    patch: {
+      status: input.cancelled ? "cancelled" : "failed",
+      title: `${input.targetNode.data.title} 生成失败`,
+      errorCode: input.cancelled ? "image_generation_cancelled" : "image_generation_failed",
+      errorMessage: input.finalMessage,
+    },
+    diagnostic: {
+      targetNodeId: input.targetNode.id,
+      cancelled: input.cancelled,
+    },
   };
 }
 

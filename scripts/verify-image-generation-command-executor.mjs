@@ -51,8 +51,12 @@ for (const typeName of ["CanvasCommand", "GenerateImageCanvasCommand"]) {
 for (const executorExport of [
   "executeImageGenerationCommandPilot",
   "executeImageGenerationCommand",
+  "buildImageGenerationCommandFailureHistoryPatch",
   "buildImageGenerationCommandFailureStatePatch",
+  "buildImageGenerationCommandHistoryParams",
+  "buildImageGenerationCommandRunningHistoryItem",
   "buildImageGenerationCommandRunningStatePatch",
+  "buildImageGenerationCommandSuccessHistoryWriteRequests",
   "buildImageGenerationCommandSuccessOperation",
   "executeImageGenerationCommandDryRunIntegration",
   "ImageGenerationCommandExecutorInput",
@@ -63,12 +67,25 @@ for (const executorExport of [
   "ImageGenerationCommandExecutionInput",
   "ImageGenerationCommandExecutionResult",
   "ImageGenerationCommandExecutionDiagnostic",
+  "ImageGenerationCommandFailureHistoryPatchInput",
+  "ImageGenerationCommandFailureHistoryPatchResult",
+  "ImageGenerationCommandFailureHistoryPatchDiagnostic",
   "ImageGenerationCommandFailureStatePatchInput",
   "ImageGenerationCommandFailureStatePatchResult",
   "ImageGenerationCommandFailureStatePatchDiagnostic",
+  "ImageGenerationCommandHistoryParams",
+  "ImageGenerationCommandHistoryParamsInput",
+  "ImageGenerationCommandHistoryParamsResult",
+  "ImageGenerationCommandHistoryParamsDiagnostic",
+  "ImageGenerationCommandRunningHistoryItemInput",
+  "ImageGenerationCommandRunningHistoryItemResult",
+  "ImageGenerationCommandRunningHistoryItemDiagnostic",
   "ImageGenerationCommandRunningStatePatchInput",
   "ImageGenerationCommandRunningStatePatchResult",
   "ImageGenerationCommandRunningStatePatchDiagnostic",
+  "ImageGenerationCommandSuccessHistoryWriteRequestsInput",
+  "ImageGenerationCommandSuccessHistoryWriteRequestsResult",
+  "ImageGenerationCommandSuccessHistoryWriteRequestsDiagnostic",
   "ImageGenerationCommandSuccessOperationInput",
   "ImageGenerationCommandSuccessOperationResult",
   "ImageGenerationCommandSuccessOperationDiagnostic",
@@ -154,6 +171,11 @@ for (const realExecutionNeedle of [
   "requireRunningStateBuilderAdapter",
   "buildImageGenerationCommandFailureStatePatch",
   "requireFailureStateBuilderAdapter",
+  "buildImageGenerationCommandHistoryParams",
+  "buildImageGenerationCommandRunningHistoryItem",
+  "buildImageGenerationCommandSuccessHistoryWriteRequests",
+  "buildImageGenerationCommandFailureHistoryPatch",
+  "createHistorySuccessWriteRequest",
   "buildImageGenerationSuccessOperation",
   "requireSuccessOperationBuilderAdapter",
   "requestImageGenerationWithFetch",
@@ -174,6 +196,30 @@ const executionDiagnosticTypeSource = getBetween(
   "export type ImageGenerationCommandExecutionResult",
   "image generation execution diagnostic type"
 );
+const historyParamsDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type ImageGenerationCommandHistoryParamsDiagnostic",
+  "export type ImageGenerationCommandHistoryParamsResult",
+  "image generation history params diagnostic type"
+);
+const runningHistoryItemDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type ImageGenerationCommandRunningHistoryItemDiagnostic",
+  "export type ImageGenerationCommandRunningHistoryItemResult",
+  "image generation running history item diagnostic type"
+);
+const successHistoryWriteRequestsDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type ImageGenerationCommandSuccessHistoryWriteRequestsDiagnostic",
+  "export type ImageGenerationCommandSuccessHistoryWriteRequestsResult",
+  "image generation success history write requests diagnostic type"
+);
+const failureHistoryPatchDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type ImageGenerationCommandFailureHistoryPatchDiagnostic",
+  "export type ImageGenerationCommandFailureHistoryPatchResult",
+  "image generation failure history patch diagnostic type"
+);
 const runningPatchDiagnosticTypeSource = getBetween(
   executorSource,
   "export type ImageGenerationCommandRunningStatePatchDiagnostic",
@@ -192,7 +238,17 @@ const successOperationDiagnosticTypeSource = getBetween(
   "export type ImageGenerationCommandSuccessOperationResult",
   "image generation success operation diagnostic type"
 );
-const diagnosticSafetySource = `${pilotDiagnosticTypeSource}\n${executionDiagnosticTypeSource}\n${runningPatchDiagnosticTypeSource}\n${failurePatchDiagnosticTypeSource}\n${successOperationDiagnosticTypeSource}`;
+const diagnosticSafetySource = [
+  pilotDiagnosticTypeSource,
+  executionDiagnosticTypeSource,
+  historyParamsDiagnosticTypeSource,
+  runningHistoryItemDiagnosticTypeSource,
+  successHistoryWriteRequestsDiagnosticTypeSource,
+  failureHistoryPatchDiagnosticTypeSource,
+  runningPatchDiagnosticTypeSource,
+  failurePatchDiagnosticTypeSource,
+  successOperationDiagnosticTypeSource,
+].join("\n");
 
 for (const leakNeedle of [
   "rawUrl",
@@ -238,6 +294,10 @@ assert(
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandSuccessOperation", "WorkflowCanvas should import image generation success operation wrapper");
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandRunningStatePatch", "WorkflowCanvas should import image generation running patch wrapper");
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandFailureStatePatch", "WorkflowCanvas should import image generation failure patch wrapper");
+assertIncludes(workflowCanvasSource, "buildImageGenerationCommandHistoryParams", "WorkflowCanvas should import image generation history params wrapper");
+assertIncludes(workflowCanvasSource, "buildImageGenerationCommandRunningHistoryItem", "WorkflowCanvas should import image generation running history wrapper");
+assertIncludes(workflowCanvasSource, "buildImageGenerationCommandSuccessHistoryWriteRequests", "WorkflowCanvas should import image generation success history wrapper");
+assertIncludes(workflowCanvasSource, "buildImageGenerationCommandFailureHistoryPatch", "WorkflowCanvas should import image generation failure history wrapper");
 assertIncludes(workflowCanvasSource, "executeImageGenerationCommand", "WorkflowCanvas should import real image generation executor");
 assertNotIncludes(
   workflowCanvasSource,
@@ -267,7 +327,7 @@ assert(
   "runImageGeneration should have an isolated executor callback section"
 );
 const executionCallbacksSource = runImageGenerationSource.slice(executionCallbacksStart, executionCallbacksEnd);
-const successHistoryStart = runImageGenerationSource.indexOf("await Promise.all(");
+const successHistoryStart = runImageGenerationSource.indexOf("const { requests: successHistoryWriteRequests } = buildImageGenerationCommandSuccessHistoryWriteRequests");
 const successOperationStart = runImageGenerationSource.indexOf("const { operation } = buildImageGenerationCommandSuccessOperation", successHistoryStart);
 assert(
   successHistoryStart > 0 && successOperationStart > successHistoryStart,
@@ -281,6 +341,9 @@ const failurePatchSource = runImageGenerationSource.slice(failurePatchStart, fai
 
 assertIncludes(runImageGenerationSource, "await executeImageGenerationCommand({", "WorkflowCanvas should delegate image generation payload execution");
 assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "WorkflowCanvas should keep history writes");
+assertIncludes(runImageGenerationSource, "buildImageGenerationCommandHistoryParams({", "WorkflowCanvas should delegate image generation history params construction");
+assertIncludes(runImageGenerationSource, "buildImageGenerationCommandRunningHistoryItem({", "WorkflowCanvas should delegate image generation running history payload construction");
+assertIncludes(runImageGenerationSource, "historyService.createHistoryItem(runningHistoryItemPayload)", "WorkflowCanvas should still write running history");
 assertIncludes(detailBranchSource, "isDetailPageScreenNode(node)", "WorkflowCanvas should keep detail screen branch");
 assertIncludes(detailBranchSource, "runDetailPageScreenGeneration(node, options)", "WorkflowCanvas should keep detail screen dispatch");
 assertIncludes(detailBranchSource, "isDetailPageStitchNode(node)", "WorkflowCanvas should keep long image stitch branch");
@@ -299,12 +362,16 @@ assertIncludes(executionCallbacksSource, "console.info(\"[workflow-canvas] Gener
 assertIncludes(executionCallbacksSource, "onApiResponse: (diagnostic) =>", "WorkflowCanvas should keep API response diagnostics callback");
 assertIncludes(successHistorySource, "historyService.updateHistoryItem", "WorkflowCanvas should keep success history updates");
 assertIncludes(successHistorySource, "historyService.createHistoryItem", "WorkflowCanvas should keep success history creates");
+assertIncludes(successHistorySource, "successHistoryWriteRequests.map(async (request)", "WorkflowCanvas should write executor-built success history requests");
+assertNotIncludes(successHistorySource, "createHistorySuccessWriteRequest(entry", "WorkflowCanvas should not build image generation success history requests inline");
+assertNotIncludes(successHistorySource, "successPayload.historyItemPayloads.map(async (entry)", "WorkflowCanvas should not iterate raw image generation success payloads for history requests");
 assertIncludes(successHistorySource, "historyListCacheRef.current.clear();", "WorkflowCanvas should keep history cache invalidation");
 assertIncludes(successHistorySource, "refreshHistory({ force: true })", "WorkflowCanvas should keep history modal refresh");
 assertIncludes(successHistorySource, "const currentSnapshot = getCurrentCanvasSnapshot();", "WorkflowCanvas should keep post-history snapshot capture");
 assertInOrder(
   runImageGenerationSource,
   [
+    "const { requests: successHistoryWriteRequests } = buildImageGenerationCommandSuccessHistoryWriteRequests",
     "await Promise.all(",
     "historyListCacheRef.current.clear();",
     "const currentSnapshot = getCurrentCanvasSnapshot();",
@@ -332,6 +399,8 @@ assertNotIncludes(failurePatchSource, "current.map((currentNode)", "WorkflowCanv
 assertNotIncludes(failurePatchSource, 'status: cancelled ?', "WorkflowCanvas should not own failure node status patch");
 assertNotIncludes(failurePatchSource, "error: cancelled", "WorkflowCanvas should not own failure node error patch");
 assertIncludes(runImageGenerationSource, ".updateHistoryItem(primaryHistoryId", "WorkflowCanvas should keep failure history update");
+assertIncludes(runImageGenerationSource, "buildImageGenerationCommandFailureHistoryPatch({", "WorkflowCanvas should delegate failure history patch construction");
+assertIncludes(runImageGenerationSource, ".updateHistoryItem(primaryHistoryId, failureHistoryPatch)", "WorkflowCanvas should write executor-built failure history patch");
 assertIncludes(runImageGenerationSource, "showNotice(finalMessageSafe)", "WorkflowCanvas should keep failure/cancel notice");
 assertIncludes(runImageGenerationSource, "if (!cancelled) {", "WorkflowCanvas should keep cancellation throw boundary");
 assertIncludes(runImageGenerationSource, "throw error instanceof Error ? error : new Error(finalMessageSafe)", "WorkflowCanvas should keep failure rethrow");

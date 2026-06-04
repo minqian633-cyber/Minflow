@@ -73,8 +73,12 @@ import { executeRedrawCommand } from "./redraw/redraw-command-executor";
 import { executeOutpaintCommand } from "./expand/outpaint-command-executor";
 import { planOutpaintCommandDryRun } from "./expand/outpaint-command-dry-run";
 import {
+  buildImageGenerationCommandFailureHistoryPatch,
   buildImageGenerationCommandFailureStatePatch,
+  buildImageGenerationCommandHistoryParams,
+  buildImageGenerationCommandRunningHistoryItem,
   buildImageGenerationCommandRunningStatePatch,
+  buildImageGenerationCommandSuccessHistoryWriteRequests,
   buildImageGenerationCommandSuccessOperation,
   executeImageGenerationCommand,
 } from "./generation/image-generation-command-executor";
@@ -8859,29 +8863,24 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       setNodes(patchRunningNodes);
       showNotice("图片生成中，正在调用出图模型。");
       const historySource = resolvedImageUrls.length ? "image_to_image" : "text_to_image";
-      const historyParams = {
-        aspectRatio: imageParams.aspectRatio,
-        quality: imageParams.quality,
-        resolution: imageParams.resolution,
-        multiplier: imageParams.multiplier,
-        referenceCount: resolvedImageUrls.length,
-      };
+      const { historyParams } = buildImageGenerationCommandHistoryParams({
+        imageParams,
+        referenceImageCount: resolvedImageUrls.length,
+      });
+      const { payload: runningHistoryItemPayload } = buildImageGenerationCommandRunningHistoryItem({
+        activeCanvasId,
+        targetNode: generationTargetNode,
+        imageParams,
+        prompt,
+        runId,
+        historySource,
+        historyParams,
+      });
       let primaryHistoryId: string | null = null;
       let historyStartedAt = startedAt;
 
       try {
-        const runningHistory = await historyService.createHistoryItem({
-          canvasId: activeCanvasId,
-          mediaType: "image",
-          status: "running",
-          source: historySource,
-          title: `${generationTargetNode.data.title} 生成中`,
-          nodeId: generationTargetNode.id,
-          runId,
-          prompt,
-          modelName: imageParams.model,
-          params: historyParams,
-        });
+        const runningHistory = await historyService.createHistoryItem(runningHistoryItemPayload);
         primaryHistoryId = runningHistory.id;
         historyStartedAt = runningHistory.createdAt;
         historyListCacheRef.current.clear();
@@ -8990,9 +8989,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         });
 
         const completedAt = new Date().toISOString();
+        const { requests: successHistoryWriteRequests } = buildImageGenerationCommandSuccessHistoryWriteRequests({
+          historyItemPayloads: successPayload.historyItemPayloads,
+          primaryHistoryId,
+        });
         await Promise.all(
-          successPayload.historyItemPayloads.map(async (entry) => {
-            const request = createHistorySuccessWriteRequest(entry, primaryHistoryId);
+          successHistoryWriteRequests.map(async (request) => {
             if (request.kind === "update") {
               return historyService.updateHistoryItem(request.historyId, request.patch);
             }
@@ -9057,13 +9059,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         const cancelled = isCancelledGenerationError(error);
         const finalMessageSafe = cancelled ? "已取消图片生成。" : message;
         if (primaryHistoryId) {
+          const { patch: failureHistoryPatch } = buildImageGenerationCommandFailureHistoryPatch({
+            targetNode: generationTargetNode,
+            cancelled,
+            finalMessage: finalMessageSafe,
+          });
           void historyService
-            .updateHistoryItem(primaryHistoryId, {
-              status: cancelled ? "cancelled" : "failed",
-              title: `${generationTargetNode.data.title} 生成失败`,
-              errorCode: cancelled ? "image_generation_cancelled" : "image_generation_failed",
-              errorMessage: finalMessageSafe,
-            })
+            .updateHistoryItem(primaryHistoryId, failureHistoryPatch)
             .then(() => {
               historyListCacheRef.current.clear();
               if (activeModal === "history") void refreshHistory({ force: true });
