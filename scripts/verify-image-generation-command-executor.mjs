@@ -55,6 +55,7 @@ for (const executorExport of [
   "buildImageGenerationCommandFailureHistoryPatch",
   "buildImageGenerationCommandFailureStatePatch",
   "buildImageGenerationCommandHistoryParams",
+  "buildImageGenerationCommandResolvedModelImagesDiagnostics",
   "buildImageGenerationCommandRunningHistoryItem",
   "buildImageGenerationCommandRunningStatePatch",
   "buildImageGenerationCommandSuccessHistoryWriteRequests",
@@ -81,6 +82,13 @@ for (const executorExport of [
   "ImageGenerationCommandHistoryParamsInput",
   "ImageGenerationCommandHistoryParamsResult",
   "ImageGenerationCommandHistoryParamsDiagnostic",
+  "ImageGenerationCommandDebugRequestDiagnostic",
+  "ImageGenerationCommandGeneratingDiagnostic",
+  "ImageGenerationCommandReferenceDiagnostics",
+  "ImageGenerationCommandResolvedModelImagesDiagnosticsInput",
+  "ImageGenerationCommandResolvedModelImagesDiagnosticsResult",
+  "ImageGenerationCommandResolvedModelImagesDiagnostic",
+  "ImageGenerationCommandWorkflowDiagnosticsInput",
   "ImageGenerationCommandRunningHistoryItemInput",
   "ImageGenerationCommandRunningHistoryItemResult",
   "ImageGenerationCommandRunningHistoryItemDiagnostic",
@@ -177,6 +185,7 @@ for (const realExecutionNeedle of [
   "buildImageGenerationCommandFailureStatePatch",
   "requireFailureStateBuilderAdapter",
   "buildImageGenerationCommandHistoryParams",
+  "buildImageGenerationCommandResolvedModelImagesDiagnostics",
   "buildImageGenerationCommandRunningHistoryItem",
   "buildImageGenerationCommandSuccessHistoryWriteRequests",
   "buildImageGenerationCommandFailureHistoryPatch",
@@ -212,6 +221,12 @@ const historyParamsDiagnosticTypeSource = getBetween(
   "export type ImageGenerationCommandHistoryParamsDiagnostic",
   "export type ImageGenerationCommandHistoryParamsResult",
   "image generation history params diagnostic type"
+);
+const resolvedModelImagesDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type ImageGenerationCommandResolvedModelImagesDiagnostic = {",
+  "export type ImageGenerationCommandResolvedModelImagesDiagnosticsResult",
+  "image generation resolved model images diagnostic type"
 );
 const runningHistoryItemDiagnosticTypeSource = getBetween(
   executorSource,
@@ -254,6 +269,7 @@ const diagnosticSafetySource = [
   executionDiagnosticTypeSource,
   emptyPromptWarningPatchDiagnosticTypeSource,
   historyParamsDiagnosticTypeSource,
+  resolvedModelImagesDiagnosticTypeSource,
   runningHistoryItemDiagnosticTypeSource,
   successHistoryWriteRequestsDiagnosticTypeSource,
   failureHistoryPatchDiagnosticTypeSource,
@@ -308,6 +324,7 @@ assertIncludes(workflowCanvasSource, "buildImageGenerationCommandSuccessOperatio
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandRunningStatePatch", "WorkflowCanvas should import image generation running patch wrapper");
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandFailureStatePatch", "WorkflowCanvas should import image generation failure patch wrapper");
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandHistoryParams", "WorkflowCanvas should import image generation history params wrapper");
+assertIncludes(workflowCanvasSource, "buildImageGenerationCommandResolvedModelImagesDiagnostics", "WorkflowCanvas should import image generation diagnostics wrapper");
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandRunningHistoryItem", "WorkflowCanvas should import image generation running history wrapper");
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandSuccessHistoryWriteRequests", "WorkflowCanvas should import image generation success history wrapper");
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandFailureHistoryPatch", "WorkflowCanvas should import image generation failure history wrapper");
@@ -373,9 +390,37 @@ assertIncludes(runImageGenerationSource, "throwIfGenerationCancelled", "Workflow
 assertIncludes(runImageGenerationSource, "buildCancelledGenerationError()", "WorkflowCanvas should keep cancellation error mapping");
 assertIncludes(runImageGenerationSource, "imageGenerationControllersRef.current.set", "WorkflowCanvas should register generation controller");
 assertIncludes(runImageGenerationSource, "imageGenerationControllersRef.current.delete", "WorkflowCanvas should clean generation controller");
-assertIncludes(executionCallbacksSource, "logWorkflowImageGenerationDiagnostics({", "WorkflowCanvas should keep generation diagnostics callback");
+assertIncludes(
+  executionCallbacksSource,
+  "buildImageGenerationCommandResolvedModelImagesDiagnostics({",
+  "WorkflowCanvas should delegate image generation diagnostics object construction"
+);
+assertIncludes(
+  executionCallbacksSource,
+  "logWorkflowImageGenerationDiagnostics({",
+  "WorkflowCanvas should keep generation diagnostics callback"
+);
+assertIncludes(
+  executionCallbacksSource,
+  "toolCallTargetNodeId: resolvedModelImagesDiagnostics.workflowDiagnosticInput.requestTargetNodeId",
+  "WorkflowCanvas should map neutral executor diagnostics to existing log field"
+);
+assertIncludes(
+  executionCallbacksSource,
+  'console.info("[image-debug] /api/ai/image request", resolvedModelImagesDiagnostics.debugRequestDiagnostic)',
+  "WorkflowCanvas should keep development request diagnostics logging"
+);
+assertIncludes(
+  executionCallbacksSource,
+  'console.info("[workflow-canvas] Generating image", resolvedModelImagesDiagnostics.generatingDiagnostic)',
+  "WorkflowCanvas should keep request diagnostics logging"
+);
 assertIncludes(executionCallbacksSource, "console.info(\"[workflow-canvas] Generating image\"", "WorkflowCanvas should keep request diagnostics logging");
 assertIncludes(executionCallbacksSource, "onApiResponse: (diagnostic) =>", "WorkflowCanvas should keep API response diagnostics callback");
+assertNotIncludes(executionCallbacksSource, "new Set((stateTargetNode", "WorkflowCanvas should not build reference source diagnostics inline");
+assertNotIncludes(executionCallbacksSource, "referencesResolvedFromOptionsNodes =", "WorkflowCanvas should not build reference resolution diagnostics inline");
+assertNotIncludes(executionCallbacksSource, "imageUrlsSummary: modelImageUrls.map", "WorkflowCanvas should not build debug image URL summaries inline");
+assertNotIncludes(executionCallbacksSource, "imageUrlTypes: modelImageUrls.map", "WorkflowCanvas should not build request image URL types inline");
 assertIncludes(successHistorySource, "historyService.updateHistoryItem", "WorkflowCanvas should keep success history updates");
 assertIncludes(successHistorySource, "historyService.createHistoryItem", "WorkflowCanvas should keep success history creates");
 assertIncludes(successHistorySource, "successHistoryWriteRequests.map(async (request)", "WorkflowCanvas should write executor-built success history requests");

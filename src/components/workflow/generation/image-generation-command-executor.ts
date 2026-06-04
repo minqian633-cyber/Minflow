@@ -1,3 +1,4 @@
+import { summarizeImageUrl } from "@/lib/image-url-diagnostics";
 import type { GenerateImageCanvasCommand } from "../canvas-command-types";
 import type { CanvasSnapshot } from "../canvas-history";
 import type { HistorySource, HistoryUpdateInput } from "../asset-history-types";
@@ -245,6 +246,95 @@ export type ImageGenerationCommandExecutionDiagnostic = {
 export type ImageGenerationCommandExecutionResult = {
   successPayload: ImageGenerationSuccessPayload;
   diagnostic: ImageGenerationCommandExecutionDiagnostic;
+};
+
+export type ImageGenerationCommandReferenceDiagnostics = {
+  directReferenceCount: number;
+  referencedImageCount: number;
+  warnings: string[];
+};
+
+export type ImageGenerationCommandResolvedModelImagesDiagnosticsInput<
+  GenerationDiagnostics extends ImageGenerationCommandReferenceDiagnostics,
+> = {
+  targetNodeId: string;
+  requestTargetNodeId: string;
+  prompt: string;
+  diagnostics: GenerationDiagnostics;
+  referenceImageUrls: string[];
+  modelImageUrls: string[];
+  usedOptionsNodes: boolean;
+  optionsNodesCount: number;
+  stateNodesCount: number;
+  targetNodeExistsInOptionsNodes: boolean;
+  targetNodeExistsInStateNodes: boolean;
+  optionsTargetReferenceSourceNodeIds: string[];
+  stateTargetReferenceSourceNodeIds: string[];
+  model: string;
+  ratio: string;
+  resolution: WorkflowImageParams["resolution"];
+  quality: WorkflowImageParams["quality"];
+  count: number;
+};
+
+export type ImageGenerationCommandWorkflowDiagnosticsInput<
+  GenerationDiagnostics extends ImageGenerationCommandReferenceDiagnostics,
+> = {
+  nodeId: string;
+  requestTargetNodeId: string;
+  promptLength: number;
+  diagnostics: GenerationDiagnostics;
+  imageUrls: string[];
+  finalImageUrls: string[];
+  usedOptionsNodes: boolean;
+  optionsNodesCount: number;
+  stateNodesCount: number;
+  targetNodeExistsInOptionsNodes: boolean;
+  targetNodeExistsInStateNodes: boolean;
+  referencesResolvedFromOptionsNodes: boolean;
+};
+
+export type ImageGenerationCommandDebugRequestDiagnostic = {
+  targetNodeId: string;
+  model: string;
+  ratio: string;
+  resolution: WorkflowImageParams["resolution"];
+  quality: WorkflowImageParams["quality"];
+  count: number;
+  promptLength: number;
+  promptPreview: string;
+  imageUrlsLength: number;
+  imageUrlsSummary: ReturnType<typeof summarizeImageUrl>[];
+};
+
+export type ImageGenerationCommandGeneratingDiagnostic = {
+  model: string;
+  ratio: string;
+  resolution: WorkflowImageParams["resolution"];
+  quality: WorkflowImageParams["quality"];
+  count: number;
+  promptLength: number;
+  imageUrlsCount: number;
+  imageUrlTypes: Array<"data_url" | "blob_url" | "http_url">;
+  diagnosticRefCount: number;
+  diagnosticImageCount: number;
+  diagnosticWarnings: string[];
+};
+
+export type ImageGenerationCommandResolvedModelImagesDiagnostic = {
+  targetNodeId: string;
+  referenceImageCount: number;
+  modelImageCount: number;
+  referencesResolvedFromOptionsNodes: boolean;
+};
+
+export type ImageGenerationCommandResolvedModelImagesDiagnosticsResult<
+  GenerationDiagnostics extends ImageGenerationCommandReferenceDiagnostics,
+> = {
+  workflowDiagnosticInput: ImageGenerationCommandWorkflowDiagnosticsInput<GenerationDiagnostics>;
+  debugRequestDiagnostic: ImageGenerationCommandDebugRequestDiagnostic;
+  generatingDiagnostic: ImageGenerationCommandGeneratingDiagnostic;
+  diagnostic: ImageGenerationCommandResolvedModelImagesDiagnostic;
 };
 
 export type ImageGenerationCommandEmptyPromptWarningStatePatchInput = {
@@ -742,6 +832,74 @@ function requireSuccessOperationBuilderAdapter(adapter: ImageGenerationSuccessOp
     upsertNodeArtifact: adapter.upsertNodeArtifact,
     upsertNodeHistoryEntry: adapter.upsertNodeHistoryEntry,
     updateNodeOutputArtifacts: adapter.updateNodeOutputArtifacts,
+  };
+}
+
+function getImageGenerationCommandDiagnosticUrlType(url: string): "data_url" | "blob_url" | "http_url" {
+  if (url.startsWith("data:")) return "data_url";
+  if (url.startsWith("blob:")) return "blob_url";
+  return "http_url";
+}
+
+export function buildImageGenerationCommandResolvedModelImagesDiagnostics<
+  GenerationDiagnostics extends ImageGenerationCommandReferenceDiagnostics,
+>(
+  input: ImageGenerationCommandResolvedModelImagesDiagnosticsInput<GenerationDiagnostics>
+): ImageGenerationCommandResolvedModelImagesDiagnosticsResult<GenerationDiagnostics> {
+  const stateReferenceSourceIds = new Set(input.stateTargetReferenceSourceNodeIds);
+  const referencesResolvedFromOptionsNodes =
+    input.usedOptionsNodes &&
+    input.targetNodeExistsInOptionsNodes &&
+    (!input.targetNodeExistsInStateNodes ||
+      input.optionsTargetReferenceSourceNodeIds.length !== stateReferenceSourceIds.size ||
+      input.optionsTargetReferenceSourceNodeIds.some((referenceNodeId) => !stateReferenceSourceIds.has(referenceNodeId)));
+
+  return {
+    workflowDiagnosticInput: {
+      nodeId: input.targetNodeId,
+      requestTargetNodeId: input.requestTargetNodeId,
+      promptLength: input.prompt.length,
+      diagnostics: input.diagnostics,
+      imageUrls: input.referenceImageUrls,
+      finalImageUrls: input.modelImageUrls,
+      usedOptionsNodes: input.usedOptionsNodes,
+      optionsNodesCount: input.optionsNodesCount,
+      stateNodesCount: input.stateNodesCount,
+      targetNodeExistsInOptionsNodes: input.targetNodeExistsInOptionsNodes,
+      targetNodeExistsInStateNodes: input.targetNodeExistsInStateNodes,
+      referencesResolvedFromOptionsNodes,
+    },
+    debugRequestDiagnostic: {
+      targetNodeId: input.targetNodeId,
+      model: input.model,
+      ratio: input.ratio,
+      resolution: input.resolution,
+      quality: input.quality,
+      count: input.count,
+      promptLength: input.prompt.length,
+      promptPreview: input.prompt.slice(0, 300),
+      imageUrlsLength: input.modelImageUrls.length,
+      imageUrlsSummary: input.modelImageUrls.map(summarizeImageUrl),
+    },
+    generatingDiagnostic: {
+      model: input.model,
+      ratio: input.ratio,
+      resolution: input.resolution,
+      quality: input.quality,
+      count: input.count,
+      promptLength: input.prompt.length,
+      imageUrlsCount: input.modelImageUrls.length,
+      imageUrlTypes: input.modelImageUrls.map(getImageGenerationCommandDiagnosticUrlType),
+      diagnosticRefCount: input.diagnostics.directReferenceCount,
+      diagnosticImageCount: input.diagnostics.referencedImageCount,
+      diagnosticWarnings: input.diagnostics.warnings,
+    },
+    diagnostic: {
+      targetNodeId: input.targetNodeId,
+      referenceImageCount: input.referenceImageUrls.length,
+      modelImageCount: input.modelImageUrls.length,
+      referencesResolvedFromOptionsNodes,
+    },
   };
 }
 
