@@ -21,6 +21,7 @@ function assertIncludes(source, needle, label) {
 
 const workflowNode = read("src/components/workflow/WorkflowNode.tsx");
 const workflowCanvas = read("src/components/workflow/WorkflowCanvas.tsx");
+const redrawExecutor = read("src/components/workflow/redraw/redraw-command-executor.ts");
 const imageRoute = read("src/app/api/ai/image/route.ts");
 const comfly = read("src/lib/comfly.ts");
 const overlay = read("src/components/workflow/redraw/ImageRedrawOverlay.tsx");
@@ -38,11 +39,12 @@ assertIncludes(workflowCanvas, 'input.processMode === "manual"', "manual redraw 
 assertIncludes(workflowCanvas, "redrawProcessMode === \"auto\"", "auto redraw mode locks pixels");
 assertIncludes(workflowCanvas, "normalizeRedrawImageMultiplier", "redraw count normalizes unsupported multipliers");
 assertIncludes(workflowCanvas, "count: getImageCountForRequest(redrawMultiplier)", "redraw count uses normalized multiplier");
-assertIncludes(workflowCanvas, 'editMode: "inpaint"', "redraw API edit mode");
+assertIncludes(workflowCanvas, "await executeRedrawCommand({", "redraw frontend delegates success execution");
+assertIncludes(redrawExecutor, 'editMode: "inpaint"', "redraw API edit mode");
 assertIncludes(workflowCanvas, "lockUnmaskedPixels: true", "redraw pixel lock flag");
-assertIncludes(workflowCanvas, "lockUnmaskedPixels,", "redraw request sends selected pixel lock mode");
-assertIncludes(workflowCanvas, "pixelLockSourceImageUrl", "redraw pixel lock source payload");
-assertIncludes(workflowCanvas, "preserveDimensions: true", "redraw model image size preservation");
+assertIncludes(redrawExecutor, "lockUnmaskedPixels,", "redraw request sends selected pixel lock mode");
+assertIncludes(redrawExecutor, "pixelLockSourceImageUrl", "redraw pixel lock source payload");
+assertIncludes(redrawExecutor, "preserveDimensions: true", "redraw model image size preservation");
 assertIncludes(workflowCanvas, 'composeMode: "pixel_locked"', "redraw pixel lock metadata");
 assertIncludes(workflowCanvas, "resultBaseNode", "redraw creates a result node");
 assertIncludes(workflowCanvas, "getRedrawResultNodePosition", "redraw result node placement");

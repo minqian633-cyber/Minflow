@@ -8,6 +8,7 @@ const repoRoot = process.cwd();
 const sourcePath = path.join(repoRoot, "src/lib/ai/image-composite.ts");
 const routePath = path.join(repoRoot, "src/app/api/ai/image/route.ts");
 const workflowCanvasPath = path.join(repoRoot, "src/components/workflow/WorkflowCanvas.tsx");
+const redrawExecutorPath = path.join(repoRoot, "src/components/workflow/redraw/redraw-command-executor.ts");
 const verifyTempDir = path.join(repoRoot, ".codex-runlogs/verify");
 const compiledPath = path.join(verifyTempDir, "image-composite.cjs");
 const require = createRequire(import.meta.url);
@@ -455,9 +456,10 @@ async function main() {
   assertIncludes(route, ".codex-runlogs", "raw edit debug stays outside persisted project data");
 
   const workflowCanvas = readFileSync(workflowCanvasPath, "utf8");
+  const redrawExecutor = readFileSync(redrawExecutorPath, "utf8");
   assertIncludes(workflowCanvas, "lockUnmaskedPixels: true", "redraw frontend pixel lock flag");
-  assertIncludes(workflowCanvas, "pixelLockSourceImageUrl", "redraw frontend original source payload");
-  assertIncludes(workflowCanvas, "preserveDimensions: true", "redraw frontend mask/image size guard");
+  assertIncludes(redrawExecutor, "pixelLockSourceImageUrl", "redraw executor original source payload");
+  assertIncludes(redrawExecutor, "preserveDimensions: true", "redraw executor mask/image size guard");
   assertIncludes(workflowCanvas, "composeMode: \"pixel_locked\"", "redraw metadata compose mode");
 
   console.log("Image redraw composite verification passed.");

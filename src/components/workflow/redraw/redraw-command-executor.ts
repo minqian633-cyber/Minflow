@@ -1,5 +1,17 @@
 import type { CanvasCommandDiagnosticUrlKind, RedrawImageCanvasCommand } from "../canvas-command-types";
-import type { RedrawProcessMode } from "./redraw-operation";
+import type { CanvasSelectionSnapshot, CanvasSnapshot } from "../canvas-history";
+import {
+  prepareRemoteImageResultAsset,
+  type PreparedRemoteImageResultAsset,
+} from "../image-result-asset";
+import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
+import {
+  buildImageRedrawSuccessOperation,
+  type ImageRedrawSuccessOperationResult,
+  type RedrawHistoryParams,
+  type RedrawOperationImageInput,
+  type RedrawProcessMode,
+} from "./redraw-operation";
 
 type RedrawCommandMaskSummary = {
   width: number;
@@ -11,16 +23,22 @@ export type RedrawModelImageAdapter = {
   kind: "model-image";
   canResolveModelImage: boolean;
   canResolvePixelLockSource: boolean;
+  resolveModelImageUrl?: (url: string, options?: { preserveDimensions?: boolean }) => Promise<string>;
+  resolvePixelLockSourceImageUrl?: (url: string) => Promise<string | undefined>;
 };
 
 export type RedrawApiAdapter = {
   kind: "redraw-api";
   canRequestRedraw: boolean;
+  requestRedraw?: (request: RedrawApiRequestBody) => Promise<RedrawResponsePayload>;
 };
 
 export type RedrawResultAssetAdapter = {
   kind: "result-asset";
   canPrepareRemoteResultAsset: boolean;
+  prepareRemoteResultAsset?: typeof prepareRemoteImageResultAsset;
+  readImageDimensions?: (imageUrl: string) => Promise<{ width?: number; height?: number }>;
+  trackAssetObjectUrl?: (url: string) => string;
 };
 
 export type RedrawRunningOperationBuilderAdapter = {
@@ -31,6 +49,20 @@ export type RedrawRunningOperationBuilderAdapter = {
 export type RedrawSuccessOperationBuilderAdapter = {
   kind: "success-operation-builder";
   canBuildSuccessOperation: boolean;
+  buildSuccessOperation?: typeof buildImageRedrawSuccessOperation;
+  addRedrawEdge?: (redrawEdge: WorkflowCanvasEdge, currentEdges: WorkflowCanvasEdge[]) => WorkflowCanvasEdge[];
+  ensureReferenceForRedrawEdge?: (
+    nodes: WorkflowCanvasNode[],
+    edge: Pick<WorkflowCanvasEdge, "source" | "target">
+  ) => WorkflowCanvasNode[];
+  createSnapshot?: (
+    nodes: WorkflowCanvasNode[],
+    edges: WorkflowCanvasEdge[],
+    selection: CanvasSelectionSnapshot
+  ) => CanvasSnapshot;
+  upsertNodeArtifact?: Parameters<typeof buildImageRedrawSuccessOperation>[0]["upsertNodeArtifact"];
+  upsertNodeHistoryEntry?: Parameters<typeof buildImageRedrawSuccessOperation>[0]["upsertNodeHistoryEntry"];
+  updateNodeOutputArtifacts?: Parameters<typeof buildImageRedrawSuccessOperation>[0]["updateNodeOutputArtifacts"];
 };
 
 export type RedrawFailurePatchBuilderAdapter = {
@@ -146,6 +178,82 @@ export type RedrawCommandExecutorResult = {
   warnings: string[];
   failureReason?: string;
   plannedSideEffects: RedrawCommandPlannedSideEffects;
+};
+
+export type RedrawGeneratedImageResponse = {
+  url?: unknown;
+  metadata?: unknown;
+};
+
+export type RedrawResponsePayload = {
+  images?: RedrawGeneratedImageResponse[];
+  error?: unknown;
+};
+
+export type RedrawApiRequestBody = {
+  editMode: "inpaint";
+  prompt: string;
+  ratio: string;
+  resolution: WorkflowImageParams["resolution"];
+  quality: WorkflowImageParams["quality"];
+  count: number;
+  imageUrls: string[];
+  maskDataUrl: string;
+  redrawProcessMode: RedrawProcessMode;
+  lockUnmaskedPixels: boolean;
+  pixelLockSourceImageUrl?: string;
+  model: string;
+  modelConfigId?: string;
+};
+
+type NormalizedRedrawGeneratedImage = {
+  url: string;
+  metadata?: Record<string, unknown>;
+};
+
+export type RedrawCommandExecutionInput = {
+  activeCanvasId: string;
+  getCurrentSnapshot: () => CanvasSnapshot;
+  sourceNode: WorkflowCanvasNode;
+  sourceImageParams: WorkflowImageParams;
+  sourceImageUrl: string;
+  resultBaseNode: WorkflowCanvasNode;
+  edge: WorkflowCanvasEdge;
+  historyParams: RedrawHistoryParams;
+  inputArtifactIds: string[];
+  runId: string;
+  historyStartedAt: string;
+  prompt: string;
+  redrawProcessMode: RedrawProcessMode;
+  lockUnmaskedPixels: boolean;
+  redrawMultiplier: string;
+  maskDataUrl: string;
+  ratio: string;
+  quality: WorkflowImageParams["quality"];
+  resolution: WorkflowImageParams["resolution"];
+  count: number;
+  model: string;
+  modelConfigId?: string;
+  adapters: {
+    modelImageAdapter: RedrawModelImageAdapter;
+    apiAdapter?: RedrawApiAdapter;
+    resultAssetAdapter: RedrawResultAssetAdapter;
+    successOperationBuilderAdapter: RedrawSuccessOperationBuilderAdapter;
+  };
+};
+
+export type RedrawCommandExecutionDiagnostic = {
+  runId: string;
+  sourceNodeId: string;
+  resultNodeId: string;
+  requestedCount: number;
+  actualResultCount: number;
+  storageFallbackCount: number;
+};
+
+export type RedrawCommandExecutionResult = {
+  operation: ImageRedrawSuccessOperationResult;
+  diagnostic: RedrawCommandExecutionDiagnostic;
 };
 
 function toFiniteNumber(value: unknown): number {
@@ -402,3 +510,190 @@ export function executeRedrawCommandPilot(input: RedrawCommandExecutorInput): Re
 }
 
 export const executeRedrawCommandDryRunIntegration = executeRedrawCommandPilot;
+
+async function requestRedrawWithFetch(request: RedrawApiRequestBody): Promise<RedrawResponsePayload> {
+  const response = await fetch("/api/ai/image", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(request),
+  });
+  const payload = (await response.json()) as RedrawResponsePayload;
+  if (!response.ok) {
+    throw new Error(typeof payload.error === "string" ? payload.error : "局部重绘失败");
+  }
+
+  return payload;
+}
+
+function normalizeGeneratedImages(payload: RedrawResponsePayload): NormalizedRedrawGeneratedImage[] {
+  const seenGeneratedUrls = new Set<string>();
+  return (
+    payload.images?.flatMap((image) => {
+      const url = typeof image.url === "string" ? image.url.trim() : "";
+      if (!url || seenGeneratedUrls.has(url)) return [];
+      seenGeneratedUrls.add(url);
+
+      return [
+        {
+          url,
+          metadata:
+            image.metadata && typeof image.metadata === "object"
+              ? (image.metadata as Record<string, unknown>)
+              : undefined,
+        },
+      ];
+    }) ?? []
+  );
+}
+
+function requireModelImageAdapter(adapter: RedrawModelImageAdapter, lockUnmaskedPixels: boolean) {
+  if (!adapter.canResolveModelImage || !adapter.resolveModelImageUrl) {
+    throw new Error("局部重绘模型图片解析适配器不可用。");
+  }
+  if (lockUnmaskedPixels && (!adapter.canResolvePixelLockSource || !adapter.resolvePixelLockSourceImageUrl)) {
+    throw new Error("局部重绘像素锁源图解析适配器不可用。");
+  }
+
+  return {
+    resolveModelImageUrl: adapter.resolveModelImageUrl,
+    resolvePixelLockSourceImageUrl: adapter.resolvePixelLockSourceImageUrl,
+  };
+}
+
+function requireResultAssetAdapter(adapter: RedrawResultAssetAdapter) {
+  if (!adapter.canPrepareRemoteResultAsset) throw new Error("局部重绘结果资产适配器不可用。");
+  if (!adapter.readImageDimensions) throw new Error("局部重绘结果尺寸读取适配器不可用。");
+  if (!adapter.trackAssetObjectUrl) throw new Error("局部重绘运行时图片地址适配器不可用。");
+
+  return {
+    prepareRemoteResultAsset: adapter.prepareRemoteResultAsset ?? prepareRemoteImageResultAsset,
+    readImageDimensions: adapter.readImageDimensions,
+    trackAssetObjectUrl: adapter.trackAssetObjectUrl,
+  };
+}
+
+function requireSuccessOperationBuilderAdapter(adapter: RedrawSuccessOperationBuilderAdapter) {
+  if (!adapter.canBuildSuccessOperation) throw new Error("局部重绘成功操作构造适配器不可用。");
+  if (!adapter.addRedrawEdge) throw new Error("局部重绘连线适配器不可用。");
+  if (!adapter.ensureReferenceForRedrawEdge) throw new Error("局部重绘引用同步适配器不可用。");
+  if (!adapter.createSnapshot) throw new Error("局部重绘快照适配器不可用。");
+  if (!adapter.upsertNodeArtifact) throw new Error("局部重绘节点资产适配器不可用。");
+  if (!adapter.upsertNodeHistoryEntry) throw new Error("局部重绘节点历史适配器不可用。");
+  if (!adapter.updateNodeOutputArtifacts) throw new Error("局部重绘节点输出适配器不可用。");
+
+  return {
+    buildSuccessOperation: adapter.buildSuccessOperation ?? buildImageRedrawSuccessOperation,
+    addRedrawEdge: adapter.addRedrawEdge,
+    ensureReferenceForRedrawEdge: adapter.ensureReferenceForRedrawEdge,
+    createSnapshot: adapter.createSnapshot,
+    upsertNodeArtifact: adapter.upsertNodeArtifact,
+    upsertNodeHistoryEntry: adapter.upsertNodeHistoryEntry,
+    updateNodeOutputArtifacts: adapter.updateNodeOutputArtifacts,
+  };
+}
+
+export async function executeRedrawCommand(
+  input: RedrawCommandExecutionInput
+): Promise<RedrawCommandExecutionResult> {
+  const requestRedraw = input.adapters.apiAdapter?.requestRedraw ?? requestRedrawWithFetch;
+  const modelImageAdapter = requireModelImageAdapter(input.adapters.modelImageAdapter, input.lockUnmaskedPixels);
+  const resultAssetAdapter = requireResultAssetAdapter(input.adapters.resultAssetAdapter);
+  const successOperationBuilderAdapter = requireSuccessOperationBuilderAdapter(
+    input.adapters.successOperationBuilderAdapter
+  );
+
+  const [modelImageUrl, pixelLockSourceImageUrl] = await Promise.all([
+    modelImageAdapter.resolveModelImageUrl(input.sourceImageUrl, { preserveDimensions: true }),
+    input.lockUnmaskedPixels && modelImageAdapter.resolvePixelLockSourceImageUrl
+      ? modelImageAdapter.resolvePixelLockSourceImageUrl(input.sourceImageUrl)
+      : Promise.resolve(undefined),
+  ]);
+  const payload = await requestRedraw({
+    editMode: "inpaint",
+    prompt: input.prompt,
+    ratio: input.ratio,
+    resolution: input.resolution,
+    quality: input.quality,
+    count: input.count,
+    imageUrls: [modelImageUrl],
+    maskDataUrl: input.maskDataUrl,
+    redrawProcessMode: input.redrawProcessMode,
+    lockUnmaskedPixels: input.lockUnmaskedPixels,
+    pixelLockSourceImageUrl,
+    model: input.model,
+    modelConfigId: input.modelConfigId,
+  });
+  const generatedImages = normalizeGeneratedImages(payload);
+  if (generatedImages.length === 0) {
+    throw new Error("图片重绘接口没有返回可用图片。");
+  }
+
+  const generatedAt = Date.now();
+  const preparedResults = await Promise.all(
+    generatedImages.map(async (generatedImage, index): Promise<RedrawOperationImageInput & { fallbackUsed: boolean }> => {
+      const imageName =
+        generatedImages.length > 1 ? `redraw-${generatedAt}-${index + 1}.png` : `redraw-${generatedAt}.png`;
+      const preparedAsset: PreparedRemoteImageResultAsset = await resultAssetAdapter.prepareRemoteResultAsset({
+        imageUrl: generatedImage.url,
+        imageName,
+        readImageDimensions: resultAssetAdapter.readImageDimensions,
+        trackAssetObjectUrl: resultAssetAdapter.trackAssetObjectUrl,
+      });
+
+      return {
+        sourceUrl: generatedImage.url,
+        displayUrl: preparedAsset.displayUrl,
+        imageName,
+        imageArtifactId: preparedAsset.assetId,
+        dimensions: {
+          width: preparedAsset.width,
+          height: preparedAsset.height,
+        },
+        metadata: generatedImage.metadata,
+        artifactCreatedAt: new Date().toISOString(),
+        fallbackUsed: preparedAsset.fallbackUsed,
+      };
+    })
+  );
+  const completedAt = new Date().toISOString();
+  const operation = successOperationBuilderAdapter.buildSuccessOperation({
+    activeCanvasId: input.activeCanvasId,
+    currentSnapshot: input.getCurrentSnapshot(),
+    sourceNode: input.sourceNode,
+    sourceImageParams: input.sourceImageParams,
+    sourceImageUrl: input.sourceImageUrl,
+    resultBaseNode: input.resultBaseNode,
+    edge: input.edge,
+    historyParams: input.historyParams,
+    inputArtifactIds: input.inputArtifactIds,
+    runId: input.runId,
+    historyStartedAt: input.historyStartedAt,
+    completedAt,
+    generatedAt,
+    prompt: input.prompt,
+    redrawProcessMode: input.redrawProcessMode,
+    lockUnmaskedPixels: input.lockUnmaskedPixels,
+    redrawMultiplier: input.redrawMultiplier,
+    results: preparedResults,
+    addRedrawEdge: successOperationBuilderAdapter.addRedrawEdge,
+    ensureReferenceForRedrawEdge: successOperationBuilderAdapter.ensureReferenceForRedrawEdge,
+    createSnapshot: successOperationBuilderAdapter.createSnapshot,
+    upsertNodeArtifact: successOperationBuilderAdapter.upsertNodeArtifact,
+    upsertNodeHistoryEntry: successOperationBuilderAdapter.upsertNodeHistoryEntry,
+    updateNodeOutputArtifacts: successOperationBuilderAdapter.updateNodeOutputArtifacts,
+  });
+
+  return {
+    operation,
+    diagnostic: {
+      runId: input.runId,
+      sourceNodeId: input.sourceNode.id,
+      resultNodeId: operation.resultNodeId,
+      requestedCount: input.count,
+      actualResultCount: operation.actualResultCount,
+      storageFallbackCount: preparedResults.filter((result) => result.fallbackUsed).length,
+    },
+  };
+}

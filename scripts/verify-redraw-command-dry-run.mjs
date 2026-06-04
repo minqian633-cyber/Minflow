@@ -163,10 +163,10 @@ const redrawEnd = workflowCanvasSource.indexOf("const runImageCrop = useCallback
 assert(redrawStart > 0 && redrawEnd > redrawStart, "workflow canvas should still have an isolated runImageRedraw implementation");
 const runImageRedrawSource = workflowCanvasSource.slice(redrawStart, redrawEnd);
 
-assertIncludes(runImageRedrawSource, 'fetch("/api/ai/image"', "Phase 6-1 should not migrate real redraw fetch yet");
-assertIncludes(runImageRedrawSource, "buildImageRedrawRunningOperation({", "Phase 6-1 should not migrate running builder yet");
-assertIncludes(runImageRedrawSource, "buildImageRedrawSuccessOperation({", "Phase 6-1 should not migrate success builder yet");
-assert(!runImageRedrawSource.includes("planRedrawCommandDryRun({"), "Phase 6-1 should not add runtime dry-run logging yet");
+assertIncludes(runImageRedrawSource, "await executeRedrawCommand({", "Phase 6-3 should delegate real redraw success execution");
+assertIncludes(runImageRedrawSource, "buildImageRedrawRunningOperation({", "Phase 6-3 should keep running builder in WorkflowCanvas");
+assertIncludes(runImageRedrawSource, "buildImageRedrawFailurePatch({", "Phase 6-3 should keep failure patch in WorkflowCanvas");
+assert(!runImageRedrawSource.includes("planRedrawCommandDryRun({"), "Phase 6-3 should not add runtime dry-run logging yet");
 
 for (const executorNeedle of [
   "executeCanvasCommand",
@@ -185,6 +185,6 @@ for (const agentNeedle of ["useWorkflowAgent", "agent", "Agent", "toolCall", "ca
 console.log("redraw command types: ok");
 console.log("redraw dry-run purity: ok");
 console.log("redraw diagnostic safety: ok");
-console.log("WorkflowCanvas remains unchanged for real redraw execution: ok");
+console.log("WorkflowCanvas keeps redraw dry-run out of production flow: ok");
 console.log("no executor takeover: ok");
 console.log("no Agent integration: ok");

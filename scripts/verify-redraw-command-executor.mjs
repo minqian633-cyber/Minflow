@@ -21,6 +21,14 @@ function assertNotIncludes(source, needle, label) {
   assert(!source.includes(needle), `${label} should not include: ${needle}`);
 }
 
+function getBetween(source, startNeedle, endNeedle, label) {
+  const start = source.indexOf(startNeedle);
+  assert(start >= 0, `${label} start is missing: ${startNeedle}`);
+  const end = source.indexOf(endNeedle, start + startNeedle.length);
+  assert(end > start, `${label} end is missing: ${endNeedle}`);
+  return source.slice(start, end);
+}
+
 const executorSource = read("src/components/workflow/redraw/redraw-command-executor.ts");
 const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
 const dryRunSource = read("src/components/workflow/redraw/redraw-command-dry-run.ts");
@@ -33,12 +41,16 @@ for (const typeName of ["CanvasCommand", "RedrawImageCanvasCommand", "CanvasComm
 
 for (const executorExport of [
   "executeRedrawCommandPilot",
+  "executeRedrawCommand",
   "executeRedrawCommandDryRunIntegration",
   "RedrawCommandExecutorInput",
   "RedrawCommandExecutorResult",
   "RedrawCommandExecutorDiagnostic",
   "RedrawCommandExecutorPlannedOperation",
   "RedrawCommandPlannedSideEffects",
+  "RedrawCommandExecutionInput",
+  "RedrawCommandExecutionResult",
+  "RedrawCommandExecutionDiagnostic",
 ]) {
   assertIncludes(executorSource, executorExport, `redraw command executor export ${executorExport}`);
 }
@@ -91,11 +103,7 @@ for (const plannedOperationField of [
 }
 
 for (const sideEffectNeedle of [
-  "fetch(",
-  "resolveModelImageUrl",
-  "prepareRemoteImageResultAsset",
   "buildImageRedrawRunningOperation",
-  "buildImageRedrawSuccessOperation",
   "buildImageRedrawFailurePatch",
   "applyCanvasStateChange",
   "historyService",
@@ -111,13 +119,42 @@ for (const sideEffectNeedle of [
   "workflow-agent",
   "Agent",
   "toolCall",
-  "/api/",
 ]) {
-  assertNotIncludes(executorSource, sideEffectNeedle, "redraw command executor pilot purity");
+  assertNotIncludes(executorSource, sideEffectNeedle, "redraw command executor caller-boundary purity");
 }
+
+for (const realExecutionNeedle of [
+  'fetch("/api/ai/image"',
+  'editMode: "inpaint"',
+  "resolveModelImageUrl",
+  "resolvePixelLockSourceImageUrl",
+  "prepareRemoteImageResultAsset",
+  "buildImageRedrawSuccessOperation",
+  "requestRedrawWithFetch",
+  "normalizeGeneratedImages",
+  "preserveDimensions: true",
+  "pixelLockSourceImageUrl",
+]) {
+  assertIncludes(executorSource, realExecutionNeedle, `redraw executor should own real execution detail ${realExecutionNeedle}`);
+}
+
+const diagnosticTypeSource = getBetween(
+  executorSource,
+  "export type RedrawCommandExecutorDiagnostic",
+  "export type RedrawCommandExecutorResult",
+  "redraw executor diagnostic type"
+);
+const executionDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type RedrawCommandExecutionDiagnostic",
+  "export type RedrawCommandExecutionResult",
+  "redraw execution diagnostic type"
+);
+const diagnosticSafetySource = `${diagnosticTypeSource}\n${executionDiagnosticTypeSource}`;
 
 for (const leakNeedle of [
   "rawUrl",
+  "dataUrl",
   "base64",
   "Blob",
   "fullCommand",
@@ -132,7 +169,7 @@ for (const leakNeedle of [
   "historyItemPayload",
   "afterSnapshot",
 ]) {
-  assertNotIncludes(executorSource, leakNeedle, "redraw command executor diagnostic safety");
+  assertNotIncludes(diagnosticSafetySource, leakNeedle, "redraw command executor diagnostic safety");
 }
 
 for (const allowedDiagnosticField of [
@@ -153,22 +190,36 @@ for (const allowedDiagnosticField of [
 assertIncludes(dryRunSource, "planRedrawCommandDryRun", "Phase 6-1 dry-run should remain in place");
 assert(!workflowCanvasSource.includes("executeRedrawCommandPilot"), "WorkflowCanvas must not call redraw executor pilot");
 assert(!workflowCanvasSource.includes("executeRedrawCommandDryRunIntegration"), "WorkflowCanvas must not call redraw dry-run integration");
-assert(!workflowCanvasSource.includes("executeRedrawCommand({"), "WorkflowCanvas must not call real redraw executor in Phase 6-2");
+assertIncludes(workflowCanvasSource, "import { executeRedrawCommand }", "WorkflowCanvas should import real redraw executor");
+
+const redrawStart = workflowCanvasSource.indexOf("const runImageRedraw = useCallback(");
+const redrawEnd = workflowCanvasSource.indexOf("const runImageCrop = useCallback(", redrawStart);
+assert(redrawStart > 0 && redrawEnd > redrawStart, "workflow canvas should have an isolated runImageRedraw implementation");
+const runImageRedrawSource = workflowCanvasSource.slice(redrawStart, redrawEnd);
+
+assertIncludes(runImageRedrawSource, "await executeRedrawCommand({", "WorkflowCanvas should delegate redraw success execution");
+assertIncludes(runImageRedrawSource, "buildImageRedrawRunningOperation({", "WorkflowCanvas should keep running operation patch");
+assertIncludes(runImageRedrawSource, "buildImageRedrawFailurePatch({", "WorkflowCanvas should keep failure patch");
+assertIncludes(runImageRedrawSource, "historyService.createHistoryItem", "WorkflowCanvas should keep history writes");
+assertIncludes(runImageRedrawSource, "applyCanvasStateChange(successOperation.historyLabel", "WorkflowCanvas should keep canvas commit");
+assertIncludes(runImageRedrawSource, "showNotice(successOperation.noticeMessage", "WorkflowCanvas should keep success notice");
+assertIncludes(runImageRedrawSource, "setActiveRedrawNodeId", "WorkflowCanvas should keep overlay lifecycle");
 
 for (const realExecutionNeedle of [
   'fetch("/api/ai/image"',
-  "buildImageRedrawRunningOperation({",
   "buildImageRedrawSuccessOperation({",
-  "buildImageRedrawFailurePatch({",
-  "historyService",
-  "applyCanvasStateChange(successOperation.historyLabel",
+  "prepareRemoteImageResultAsset",
+  "const payload =",
+  "seenGeneratedUrls",
+  "RedrawOperationImageInput",
 ]) {
-  assertIncludes(workflowCanvasSource, realExecutionNeedle, `WorkflowCanvas should still own real redraw execution before Phase 6-3: ${realExecutionNeedle}`);
+  assertNotIncludes(runImageRedrawSource, realExecutionNeedle, `WorkflowCanvas should move redraw executor work ${realExecutionNeedle}`);
 }
 
 console.log("redraw command executor pilot: ok");
 console.log("executor adapter contract: ok");
 console.log("planned side effects: ok");
-console.log("executor pilot purity: ok");
+console.log("executor owns real redraw execution detail: ok");
+console.log("caller-boundary purity: ok");
 console.log("diagnostic safety: ok");
-console.log("WorkflowCanvas production path unchanged: ok");
+console.log("WorkflowCanvas minimal redraw integration: ok");

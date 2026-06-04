@@ -68,9 +68,8 @@ import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import {
   buildImageRedrawFailurePatch,
   buildImageRedrawRunningOperation,
-  buildImageRedrawSuccessOperation,
-  type RedrawOperationImageInput,
 } from "./redraw/redraw-operation";
+import { executeRedrawCommand } from "./redraw/redraw-command-executor";
 import { executeOutpaintCommand } from "./expand/outpaint-command-executor";
 import { planOutpaintCommandDryRun } from "./expand/outpaint-command-dry-run";
 import {
@@ -8287,93 +8286,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       }
 
       try {
-        const [modelImageUrl, pixelLockSourceImageUrl] = await Promise.all([
-          resolveModelImageUrl(sourceImageUrl, { preserveDimensions: true }),
-          lockUnmaskedPixels ? resolvePixelLockSourceImageUrl(sourceImageUrl) : Promise.resolve(undefined),
-        ]);
-        const response = await fetch("/api/ai/image", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            editMode: "inpaint",
-            prompt,
-            ratio: getImageRatioForRequest(imageParams),
-            resolution: imageParams.resolution,
-            quality: imageParams.quality,
-            count: getImageCountForRequest(redrawMultiplier),
-            imageUrls: [modelImageUrl],
-            maskDataUrl: input.maskDataUrl,
-            redrawProcessMode,
-            lockUnmaskedPixels,
-            pixelLockSourceImageUrl,
-            model: getImageModelId(imageParams.model),
-            modelConfigId: getImageModelConfigId(imageParams.model),
-          }),
-        });
-        const payload = (await response.json()) as {
-          images?: Array<{ url?: unknown; metadata?: unknown }>;
-          error?: unknown;
-        };
-        if (!response.ok) {
-          throw new Error(typeof payload.error === "string" ? payload.error : "局部重绘失败");
-        }
-
-        const seenGeneratedUrls = new Set<string>();
-        const generatedImages =
-          payload.images?.flatMap((image) => {
-            const url = typeof image.url === "string" ? image.url.trim() : "";
-            if (!url || seenGeneratedUrls.has(url)) return [];
-            seenGeneratedUrls.add(url);
-            return [
-              {
-                url,
-                metadata:
-                  image.metadata && typeof image.metadata === "object"
-                    ? (image.metadata as Record<string, unknown>)
-                    : undefined,
-              },
-            ];
-          }) ?? [];
-        const generatedImageUrl = generatedImages[0]?.url;
-        if (!generatedImageUrl) {
-          throw new Error("图片重绘接口没有返回可用图片。");
-        }
-
-        const generatedAt = Date.now();
-        const generatedResults: RedrawOperationImageInput[] = await Promise.all(
-          generatedImages.map(async (generatedImage, index) => {
-            const { url } = generatedImage;
-            const imageName =
-              generatedImages.length > 1 ? `redraw-${generatedAt}-${index + 1}.png` : `redraw-${generatedAt}.png`;
-            const preparedAsset = await prepareRemoteImageResultAsset({
-              imageUrl: url,
-              imageName,
-              readImageDimensions,
-              trackAssetObjectUrl,
-            });
-
-            return {
-              sourceUrl: url,
-              displayUrl: preparedAsset.displayUrl,
-              imageName,
-              imageArtifactId: preparedAsset.assetId,
-              dimensions: {
-                width: preparedAsset.width,
-                height: preparedAsset.height,
-              },
-              metadata: generatedImage.metadata,
-              artifactCreatedAt: new Date().toISOString(),
-            };
-          })
-        );
-
-        const completedAt = new Date().toISOString();
-        const currentSnapshot = getCurrentCanvasSnapshot();
-        const successOperation = buildImageRedrawSuccessOperation({
+        const { operation: successOperation } = await executeRedrawCommand({
           activeCanvasId,
-          currentSnapshot,
+          getCurrentSnapshot: getCurrentCanvasSnapshot,
           sourceNode: generationTargetNode,
           sourceImageParams: imageParams,
           sourceImageUrl,
@@ -8383,20 +8298,47 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           inputArtifactIds,
           runId,
           historyStartedAt,
-          completedAt,
-          generatedAt,
           prompt,
           redrawProcessMode,
           lockUnmaskedPixels,
           redrawMultiplier,
-          results: generatedResults,
-          addRedrawEdge: (redrawEdge, currentEdges) => addEdge(redrawEdge, currentEdges),
-          ensureReferenceForRedrawEdge: ensureReferenceForEdge,
-          createSnapshot: (snapshotNodes, snapshotEdges, selection) =>
-            createCanvasSnapshotRef.current(snapshotNodes, snapshotEdges, selection),
-          upsertNodeArtifact,
-          upsertNodeHistoryEntry,
-          updateNodeOutputArtifacts,
+          maskDataUrl: input.maskDataUrl,
+          ratio: getImageRatioForRequest(imageParams),
+          quality: imageParams.quality,
+          resolution: imageParams.resolution,
+          count: getImageCountForRequest(redrawMultiplier),
+          model: getImageModelId(imageParams.model),
+          modelConfigId: getImageModelConfigId(imageParams.model),
+          adapters: {
+            modelImageAdapter: {
+              kind: "model-image",
+              canResolveModelImage: true,
+              canResolvePixelLockSource: true,
+              resolveModelImageUrl,
+              resolvePixelLockSourceImageUrl,
+            },
+            apiAdapter: {
+              kind: "redraw-api",
+              canRequestRedraw: true,
+            },
+            resultAssetAdapter: {
+              kind: "result-asset",
+              canPrepareRemoteResultAsset: true,
+              readImageDimensions,
+              trackAssetObjectUrl,
+            },
+            successOperationBuilderAdapter: {
+              kind: "success-operation-builder",
+              canBuildSuccessOperation: true,
+              addRedrawEdge: (redrawEdge, currentEdges) => addEdge(redrawEdge, currentEdges),
+              ensureReferenceForRedrawEdge: ensureReferenceForEdge,
+              createSnapshot: (snapshotNodes, snapshotEdges, selection) =>
+                createCanvasSnapshotRef.current(snapshotNodes, snapshotEdges, selection),
+              upsertNodeArtifact,
+              upsertNodeHistoryEntry,
+              updateNodeOutputArtifacts,
+            },
+          },
         });
 
         await Promise.all(
