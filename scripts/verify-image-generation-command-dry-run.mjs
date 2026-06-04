@@ -154,21 +154,32 @@ const generationStart = workflowCanvasSource.indexOf("const runImageGeneration =
 const generationEnd = workflowCanvasSource.indexOf("const handleNodeImageRedrawExit = (event: Event) => {", generationStart);
 assert(generationStart > 0 && generationEnd > generationStart, "workflow canvas should have an isolated runImageGeneration implementation");
 const runImageGenerationSource = workflowCanvasSource.slice(generationStart, generationEnd);
+const runningPatchStart = runImageGenerationSource.indexOf("imageGenerationControllersRef.current.set");
+const runningPatchEnd = runImageGenerationSource.indexOf("const historySource = resolvedImageUrls.length", runningPatchStart);
+assert(runningPatchStart > 0 && runningPatchEnd > runningPatchStart, "runImageGeneration should have an isolated running patch section");
+const runningPatchSource = runImageGenerationSource.slice(runningPatchStart, runningPatchEnd);
 
-assertIncludes(runImageGenerationSource, "await executeImageGenerationCommand({", "Phase 7-4 should delegate image generation payload execution");
+assertIncludes(runImageGenerationSource, "await executeImageGenerationCommand({", "Phase 7-5 should delegate image generation payload execution");
+assertIncludes(
+  runningPatchSource,
+  "buildImageGenerationCommandRunningStatePatch({",
+  "Phase 7-5 should delegate running patch construction"
+);
+assertIncludes(runningPatchSource, "setNodes(patchRunningNodes)", "Phase 7-5 should keep running patch application in WorkflowCanvas");
+assertNotIncludes(runningPatchSource, "current.map((currentNode)", "Phase 7-5 should not build running patch inline");
 assertIncludes(
   runImageGenerationSource,
   "buildImageGenerationCommandSuccessOperation({",
-  "Phase 7-4 should delegate success operation construction"
+  "Phase 7-5 should delegate success operation construction"
 );
 assertNotIncludes(
   runImageGenerationSource,
   "buildImageGenerationSuccessOperation({",
-  "Phase 7-4 should not build success operation directly in WorkflowCanvas"
+  "Phase 7-5 should not build success operation directly in WorkflowCanvas"
 );
-assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "Phase 7-4 should keep history writes in WorkflowCanvas");
-assertIncludes(runImageGenerationSource, "applyCanvasStateChange(operation.historyLabel", "Phase 7-4 should keep canvas commit in WorkflowCanvas");
-assert(!runImageGenerationSource.includes("planImageGenerationCommandDryRun({"), "Phase 7-4 should not add runtime dry-run logging yet");
+assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "Phase 7-5 should keep history writes in WorkflowCanvas");
+assertIncludes(runImageGenerationSource, "applyCanvasStateChange(operation.historyLabel", "Phase 7-5 should keep canvas commit in WorkflowCanvas");
+assert(!runImageGenerationSource.includes("planImageGenerationCommandDryRun({"), "Phase 7-5 should not add runtime dry-run logging yet");
 
 for (const executorNeedle of [
   "executeImageGenerationCommand",

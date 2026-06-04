@@ -43,6 +43,12 @@ export type ImageGenerationSuccessPayloadBuilderAdapter = {
   buildSuccessPayload?: typeof buildImageGenerationSuccessPayload;
 };
 
+export type ImageGenerationRunningStateBuilderAdapter = {
+  kind: "running-state-builder";
+  canBuildRunningStatePatch: boolean;
+  upsertNodeHistoryEntry?: Parameters<typeof buildImageGenerationSuccessOperation>[0]["upsertNodeHistoryEntry"];
+};
+
 export type ImageGenerationSuccessOperationBuilderAdapter = {
   kind: "success-operation-builder";
   canBuildSuccessOperation: boolean;
@@ -68,6 +74,7 @@ export type ImageGenerationCommandExecutorAdapters = {
   apiAdapter?: ImageGenerationApiAdapter;
   resultAssetAdapter?: ImageGenerationResultAssetAdapter;
   successPayloadBuilderAdapter?: ImageGenerationSuccessPayloadBuilderAdapter;
+  runningStateBuilderAdapter?: ImageGenerationRunningStateBuilderAdapter;
   successOperationBuilderAdapter?: ImageGenerationSuccessOperationBuilderAdapter;
   clockAdapter?: ImageGenerationExecutorClockAdapter;
   idAdapter?: ImageGenerationExecutorIdAdapter;
@@ -84,6 +91,7 @@ export type ImageGenerationExecutorAdapterDiagnostic = {
   hasApiAdapter: boolean;
   hasResultAssetAdapter: boolean;
   hasSuccessPayloadBuilderAdapter: boolean;
+  hasRunningStateBuilderAdapter: boolean;
   hasSuccessOperationBuilderAdapter: boolean;
   hasClockAdapter: boolean;
   hasIdAdapter: boolean;
@@ -224,6 +232,28 @@ export type ImageGenerationCommandExecutionResult = {
   diagnostic: ImageGenerationCommandExecutionDiagnostic;
 };
 
+export type ImageGenerationCommandRunningStatePatchInput = {
+  targetNodeId: string;
+  runId: string;
+  startedAt: string;
+  inputArtifactIds: string[];
+  runningHistoryMessage: string;
+  adapters: {
+    runningStateBuilderAdapter: ImageGenerationRunningStateBuilderAdapter;
+  };
+};
+
+export type ImageGenerationCommandRunningStatePatchDiagnostic = {
+  runId: string;
+  targetNodeId: string;
+  inputArtifactCount: number;
+};
+
+export type ImageGenerationCommandRunningStatePatchResult = {
+  patchNodes: (nodes: WorkflowCanvasNode[]) => WorkflowCanvasNode[];
+  diagnostic: ImageGenerationCommandRunningStatePatchDiagnostic;
+};
+
 export type ImageGenerationCommandSuccessOperationInput = {
   beforeSnapshot: CanvasSnapshot;
   currentSnapshot: CanvasSnapshot;
@@ -293,6 +323,7 @@ function createAdapterDiagnostic(
   const hasApiAdapter = Boolean(adapters?.apiAdapter?.canRequestImageGeneration);
   const hasResultAssetAdapter = Boolean(adapters?.resultAssetAdapter?.canPrepareRemoteResultAsset);
   const hasSuccessPayloadBuilderAdapter = Boolean(adapters?.successPayloadBuilderAdapter?.canBuildSuccessPayload);
+  const hasRunningStateBuilderAdapter = Boolean(adapters?.runningStateBuilderAdapter?.canBuildRunningStatePatch);
   const hasSuccessOperationBuilderAdapter = Boolean(adapters?.successOperationBuilderAdapter?.canBuildSuccessOperation);
   const hasClockAdapter = Boolean(adapters?.clockAdapter?.canProvideTimestamp);
   const hasIdAdapter = Boolean(adapters?.idAdapter?.canProvideRunId);
@@ -301,6 +332,7 @@ function createAdapterDiagnostic(
   if (!hasApiAdapter) warnings.push("missing-api-adapter");
   if (!hasResultAssetAdapter) warnings.push("missing-result-asset-adapter");
   if (!hasSuccessPayloadBuilderAdapter) warnings.push("missing-success-payload-builder-adapter");
+  if (!hasRunningStateBuilderAdapter) warnings.push("missing-running-state-builder-adapter");
   if (!hasSuccessOperationBuilderAdapter) warnings.push("missing-success-operation-builder-adapter");
   if (!hasClockAdapter) warnings.push("missing-clock-adapter");
   if (!hasIdAdapter) warnings.push("missing-id-adapter");
@@ -310,6 +342,7 @@ function createAdapterDiagnostic(
     hasApiAdapter,
     hasResultAssetAdapter,
     hasSuccessPayloadBuilderAdapter,
+    hasRunningStateBuilderAdapter,
     hasSuccessOperationBuilderAdapter,
     hasClockAdapter,
     hasIdAdapter,
@@ -544,6 +577,15 @@ function requireSuccessPayloadBuilderAdapter(adapter: ImageGenerationSuccessPayl
   };
 }
 
+function requireRunningStateBuilderAdapter(adapter: ImageGenerationRunningStateBuilderAdapter) {
+  if (!adapter.canBuildRunningStatePatch) throw new Error("图片生成运行态构造适配器不可用。");
+  if (!adapter.upsertNodeHistoryEntry) throw new Error("图片生成运行态节点历史适配器不可用。");
+
+  return {
+    upsertNodeHistoryEntry: adapter.upsertNodeHistoryEntry,
+  };
+}
+
 function requireSuccessOperationBuilderAdapter(adapter: ImageGenerationSuccessOperationBuilderAdapter) {
   if (!adapter.canBuildSuccessOperation) throw new Error("图片生成成功操作构造适配器不可用。");
   if (!adapter.createSnapshot) throw new Error("图片生成快照适配器不可用。");
@@ -557,6 +599,43 @@ function requireSuccessOperationBuilderAdapter(adapter: ImageGenerationSuccessOp
     upsertNodeArtifact: adapter.upsertNodeArtifact,
     upsertNodeHistoryEntry: adapter.upsertNodeHistoryEntry,
     updateNodeOutputArtifacts: adapter.updateNodeOutputArtifacts,
+  };
+}
+
+export function buildImageGenerationCommandRunningStatePatch(
+  input: ImageGenerationCommandRunningStatePatchInput
+): ImageGenerationCommandRunningStatePatchResult {
+  const runningStateBuilderAdapter = requireRunningStateBuilderAdapter(input.adapters.runningStateBuilderAdapter);
+
+  return {
+    patchNodes: (nodes) =>
+      nodes.map((currentNode) =>
+        currentNode.id === input.targetNodeId && currentNode.data.kind === "image"
+          ? {
+              ...currentNode,
+              data: {
+                ...currentNode.data,
+                status: "running",
+                runningStartedAt: input.startedAt,
+                canCancelGeneration: true,
+                history: runningStateBuilderAdapter.upsertNodeHistoryEntry(currentNode.data.history ?? [], {
+                  id: input.runId,
+                  status: "running",
+                  startedAt: input.startedAt,
+                  inputArtifactIds: input.inputArtifactIds,
+                  outputArtifactIds: [],
+                  message: input.runningHistoryMessage,
+                }),
+                error: undefined,
+              },
+            }
+          : currentNode
+      ),
+    diagnostic: {
+      runId: input.runId,
+      targetNodeId: input.targetNodeId,
+      inputArtifactCount: input.inputArtifactIds.length,
+    },
   };
 }
 

@@ -42,6 +42,7 @@ for (const typeName of ["CanvasCommand", "GenerateImageCanvasCommand"]) {
 for (const executorExport of [
   "executeImageGenerationCommandPilot",
   "executeImageGenerationCommand",
+  "buildImageGenerationCommandRunningStatePatch",
   "buildImageGenerationCommandSuccessOperation",
   "executeImageGenerationCommandDryRunIntegration",
   "ImageGenerationCommandExecutorInput",
@@ -52,6 +53,9 @@ for (const executorExport of [
   "ImageGenerationCommandExecutionInput",
   "ImageGenerationCommandExecutionResult",
   "ImageGenerationCommandExecutionDiagnostic",
+  "ImageGenerationCommandRunningStatePatchInput",
+  "ImageGenerationCommandRunningStatePatchResult",
+  "ImageGenerationCommandRunningStatePatchDiagnostic",
   "ImageGenerationCommandSuccessOperationInput",
   "ImageGenerationCommandSuccessOperationResult",
   "ImageGenerationCommandSuccessOperationDiagnostic",
@@ -64,6 +68,7 @@ for (const adapterType of [
   "ImageGenerationApiAdapter",
   "ImageGenerationResultAssetAdapter",
   "ImageGenerationSuccessPayloadBuilderAdapter",
+  "ImageGenerationRunningStateBuilderAdapter",
   "ImageGenerationSuccessOperationBuilderAdapter",
   "ImageGenerationExecutorClockAdapter",
   "ImageGenerationExecutorIdAdapter",
@@ -126,6 +131,8 @@ for (const realExecutionNeedle of [
   "resolveModelImageUrl",
   "prepareRemoteImageResultAsset",
   "buildImageGenerationSuccessPayload",
+  "buildImageGenerationCommandRunningStatePatch",
+  "requireRunningStateBuilderAdapter",
   "buildImageGenerationSuccessOperation",
   "requireSuccessOperationBuilderAdapter",
   "requestImageGenerationWithFetch",
@@ -146,13 +153,19 @@ const executionDiagnosticTypeSource = getBetween(
   "export type ImageGenerationCommandExecutionResult",
   "image generation execution diagnostic type"
 );
+const runningPatchDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type ImageGenerationCommandRunningStatePatchDiagnostic",
+  "export type ImageGenerationCommandRunningStatePatchResult",
+  "image generation running state patch diagnostic type"
+);
 const successOperationDiagnosticTypeSource = getBetween(
   executorSource,
   "export type ImageGenerationCommandSuccessOperationDiagnostic",
   "export type ImageGenerationCommandSuccessOperationResult",
   "image generation success operation diagnostic type"
 );
-const diagnosticSafetySource = `${pilotDiagnosticTypeSource}\n${executionDiagnosticTypeSource}\n${successOperationDiagnosticTypeSource}`;
+const diagnosticSafetySource = `${pilotDiagnosticTypeSource}\n${executionDiagnosticTypeSource}\n${runningPatchDiagnosticTypeSource}\n${successOperationDiagnosticTypeSource}`;
 
 for (const leakNeedle of [
   "rawUrl",
@@ -196,6 +209,7 @@ assert(
   "WorkflowCanvas must not call image generation dry-run integration"
 );
 assertIncludes(workflowCanvasSource, "buildImageGenerationCommandSuccessOperation", "WorkflowCanvas should import image generation success operation wrapper");
+assertIncludes(workflowCanvasSource, "buildImageGenerationCommandRunningStatePatch", "WorkflowCanvas should import image generation running patch wrapper");
 assertIncludes(workflowCanvasSource, "executeImageGenerationCommand", "WorkflowCanvas should import real image generation executor");
 assertNotIncludes(
   workflowCanvasSource,
@@ -207,9 +221,21 @@ const generationStart = workflowCanvasSource.indexOf("const runImageGeneration =
 const generationEnd = workflowCanvasSource.indexOf("const handleNodeImageRedrawExit = (event: Event) => {", generationStart);
 assert(generationStart > 0 && generationEnd > generationStart, "workflow canvas should have an isolated runImageGeneration implementation");
 const runImageGenerationSource = workflowCanvasSource.slice(generationStart, generationEnd);
+const runningPatchStart = runImageGenerationSource.indexOf("imageGenerationControllersRef.current.set");
+const runningPatchEnd = runImageGenerationSource.indexOf("const historySource = resolvedImageUrls.length", runningPatchStart);
+assert(runningPatchStart > 0 && runningPatchEnd > runningPatchStart, "runImageGeneration should have an isolated running patch section");
+const runningPatchSource = runImageGenerationSource.slice(runningPatchStart, runningPatchEnd);
 
 assertIncludes(runImageGenerationSource, "await executeImageGenerationCommand({", "WorkflowCanvas should delegate image generation payload execution");
 assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "WorkflowCanvas should keep history writes");
+assertIncludes(
+  runningPatchSource,
+  "buildImageGenerationCommandRunningStatePatch({",
+  "WorkflowCanvas should delegate running patch construction"
+);
+assertIncludes(runningPatchSource, "setNodes(patchRunningNodes)", "WorkflowCanvas should still apply running patch");
+assertNotIncludes(runningPatchSource, "current.map((currentNode)", "WorkflowCanvas should not build running patch inline");
+assertNotIncludes(runningPatchSource, 'status: "running"', "WorkflowCanvas should not own running node status patch");
 assertIncludes(
   runImageGenerationSource,
   "buildImageGenerationCommandSuccessOperation({",
@@ -236,6 +262,7 @@ for (const movedNeedle of [
 }
 
 for (const callerOwnedNeedle of [
+  "setNodes(patchRunningNodes)",
   "buildImageGenerationCommandSuccessOperation({",
   "historyService",
   "applyCanvasStateChange(operation.historyLabel",

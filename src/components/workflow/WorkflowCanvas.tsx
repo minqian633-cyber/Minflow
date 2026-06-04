@@ -73,6 +73,7 @@ import { executeRedrawCommand } from "./redraw/redraw-command-executor";
 import { executeOutpaintCommand } from "./expand/outpaint-command-executor";
 import { planOutpaintCommandDryRun } from "./expand/outpaint-command-dry-run";
 import {
+  buildImageGenerationCommandRunningStatePatch,
   buildImageGenerationCommandSuccessOperation,
   executeImageGenerationCommand,
 } from "./generation/image-generation-command-executor";
@@ -8840,30 +8841,21 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       };
       imageGenerationControllersRef.current.set(generationTargetNode.id, abortController);
 
-      setNodes((current) =>
-        current.map((currentNode) =>
-          currentNode.id === generationTargetNode.id && currentNode.data.kind === "image"
-            ? {
-                ...currentNode,
-                data: {
-                  ...currentNode.data,
-                  status: "running",
-                  runningStartedAt: startedAt,
-                  canCancelGeneration: true,
-                  history: upsertNodeHistoryEntry(currentNode.data.history ?? [], {
-                    id: runId,
-                    status: "running",
-                    startedAt,
-                    inputArtifactIds,
-                    outputArtifactIds: [],
-                    message: "图片生成中",
-                  }),
-                  error: undefined,
-                },
-              }
-            : currentNode
-        )
-      );
+      const { patchNodes: patchRunningNodes } = buildImageGenerationCommandRunningStatePatch({
+        targetNodeId: generationTargetNode.id,
+        runId,
+        startedAt,
+        inputArtifactIds,
+        runningHistoryMessage: "图片生成中",
+        adapters: {
+          runningStateBuilderAdapter: {
+            kind: "running-state-builder",
+            canBuildRunningStatePatch: true,
+            upsertNodeHistoryEntry,
+          },
+        },
+      });
+      setNodes(patchRunningNodes);
       showNotice("图片生成中，正在调用出图模型。");
       const historySource = resolvedImageUrls.length ? "image_to_image" : "text_to_image";
       const historyParams = {
