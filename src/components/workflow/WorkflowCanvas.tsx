@@ -72,12 +72,8 @@ import {
 import { executeRedrawCommand } from "./redraw/redraw-command-executor";
 import { executeOutpaintCommand } from "./expand/outpaint-command-executor";
 import { planOutpaintCommandDryRun } from "./expand/outpaint-command-dry-run";
-import {
-  buildImageGenerationSuccessPayload,
-  buildImageGenerationSuccessOperation,
-  type ImageGenerationOperationImageInput,
-} from "./generation/image-generation-operation";
-import { prepareRemoteImageResultAsset } from "./image-result-asset";
+import { executeImageGenerationCommand } from "./generation/image-generation-command-executor";
+import { buildImageGenerationSuccessOperation } from "./generation/image-generation-operation";
 import {
   getActiveImageEditModeState,
   getActiveImageEditNodeIds,
@@ -8900,141 +8896,105 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       }
 
       try {
-        const modelImageUrls = await Promise.all(resolvedImageUrls.map((url) => resolveModelImageUrl(url)));
-        const stateReferenceSourceIds = new Set((stateTargetNode?.data.references ?? []).map((reference) => reference.sourceNodeId));
-        const optionsReferenceSourceIds = (optionsTargetNode?.data.references ?? []).map((reference) => reference.sourceNodeId) ?? [];
-        const referencesResolvedFromOptionsNodes =
-          usedOptionsNodes &&
-          optionsTargetNode !== null &&
-          (stateTargetNode === null ||
-            optionsReferenceSourceIds.length !== stateReferenceSourceIds.size ||
-            optionsReferenceSourceIds.some((referenceNodeId) => !stateReferenceSourceIds.has(referenceNodeId)));
-        logWorkflowImageGenerationDiagnostics({
-          nodeId: generationTargetNode.id,
-          toolCallTargetNodeId: node.id,
-          promptLength: prompt.length,
-          diagnostics: generationContext.diagnostics,
-          imageUrls: resolvedImageUrls,
-          finalImageUrls: modelImageUrls,
-          usedOptionsNodes,
-          optionsNodesCount: options?.nodes?.length ?? 0,
-          stateNodesCount: nodes.length,
-          targetNodeExistsInOptionsNodes: Boolean(optionsTargetNode),
-          targetNodeExistsInStateNodes: Boolean(stateTargetNode),
-          referencesResolvedFromOptionsNodes,
-        });
-        if (process.env.NODE_ENV === "development") {
-          console.info("[image-debug] /api/ai/image request", {
-            targetNodeId: generationTargetNode.id,
-            model: getImageModelId(imageParams.model),
-            ratio: getImageRatioForRequest(imageParams),
-            resolution: imageParams.resolution,
-            quality: imageParams.quality,
-            count: getImageCountForRequest(imageParams.multiplier),
-            promptLength: prompt.length,
-            promptPreview: prompt.slice(0, 300),
-            imageUrlsLength: modelImageUrls.length,
-            imageUrlsSummary: modelImageUrls.map(summarizeImageUrl),
-          });
-        }
-        console.info("[workflow-canvas] Generating image", {
-          model: getImageModelId(imageParams.model),
-          ratio: getImageRatioForRequest(imageParams),
-          resolution: imageParams.resolution,
-          quality: imageParams.quality,
-          count: getImageCountForRequest(imageParams.multiplier),
-          promptLength: prompt.length,
-          imageUrlsCount: modelImageUrls.length,
-          imageUrlTypes: modelImageUrls.map((u) => u.startsWith("data:") ? "data_url" : u.startsWith("blob:") ? "blob_url" : "http_url"),
-          diagnosticRefCount: generationContext.diagnostics.directReferenceCount,
-          diagnosticImageCount: generationContext.diagnostics.referencedImageCount,
-          diagnosticWarnings: generationContext.diagnostics.warnings,
-        });
-        const response = await fetch("/api/ai/image", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          signal: abortController.signal,
-          body: JSON.stringify({
-            prompt,
-            ratio: getImageRatioForRequest(imageParams),
-            resolution: imageParams.resolution,
-            quality: imageParams.quality,
-            count: getImageCountForRequest(imageParams.multiplier),
-            imageUrls: modelImageUrls,
-            model: getImageModelId(imageParams.model),
-            modelConfigId: getImageModelConfigId(imageParams.model),
-          }),
-        });
-        const payload = (await response.json()) as { images?: Array<{ url?: unknown }>; error?: unknown };
-        throwIfGenerationCancelled();
-
-        console.info("[workflow-canvas] API response", {
-          ok: response.ok,
-          imagesCount: payload.images?.length ?? 0,
-          hasFirstImage: Boolean(payload.images?.[0]?.url),
-          error: payload.error,
-        });
-
-        if (!response.ok) {
-          throw new Error(typeof payload.error === "string" ? payload.error : "图片生成失败");
-        }
-
-        const generatedImageUrls = Array.from(
-          new Set(
-            payload.images
-              ?.map((image) => image.url)
-              .filter((url): url is string => typeof url === "string" && url.trim().length > 0)
-              .map((url) => url.trim()) ?? []
-          )
-        );
-        const generatedImageUrl = generatedImageUrls[0];
-
-        if (!generatedImageUrl) {
-          throw new Error("图片生成接口没有返回可用图片。");
-        }
-
-        const generatedAt = Date.now();
-        const generatedResults: ImageGenerationOperationImageInput[] = await Promise.all(
-          generatedImageUrls.map(async (url, index) => {
-            const imageName =
-              generatedImageUrls.length > 1 ? `generated-${generatedAt}-${index + 1}.png` : `generated-${generatedAt}.png`;
-            const preparedAsset = await prepareRemoteImageResultAsset({
-              imageUrl: url,
-              imageName,
-              readImageDimensions,
-              trackAssetObjectUrl,
-            });
-
-            return {
-              sourceUrl: url,
-              displayUrl: preparedAsset.displayUrl,
-              imageName,
-              imageArtifactId: preparedAsset.assetId,
-              dimensions: {
-                width: preparedAsset.width,
-                height: preparedAsset.height,
-              },
-              artifactCreatedAt: new Date().toISOString(),
-            };
-          })
-        );
-        throwIfGenerationCancelled();
-
-        const completedAt = new Date().toISOString();
-        const successPayload = buildImageGenerationSuccessPayload({
+        const { successPayload } = await executeImageGenerationCommand({
           activeCanvasId,
           targetNode: generationTargetNode,
           imageParams,
           prompt,
+          referenceImageUrls: resolvedImageUrls,
+          inputArtifactIds,
           runId,
-          generatedAt,
           historySource,
           historyParams,
-          results: generatedResults,
+          ratio: getImageRatioForRequest(imageParams),
+          resolution: imageParams.resolution,
+          quality: imageParams.quality,
+          count: getImageCountForRequest(imageParams.multiplier),
+          model: getImageModelId(imageParams.model),
+          modelConfigId: getImageModelConfigId(imageParams.model),
+          abortSignal: abortController.signal,
+          throwIfCancelled: throwIfGenerationCancelled,
+          onModelImagesResolved: (modelImageUrls) => {
+            const stateReferenceSourceIds = new Set((stateTargetNode?.data.references ?? []).map((reference) => reference.sourceNodeId));
+            const optionsReferenceSourceIds =
+              (optionsTargetNode?.data.references ?? []).map((reference) => reference.sourceNodeId) ?? [];
+            const referencesResolvedFromOptionsNodes =
+              usedOptionsNodes &&
+              optionsTargetNode !== null &&
+              (stateTargetNode === null ||
+                optionsReferenceSourceIds.length !== stateReferenceSourceIds.size ||
+                optionsReferenceSourceIds.some((referenceNodeId) => !stateReferenceSourceIds.has(referenceNodeId)));
+            logWorkflowImageGenerationDiagnostics({
+              nodeId: generationTargetNode.id,
+              toolCallTargetNodeId: node.id,
+              promptLength: prompt.length,
+              diagnostics: generationContext.diagnostics,
+              imageUrls: resolvedImageUrls,
+              finalImageUrls: modelImageUrls,
+              usedOptionsNodes,
+              optionsNodesCount: options?.nodes?.length ?? 0,
+              stateNodesCount: nodes.length,
+              targetNodeExistsInOptionsNodes: Boolean(optionsTargetNode),
+              targetNodeExistsInStateNodes: Boolean(stateTargetNode),
+              referencesResolvedFromOptionsNodes,
+            });
+            if (process.env.NODE_ENV === "development") {
+              console.info("[image-debug] /api/ai/image request", {
+                targetNodeId: generationTargetNode.id,
+                model: getImageModelId(imageParams.model),
+                ratio: getImageRatioForRequest(imageParams),
+                resolution: imageParams.resolution,
+                quality: imageParams.quality,
+                count: getImageCountForRequest(imageParams.multiplier),
+                promptLength: prompt.length,
+                promptPreview: prompt.slice(0, 300),
+                imageUrlsLength: modelImageUrls.length,
+                imageUrlsSummary: modelImageUrls.map(summarizeImageUrl),
+              });
+            }
+            console.info("[workflow-canvas] Generating image", {
+              model: getImageModelId(imageParams.model),
+              ratio: getImageRatioForRequest(imageParams),
+              resolution: imageParams.resolution,
+              quality: imageParams.quality,
+              count: getImageCountForRequest(imageParams.multiplier),
+              promptLength: prompt.length,
+              imageUrlsCount: modelImageUrls.length,
+              imageUrlTypes: modelImageUrls.map((u) =>
+                u.startsWith("data:") ? "data_url" : u.startsWith("blob:") ? "blob_url" : "http_url"
+              ),
+              diagnosticRefCount: generationContext.diagnostics.directReferenceCount,
+              diagnosticImageCount: generationContext.diagnostics.referencedImageCount,
+              diagnosticWarnings: generationContext.diagnostics.warnings,
+            });
+          },
+          onApiResponse: (diagnostic) => {
+            console.info("[workflow-canvas] API response", diagnostic);
+          },
+          adapters: {
+            modelImageAdapter: {
+              kind: "model-image",
+              canResolveModelImages: true,
+              resolveModelImageUrl,
+            },
+            apiAdapter: {
+              kind: "image-generation-api",
+              canRequestImageGeneration: true,
+            },
+            resultAssetAdapter: {
+              kind: "result-asset",
+              canPrepareRemoteResultAsset: true,
+              readImageDimensions,
+              trackAssetObjectUrl,
+            },
+            successPayloadBuilderAdapter: {
+              kind: "success-payload-builder",
+              canBuildSuccessPayload: true,
+            },
+          },
         });
 
+        const completedAt = new Date().toISOString();
         await Promise.all(
           successPayload.historyItemPayloads.map(async (entry) => {
             const request = createHistorySuccessWriteRequest(entry, primaryHistoryId);

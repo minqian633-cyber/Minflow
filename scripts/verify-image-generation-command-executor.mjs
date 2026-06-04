@@ -21,6 +21,14 @@ function assertNotIncludes(source, needle, label) {
   assert(!source.includes(needle), `${label} should not include: ${needle}`);
 }
 
+function getBetween(source, startNeedle, endNeedle, label) {
+  const start = source.indexOf(startNeedle);
+  assert(start >= 0, `${label} start is missing: ${startNeedle}`);
+  const end = source.indexOf(endNeedle, start + startNeedle.length);
+  assert(end > start, `${label} end is missing: ${endNeedle}`);
+  return source.slice(start, end);
+}
+
 const executorSource = read("src/components/workflow/generation/image-generation-command-executor.ts");
 const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
 const dryRunSource = read("src/components/workflow/generation/image-generation-command-dry-run.ts");
@@ -33,12 +41,16 @@ for (const typeName of ["CanvasCommand", "GenerateImageCanvasCommand"]) {
 
 for (const executorExport of [
   "executeImageGenerationCommandPilot",
+  "executeImageGenerationCommand",
   "executeImageGenerationCommandDryRunIntegration",
   "ImageGenerationCommandExecutorInput",
   "ImageGenerationCommandExecutorResult",
   "ImageGenerationCommandExecutorDiagnostic",
   "ImageGenerationCommandExecutorPlannedOperation",
   "ImageGenerationCommandPlannedSideEffects",
+  "ImageGenerationCommandExecutionInput",
+  "ImageGenerationCommandExecutionResult",
+  "ImageGenerationCommandExecutionDiagnostic",
 ]) {
   assertIncludes(executorSource, executorExport, `image generation command executor export ${executorExport}`);
 }
@@ -87,10 +99,6 @@ for (const plannedOperationField of [
 }
 
 for (const sideEffectNeedle of [
-  "fetch(",
-  "resolveModelImageUrl",
-  "prepareRemoteImageResultAsset",
-  "buildImageGenerationSuccessPayload",
   "buildImageGenerationSuccessOperation",
   "applyCanvasStateChange",
   "historyService",
@@ -106,13 +114,38 @@ for (const sideEffectNeedle of [
   "workflow-agent",
   "Agent",
   "toolCall",
-  "/api/",
 ]) {
-  assertNotIncludes(executorSource, sideEffectNeedle, "image generation command executor pilot purity");
+  assertNotIncludes(executorSource, sideEffectNeedle, "image generation command executor caller-boundary purity");
 }
+
+for (const realExecutionNeedle of [
+  'fetch("/api/ai/image"',
+  "resolveModelImageUrl",
+  "prepareRemoteImageResultAsset",
+  "buildImageGenerationSuccessPayload",
+  "requestImageGenerationWithFetch",
+  "normalizeGeneratedImageUrls",
+]) {
+  assertIncludes(executorSource, realExecutionNeedle, `image generation executor should own real execution detail ${realExecutionNeedle}`);
+}
+
+const pilotDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type ImageGenerationCommandExecutorDiagnostic",
+  "export type ImageGenerationCommandExecutorResult",
+  "image generation executor diagnostic type"
+);
+const executionDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type ImageGenerationCommandExecutionDiagnostic",
+  "export type ImageGenerationCommandExecutionResult",
+  "image generation execution diagnostic type"
+);
+const diagnosticSafetySource = `${pilotDiagnosticTypeSource}\n${executionDiagnosticTypeSource}`;
 
 for (const leakNeedle of [
   "rawUrl",
+  "dataUrl",
   "base64",
   "Blob",
   "fullCommand",
@@ -128,7 +161,7 @@ for (const leakNeedle of [
   "historyPayload",
   "afterSnapshot",
 ]) {
-  assertNotIncludes(executorSource, leakNeedle, "image generation command executor diagnostic safety");
+  assertNotIncludes(diagnosticSafetySource, leakNeedle, "image generation command executor diagnostic safety");
 }
 
 for (const allowedDiagnosticField of [
@@ -151,31 +184,47 @@ assert(
   !workflowCanvasSource.includes("executeImageGenerationCommandDryRunIntegration"),
   "WorkflowCanvas must not call image generation dry-run integration"
 );
-assert(!workflowCanvasSource.includes("executeImageGenerationCommand({"), "WorkflowCanvas must not call real image generation executor in Phase 7-2");
+assertIncludes(workflowCanvasSource, "import { executeImageGenerationCommand }", "WorkflowCanvas should import real image generation executor");
 
 const generationStart = workflowCanvasSource.indexOf("const runImageGeneration = useCallback(");
 const generationEnd = workflowCanvasSource.indexOf("const handleNodeImageRedrawExit = (event: Event) => {", generationStart);
 assert(generationStart > 0 && generationEnd > generationStart, "workflow canvas should have an isolated runImageGeneration implementation");
 const runImageGenerationSource = workflowCanvasSource.slice(generationStart, generationEnd);
 
-for (const realExecutionNeedle of [
+assertIncludes(runImageGenerationSource, "await executeImageGenerationCommand({", "WorkflowCanvas should delegate image generation payload execution");
+assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "WorkflowCanvas should keep history writes");
+assertIncludes(runImageGenerationSource, "buildImageGenerationSuccessOperation({", "WorkflowCanvas should keep success operation");
+assertIncludes(runImageGenerationSource, "applyCanvasStateChange(operation.historyLabel", "WorkflowCanvas should keep canvas commit");
+assertIncludes(runImageGenerationSource, "showNotice(operation.noticeMessage)", "WorkflowCanvas should keep success notice");
+assertIncludes(runImageGenerationSource, "throwIfGenerationCancelled", "WorkflowCanvas should keep cancellation guard wiring");
+
+for (const movedNeedle of [
   'fetch("/api/ai/image"',
   "prepareRemoteImageResultAsset",
   "buildImageGenerationSuccessPayload({",
+  "const payload =",
+  "generatedImageUrls",
+  "ImageGenerationOperationImageInput",
+]) {
+  assertNotIncludes(runImageGenerationSource, movedNeedle, `WorkflowCanvas should move image generation executor work ${movedNeedle}`);
+}
+
+for (const callerOwnedNeedle of [
   "buildImageGenerationSuccessOperation({",
   "historyService",
   "applyCanvasStateChange(operation.historyLabel",
 ]) {
   assertIncludes(
     runImageGenerationSource,
-    realExecutionNeedle,
-    `WorkflowCanvas should still own real image generation execution before Phase 7-3: ${realExecutionNeedle}`
+    callerOwnedNeedle,
+    `WorkflowCanvas should still own image generation caller boundary ${callerOwnedNeedle}`
   );
 }
 
 console.log("image generation command executor pilot: ok");
 console.log("executor adapter contract: ok");
 console.log("planned side effects: ok");
-console.log("executor pilot purity: ok");
+console.log("executor owns image generation payload execution detail: ok");
+console.log("caller-boundary purity: ok");
 console.log("diagnostic safety: ok");
-console.log("WorkflowCanvas production path unchanged: ok");
+console.log("WorkflowCanvas minimal image generation integration: ok");

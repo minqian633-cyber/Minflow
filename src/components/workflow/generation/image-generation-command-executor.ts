@@ -1,23 +1,43 @@
 import type { GenerateImageCanvasCommand } from "../canvas-command-types";
+import type { HistorySource } from "../asset-history-types";
+import {
+  prepareRemoteImageResultAsset,
+  type PreparedRemoteImageResultAsset,
+} from "../image-result-asset";
+import type { WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
+import {
+  buildImageGenerationSuccessPayload,
+  type ImageGenerationOperationImageInput,
+  type ImageGenerationSuccessPayload,
+} from "./image-generation-operation";
 
 export type ImageGenerationModelImageAdapter = {
   kind: "model-image";
   canResolveModelImages: boolean;
+  resolveModelImageUrl?: (url: string) => Promise<string>;
 };
 
 export type ImageGenerationApiAdapter = {
   kind: "image-generation-api";
   canRequestImageGeneration: boolean;
+  requestImageGeneration?: (
+    request: ImageGenerationApiRequestBody,
+    options?: { signal?: AbortSignal }
+  ) => Promise<ImageGenerationApiResponse>;
 };
 
 export type ImageGenerationResultAssetAdapter = {
   kind: "result-asset";
   canPrepareRemoteResultAsset: boolean;
+  prepareRemoteResultAsset?: typeof prepareRemoteImageResultAsset;
+  readImageDimensions?: (imageUrl: string) => Promise<{ width?: number; height?: number }>;
+  trackAssetObjectUrl?: (url: string) => string;
 };
 
 export type ImageGenerationSuccessPayloadBuilderAdapter = {
   kind: "success-payload-builder";
   canBuildSuccessPayload: boolean;
+  buildSuccessPayload?: typeof buildImageGenerationSuccessPayload;
 };
 
 export type ImageGenerationSuccessOperationBuilderAdapter = {
@@ -120,6 +140,80 @@ export type ImageGenerationCommandExecutorResult = {
   warnings: string[];
   failureReason?: string;
   plannedSideEffects: ImageGenerationCommandPlannedSideEffects;
+};
+
+export type ImageGenerationGeneratedImageResponse = {
+  url?: unknown;
+};
+
+export type ImageGenerationResponsePayload = {
+  images?: ImageGenerationGeneratedImageResponse[];
+  error?: unknown;
+};
+
+export type ImageGenerationApiResponse = {
+  ok: boolean;
+  payload: ImageGenerationResponsePayload;
+};
+
+export type ImageGenerationApiRequestBody = {
+  prompt: string;
+  ratio: string;
+  resolution: WorkflowImageParams["resolution"];
+  quality: WorkflowImageParams["quality"];
+  count: number;
+  imageUrls: string[];
+  model: string;
+  modelConfigId?: string;
+};
+
+export type ImageGenerationApiResponseDiagnostic = {
+  ok: boolean;
+  imagesCount: number;
+  hasFirstImage: boolean;
+  error?: unknown;
+};
+
+export type ImageGenerationCommandExecutionInput = {
+  activeCanvasId: string;
+  targetNode: WorkflowCanvasNode;
+  imageParams: WorkflowImageParams;
+  prompt: string;
+  referenceImageUrls: string[];
+  inputArtifactIds: string[];
+  runId: string;
+  historySource: HistorySource;
+  historyParams: Record<string, unknown>;
+  ratio: string;
+  resolution: WorkflowImageParams["resolution"];
+  quality: WorkflowImageParams["quality"];
+  count: number;
+  model: string;
+  modelConfigId?: string;
+  abortSignal?: AbortSignal;
+  throwIfCancelled?: () => void;
+  onModelImagesResolved?: (modelImageUrls: string[]) => void;
+  onApiResponse?: (diagnostic: ImageGenerationApiResponseDiagnostic) => void;
+  adapters: {
+    modelImageAdapter: ImageGenerationModelImageAdapter;
+    apiAdapter?: ImageGenerationApiAdapter;
+    resultAssetAdapter: ImageGenerationResultAssetAdapter;
+    successPayloadBuilderAdapter: ImageGenerationSuccessPayloadBuilderAdapter;
+  };
+};
+
+export type ImageGenerationCommandExecutionDiagnostic = {
+  runId: string;
+  targetNodeId: string;
+  modelImageCount: number;
+  requestedCount: number;
+  generatedImageCount: number;
+  storageFallbackCount: number;
+};
+
+export type ImageGenerationCommandExecutionResult = {
+  successPayload: ImageGenerationSuccessPayload;
+  diagnostic: ImageGenerationCommandExecutionDiagnostic;
 };
 
 function toFiniteNumber(value: unknown): number {
@@ -351,3 +445,159 @@ export function executeImageGenerationCommandPilot(
 }
 
 export const executeImageGenerationCommandDryRunIntegration = executeImageGenerationCommandPilot;
+
+async function requestImageGenerationWithFetch(
+  request: ImageGenerationApiRequestBody,
+  options?: { signal?: AbortSignal }
+): Promise<ImageGenerationApiResponse> {
+  const response = await fetch("/api/ai/image", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    signal: options?.signal,
+    body: JSON.stringify(request),
+  });
+  const payload = (await response.json()) as ImageGenerationResponsePayload;
+
+  return {
+    ok: response.ok,
+    payload,
+  };
+}
+
+function normalizeGeneratedImageUrls(payload: ImageGenerationResponsePayload): string[] {
+  return Array.from(
+    new Set(
+      payload.images
+        ?.map((image) => image.url)
+        .filter((url): url is string => typeof url === "string" && url.trim().length > 0)
+        .map((url) => url.trim()) ?? []
+    )
+  );
+}
+
+function requireModelImageAdapter(adapter: ImageGenerationModelImageAdapter) {
+  if (!adapter.canResolveModelImages || !adapter.resolveModelImageUrl) {
+    throw new Error("图片生成参考图解析适配器不可用。");
+  }
+
+  return {
+    resolveModelImageUrl: adapter.resolveModelImageUrl,
+  };
+}
+
+function requireResultAssetAdapter(adapter: ImageGenerationResultAssetAdapter) {
+  if (!adapter.canPrepareRemoteResultAsset) throw new Error("图片生成结果资产适配器不可用。");
+  if (!adapter.readImageDimensions) throw new Error("图片生成结果尺寸读取适配器不可用。");
+  if (!adapter.trackAssetObjectUrl) throw new Error("图片生成运行时图片地址适配器不可用。");
+
+  return {
+    prepareRemoteResultAsset: adapter.prepareRemoteResultAsset ?? prepareRemoteImageResultAsset,
+    readImageDimensions: adapter.readImageDimensions,
+    trackAssetObjectUrl: adapter.trackAssetObjectUrl,
+  };
+}
+
+function requireSuccessPayloadBuilderAdapter(adapter: ImageGenerationSuccessPayloadBuilderAdapter) {
+  if (!adapter.canBuildSuccessPayload) throw new Error("图片生成成功载荷构造适配器不可用。");
+
+  return {
+    buildSuccessPayload: adapter.buildSuccessPayload ?? buildImageGenerationSuccessPayload,
+  };
+}
+
+export async function executeImageGenerationCommand(
+  input: ImageGenerationCommandExecutionInput
+): Promise<ImageGenerationCommandExecutionResult> {
+  const modelImageAdapter = requireModelImageAdapter(input.adapters.modelImageAdapter);
+  const requestImageGeneration = input.adapters.apiAdapter?.requestImageGeneration ?? requestImageGenerationWithFetch;
+  const resultAssetAdapter = requireResultAssetAdapter(input.adapters.resultAssetAdapter);
+  const successPayloadBuilderAdapter = requireSuccessPayloadBuilderAdapter(input.adapters.successPayloadBuilderAdapter);
+
+  const modelImageUrls = await Promise.all(input.referenceImageUrls.map((url) => modelImageAdapter.resolveModelImageUrl(url)));
+  input.onModelImagesResolved?.(modelImageUrls);
+
+  const response = await requestImageGeneration(
+    {
+      prompt: input.prompt,
+      ratio: input.ratio,
+      resolution: input.resolution,
+      quality: input.quality,
+      count: input.count,
+      imageUrls: modelImageUrls,
+      model: input.model,
+      modelConfigId: input.modelConfigId,
+    },
+    { signal: input.abortSignal }
+  );
+  input.throwIfCancelled?.();
+  input.onApiResponse?.({
+    ok: response.ok,
+    imagesCount: response.payload.images?.length ?? 0,
+    hasFirstImage: Boolean(response.payload.images?.[0]?.url),
+    error: response.payload.error,
+  });
+
+  if (!response.ok) {
+    throw new Error(typeof response.payload.error === "string" ? response.payload.error : "图片生成失败");
+  }
+
+  const generatedImageUrls = normalizeGeneratedImageUrls(response.payload);
+  const generatedImageUrl = generatedImageUrls[0];
+  if (!generatedImageUrl) {
+    throw new Error("图片生成接口没有返回可用图片。");
+  }
+
+  const generatedAt = Date.now();
+  const preparedResults = await Promise.all(
+    generatedImageUrls.map(async (url, index): Promise<ImageGenerationOperationImageInput & { fallbackUsed: boolean }> => {
+      const imageName =
+        generatedImageUrls.length > 1 ? `generated-${generatedAt}-${index + 1}.png` : `generated-${generatedAt}.png`;
+      const preparedAsset: PreparedRemoteImageResultAsset = await resultAssetAdapter.prepareRemoteResultAsset({
+        imageUrl: url,
+        imageName,
+        readImageDimensions: resultAssetAdapter.readImageDimensions,
+        trackAssetObjectUrl: resultAssetAdapter.trackAssetObjectUrl,
+      });
+
+      return {
+        sourceUrl: url,
+        displayUrl: preparedAsset.displayUrl,
+        imageName,
+        imageArtifactId: preparedAsset.assetId,
+        dimensions: {
+          width: preparedAsset.width,
+          height: preparedAsset.height,
+        },
+        artifactCreatedAt: new Date().toISOString(),
+        fallbackUsed: preparedAsset.fallbackUsed,
+      };
+    })
+  );
+  input.throwIfCancelled?.();
+
+  const successPayload = successPayloadBuilderAdapter.buildSuccessPayload({
+    activeCanvasId: input.activeCanvasId,
+    targetNode: input.targetNode,
+    imageParams: input.imageParams,
+    prompt: input.prompt,
+    runId: input.runId,
+    generatedAt,
+    historySource: input.historySource,
+    historyParams: input.historyParams,
+    results: preparedResults,
+  });
+
+  return {
+    successPayload,
+    diagnostic: {
+      runId: input.runId,
+      targetNodeId: input.targetNode.id,
+      modelImageCount: modelImageUrls.length,
+      requestedCount: input.count,
+      generatedImageCount: successPayload.generatedImageCount,
+      storageFallbackCount: preparedResults.filter((result) => result.fallbackUsed).length,
+    },
+  };
+}

@@ -155,12 +155,11 @@ const generationEnd = workflowCanvasSource.indexOf("const handleNodeImageRedrawE
 assert(generationStart > 0 && generationEnd > generationStart, "workflow canvas should have an isolated runImageGeneration implementation");
 const runImageGenerationSource = workflowCanvasSource.slice(generationStart, generationEnd);
 
-assertIncludes(runImageGenerationSource, 'fetch("/api/ai/image"', "Phase 7-1 should not migrate real image generation fetch yet");
-assertIncludes(runImageGenerationSource, "buildImageGenerationSuccessPayload({", "Phase 7-1 should not migrate success payload yet");
-assertIncludes(runImageGenerationSource, "buildImageGenerationSuccessOperation({", "Phase 7-1 should not migrate success operation yet");
-assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "Phase 7-1 should not migrate history writes yet");
-assertIncludes(runImageGenerationSource, "applyCanvasStateChange(operation.historyLabel", "Phase 7-1 should not migrate canvas commit yet");
-assert(!runImageGenerationSource.includes("planImageGenerationCommandDryRun({"), "Phase 7-1 should not add runtime dry-run logging yet");
+assertIncludes(runImageGenerationSource, "await executeImageGenerationCommand({", "Phase 7-3 should delegate image generation payload execution");
+assertIncludes(runImageGenerationSource, "buildImageGenerationSuccessOperation({", "Phase 7-3 should keep success operation in WorkflowCanvas");
+assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "Phase 7-3 should keep history writes in WorkflowCanvas");
+assertIncludes(runImageGenerationSource, "applyCanvasStateChange(operation.historyLabel", "Phase 7-3 should keep canvas commit in WorkflowCanvas");
+assert(!runImageGenerationSource.includes("planImageGenerationCommandDryRun({"), "Phase 7-3 should not add runtime dry-run logging yet");
 
 for (const executorNeedle of [
   "executeImageGenerationCommand",
@@ -179,6 +178,6 @@ for (const agentNeedle of ["useWorkflowAgent", "agent", "Agent", "toolCall", "ca
 console.log("image generation command types: ok");
 console.log("image generation dry-run purity: ok");
 console.log("image generation diagnostic safety: ok");
-console.log("WorkflowCanvas remains unchanged for real image generation execution: ok");
+console.log("WorkflowCanvas keeps image generation dry-run out of production flow: ok");
 console.log("no executor takeover: ok");
 console.log("no Agent integration: ok");
