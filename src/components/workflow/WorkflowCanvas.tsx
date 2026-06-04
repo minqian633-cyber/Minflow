@@ -61,9 +61,8 @@ import WorkflowNode from "./WorkflowNode";
 import LeftDock from "./LeftDock";
 import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
 import BottomPromptBar from "./BottomPromptBar";
-import { exportImageCropToBlob } from "./crop/crop-export";
+import { executeCropCommand } from "./crop/crop-command-executor";
 import { planCropCommandDryRun } from "./crop/crop-command-dry-run";
-import { buildImageCropOperation } from "./crop/crop-operation";
 import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "./crop/crop-geometry";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import {
@@ -129,7 +128,7 @@ import {
   saveProjectDocument,
   stripVolatileHistoryForLocalStorage,
 } from "./project-storage";
-import { createWorkflowAssetObjectUrl, getWorkflowAsset, loadWorkflowAssetObjectUrl, storeWorkflowImageBlob, storeWorkflowImageUrl } from "./workflow-storage";
+import { createWorkflowAssetObjectUrl, getWorkflowAsset, loadWorkflowAssetObjectUrl, storeWorkflowImageUrl } from "./workflow-storage";
 import { applyWorkflowImageStableSourceToNode, ensureWorkflowImageStableSourceUrl } from "./workflow-image-source";
 import {
   cloneCanvasSnapshot,
@@ -8589,49 +8588,45 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       }
 
       try {
-        const cropBlob = await exportImageCropToBlob({
-          imageUrl: sourceImageUrl,
-          cropPixelRect,
-          outputMimeType: "image/png",
-        });
-        const cropAsset = await storeWorkflowImageBlob(
-          cropBlob,
-          imageName,
-          { width: cropPixelRect.width, height: cropPixelRect.height },
-          "generated"
-        );
-        const displayUrl = trackAssetObjectUrl(createWorkflowAssetObjectUrl(cropAsset));
-        const completedAt = new Date().toISOString();
         const createImageNode = (position: { x: number; y: number }, index: number) => createWorkflowNode("image", position, index);
         const addCropEdge = (cropEdge: WorkflowCanvasEdge, currentEdges: WorkflowCanvasEdge[]) => addEdge(cropEdge, currentEdges);
-        const operation = buildImageCropOperation({
+        const { operation } = await executeCropCommand({
           activeCanvasId,
           beforeSnapshot: generationBeforeSnapshot,
           sourceNode: generationTargetNode,
           sourceImageParams: imageParams,
+          sourceImageUrl,
           safeSourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
           sourceFrameSize: input.sourceFrameSize,
           sourceNaturalSize: { width: sourceNaturalWidth, height: sourceNaturalHeight },
           cropFrameRect: input.cropFrameRect,
           cropPixelRect,
           aspectRatioPreset: input.aspectRatioPreset,
-          cropAssetId: cropAsset.id,
-          displayUrl,
           imageName,
           generatedAt,
           runId,
           startedAt,
-          completedAt,
           prompt,
           aspectRatio,
           displaySize: { width: displayWidth, height: displayHeight },
           resultNodePosition: getRedrawResultNodePosition(generationTargetNode, imageParams),
-          visualOperation: "crop",
-          createImageNode,
-          addCropEdge,
-          ensureReferenceForCropEdge: ensureReferenceForEdge,
-          createSnapshot: (snapshotNodes, snapshotEdges, selection) =>
-            createCanvasSnapshotRef.current(snapshotNodes, snapshotEdges, selection),
+          adapters: {
+            runtimeDisplayAdapter: {
+              kind: "runtime-display",
+              canCreateRuntimeDisplayUrl: true,
+              canTrackRuntimeDisplayUrl: true,
+              trackRuntimeDisplayUrl: trackAssetObjectUrl,
+            },
+            operationBuilderAdapter: {
+              kind: "operation-builder",
+              canBuildOperation: true,
+              createImageNode,
+              addCropEdge,
+              ensureReferenceForCropEdge: ensureReferenceForEdge,
+              createSnapshot: (snapshotNodes, snapshotEdges, selection) =>
+                createCanvasSnapshotRef.current(snapshotNodes, snapshotEdges, selection),
+            },
+          },
         });
 
         applyCanvasStateChange("裁剪图片", operation.afterSnapshot, generationBeforeSnapshot);

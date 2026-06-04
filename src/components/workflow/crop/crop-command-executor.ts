@@ -1,9 +1,20 @@
 import type { CanvasSnapshot } from "../canvas-history";
 import type { CropImageCanvasCommand } from "../canvas-command-types";
+import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
+import {
+  createWorkflowAssetObjectUrl,
+  storeWorkflowImageBlob,
+  type StoredWorkflowAsset,
+  type WorkflowAssetDimensions,
+  type WorkflowAssetSource,
+} from "../workflow-storage";
 import { executeCropCommandDryRun, type CropCommandPlannedSideEffects } from "./crop-command-replay";
+import { exportImageCropToBlob } from "./crop-export";
 import { planCropExportStorageDryRun, type CropExportStorageDryRunResult } from "./crop-export-storage-contract";
 import { planCropHandoffDryRun, type CropHandoffDryRunResult } from "./crop-handoff-contract";
+import { buildImageCropOperation, type ImageCropOperationResult } from "./crop-operation";
 import { resolveCropSourceImageDryRun, type CropSourceImageResolverDryRunResult } from "./crop-source-image-resolver";
+import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "./crop-geometry";
 
 export type CropSourceResolverAdapter = {
   kind: "source-resolver";
@@ -13,22 +24,39 @@ export type CropSourceResolverAdapter = {
 export type CropExportAdapter = {
   kind: "crop-export";
   canExportCrop: boolean;
+  exportCrop?: typeof exportImageCropToBlob;
 };
 
 export type CropStorageAdapter = {
   kind: "crop-storage";
   canStoreGeneratedImage: boolean;
+  storeGeneratedImage?: (
+    imageData: Blob,
+    fileName: string,
+    dimensions?: WorkflowAssetDimensions,
+    source?: WorkflowAssetSource
+  ) => Promise<StoredWorkflowAsset>;
 };
 
 export type CropRuntimeDisplayAdapter = {
   kind: "runtime-display";
   canCreateRuntimeDisplayUrl: boolean;
   canTrackRuntimeDisplayUrl: boolean;
+  createRuntimeDisplayUrl?: typeof createWorkflowAssetObjectUrl;
+  trackRuntimeDisplayUrl?: (url: string) => string;
 };
 
 export type CropOperationBuilderAdapter = {
   kind: "operation-builder";
   canBuildOperation: boolean;
+  buildOperation?: typeof buildImageCropOperation;
+  createImageNode: (position: { x: number; y: number }, index: number) => WorkflowCanvasNode;
+  addCropEdge: (cropEdge: WorkflowCanvasEdge, currentEdges: WorkflowCanvasEdge[]) => WorkflowCanvasEdge[];
+  ensureReferenceForCropEdge: (
+    nodes: WorkflowCanvasNode[],
+    edge: Pick<WorkflowCanvasEdge, "source" | "target">
+  ) => WorkflowCanvasNode[];
+  createSnapshot: Parameters<typeof buildImageCropOperation>[0]["createSnapshot"];
 };
 
 export type CropExecutorClockAdapter = {
@@ -123,6 +151,49 @@ export type CropCommandExecutorResult = {
   warnings: string[];
   failureReason?: string;
   plannedSideEffects: CropCommandPlannedSideEffects;
+};
+
+export type CropCommandExecutionInput = {
+  activeCanvasId: string;
+  beforeSnapshot: CanvasSnapshot;
+  sourceNode: WorkflowCanvasNode;
+  sourceImageParams: WorkflowImageParams;
+  sourceImageUrl: string;
+  safeSourceImageUrl: string | undefined;
+  sourceFrameSize: CropSize;
+  sourceNaturalSize: CropSize;
+  cropFrameRect: CropRect;
+  cropPixelRect: CropPixelRect;
+  aspectRatioPreset: CropAspectPreset;
+  imageName: string;
+  generatedAt: number;
+  runId: string;
+  startedAt: string;
+  prompt: string;
+  aspectRatio: string;
+  displaySize: CropSize;
+  resultNodePosition: { x: number; y: number };
+  adapters: {
+    exportAdapter?: CropExportAdapter;
+    storageAdapter?: CropStorageAdapter;
+    runtimeDisplayAdapter?: CropRuntimeDisplayAdapter;
+    operationBuilderAdapter: CropOperationBuilderAdapter;
+  };
+};
+
+export type CropCommandExecutionDiagnostic = {
+  runId: string;
+  sourceNodeId: string;
+  outputWidth: number;
+  outputHeight: number;
+  hasOperation: boolean;
+  hasResultNode: boolean;
+  hasCropEdge: boolean;
+};
+
+export type CropCommandExecutionResult = {
+  operation: ImageCropOperationResult;
+  diagnostic: CropCommandExecutionDiagnostic;
 };
 
 function createEmptyPlannedSideEffects(): CropCommandPlannedSideEffects {
@@ -272,3 +343,67 @@ export function executeCropCommandPilot(input: CropCommandExecutorInput): CropCo
 }
 
 export const executeCropCommandDryRunIntegration = executeCropCommandPilot;
+
+export async function executeCropCommand(input: CropCommandExecutionInput): Promise<CropCommandExecutionResult> {
+  const exportCrop = input.adapters.exportAdapter?.exportCrop ?? exportImageCropToBlob;
+  const storeGeneratedImage = input.adapters.storageAdapter?.storeGeneratedImage ?? storeWorkflowImageBlob;
+  const createRuntimeDisplayUrl = input.adapters.runtimeDisplayAdapter?.createRuntimeDisplayUrl ?? createWorkflowAssetObjectUrl;
+  const trackRuntimeDisplayUrl = input.adapters.runtimeDisplayAdapter?.trackRuntimeDisplayUrl;
+  const buildOperation = input.adapters.operationBuilderAdapter?.buildOperation ?? buildImageCropOperation;
+
+  const cropBlob = await exportCrop({
+    imageUrl: input.sourceImageUrl,
+    cropPixelRect: input.cropPixelRect,
+    outputMimeType: "image/png",
+  });
+  const cropAsset = await storeGeneratedImage(
+    cropBlob,
+    input.imageName,
+    { width: input.cropPixelRect.width, height: input.cropPixelRect.height },
+    "generated"
+  );
+  const runtimeDisplayUrl = createRuntimeDisplayUrl(cropAsset);
+  const displayUrl = trackRuntimeDisplayUrl ? trackRuntimeDisplayUrl(runtimeDisplayUrl) : runtimeDisplayUrl;
+  const completedAt = new Date().toISOString();
+  const operation = buildOperation({
+    activeCanvasId: input.activeCanvasId,
+    beforeSnapshot: input.beforeSnapshot,
+    sourceNode: input.sourceNode,
+    sourceImageParams: input.sourceImageParams,
+    safeSourceImageUrl: input.safeSourceImageUrl,
+    sourceFrameSize: input.sourceFrameSize,
+    sourceNaturalSize: input.sourceNaturalSize,
+    cropFrameRect: input.cropFrameRect,
+    cropPixelRect: input.cropPixelRect,
+    aspectRatioPreset: input.aspectRatioPreset,
+    cropAssetId: cropAsset.id,
+    displayUrl,
+    imageName: input.imageName,
+    generatedAt: input.generatedAt,
+    runId: input.runId,
+    startedAt: input.startedAt,
+    completedAt,
+    prompt: input.prompt,
+    aspectRatio: input.aspectRatio,
+    displaySize: input.displaySize,
+    resultNodePosition: input.resultNodePosition,
+    visualOperation: "crop",
+    createImageNode: input.adapters.operationBuilderAdapter.createImageNode,
+    addCropEdge: input.adapters.operationBuilderAdapter.addCropEdge,
+    ensureReferenceForCropEdge: input.adapters.operationBuilderAdapter.ensureReferenceForCropEdge,
+    createSnapshot: input.adapters.operationBuilderAdapter.createSnapshot,
+  });
+
+  return {
+    operation,
+    diagnostic: {
+      runId: input.runId,
+      sourceNodeId: input.sourceNode.id,
+      outputWidth: input.cropPixelRect.width,
+      outputHeight: input.cropPixelRect.height,
+      hasOperation: true,
+      hasResultNode: Boolean(operation.cropNodeId),
+      hasCropEdge: Boolean(operation.edge),
+    },
+  };
+}

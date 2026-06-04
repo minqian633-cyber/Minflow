@@ -42,6 +42,7 @@ function assertSingleOccurrence(source, needle, label) {
 
 const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
 const cropDryRunSource = read("src/components/workflow/crop/crop-command-dry-run.ts");
+const cropExecutorSource = read("src/components/workflow/crop/crop-command-executor.ts");
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
 
 for (const exportName of [
@@ -165,18 +166,19 @@ for (const beforeNeedle of [
   assert(beforeIndex >= 0 && beforeIndex < dryRunCallIndex, `dry-run should run after crop clamp step: ${beforeNeedle}`);
 }
 
-for (const afterNeedle of ["exportImageCropToBlob", "storeWorkflowImageBlob", "buildImageCropOperation"]) {
-  const afterIndex = runImageCropSource.indexOf(afterNeedle, dryRunCallIndex);
-  assert(afterIndex > dryRunCallIndex, `dry-run should run before side effect: ${afterNeedle}`);
+const executorCallIndex = runImageCropSource.indexOf("executeCropCommand({", dryRunCallIndex);
+assert(executorCallIndex > dryRunCallIndex, "dry-run should run before crop executor call");
+
+for (const executorNeedle of ["exportImageCropToBlob", "storeWorkflowImageBlob", "buildImageCropOperation"]) {
+  assertIncludes(cropExecutorSource, executorNeedle, `crop executor should own side effect: ${executorNeedle}`);
 }
 
 const dryRunTryIndex = runImageCropSource.lastIndexOf("try {", dryRunCallIndex);
 const dryRunCatchIndex = runImageCropSource.indexOf("} catch (error) {", dryRunCallIndex);
-const exportIndex = runImageCropSource.indexOf("exportImageCropToBlob", dryRunCallIndex);
 assert(dryRunTryIndex >= 0 && dryRunTryIndex < dryRunCallIndex, "dry-run call should be inside try block");
-assert(dryRunCatchIndex > dryRunCallIndex && dryRunCatchIndex < exportIndex, "dry-run call should have an isolated catch before export");
+assert(dryRunCatchIndex > dryRunCallIndex && dryRunCatchIndex < executorCallIndex, "dry-run call should have an isolated catch before executor");
 
-const dryRunCatchSource = runImageCropSource.slice(dryRunCatchIndex, exportIndex);
+const dryRunCatchSource = runImageCropSource.slice(dryRunCatchIndex, executorCallIndex);
 for (const forbiddenCatchNeedle of ["throw ", "showNotice", "setState", "setNodes", "setEdges", "return;"]) {
   assertNotIncludes(dryRunCatchSource, forbiddenCatchNeedle, "dry-run catch isolation");
 }

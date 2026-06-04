@@ -44,6 +44,7 @@ for (const helperName of [
 }
 
 for (const executorExport of [
+  "executeCropCommand",
   "executeCropCommandPilot",
   "executeCropCommandDryRunIntegration",
   "CropCommandExecutorInput",
@@ -51,6 +52,8 @@ for (const executorExport of [
   "CropCommandExecutorPlannedOperation",
   "CropCommandExecutorDiagnostic",
   "CropExecutorAdapterDiagnostic",
+  "CropCommandExecutionInput",
+  "CropCommandExecutionResult",
 ]) {
   assertIncludes(executorSource, executorExport, `crop command executor export ${executorExport}`);
 }
@@ -99,7 +102,8 @@ for (const adapterDiagnosticField of [
   assertIncludes(executorSource, adapterDiagnosticField, `adapter diagnostic field ${adapterDiagnosticField}`);
 }
 
-assertNotIncludes(workflowCanvasSource, "crop-command-executor", "WorkflowCanvas must not import executor pilot");
+assertIncludes(workflowCanvasSource, "import { executeCropCommand } from \"./crop/crop-command-executor\";", "WorkflowCanvas minimal executor import");
+assertIncludes(workflowCanvasSource, "await executeCropCommand({", "WorkflowCanvas minimal executor call");
 assertNotIncludes(workflowCanvasSource, "executeCropCommandPilot", "WorkflowCanvas must not call executor pilot");
 assertNotIncludes(workflowCanvasSource, "executeCropCommandDryRunIntegration", "WorkflowCanvas must not call executor integration");
 
@@ -115,11 +119,6 @@ for (const allowedField of [
 }
 
 for (const sideEffectNeedle of [
-  "exportImageCropToBlob",
-  "storeWorkflowImageBlob",
-  "createWorkflowAssetObjectUrl",
-  "trackAssetObjectUrl",
-  "buildImageCropOperation",
   "applyCanvasStateChange",
   "historyService",
   "showNotice",
@@ -145,10 +144,47 @@ for (const sideEffectNeedle of [
   assertNotIncludes(puritySource, sideEffectNeedle, "crop command executor purity");
 }
 
-let diagnosticSafetySource = executorSource;
-for (const allowedField of ["canStoreGeneratedImage"]) {
-  diagnosticSafetySource = diagnosticSafetySource.replaceAll(allowedField, "");
+for (const realExecutionNeedle of [
+  "exportImageCropToBlob",
+  "storeWorkflowImageBlob",
+  "createWorkflowAssetObjectUrl",
+  "buildImageCropOperation",
+]) {
+  assertIncludes(executorSource, realExecutionNeedle, `executor real crop dependency ${realExecutionNeedle}`);
 }
+
+const cropWorkflowStart = workflowCanvasSource.indexOf("const runImageCrop = useCallback(");
+const cropWorkflowEnd = workflowCanvasSource.indexOf("const runImageExpand = useCallback(", cropWorkflowStart);
+assert(cropWorkflowStart >= 0 && cropWorkflowEnd > cropWorkflowStart, "WorkflowCanvas crop workflow block should be found");
+const cropWorkflowSource = workflowCanvasSource.slice(cropWorkflowStart, cropWorkflowEnd);
+
+for (const callerNeedle of [
+  "applyCanvasStateChange(\"裁剪图片\"",
+  "showNotice(operation.noticeMessage)",
+  ".createHistoryItem(operation.historyItemPayload)",
+  "showNotice(createHistoryWriteFailureNotice(\"crop\"))",
+  "throw error instanceof Error ? error : new Error(message)",
+]) {
+  assertIncludes(cropWorkflowSource, callerNeedle, `WorkflowCanvas should keep caller responsibility ${callerNeedle}`);
+}
+
+for (const movedNeedle of [
+  "const cropBlob = await exportImageCropToBlob",
+  "const cropAsset = await storeWorkflowImageBlob",
+  "const displayUrl = trackAssetObjectUrl(createWorkflowAssetObjectUrl",
+  "const operation = buildImageCropOperation",
+  "exportCrop: exportImageCropToBlob",
+  "storeGeneratedImage: storeWorkflowImageBlob",
+  "createRuntimeDisplayUrl: createWorkflowAssetObjectUrl",
+  "buildOperation: buildImageCropOperation",
+]) {
+  assertNotIncludes(cropWorkflowSource, movedNeedle, `WorkflowCanvas should move crop executor work ${movedNeedle}`);
+}
+
+const diagnosticTypeStart = executorSource.indexOf("export type CropCommandExecutorDiagnostic");
+const diagnosticTypeEnd = executorSource.indexOf("export type CropCommandExecutorResult", diagnosticTypeStart);
+assert(diagnosticTypeStart >= 0 && diagnosticTypeEnd > diagnosticTypeStart, "executor diagnostic type should be found");
+const diagnosticSafetySource = executorSource.slice(diagnosticTypeStart, diagnosticTypeEnd);
 
 for (const leakNeedle of [
   "rawUrl",
@@ -172,7 +208,7 @@ for (const leakNeedle of [
 console.log("crop command executor pilot: ok");
 console.log("executor adapter contract: ok");
 console.log("executor composes dry-run contracts: ok");
-console.log("WorkflowCanvas not integrated: ok");
+console.log("WorkflowCanvas minimal crop integration: ok");
 console.log("executor purity: ok");
 console.log("diagnostic safety: ok");
 console.log("no Agent/API integration: ok");

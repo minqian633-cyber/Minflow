@@ -58,6 +58,7 @@ const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
 const workflowNodeSource = read("src/components/workflow/WorkflowNode.tsx");
 const cropOverlaySource = read("src/components/workflow/crop/ImageCropOverlay.tsx");
 const cropExportSource = read("src/components/workflow/crop/crop-export.ts");
+const cropExecutorSource = read("src/components/workflow/crop/crop-command-executor.ts");
 const redrawContextSource = read("src/components/workflow/redraw/redraw-context.tsx");
 
 const presetValues = geometry.CROP_ASPECT_PRESETS.map((preset) => preset.value);
@@ -142,14 +143,15 @@ const cropEnd = workflowCanvasSource.indexOf("const runImageExpand = useCallback
 assert(cropStart > 0 && cropEnd > cropStart, "workflow canvas should have an isolated runImageCrop implementation");
 const cropWorkflowSource = workflowCanvasSource.slice(cropStart, cropEnd);
 
-assertIncludes(cropWorkflowSource, "exportImageCropToBlob", "crop workflow should export through local canvas");
-assertIncludes(cropWorkflowSource, "storeWorkflowImageBlob", "crop workflow should save through workflow asset storage");
+assertIncludes(cropWorkflowSource, "await executeCropCommand({", "crop workflow should delegate execution to crop executor");
+assertIncludes(cropExecutorSource, "exportImageCropToBlob", "crop executor should export through local canvas");
+assertIncludes(cropExecutorSource, "storeWorkflowImageBlob", "crop executor should save through workflow asset storage");
 assertIncludes(cropWorkflowSource, "createWorkflowNode(\"image\"", "crop workflow should create a new image node");
 assertIncludes(cropWorkflowSource, "addEdge(cropEdge", "crop workflow should connect the source and crop nodes");
 assertIncludes(cropWorkflowSource, "ensureReferenceForEdge", "crop workflow should sync node references");
 assertIncludes(cropWorkflowSource, "applyCanvasStateChange(\"裁剪图片\"", "crop workflow should enter canvas history");
 assertIncludes(cropWorkflowSource, "createHistoryItem", "crop workflow should create a history item");
-assertIncludes(cropWorkflowSource, 'visualOperation: "crop"', "crop result node should record crop metadata");
+assertIncludes(cropExecutorSource, 'visualOperation: "crop"', "crop result node should record crop metadata");
 assertIncludes(cropWorkflowSource, "sourceImageUrl", "crop workflow should read the existing source image URL");
 assertIncludes(cropWorkflowSource, "cropPixelRect", "crop workflow should preserve crop pixel metadata");
 assertNotIncludes(cropWorkflowSource, 'fetch("/api/ai/outpaint"', "crop workflow must not call the outpaint API");
