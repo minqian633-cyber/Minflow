@@ -62,6 +62,7 @@ import LeftDock from "./LeftDock";
 import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
 import BottomPromptBar from "./BottomPromptBar";
 import { exportImageCropToBlob } from "./crop/crop-export";
+import { planCropCommandDryRun } from "./crop/crop-command-dry-run";
 import { buildImageCropOperation } from "./crop/crop-operation";
 import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "./crop/crop-geometry";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
@@ -8558,6 +8559,34 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       const aspectRatio = getCropAspectRatioLabel(cropPixelRect, input.aspectRatioPreset, imageParams.aspectRatio);
       const displayWidth = Math.min(720, Math.max(140, Math.round(input.cropFrameRect.width || Math.min(cropPixelRect.width, 360))));
       const displayHeight = Math.max(1, Math.round((displayWidth * cropPixelRect.height) / cropPixelRect.width));
+
+      try {
+        const cropCommandDryRun = planCropCommandDryRun({
+          activeCanvasId,
+          sourceNode: generationTargetNode,
+          sourceImageParams: imageParams,
+          sourceFrameSize: input.sourceFrameSize,
+          sourceNaturalSize: { width: sourceNaturalWidth, height: sourceNaturalHeight },
+          cropFrameRect: input.cropFrameRect,
+          cropPixelRect,
+          aspectRatioPreset: input.aspectRatioPreset,
+          generatedAt,
+        });
+        if (process.env.NODE_ENV === "development") {
+          console.info("[workflow-canvas] crop command dry-run", {
+            commandId: cropCommandDryRun.command.commandId,
+            commandType: cropCommandDryRun.command.type,
+            sourceNodeId: cropCommandDryRun.command.sourceNodeId,
+            diagnostic: cropCommandDryRun.diagnostic,
+          });
+        }
+      } catch (error) {
+        if (process.env.NODE_ENV === "development") {
+          console.warn("[workflow-canvas] crop command dry-run failed", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
 
       try {
         const cropBlob = await exportImageCropToBlob({
