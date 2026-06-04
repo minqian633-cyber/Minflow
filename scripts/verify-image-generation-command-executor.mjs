@@ -38,6 +38,19 @@ function getBetween(source, startNeedle, endNeedle, label) {
   return source.slice(start, end);
 }
 
+function assertOccurrenceCount(source, needle, expectedCount, label) {
+  let count = 0;
+  let cursor = -1;
+  while (true) {
+    const index = source.indexOf(needle, cursor + 1);
+    if (index < 0) break;
+    count += 1;
+    cursor = index;
+  }
+
+  assert.equal(count, expectedCount, `${label} expected ${expectedCount} occurrence(s) of ${needle}, found ${count}`);
+}
+
 const executorSource = read("src/components/workflow/generation/image-generation-command-executor.ts");
 const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
 const dryRunSource = read("src/components/workflow/generation/image-generation-command-dry-run.ts");
@@ -172,6 +185,30 @@ for (const sideEffectNeedle of [
   "toolCall",
 ]) {
   assertNotIncludes(executorSource, sideEffectNeedle, "image generation command executor caller-boundary purity");
+}
+
+for (const callerBoundaryNeedle of [
+  "createHistoryItem(",
+  "updateHistoryItem(",
+  "refreshHistory({",
+  "getCurrentCanvasSnapshot",
+  "createCanvasSnapshotRef",
+  "applyCanvasSnapshot",
+  "applyCanvasStateChange(",
+  "showNotice(",
+  "setNodes(",
+  "new AbortController",
+  "imageGenerationControllersRef",
+  "logWorkflowImageGenerationDiagnostics",
+  "console.",
+  "process.env.NODE_ENV",
+  "runDetailPageScreenGeneration",
+  "runLongImageStitch",
+  "normalizeWorkflowRunErrorMessage",
+  "buildCancelledGenerationError",
+  "isCancelledGenerationError",
+]) {
+  assertNotIncludes(executorSource, callerBoundaryNeedle, "image generation executor must stay below caller boundary");
 }
 
 for (const realExecutionNeedle of [
@@ -368,6 +405,38 @@ const failurePatchStart = runImageGenerationSource.indexOf("const { patchNodes: 
 const failurePatchEnd = runImageGenerationSource.indexOf("showNotice(finalMessageSafe)", failurePatchStart);
 assert(failurePatchStart > 0 && failurePatchEnd > failurePatchStart, "runImageGeneration should have an isolated failure patch section");
 const failurePatchSource = runImageGenerationSource.slice(failurePatchStart, failurePatchEnd);
+const abortLifecycleStart = runImageGenerationSource.indexOf("const abortController = new AbortController();");
+const abortLifecycleEnd = runImageGenerationSource.indexOf("const { patchNodes: patchRunningNodes }", abortLifecycleStart);
+assert(
+  abortLifecycleStart > 0 && abortLifecycleEnd > abortLifecycleStart,
+  "runImageGeneration should have an isolated cancellation lifecycle setup section"
+);
+const abortLifecycleSource = runImageGenerationSource.slice(abortLifecycleStart, abortLifecycleEnd);
+const runningHistoryWriteStart = runImageGenerationSource.indexOf("try {", runImageGenerationSource.indexOf("let historyStartedAt = startedAt;"));
+const runningHistoryWriteEnd = runImageGenerationSource.indexOf("try {", runningHistoryWriteStart + 1);
+assert(
+  runningHistoryWriteStart > 0 && runningHistoryWriteEnd > runningHistoryWriteStart,
+  "runImageGeneration should have an isolated running history write section"
+);
+const runningHistoryWriteSource = runImageGenerationSource.slice(runningHistoryWriteStart, runningHistoryWriteEnd);
+const successCommitStart = runImageGenerationSource.indexOf(
+  "const completedAt = new Date().toISOString();",
+  executionCallbacksEnd
+);
+const successCommitEnd = runImageGenerationSource.indexOf("} catch (error) {", successCommitStart);
+assert(successCommitStart > 0 && successCommitEnd > successCommitStart, "runImageGeneration should have an isolated success commit section");
+const successCommitSource = runImageGenerationSource.slice(successCommitStart, successCommitEnd);
+const failureCatchStart = runImageGenerationSource.indexOf("} catch (error) {", successCommitEnd);
+const failureCatchEnd = runImageGenerationSource.indexOf("} finally {", failureCatchStart);
+assert(failureCatchStart > 0 && failureCatchEnd > failureCatchStart, "runImageGeneration should have an isolated failure catch section");
+const failureCatchSource = runImageGenerationSource.slice(failureCatchStart, failureCatchEnd);
+const cancellationCleanupStart = runImageGenerationSource.indexOf("} finally {", failureCatchEnd);
+const cancellationCleanupEnd = runImageGenerationSource.indexOf("    },", cancellationCleanupStart);
+assert(
+  cancellationCleanupStart > 0 && cancellationCleanupEnd > cancellationCleanupStart,
+  "runImageGeneration should have an isolated cancellation cleanup section"
+);
+const cancellationCleanupSource = runImageGenerationSource.slice(cancellationCleanupStart, cancellationCleanupEnd);
 
 assertIncludes(runImageGenerationSource, "await executeImageGenerationCommand({", "WorkflowCanvas should delegate image generation payload execution");
 assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "WorkflowCanvas should keep history writes");
@@ -378,6 +447,16 @@ assertIncludes(detailBranchSource, "isDetailPageScreenNode(node)", "WorkflowCanv
 assertIncludes(detailBranchSource, "runDetailPageScreenGeneration(node, options)", "WorkflowCanvas should keep detail screen dispatch");
 assertIncludes(detailBranchSource, "isDetailPageStitchNode(node)", "WorkflowCanvas should keep long image stitch branch");
 assertIncludes(detailBranchSource, "runLongImageStitch(node", "WorkflowCanvas should keep long image stitch dispatch");
+assertInOrder(
+  detailBranchSource,
+  [
+    "if (isDetailPageScreenNode(node))",
+    "return runDetailPageScreenGeneration(node, options);",
+    "if (isDetailPageStitchNode(node))",
+    "return runLongImageStitch(node, { nodes: options?.nodes, edges });",
+  ],
+  "WorkflowCanvas detail/stitch early branch boundary"
+);
 assertIncludes(emptyPromptSource, "console.warn(\"[workflow-canvas] empty prompt diagnostic\"", "WorkflowCanvas should keep empty prompt diagnostics");
 assertIncludes(emptyPromptSource, "buildImageGenerationCommandEmptyPromptWarningStatePatch({", "WorkflowCanvas should delegate empty prompt warning patch construction");
 assertIncludes(emptyPromptSource, "setNodes(patchEmptyPromptWarningNodes)", "WorkflowCanvas should still apply empty prompt warning patch");
@@ -390,6 +469,28 @@ assertIncludes(runImageGenerationSource, "throwIfGenerationCancelled", "Workflow
 assertIncludes(runImageGenerationSource, "buildCancelledGenerationError()", "WorkflowCanvas should keep cancellation error mapping");
 assertIncludes(runImageGenerationSource, "imageGenerationControllersRef.current.set", "WorkflowCanvas should register generation controller");
 assertIncludes(runImageGenerationSource, "imageGenerationControllersRef.current.delete", "WorkflowCanvas should clean generation controller");
+assertInOrder(
+  abortLifecycleSource,
+  [
+    "const abortController = new AbortController();",
+    "const throwIfGenerationCancelled = () => {",
+    "throw buildCancelledGenerationError();",
+    "imageGenerationControllersRef.current.set(generationTargetNode.id, abortController);",
+  ],
+  "WorkflowCanvas cancellation lifecycle setup boundary"
+);
+assertInOrder(
+  runImageGenerationSource,
+  [
+    "const abortController = new AbortController();",
+    "imageGenerationControllersRef.current.set(generationTargetNode.id, abortController);",
+    "abortSignal: abortController.signal",
+    "throwIfCancelled: throwIfGenerationCancelled",
+    "} finally {",
+    "imageGenerationControllersRef.current.delete(generationTargetNode.id);",
+  ],
+  "WorkflowCanvas cancellation lifecycle order"
+);
 assertIncludes(
   executionCallbacksSource,
   "buildImageGenerationCommandResolvedModelImagesDiagnostics({",
@@ -430,6 +531,17 @@ assertIncludes(successHistorySource, "historyListCacheRef.current.clear();", "Wo
 assertIncludes(successHistorySource, "refreshHistory({ force: true })", "WorkflowCanvas should keep history modal refresh");
 assertIncludes(successHistorySource, "const currentSnapshot = getCurrentCanvasSnapshot();", "WorkflowCanvas should keep post-history snapshot capture");
 assertInOrder(
+  runningHistoryWriteSource,
+  [
+    "historyService.createHistoryItem(runningHistoryItemPayload)",
+    "primaryHistoryId = runningHistory.id;",
+    "historyStartedAt = runningHistory.createdAt;",
+    "historyListCacheRef.current.clear();",
+    "refreshHistory({ force: true })",
+  ],
+  "WorkflowCanvas running history write boundary"
+);
+assertInOrder(
   runImageGenerationSource,
   [
     "const { requests: successHistoryWriteRequests } = buildImageGenerationCommandSuccessHistoryWriteRequests",
@@ -441,6 +553,22 @@ assertInOrder(
     "showNotice(operation.noticeMessage)",
   ],
   "WorkflowCanvas success commit boundary"
+);
+assertInOrder(
+  successCommitSource,
+  [
+    "const completedAt = new Date().toISOString();",
+    "buildImageGenerationCommandSuccessHistoryWriteRequests",
+    "historyService.updateHistoryItem",
+    "historyService.createHistoryItem",
+    "historyListCacheRef.current.clear();",
+    "const currentSnapshot = getCurrentCanvasSnapshot();",
+    "buildImageGenerationCommandSuccessOperation",
+    "if (!operation.targetAvailable)",
+    "applyCanvasStateChange(operation.historyLabel",
+    "showNotice(operation.noticeMessage)",
+  ],
+  "WorkflowCanvas success history/snapshot/commit audit"
 );
 assertIncludes(
   runningPatchSource,
@@ -465,6 +593,29 @@ assertIncludes(runImageGenerationSource, ".updateHistoryItem(primaryHistoryId, f
 assertIncludes(runImageGenerationSource, "showNotice(finalMessageSafe)", "WorkflowCanvas should keep failure/cancel notice");
 assertIncludes(runImageGenerationSource, "if (!cancelled) {", "WorkflowCanvas should keep cancellation throw boundary");
 assertIncludes(runImageGenerationSource, "throw error instanceof Error ? error : new Error(finalMessageSafe)", "WorkflowCanvas should keep failure rethrow");
+assertInOrder(
+  failureCatchSource,
+  [
+    "normalizeWorkflowRunErrorMessage(error",
+    "isCancelledGenerationError(error)",
+    "buildImageGenerationCommandFailureHistoryPatch",
+    ".updateHistoryItem(primaryHistoryId, failureHistoryPatch)",
+    "buildImageGenerationCommandFailureStatePatch",
+    "setNodes(patchFailureNodes)",
+    "showNotice(finalMessageSafe)",
+    "if (!cancelled) {",
+    "throw error instanceof Error ? error : new Error(finalMessageSafe)",
+  ],
+  "WorkflowCanvas failure/cancel boundary audit"
+);
+assertInOrder(
+  cancellationCleanupSource,
+  [
+    "if (imageGenerationControllersRef.current.get(generationTargetNode.id) === abortController)",
+    "imageGenerationControllersRef.current.delete(generationTargetNode.id);",
+  ],
+  "WorkflowCanvas cancellation cleanup boundary"
+);
 assertIncludes(
   runImageGenerationSource,
   "buildImageGenerationCommandSuccessOperation({",
@@ -505,11 +656,21 @@ for (const callerOwnedNeedle of [
   );
 }
 
+assertOccurrenceCount(runImageGenerationSource, "await executeImageGenerationCommand({", 1, "WorkflowCanvas image generation executor call");
+assertOccurrenceCount(runImageGenerationSource, "buildImageGenerationCommandSuccessOperation({", 1, "WorkflowCanvas success operation wrapper call");
+assertOccurrenceCount(runImageGenerationSource, "applyCanvasStateChange(operation.historyLabel", 1, "WorkflowCanvas success canvas commit");
+assertOccurrenceCount(runImageGenerationSource, "showNotice(operation.noticeMessage)", 1, "WorkflowCanvas success notice");
+assertOccurrenceCount(runImageGenerationSource, "showNotice(finalMessageSafe)", 1, "WorkflowCanvas failure/cancel notice");
+assertOccurrenceCount(runImageGenerationSource, "new AbortController()", 1, "WorkflowCanvas image generation abort controller");
+assertOccurrenceCount(runImageGenerationSource, "imageGenerationControllersRef.current.set", 1, "WorkflowCanvas controller registration");
+assertOccurrenceCount(runImageGenerationSource, "imageGenerationControllersRef.current.delete", 1, "WorkflowCanvas controller cleanup");
+
 console.log("image generation command executor pilot: ok");
 console.log("executor adapter contract: ok");
 console.log("planned side effects: ok");
 console.log("executor owns image generation payload execution detail: ok");
 console.log("caller-boundary purity: ok");
 console.log("diagnostic safety: ok");
+console.log("WorkflowCanvas image generation high-coupling boundary audit: ok");
 console.log("WorkflowCanvas image generation remaining caller boundaries: ok");
 console.log("WorkflowCanvas minimal image generation integration: ok");
