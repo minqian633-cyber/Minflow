@@ -21,6 +21,14 @@ function assertNotIncludes(source, needle, label) {
   assert(!source.includes(needle), `${label} should not include: ${needle}`);
 }
 
+function getBetween(source, startNeedle, endNeedle, label) {
+  const start = source.indexOf(startNeedle);
+  assert(start >= 0, `${label} start is missing: ${startNeedle}`);
+  const end = source.indexOf(endNeedle, start + startNeedle.length);
+  assert(end > start, `${label} end is missing: ${endNeedle}`);
+  return source.slice(start, end);
+}
+
 const executorSource = read("src/components/workflow/expand/outpaint-command-executor.ts");
 const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
 const dryRunSource = read("src/components/workflow/expand/outpaint-command-dry-run.ts");
@@ -33,12 +41,16 @@ for (const typeName of ["CanvasCommand", "OutpaintImageCanvasCommand", "CanvasCo
 
 for (const executorExport of [
   "executeOutpaintCommandPilot",
+  "executeOutpaintCommand",
   "executeOutpaintCommandDryRunIntegration",
   "OutpaintCommandExecutorInput",
   "OutpaintCommandExecutorResult",
   "OutpaintCommandExecutorDiagnostic",
   "OutpaintCommandExecutorPlannedOperation",
   "OutpaintCommandPlannedSideEffects",
+  "OutpaintCommandExecutionInput",
+  "OutpaintCommandExecutionResult",
+  "OutpaintCommandExecutionDiagnostic",
 ]) {
   assertIncludes(executorSource, executorExport, `outpaint command executor export ${executorExport}`);
 }
@@ -89,9 +101,6 @@ for (const adapterDiagnosticField of [
 }
 
 for (const sideEffectNeedle of [
-  "fetch(",
-  "prepareRemoteImageResultAsset",
-  "buildImageOutpaintOperation",
   "applyCanvasStateChange",
   "historyService",
   "showNotice",
@@ -106,10 +115,33 @@ for (const sideEffectNeedle of [
   "workflow-agent",
   "Agent",
   "toolCall",
-  "/api/",
 ]) {
-  assertNotIncludes(executorSource, sideEffectNeedle, "outpaint command executor pilot purity");
+  assertNotIncludes(executorSource, sideEffectNeedle, "outpaint command executor caller-boundary purity");
 }
+
+for (const realExecutionNeedle of [
+  'fetch("/api/ai/outpaint"',
+  "prepareRemoteImageResultAsset",
+  "buildImageOutpaintOperation",
+  "requestOutpaintWithFetch",
+  "normalizeGeneratedImages",
+]) {
+  assertIncludes(executorSource, realExecutionNeedle, `outpaint executor should own real execution detail ${realExecutionNeedle}`);
+}
+
+const diagnosticTypeSource = getBetween(
+  executorSource,
+  "export type OutpaintCommandExecutorDiagnostic",
+  "export type OutpaintCommandExecutorResult",
+  "outpaint executor diagnostic type"
+);
+const executionDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type OutpaintCommandExecutionDiagnostic",
+  "export type OutpaintCommandExecutionResult",
+  "outpaint execution diagnostic type"
+);
+const diagnosticSafetySource = `${diagnosticTypeSource}\n${executionDiagnosticTypeSource}`;
 
 for (const leakNeedle of [
   "rawUrl",
@@ -127,7 +159,7 @@ for (const leakNeedle of [
   "historyItemPayload",
   "afterSnapshot",
 ]) {
-  assertNotIncludes(executorSource, leakNeedle, "outpaint command executor diagnostic safety");
+  assertNotIncludes(diagnosticSafetySource, leakNeedle, "outpaint command executor diagnostic safety");
 }
 
 for (const allowedDiagnosticField of [
@@ -149,21 +181,33 @@ for (const allowedDiagnosticField of [
 assertIncludes(dryRunSource, "planOutpaintCommandDryRun", "Phase 5-1 dry-run should remain in place");
 assert(!workflowCanvasSource.includes("executeOutpaintCommandPilot"), "WorkflowCanvas must not call outpaint executor pilot");
 assert(!workflowCanvasSource.includes("executeOutpaintCommandDryRunIntegration"), "WorkflowCanvas must not call outpaint dry-run integration");
-assert(!workflowCanvasSource.includes("executeOutpaintCommand({"), "WorkflowCanvas must not call real outpaint executor in Phase 5-2");
+assertIncludes(workflowCanvasSource, "import { executeOutpaintCommand }", "WorkflowCanvas should import real outpaint executor");
 
-for (const realExecutionNeedle of [
+const expandStart = workflowCanvasSource.indexOf("const runImageExpand = useCallback(");
+const expandEnd = workflowCanvasSource.indexOf("const runImageGeneration = useCallback(", expandStart);
+assert(expandStart > 0 && expandEnd > expandStart, "workflow canvas should have an isolated runImageExpand implementation");
+const runImageExpandSource = workflowCanvasSource.slice(expandStart, expandEnd);
+
+assertIncludes(runImageExpandSource, "await executeOutpaintCommand({", "WorkflowCanvas should delegate outpaint execution");
+assertIncludes(runImageExpandSource, "showNotice(\"扩图生成中", "WorkflowCanvas should keep running notice");
+assertIncludes(runImageExpandSource, "historyService", "WorkflowCanvas should keep history writes");
+assertIncludes(runImageExpandSource, "applyCanvasStateChange(operation.historyLabel", "WorkflowCanvas should keep canvas commit");
+assertIncludes(runImageExpandSource, "showNotice(operation.noticeMessage)", "WorkflowCanvas should keep success notice");
+
+for (const movedNeedle of [
   'fetch("/api/ai/outpaint"',
   "prepareRemoteImageResultAsset",
   "buildImageOutpaintOperation({",
-  "historyService",
-  "applyCanvasStateChange(operation.historyLabel",
+  "const payload =",
+  "const preparedResults",
 ]) {
-  assertIncludes(workflowCanvasSource, realExecutionNeedle, `WorkflowCanvas should still own real outpaint execution before Phase 5-3: ${realExecutionNeedle}`);
+  assertNotIncludes(runImageExpandSource, movedNeedle, `WorkflowCanvas should move outpaint executor work ${movedNeedle}`);
 }
 
 console.log("outpaint command executor pilot: ok");
 console.log("executor adapter contract: ok");
 console.log("planned side effects: ok");
-console.log("executor pilot purity: ok");
+console.log("executor owns real outpaint execution detail: ok");
+console.log("caller-boundary purity: ok");
 console.log("diagnostic safety: ok");
-console.log("WorkflowCanvas production path unchanged: ok");
+console.log("WorkflowCanvas minimal outpaint integration: ok");

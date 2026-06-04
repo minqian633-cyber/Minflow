@@ -159,9 +159,22 @@ const expandEnd = workflowCanvasSource.indexOf("const runImageGeneration = useCa
 assert(expandStart > 0 && expandEnd > expandStart, "workflow canvas should still have an isolated runImageExpand implementation");
 const runImageExpandSource = workflowCanvasSource.slice(expandStart, expandEnd);
 
-assertIncludes(runImageExpandSource, 'fetch("/api/ai/outpaint"', "Phase 5-1 should not migrate real outpaint fetch yet");
-assertIncludes(runImageExpandSource, "buildImageOutpaintOperation({", "Phase 5-1 should not migrate outpaint builder yet");
-assert(!runImageExpandSource.includes("planOutpaintCommandDryRun({"), "Phase 5-1 should not add runtime dry-run logging yet");
+const dryRunCallIndex = runImageExpandSource.indexOf("planOutpaintCommandDryRun({");
+const executorCallIndex = runImageExpandSource.indexOf("executeOutpaintCommand({", dryRunCallIndex);
+assert(dryRunCallIndex > 0, "runImageExpand should plan an outpaint command dry-run");
+assert(executorCallIndex > dryRunCallIndex, "outpaint dry-run should run before real executor execution");
+
+const dryRunTryIndex = runImageExpandSource.lastIndexOf("try {", dryRunCallIndex);
+const dryRunCatchIndex = runImageExpandSource.indexOf("} catch (error) {", dryRunCallIndex);
+const runningNoticeIndex = runImageExpandSource.indexOf('showNotice("扩图生成中', dryRunCatchIndex);
+assert(dryRunTryIndex >= 0 && dryRunTryIndex < dryRunCallIndex, "outpaint dry-run call should be inside try block");
+assert(dryRunCatchIndex > dryRunCallIndex && dryRunCatchIndex < executorCallIndex, "outpaint dry-run should have an isolated catch before executor");
+assert(runningNoticeIndex > dryRunCatchIndex && runningNoticeIndex < executorCallIndex, "running notice should stay after dry-run catch");
+
+const dryRunCatchSource = runImageExpandSource.slice(dryRunCatchIndex, runningNoticeIndex);
+for (const forbiddenCatchNeedle of ["throw ", "showNotice", "setState", "setNodes", "setEdges", "return;"]) {
+  assertNotIncludes(dryRunCatchSource, forbiddenCatchNeedle, "outpaint dry-run catch isolation");
+}
 
 for (const executorNeedle of [
   "executeCanvasCommand",
@@ -180,6 +193,6 @@ for (const agentNeedle of ["useWorkflowAgent", "agent", "Agent", "toolCall", "ca
 console.log("outpaint command types: ok");
 console.log("outpaint dry-run purity: ok");
 console.log("outpaint diagnostic safety: ok");
-console.log("WorkflowCanvas remains unchanged for real outpaint execution: ok");
+console.log("WorkflowCanvas dry-run call placement: ok");
 console.log("no executor takeover: ok");
 console.log("no Agent integration: ok");

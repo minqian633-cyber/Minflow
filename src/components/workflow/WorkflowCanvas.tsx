@@ -71,7 +71,8 @@ import {
   buildImageRedrawSuccessOperation,
   type RedrawOperationImageInput,
 } from "./redraw/redraw-operation";
-import { buildImageOutpaintOperation, type OutpaintOperationImageInput } from "./expand/outpaint-operation";
+import { executeOutpaintCommand } from "./expand/outpaint-command-executor";
+import { planOutpaintCommandDryRun } from "./expand/outpaint-command-dry-run";
 import {
   buildImageGenerationSuccessPayload,
   buildImageGenerationSuccessOperation,
@@ -366,20 +367,6 @@ type CropSubmitEventDetail = {
   cropPixelRect?: CropPixelRect;
   aspectRatioPreset?: CropAspectPreset;
   onComplete?: (result: { ok: boolean; error?: string }) => void;
-};
-type OutpaintGeneratedImageResponse = {
-  imageUrl?: unknown;
-  width?: unknown;
-  height?: unknown;
-  sourceRectInOutput?: unknown;
-  metadata?: unknown;
-};
-type OutpaintResponsePayload = {
-  ok?: unknown;
-  dryRun?: unknown;
-  images?: OutpaintGeneratedImageResponse[];
-  metadata?: unknown;
-  error?: unknown;
 };
 const DEFAULT_VISUAL_REVERSE_PROMPT =
   "请基于引用图片反推出适合后续生成图片的详细中文提示词。请描述主体、材质、颜色、构图、光影、背景、风格和关键细节。";
@@ -8713,119 +8700,83 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       const displayPrompt = prompt || "根据原图自然扩展画面";
       const aspectRatio = getOutpaintAspectRatioLabel(input.targetFrameRect, input.aspectRatioPreset, imageParams.aspectRatio);
 
-      showNotice("扩图生成中，正在创建统一目标画布和合并 mask。");
-
       try {
-        const response = await fetch("/api/ai/outpaint", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            sourceNodeId: generationTargetNode.id,
-            sourceImageUrl,
-            sourceNaturalWidth,
-            sourceNaturalHeight,
-            sourceCanvasRect: { x: 0, y: 0, width: input.sourceFrameSize.width, height: input.sourceFrameSize.height },
-            targetCanvasRect: input.targetFrameRect,
-            marginsCanvas: input.marginsCanvas,
-            aspectRatioPreset: input.aspectRatioPreset,
-            prompt,
-            model: input.model,
-            resolution: input.resolution,
-            count,
-            dryRun: false,
-          }),
-        });
-        const payload = (await response.json()) as OutpaintResponsePayload;
-        if (!response.ok) {
-          throw new Error(typeof payload.error === "string" ? payload.error : "扩图生成失败，请稍后重试。");
-        }
-
-        const generatedImages =
-          payload.images?.flatMap((image) => {
-            const imageUrl = typeof image.imageUrl === "string" ? image.imageUrl.trim() : "";
-            if (!imageUrl) return [];
-            return [
-              {
-                imageUrl,
-                width: typeof image.width === "number" ? image.width : undefined,
-                height: typeof image.height === "number" ? image.height : undefined,
-                sourceRectInOutput:
-                  image.sourceRectInOutput && typeof image.sourceRectInOutput === "object"
-                    ? (image.sourceRectInOutput as Record<string, unknown>)
-                    : undefined,
-                metadata:
-                  image.metadata && typeof image.metadata === "object"
-                    ? (image.metadata as Record<string, unknown>)
-                    : undefined,
-              },
-            ];
-          }) ?? [];
-
-        if (generatedImages.length === 0) {
-          throw new Error("扩图接口没有返回可用图片。");
-        }
-
-        const generatedAt = Date.now();
-        const preparedResults: OutpaintOperationImageInput[] = await Promise.all(
-          generatedImages.map(async (generatedImage, index) => {
-            const imageName =
-              generatedImages.length > 1 ? `outpaint-${generatedAt}-${index + 1}.png` : `outpaint-${generatedAt}.png`;
-            const preparedAsset = await prepareRemoteImageResultAsset({
-              imageUrl: generatedImage.imageUrl,
-              imageName,
-              initialDimensions: {
-                width: generatedImage.width,
-                height: generatedImage.height,
-              },
-              readImageDimensions,
-              trackAssetObjectUrl,
-            });
-
-            return {
-              imageUrl: generatedImage.imageUrl,
-              displayUrl: preparedAsset.displayUrl,
-              imageName,
-              imageArtifactId: preparedAsset.assetId,
-              width: preparedAsset.width,
-              height: preparedAsset.height,
-              sourceRectInOutput: generatedImage.sourceRectInOutput,
-              metadata: generatedImage.metadata,
-              completedAt: new Date().toISOString(),
-            };
-          })
-        );
-        const createOutpaintImageNode = (position: { x: number; y: number }, index: number) =>
-          createWorkflowNode("image", position, index);
-        const addOutpaintEdge = (outpaintEdge: WorkflowCanvasEdge, currentEdges: WorkflowCanvasEdge[]) =>
-          addEdge(outpaintEdge, currentEdges);
-        const operation = buildImageOutpaintOperation({
+        const outpaintCommandDryRun = planOutpaintCommandDryRun({
           activeCanvasId,
-          beforeSnapshot: generationBeforeSnapshot,
           sourceNode: generationTargetNode,
           sourceImageParams: imageParams,
-          safeSourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
           sourceFrameSize: input.sourceFrameSize,
+          sourceNaturalSize: { width: sourceNaturalWidth, height: sourceNaturalHeight },
           targetFrameRect: input.targetFrameRect,
           marginsCanvas: input.marginsCanvas,
           aspectRatioPreset: input.aspectRatioPreset,
           model: input.model,
           resolution: input.resolution,
-          requestedCount: count,
+          count,
+          prompt,
+          generatedAt: Date.now(),
+        });
+        if (process.env.NODE_ENV === "development") {
+          console.info("[workflow-canvas] outpaint command dry-run", {
+            commandId: outpaintCommandDryRun.command.commandId,
+            commandType: outpaintCommandDryRun.command.type,
+            sourceNodeId: outpaintCommandDryRun.command.sourceNodeId,
+            diagnostic: outpaintCommandDryRun.diagnostic,
+          });
+        }
+      } catch (error) {
+        if (process.env.NODE_ENV === "development") {
+          console.warn("[workflow-canvas] outpaint command dry-run failed", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+
+      showNotice("扩图生成中，正在创建统一目标画布和合并 mask。");
+
+      try {
+        const { operation } = await executeOutpaintCommand({
+          activeCanvasId,
+          beforeSnapshot: generationBeforeSnapshot,
+          sourceNode: generationTargetNode,
+          sourceImageParams: imageParams,
+          sourceImageUrl,
+          safeSourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
+          sourceFrameSize: input.sourceFrameSize,
+          sourceNaturalSize: { width: sourceNaturalWidth, height: sourceNaturalHeight },
+          targetFrameRect: input.targetFrameRect,
+          marginsCanvas: input.marginsCanvas,
+          aspectRatioPreset: input.aspectRatioPreset,
+          model: input.model,
+          resolution: input.resolution,
+          count,
+          prompt,
           displayPrompt,
           aspectRatio,
-          generatedAt,
           runId,
           startedAt,
           resultNodeGap: REDRAW_RESULT_NODE_GAP,
-          visualOperation: "outpaint",
-          results: preparedResults,
-          createImageNode: createOutpaintImageNode,
-          addOutpaintEdge,
-          ensureReferenceForOutpaintEdge: ensureReferenceForEdge,
-          createSnapshot: (snapshotNodes, snapshotEdges, selection) =>
-            createCanvasSnapshotRef.current(snapshotNodes, snapshotEdges, selection),
+          adapters: {
+            apiAdapter: {
+              kind: "outpaint-api",
+              canRequestOutpaint: true,
+            },
+            resultAssetAdapter: {
+              kind: "result-asset",
+              canPrepareRemoteResultAsset: true,
+              readImageDimensions,
+              trackAssetObjectUrl,
+            },
+            operationBuilderAdapter: {
+              kind: "operation-builder",
+              canBuildOperation: true,
+              createImageNode: (position, index) => createWorkflowNode("image", position, index),
+              addOutpaintEdge: (outpaintEdge, currentEdges) => addEdge(outpaintEdge, currentEdges),
+              ensureReferenceForOutpaintEdge: ensureReferenceForEdge,
+              createSnapshot: (snapshotNodes, snapshotEdges, selection) =>
+                createCanvasSnapshotRef.current(snapshotNodes, snapshotEdges, selection),
+            },
+          },
         });
         let historyFailureNoticeShown = false;
         operation.historyItemPayloads.forEach((historyItem) => {

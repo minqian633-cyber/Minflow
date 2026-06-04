@@ -321,16 +321,18 @@ await assert.rejects(
 );
 
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
-const outpaintFetchCount = (workflowCanvasSource.match(/fetch\("\/api\/ai\/outpaint"/g) ?? []).length;
-assert.equal(outpaintFetchCount, 1, "frontend should submit exactly one outpaint request");
-assert(workflowCanvasSource.includes("sourceNaturalWidth"), "frontend request should include source natural width");
-assert(workflowCanvasSource.includes("sourceNaturalHeight"), "frontend request should include source natural height");
-assert(workflowCanvasSource.includes("targetCanvasRect: input.targetFrameRect"), "frontend should submit one target rect");
-assert(workflowCanvasSource.includes("dryRun: false"), "frontend should submit real outpaint requests in phase 2");
-assert(workflowCanvasSource.includes('visualOperation: "outpaint"'), "frontend result node should record outpaint operation");
-assert(workflowCanvasSource.includes("sourceRectInOutput"), "frontend result node should keep source rect metadata");
+const outpaintExecutorSource = read("src/components/workflow/expand/outpaint-command-executor.ts");
+const outpaintFrontendExecutionSource = `${workflowCanvasSource}\n${outpaintExecutorSource}`;
+const outpaintFetchCount = (outpaintFrontendExecutionSource.match(/fetch\("\/api\/ai\/outpaint"/g) ?? []).length;
+assert.equal(outpaintFetchCount, 1, "frontend executor should submit exactly one outpaint request");
+assert(outpaintExecutorSource.includes("sourceNaturalWidth"), "frontend executor request should include source natural width");
+assert(outpaintExecutorSource.includes("sourceNaturalHeight"), "frontend executor request should include source natural height");
+assert(outpaintExecutorSource.includes("targetCanvasRect: input.targetFrameRect"), "frontend executor should submit one target rect");
+assert(outpaintExecutorSource.includes("dryRun: false"), "frontend executor should submit real outpaint requests");
+assert(outpaintExecutorSource.includes('visualOperation: "outpaint"'), "frontend executor result node should record outpaint operation");
+assert(outpaintExecutorSource.includes("sourceRectInOutput"), "frontend executor result node should keep source rect metadata");
 assert(workflowCanvasSource.includes("applyCanvasStateChange("), "frontend outpaint node creation should enter canvas history");
-assert(!workflowCanvasSource.includes("sourceCanvasSize: input.sourceFrameSize"), "frontend should not use the old sourceCanvasSize-only request");
+assert(!outpaintFrontendExecutionSource.includes("sourceCanvasSize: input.sourceFrameSize"), "frontend should not use the old sourceCanvasSize-only request");
 
 const expandSubmitStart = workflowCanvasSource.indexOf("const handleNodeImageExpandSubmit = (event: Event) => {");
 const expandSubmitEnd = workflowCanvasSource.indexOf("window.addEventListener(NODE_IMAGE_EXPAND_EXIT_EVENT", expandSubmitStart);

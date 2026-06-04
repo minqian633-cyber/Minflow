@@ -1,4 +1,12 @@
 import type { CanvasCommandDiagnosticUrlKind, OutpaintImageCanvasCommand } from "../canvas-command-types";
+import type { CanvasSelectionSnapshot, CanvasSnapshot } from "../canvas-history";
+import {
+  prepareRemoteImageResultAsset,
+  type PreparedRemoteImageResultAsset,
+} from "../image-result-asset";
+import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
+import { buildImageOutpaintOperation, type ImageOutpaintOperationResult } from "./outpaint-operation";
+import type { ExpandAspectPreset, ExpandMargins, ExpandRect, ExpandSize } from "./expand-geometry";
 
 type OutpaintCommandSizeSummary = {
   width: number;
@@ -20,16 +28,32 @@ type OutpaintCommandMarginsSummary = {
 export type OutpaintApiAdapter = {
   kind: "outpaint-api";
   canRequestOutpaint: boolean;
+  requestOutpaint?: (request: OutpaintApiRequestBody) => Promise<OutpaintResponsePayload>;
 };
 
 export type OutpaintResultAssetAdapter = {
   kind: "result-asset";
   canPrepareRemoteResultAsset: boolean;
+  prepareRemoteResultAsset?: typeof prepareRemoteImageResultAsset;
+  readImageDimensions?: (imageUrl: string) => Promise<{ width?: number; height?: number }>;
+  trackAssetObjectUrl?: (url: string) => string;
 };
 
 export type OutpaintOperationBuilderAdapter = {
   kind: "operation-builder";
   canBuildOperation: boolean;
+  buildOperation?: typeof buildImageOutpaintOperation;
+  createImageNode?: (position: { x: number; y: number }, index: number) => WorkflowCanvasNode;
+  addOutpaintEdge?: (outpaintEdge: WorkflowCanvasEdge, currentEdges: WorkflowCanvasEdge[]) => WorkflowCanvasEdge[];
+  ensureReferenceForOutpaintEdge?: (
+    nodes: WorkflowCanvasNode[],
+    edge: Pick<WorkflowCanvasEdge, "source" | "target">
+  ) => WorkflowCanvasNode[];
+  createSnapshot?: (
+    nodes: WorkflowCanvasNode[],
+    edges: WorkflowCanvasEdge[],
+    selection: CanvasSelectionSnapshot
+  ) => CanvasSnapshot;
 };
 
 export type OutpaintExecutorClockAdapter = {
@@ -115,6 +139,88 @@ export type OutpaintCommandExecutorResult = {
   warnings: string[];
   failureReason?: string;
   plannedSideEffects: OutpaintCommandPlannedSideEffects;
+};
+
+export type OutpaintGeneratedImageResponse = {
+  imageUrl?: unknown;
+  width?: unknown;
+  height?: unknown;
+  sourceRectInOutput?: unknown;
+  metadata?: unknown;
+};
+
+export type OutpaintResponsePayload = {
+  ok?: unknown;
+  dryRun?: unknown;
+  images?: OutpaintGeneratedImageResponse[];
+  metadata?: unknown;
+  error?: unknown;
+};
+
+export type OutpaintApiRequestBody = {
+  sourceNodeId: string;
+  sourceImageUrl: string;
+  sourceNaturalWidth: number;
+  sourceNaturalHeight: number;
+  sourceCanvasRect: ExpandRect;
+  targetCanvasRect: ExpandRect;
+  marginsCanvas: ExpandMargins;
+  aspectRatioPreset: ExpandAspectPreset;
+  prompt: string;
+  model: string;
+  resolution: WorkflowImageParams["resolution"];
+  count: number;
+  dryRun: false;
+};
+
+type NormalizedOutpaintGeneratedImage = {
+  imageUrl: string;
+  width?: number;
+  height?: number;
+  sourceRectInOutput?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+};
+
+export type OutpaintCommandExecutionInput = {
+  activeCanvasId: string;
+  beforeSnapshot: CanvasSnapshot;
+  sourceNode: WorkflowCanvasNode;
+  sourceImageParams: WorkflowImageParams;
+  sourceImageUrl: string;
+  safeSourceImageUrl: string | undefined;
+  sourceFrameSize: ExpandSize;
+  sourceNaturalSize: ExpandSize;
+  targetFrameRect: ExpandRect;
+  marginsCanvas: ExpandMargins;
+  aspectRatioPreset: ExpandAspectPreset;
+  model: string;
+  resolution: WorkflowImageParams["resolution"];
+  count: number;
+  prompt: string;
+  displayPrompt: string;
+  aspectRatio: string;
+  runId: string;
+  startedAt: string;
+  resultNodeGap: number;
+  adapters: {
+    apiAdapter?: OutpaintApiAdapter;
+    resultAssetAdapter: OutpaintResultAssetAdapter;
+    operationBuilderAdapter: OutpaintOperationBuilderAdapter;
+  };
+};
+
+export type OutpaintCommandExecutionDiagnostic = {
+  runId: string;
+  sourceNodeId: string;
+  requestedCount: number;
+  actualResultCount: number;
+  createdNodeIds: string[];
+  storageFallbackCount: number;
+};
+
+export type OutpaintCommandExecutionResult = {
+  operation: ImageOutpaintOperationResult;
+  diagnostic: OutpaintCommandExecutionDiagnostic;
 };
 
 function toFiniteNumber(value: unknown): number {
@@ -379,3 +485,179 @@ export function executeOutpaintCommandPilot(input: OutpaintCommandExecutorInput)
 }
 
 export const executeOutpaintCommandDryRunIntegration = executeOutpaintCommandPilot;
+
+async function requestOutpaintWithFetch(request: OutpaintApiRequestBody): Promise<OutpaintResponsePayload> {
+  const response = await fetch("/api/ai/outpaint", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(request),
+  });
+  const payload = (await response.json()) as OutpaintResponsePayload;
+  if (!response.ok) {
+    throw new Error(typeof payload.error === "string" ? payload.error : "扩图生成失败，请稍后重试。");
+  }
+
+  return payload;
+}
+
+function normalizeGeneratedImages(payload: OutpaintResponsePayload): NormalizedOutpaintGeneratedImage[] {
+  return (
+    payload.images?.flatMap((image) => {
+      const imageUrl = typeof image.imageUrl === "string" ? image.imageUrl.trim() : "";
+      if (!imageUrl) return [];
+
+      return [
+        {
+          imageUrl,
+          width: typeof image.width === "number" ? image.width : undefined,
+          height: typeof image.height === "number" ? image.height : undefined,
+          sourceRectInOutput:
+            image.sourceRectInOutput && typeof image.sourceRectInOutput === "object"
+              ? (image.sourceRectInOutput as Record<string, unknown>)
+              : undefined,
+          metadata:
+            image.metadata && typeof image.metadata === "object"
+              ? (image.metadata as Record<string, unknown>)
+              : undefined,
+        },
+      ];
+    }) ?? []
+  );
+}
+
+function requireResultAssetAdapter(adapter: OutpaintResultAssetAdapter) {
+  if (!adapter.canPrepareRemoteResultAsset) throw new Error("扩图结果资产适配器不可用。");
+  if (!adapter.readImageDimensions) throw new Error("扩图结果尺寸读取适配器不可用。");
+  if (!adapter.trackAssetObjectUrl) throw new Error("扩图运行时图片地址适配器不可用。");
+
+  return {
+    prepareRemoteResultAsset: adapter.prepareRemoteResultAsset ?? prepareRemoteImageResultAsset,
+    readImageDimensions: adapter.readImageDimensions,
+    trackAssetObjectUrl: adapter.trackAssetObjectUrl,
+  };
+}
+
+function requireOperationBuilderAdapter(adapter: OutpaintOperationBuilderAdapter) {
+  if (!adapter.canBuildOperation) throw new Error("扩图结果构造适配器不可用。");
+  if (!adapter.createImageNode) throw new Error("扩图节点创建适配器不可用。");
+  if (!adapter.addOutpaintEdge) throw new Error("扩图连线适配器不可用。");
+  if (!adapter.ensureReferenceForOutpaintEdge) throw new Error("扩图引用同步适配器不可用。");
+  if (!adapter.createSnapshot) throw new Error("扩图快照适配器不可用。");
+
+  return {
+    buildOperation: adapter.buildOperation ?? buildImageOutpaintOperation,
+    createImageNode: adapter.createImageNode,
+    addOutpaintEdge: adapter.addOutpaintEdge,
+    ensureReferenceForOutpaintEdge: adapter.ensureReferenceForOutpaintEdge,
+    createSnapshot: adapter.createSnapshot,
+  };
+}
+
+export async function executeOutpaintCommand(
+  input: OutpaintCommandExecutionInput
+): Promise<OutpaintCommandExecutionResult> {
+  const requestOutpaint = input.adapters.apiAdapter?.requestOutpaint ?? requestOutpaintWithFetch;
+  const resultAssetAdapter = requireResultAssetAdapter(input.adapters.resultAssetAdapter);
+  const operationBuilderAdapter = requireOperationBuilderAdapter(input.adapters.operationBuilderAdapter);
+
+  const payload = await requestOutpaint({
+    sourceNodeId: input.sourceNode.id,
+    sourceImageUrl: input.sourceImageUrl,
+    sourceNaturalWidth: Math.round(input.sourceNaturalSize.width || 0),
+    sourceNaturalHeight: Math.round(input.sourceNaturalSize.height || 0),
+    sourceCanvasRect: { x: 0, y: 0, width: input.sourceFrameSize.width, height: input.sourceFrameSize.height },
+    targetCanvasRect: input.targetFrameRect,
+    marginsCanvas: input.marginsCanvas,
+    aspectRatioPreset: input.aspectRatioPreset,
+    prompt: input.prompt,
+    model: input.model,
+    resolution: input.resolution,
+    count: input.count,
+    dryRun: false,
+  });
+  const generatedImages = normalizeGeneratedImages(payload);
+  if (generatedImages.length === 0) {
+    throw new Error("扩图接口没有返回可用图片。");
+  }
+
+  const generatedAt = Date.now();
+  const preparedResults = await Promise.all(
+    generatedImages.map(async (generatedImage, index) => {
+      const imageName =
+        generatedImages.length > 1 ? `outpaint-${generatedAt}-${index + 1}.png` : `outpaint-${generatedAt}.png`;
+      const preparedAsset: PreparedRemoteImageResultAsset = await resultAssetAdapter.prepareRemoteResultAsset({
+        imageUrl: generatedImage.imageUrl,
+        imageName,
+        initialDimensions: {
+          width: generatedImage.width,
+          height: generatedImage.height,
+        },
+        readImageDimensions: resultAssetAdapter.readImageDimensions,
+        trackAssetObjectUrl: resultAssetAdapter.trackAssetObjectUrl,
+      });
+
+      return {
+        imageUrl: generatedImage.imageUrl,
+        displayUrl: preparedAsset.displayUrl,
+        imageName,
+        imageArtifactId: preparedAsset.assetId,
+        width: preparedAsset.width,
+        height: preparedAsset.height,
+        sourceRectInOutput: generatedImage.sourceRectInOutput,
+        metadata: generatedImage.metadata,
+        completedAt: new Date().toISOString(),
+        fallbackUsed: preparedAsset.fallbackUsed,
+      };
+    })
+  );
+  const operation = operationBuilderAdapter.buildOperation({
+    activeCanvasId: input.activeCanvasId,
+    beforeSnapshot: input.beforeSnapshot,
+    sourceNode: input.sourceNode,
+    sourceImageParams: input.sourceImageParams,
+    safeSourceImageUrl: input.safeSourceImageUrl,
+    sourceFrameSize: input.sourceFrameSize,
+    targetFrameRect: input.targetFrameRect,
+    marginsCanvas: input.marginsCanvas,
+    aspectRatioPreset: input.aspectRatioPreset,
+    model: input.model,
+    resolution: input.resolution,
+    requestedCount: input.count,
+    displayPrompt: input.displayPrompt,
+    aspectRatio: input.aspectRatio,
+    generatedAt,
+    runId: input.runId,
+    startedAt: input.startedAt,
+    resultNodeGap: input.resultNodeGap,
+    visualOperation: "outpaint",
+    results: preparedResults.map((result) => ({
+      imageUrl: result.imageUrl,
+      displayUrl: result.displayUrl,
+      imageName: result.imageName,
+      imageArtifactId: result.imageArtifactId,
+      width: result.width,
+      height: result.height,
+      sourceRectInOutput: result.sourceRectInOutput,
+      metadata: result.metadata,
+      completedAt: result.completedAt,
+    })),
+    createImageNode: operationBuilderAdapter.createImageNode,
+    addOutpaintEdge: operationBuilderAdapter.addOutpaintEdge,
+    ensureReferenceForOutpaintEdge: operationBuilderAdapter.ensureReferenceForOutpaintEdge,
+    createSnapshot: operationBuilderAdapter.createSnapshot,
+  });
+
+  return {
+    operation,
+    diagnostic: {
+      runId: input.runId,
+      sourceNodeId: input.sourceNode.id,
+      requestedCount: input.count,
+      actualResultCount: operation.actualResultCount,
+      createdNodeIds: operation.createdNodeIds,
+      storageFallbackCount: preparedResults.filter((result) => result.fallbackUsed).length,
+    },
+  };
+}
