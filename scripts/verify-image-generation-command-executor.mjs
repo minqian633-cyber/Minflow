@@ -561,7 +561,7 @@ const remainingWorkflowCanvasBoundaries = [
     label: "failure history write",
   },
   {
-    needle: "historyListCacheRef.current.clear();",
+    needle: "clearHistoryListCache();",
     label: "history cache invalidation",
   },
   {
@@ -757,7 +757,7 @@ assertIncludes(successHistorySource, "historyService.createHistoryItem", "Workfl
 assertIncludes(successHistorySource, "successHistoryWriteRequests.map(async (request)", "WorkflowCanvas should write executor-built success history requests");
 assertNotIncludes(successHistorySource, "createHistorySuccessWriteRequest(entry", "WorkflowCanvas should not build image generation success history requests inline");
 assertNotIncludes(successHistorySource, "successPayload.historyItemPayloads.map(async (entry)", "WorkflowCanvas should not iterate raw image generation success payloads for history requests");
-assertIncludes(successHistorySource, "historyListCacheRef.current.clear();", "WorkflowCanvas should keep history cache invalidation");
+assertIncludes(successHistorySource, "clearHistoryListCache();", "WorkflowCanvas should keep history cache invalidation");
 assertIncludes(successHistorySource, "refreshHistory({ force: true })", "WorkflowCanvas should keep history modal refresh");
 assertIncludes(successHistorySource, "const currentSnapshot = getCurrentCanvasSnapshot();", "WorkflowCanvas should keep post-history snapshot capture");
 assertInOrder(
@@ -766,7 +766,7 @@ assertInOrder(
     "historyService.createHistoryItem(runningHistoryItemPayload)",
     "primaryHistoryId = runningHistory.id;",
     "historyStartedAt = runningHistory.createdAt;",
-    "historyListCacheRef.current.clear();",
+    "clearHistoryListCache();",
     "refreshHistory({ force: true })",
   ],
   "WorkflowCanvas running history write boundary"
@@ -776,7 +776,7 @@ assertInOrder(
   [
     "const { requests: successHistoryWriteRequests } = buildImageGenerationCommandSuccessHistoryWriteRequests",
     "await Promise.all(",
-    "historyListCacheRef.current.clear();",
+    "clearHistoryListCache();",
     "const currentSnapshot = getCurrentCanvasSnapshot();",
     "const { operation } = buildImageGenerationCommandSuccessOperation",
     "applyCanvasStateChange(operation.historyLabel",
@@ -791,7 +791,7 @@ assertInOrder(
     "buildImageGenerationCommandSuccessHistoryWriteRequests",
     "historyService.updateHistoryItem",
     "historyService.createHistoryItem",
-    "historyListCacheRef.current.clear();",
+    "clearHistoryListCache();",
     "const currentSnapshot = getCurrentCanvasSnapshot();",
     "buildImageGenerationCommandSuccessOperation",
     "if (!operation.targetAvailable)",

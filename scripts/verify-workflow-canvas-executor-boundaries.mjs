@@ -60,6 +60,7 @@ function assertRequiredFiles(relativePaths) {
 }
 
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const cropRunnerSource = read("src/components/workflow/canvas-operations/use-image-crop-runner.ts");
 const executorSources = {
   redraw: read("src/components/workflow/redraw/redraw-command-executor.ts"),
   crop: read("src/components/workflow/crop/crop-command-executor.ts"),
@@ -74,13 +75,14 @@ assertRequiredFiles([
   "scripts/verify-crop-command-executor.mjs",
   "scripts/verify-outpaint-command-executor.mjs",
   "scripts/verify-image-generation-command-executor.mjs",
+  "src/components/workflow/canvas-operations/use-image-crop-runner.ts",
 ]);
 
 assertInOrder(
   workflowCanvasSource,
   [
     "const runImageRedraw = useCallback(",
-    "const runImageCrop = useCallback(",
+    "const { runImageCrop } = useImageCropRunner({",
     "const runImageExpand = useCallback(",
     "const runImageGeneration = useCallback(",
     "const handleNodeImageRedrawExit = (event: Event) => {",
@@ -103,26 +105,36 @@ for (const pilotNeedle of [
   assertNotIncludes(workflowCanvasSource, pilotNeedle, "WorkflowCanvas production command boundary");
 }
 
+for (const cropPilotNeedle of ["executeCropCommandPilot", "executeCropCommandDryRunIntegration"]) {
+  assertNotIncludes(cropRunnerSource, cropPilotNeedle, "crop runner production command boundary");
+}
+
 for (const importNeedle of [
-  'import { executeCropCommand } from "./crop/crop-command-executor";',
+  'import { useImageCropRunner } from "./canvas-operations/use-image-crop-runner";',
   'executeRedrawCommand,\n} from "./redraw/redraw-command-executor";',
   'import { executeOutpaintCommand } from "./expand/outpaint-command-executor";',
   'executeImageGenerationCommand,\n} from "./generation/image-generation-command-executor";',
 ]) {
   assertIncludes(workflowCanvasSource, importNeedle, `WorkflowCanvas real executor import ${importNeedle}`);
 }
+assertNotIncludes(workflowCanvasSource, "executeCropCommand", "WorkflowCanvas should not import or call crop executor directly");
+assertIncludes(
+  cropRunnerSource,
+  'import { executeCropCommand } from "../crop/crop-command-executor";',
+  "crop runner real executor import"
+);
 
 const redrawSection = getBetween(
   workflowCanvasSource,
   "const runImageRedraw = useCallback(",
-  "const runImageCrop = useCallback(",
+  "const { runImageCrop } = useImageCropRunner({",
   "WorkflowCanvas redraw section"
 );
 const cropSection = getBetween(
-  workflowCanvasSource,
+  cropRunnerSource,
   "const runImageCrop = useCallback(",
-  "const runImageExpand = useCallback(",
-  "WorkflowCanvas crop section"
+  "return { runImageCrop };",
+  "Image crop runner section"
 );
 const outpaintSection = getBetween(
   workflowCanvasSource,
@@ -305,7 +317,7 @@ const commandSections = [
       "setNodes(patchFailureNodes)",
       "historyService.createHistoryItem",
       "historyService.updateHistoryItem",
-      "historyListCacheRef.current.clear();",
+      "clearHistoryListCache();",
       "const currentSnapshot = getCurrentCanvasSnapshot();",
       "buildImageGenerationCommandSuccessOperation({",
       "applyCanvasStateChange(operation.historyLabel",

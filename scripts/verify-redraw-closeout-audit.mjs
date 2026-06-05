@@ -61,7 +61,7 @@ assertOccurrenceCount(workflowCanvasSource, "const runImageRedraw = useCallback(
 const runImageRedrawSource = getBetween(
   workflowCanvasSource,
   "const runImageRedraw = useCallback(",
-  "const runImageCrop = useCallback(",
+  "const { runImageCrop } = useImageCropRunner({",
   "WorkflowCanvas redraw runner"
 );
 
@@ -113,7 +113,7 @@ for (const callerBoundaryNeedle of [
   "setSelectedGroupId(null)",
   "historyService.createHistoryItem",
   "historyService.updateHistoryItem",
-  "historyListCacheRef.current.clear()",
+  "clearHistoryListCache()",
   "refreshHistory({ force: true })",
   "applyCanvasStateChange(successOperation.historyLabel",
   "showNotice(runningOperation.noticeMessage",

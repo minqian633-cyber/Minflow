@@ -43,7 +43,7 @@ function assertSingleOccurrence(source, needle, label) {
 const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
 const cropDryRunSource = read("src/components/workflow/crop/crop-command-dry-run.ts");
 const cropExecutorSource = read("src/components/workflow/crop/crop-command-executor.ts");
-const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const cropRunnerSource = read("src/components/workflow/canvas-operations/use-image-crop-runner.ts");
 
 for (const exportName of [
   "CanvasCommand",
@@ -145,16 +145,16 @@ for (const leakNeedle of ["dataUrl", "base64", "rawUrl", "imageUrl:", "sourceIma
 assertNotIncludes(cropDryRunSource, "blob: crop", "dry-run diagnostic leak guard");
 
 const runImageCropSource = getBetween(
-  workflowCanvasSource,
+  cropRunnerSource,
   "const runImageCrop = useCallback(",
-  "const runImageExpand = useCallback(",
+  "return { runImageCrop };",
   "runImageCrop source"
 );
 const dryRunCallIndex = assertSingleOccurrence(runImageCropSource, "planCropCommandDryRun({", "runImageCrop dry-run call");
 assert.equal(
-  workflowCanvasSource.match(/planCropCommandDryRun\(\{/g)?.length ?? 0,
+  cropRunnerSource.match(/planCropCommandDryRun\(\{/g)?.length ?? 0,
   1,
-  "WorkflowCanvas should call planCropCommandDryRun exactly once"
+  "crop runner should call planCropCommandDryRun exactly once"
 );
 
 for (const beforeNeedle of [

@@ -159,7 +159,7 @@ assertMatches(
 );
 
 const redrawStart = workflowCanvasSource.indexOf("const runImageRedraw = useCallback(");
-const redrawEnd = workflowCanvasSource.indexOf("const runImageCrop = useCallback(", redrawStart);
+const redrawEnd = workflowCanvasSource.indexOf("const { runImageCrop } = useImageCropRunner({", redrawStart);
 assert(redrawStart > 0 && redrawEnd > redrawStart, "workflow canvas should still have an isolated runImageRedraw implementation");
 const runImageRedrawSource = workflowCanvasSource.slice(redrawStart, redrawEnd);
 

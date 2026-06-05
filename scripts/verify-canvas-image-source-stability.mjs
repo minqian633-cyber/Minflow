@@ -280,6 +280,7 @@ assert.equal(routeResponse.body.imageUrl, "/api/asset-media/assets/originals/upl
 assert.equal(storedOriginals.length, 1, "stable source upload route should save through asset media store");
 
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const cropRunnerSource = read("src/components/workflow/canvas-operations/use-image-crop-runner.ts");
 const workflowDataSource = read("src/components/workflow/workflow-data.ts");
 const helperSource = read("src/components/workflow/workflow-image-source.ts");
 const routeSource = read("src/app/api/workflow/stable-image-source/route.ts");
@@ -307,10 +308,10 @@ const sendSource = workflowCanvasSource.slice(sendStart, sendEnd);
 assertIncludes(sendSource, "await stabilizeWorkflowImageNodeSource(sourceNode)", "send to canvas should stabilize source node first");
 assertIncludes(sendSource, "stableSource.imageUrl", "send to canvas should copy stable URLs");
 
-const cropStart = workflowCanvasSource.indexOf("const runImageCrop = useCallback(");
-const cropEnd = workflowCanvasSource.indexOf("const runImageExpand = useCallback(", cropStart);
+const cropStart = cropRunnerSource.indexOf("const runImageCrop = useCallback(");
+const cropEnd = cropRunnerSource.indexOf("return { runImageCrop };", cropStart);
 assert(cropStart > 0 && cropEnd > cropStart, "runImageCrop block should be present");
-const cropSource = workflowCanvasSource.slice(cropStart, cropEnd);
+const cropSource = cropRunnerSource.slice(cropStart, cropEnd);
 assertIncludes(cropSource, "await stabilizeWorkflowImageNodeSource(generationTargetNode)", "crop should normalize source URL before local export");
 assertIncludes(cropSource, "executeCropCommand({", "crop should run through the command executor");
 assert(cropSource.indexOf("await stabilizeWorkflowImageNodeSource(generationTargetNode)") < cropSource.indexOf("executeCropCommand({"));
@@ -320,7 +321,7 @@ assertNotIncludes(cropSource, 'fetch("/api/ai/image"', "crop should not call ima
 assertIncludes(cropScriptSource, "crop workflow must not call the image AI API", "existing crop verification should still guard local crop");
 
 const redrawStart = workflowCanvasSource.indexOf("const runImageRedraw = useCallback(");
-const redrawEnd = workflowCanvasSource.indexOf("const runImageCrop = useCallback(", redrawStart);
+const redrawEnd = workflowCanvasSource.indexOf("const { runImageCrop } = useImageCropRunner({", redrawStart);
 assert(redrawStart > 0 && redrawEnd > redrawStart, "runImageRedraw block should be present");
 const redrawSource = workflowCanvasSource.slice(redrawStart, redrawEnd);
 assertIncludes(redrawSource, "await stabilizeWorkflowImageNodeSource(generationTargetNode)", "redraw should normalize source URL before AI edit");

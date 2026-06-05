@@ -55,6 +55,7 @@ function assertCropRectInsideFrame(rect, frame, message) {
 
 const geometry = loadTsModule("src/components/workflow/crop/crop-geometry.ts");
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const cropRunnerSource = read("src/components/workflow/canvas-operations/use-image-crop-runner.ts");
 const workflowNodeSource = read("src/components/workflow/WorkflowNode.tsx");
 const cropOverlaySource = read("src/components/workflow/crop/ImageCropOverlay.tsx");
 const cropExportSource = read("src/components/workflow/crop/crop-export.ts");
@@ -138,10 +139,15 @@ assertIncludes(
 );
 assertIncludes(cropExportSource, "canvas.toBlob", "crop export should write a Blob");
 
-const cropStart = workflowCanvasSource.indexOf("const runImageCrop = useCallback(");
-const cropEnd = workflowCanvasSource.indexOf("const runImageExpand = useCallback(", cropStart);
-assert(cropStart > 0 && cropEnd > cropStart, "workflow canvas should have an isolated runImageCrop implementation");
-const cropWorkflowSource = workflowCanvasSource.slice(cropStart, cropEnd);
+assertIncludes(
+  workflowCanvasSource,
+  "const { runImageCrop } = useImageCropRunner({",
+  "workflow canvas should wire the image crop runner hook"
+);
+const cropStart = cropRunnerSource.indexOf("const runImageCrop = useCallback(");
+const cropEnd = cropRunnerSource.indexOf("return { runImageCrop };", cropStart);
+assert(cropStart > 0 && cropEnd > cropStart, "image crop runner should have an isolated runImageCrop implementation");
+const cropWorkflowSource = cropRunnerSource.slice(cropStart, cropEnd);
 
 assertIncludes(cropWorkflowSource, "await executeCropCommand({", "crop workflow should delegate execution to crop executor");
 assertIncludes(cropExecutorSource, "exportImageCropToBlob", "crop executor should export through local canvas");

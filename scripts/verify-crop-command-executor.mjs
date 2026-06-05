@@ -23,6 +23,7 @@ function assertNotIncludes(source, needle, label) {
 
 const executorSource = read("src/components/workflow/crop/crop-command-executor.ts");
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const cropRunnerSource = read("src/components/workflow/canvas-operations/use-image-crop-runner.ts");
 const commandDryRunSource = read("src/components/workflow/crop/crop-command-dry-run.ts");
 const replaySource = read("src/components/workflow/crop/crop-command-replay.ts");
 const resolverSource = read("src/components/workflow/crop/crop-source-image-resolver.ts");
@@ -102,10 +103,19 @@ for (const adapterDiagnosticField of [
   assertIncludes(executorSource, adapterDiagnosticField, `adapter diagnostic field ${adapterDiagnosticField}`);
 }
 
-assertIncludes(workflowCanvasSource, "import { executeCropCommand } from \"./crop/crop-command-executor\";", "WorkflowCanvas minimal executor import");
-assertIncludes(workflowCanvasSource, "await executeCropCommand({", "WorkflowCanvas minimal executor call");
+assertIncludes(
+  workflowCanvasSource,
+  "import { useImageCropRunner } from \"./canvas-operations/use-image-crop-runner\";",
+  "WorkflowCanvas crop runner hook import"
+);
+assertIncludes(workflowCanvasSource, "const { runImageCrop } = useImageCropRunner({", "WorkflowCanvas crop runner hook wiring");
+assertNotIncludes(workflowCanvasSource, "executeCropCommand", "WorkflowCanvas must not directly call crop executor");
+assertIncludes(cropRunnerSource, "import { executeCropCommand } from \"../crop/crop-command-executor\";", "crop runner minimal executor import");
+assertIncludes(cropRunnerSource, "await executeCropCommand({", "crop runner minimal executor call");
 assertNotIncludes(workflowCanvasSource, "executeCropCommandPilot", "WorkflowCanvas must not call executor pilot");
 assertNotIncludes(workflowCanvasSource, "executeCropCommandDryRunIntegration", "WorkflowCanvas must not call executor integration");
+assertNotIncludes(cropRunnerSource, "executeCropCommandPilot", "crop runner must not call executor pilot");
+assertNotIncludes(cropRunnerSource, "executeCropCommandDryRunIntegration", "crop runner must not call executor integration");
 
 let puritySource = executorSource;
 for (const allowedField of [
@@ -153,10 +163,10 @@ for (const realExecutionNeedle of [
   assertIncludes(executorSource, realExecutionNeedle, `executor real crop dependency ${realExecutionNeedle}`);
 }
 
-const cropWorkflowStart = workflowCanvasSource.indexOf("const runImageCrop = useCallback(");
-const cropWorkflowEnd = workflowCanvasSource.indexOf("const runImageExpand = useCallback(", cropWorkflowStart);
-assert(cropWorkflowStart >= 0 && cropWorkflowEnd > cropWorkflowStart, "WorkflowCanvas crop workflow block should be found");
-const cropWorkflowSource = workflowCanvasSource.slice(cropWorkflowStart, cropWorkflowEnd);
+const cropWorkflowStart = cropRunnerSource.indexOf("const runImageCrop = useCallback(");
+const cropWorkflowEnd = cropRunnerSource.indexOf("return { runImageCrop };", cropWorkflowStart);
+assert(cropWorkflowStart >= 0 && cropWorkflowEnd > cropWorkflowStart, "image crop runner workflow block should be found");
+const cropWorkflowSource = cropRunnerSource.slice(cropWorkflowStart, cropWorkflowEnd);
 
 for (const callerNeedle of [
   "applyCanvasStateChange(\"裁剪图片\"",
@@ -165,7 +175,7 @@ for (const callerNeedle of [
   "showNotice(createHistoryWriteFailureNotice(\"crop\"))",
   "throw error instanceof Error ? error : new Error(message)",
 ]) {
-  assertIncludes(cropWorkflowSource, callerNeedle, `WorkflowCanvas should keep caller responsibility ${callerNeedle}`);
+  assertIncludes(cropWorkflowSource, callerNeedle, `crop runner should keep caller responsibility ${callerNeedle}`);
 }
 
 for (const movedNeedle of [
@@ -178,7 +188,7 @@ for (const movedNeedle of [
   "createRuntimeDisplayUrl: createWorkflowAssetObjectUrl",
   "buildOperation: buildImageCropOperation",
 ]) {
-  assertNotIncludes(cropWorkflowSource, movedNeedle, `WorkflowCanvas should move crop executor work ${movedNeedle}`);
+  assertNotIncludes(cropWorkflowSource, movedNeedle, `crop runner should keep crop executor work out ${movedNeedle}`);
 }
 
 const diagnosticTypeStart = executorSource.indexOf("export type CropCommandExecutorDiagnostic");

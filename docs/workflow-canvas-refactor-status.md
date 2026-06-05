@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 6F - Extract Edge Mutation Hook
+当前 Phase：Phase 7A - Extract Image Crop Runner
 
 当前状态：
 
@@ -31,18 +31,20 @@
 - 已抽离框选 / 选择拖拽执行链路到 `use-selection-drag.ts`，包括 selection drag ref、pointer capture、精确框选快照、selectionEnd / selectionChange 同步和 selection-only changes 抑制。
 - 已抽离节点拖拽执行链路到 `use-node-dragging.ts`，包括普通拖拽 history commit、单节点 snap guides、Alt 拖拽复制预览和复制提交。
 - 已抽离删除 / 修改连线执行链路到 `use-edge-mutations.ts`，包括 `onEdgesChange`、双击断开连线和移除选中节点上游引用。
+- 已抽离裁剪图片外层 runner 到 `canvas-operations/use-image-crop-runner.ts`，包括源图稳定化、裁剪参数归一化、crop dry-run、executor 调用、canvas commit、notice 和媒体历史写入。
 - `WorkflowCanvas.tsx` 仍保留使用资产、删除资产、历史项使用、保存到资产等画布业务动作入口，未在本阶段迁移执行语义。
 - `WorkflowCanvas.tsx` 仍保留当前 document 创建入口、导入 JSON 的显式保存动作、项目入口动作和画布业务动作。
-- `WorkflowCanvas.tsx` 仍保留图片操作调度等主逻辑，Phase 6F 只迁移删除 / 修改连线链路。
+- `WorkflowCanvas.tsx` 不再直接导入或调用 crop executor / crop dry-run，只保留 `useImageCropRunner` hook 接线和裁剪 submit 事件调用。
+- `WorkflowCanvas.tsx` 仍保留 Redraw / Outpaint / Image Generation 外层 runner，Phase 7A 只迁移 Crop。
 - 未修改画布行为。
-- 未修改 operation / executor。
+- 未修改 crop / expand / redraw / generation executor 语义。
 - 未修改 history / undo / redo。
-- 未修改 selection / overlay / notice 行为；连线删除 / 修改语义保持等价。
+- 未修改 selection / overlay / notice 行为；裁剪成功、裁剪历史、裁剪错误提示语义保持等价。
 - 不触碰 Agent / provider / API。
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 7631 行。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 7471 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
 - `src/components/workflow/canvas-core/canvas-snapshot-controller.ts` 当前约 73 行。
 - `src/components/workflow/canvas-panels/use-assets-panel.ts` 当前约 164 行。
@@ -55,18 +57,29 @@
 - `src/components/workflow/canvas-interactions/use-selection-drag.ts` 当前约 391 行。
 - `src/components/workflow/canvas-interactions/use-node-dragging.ts` 当前约 434 行。
 - `src/components/workflow/canvas-interactions/use-edge-mutations.ts` 当前约 150 行。
+- `src/components/workflow/canvas-operations/use-image-crop-runner.ts` 当前约 243 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
-- `WorkflowCanvas.tsx` 仍承担 shell 和图片操作调度等大量职责；assets / history 列表面板状态、hydration helpers、persistence 主链路、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路和节点拖拽链路已不再堆在壳子内。
+- `WorkflowCanvas.tsx` 仍承担 shell 和部分图片操作调度等大量职责；assets / history 列表面板状态、hydration helpers、persistence 主链路、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路、节点拖拽链路和 Crop runner 已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 6F 允许修改：
+Phase 7A 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-interactions/use-edge-mutations.ts`
+- `src/components/workflow/canvas-operations/use-image-crop-runner.ts`
+- `scripts/verify-crop-command-executor.mjs`
+- `scripts/verify-crop-command-dry-run.mjs`
+- `scripts/verify-canvas-crop.mjs`
+- `scripts/verify-canvas-image-source-stability.mjs`
+- `scripts/verify-redraw-command-executor.mjs`
+- `scripts/verify-redraw-command-dry-run.mjs`
+- `scripts/verify-redraw-closeout-audit.mjs`
+- `scripts/verify-image-generation-command-executor.mjs`
+- `scripts/verify-workflow-canvas-executor-boundaries.mjs`
+- `scripts/verify-workflow-canvas-closeout-audit.mjs`
 
-Phase 6F 禁止修改：
+Phase 7A 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
@@ -75,44 +88,46 @@ Phase 6F 禁止修改：
 - `.env*`
 - Agent 文件
 - API route
-- operation / executor 文件
+- crop / expand / redraw / generation executor 语义
+- Redraw / Outpaint / Image Generation runner
 - history / undo / redo 语义
 - selection / overlay / notice 行为
 - project document schema
-- 新增连线主逻辑
+- 非裁剪图片操作主逻辑
 
 ## Current Phase Acceptance
 
-Phase 6F 完成标准：
+Phase 7A 完成标准：
 
-- `use-edge-mutations.ts` 维护 React Flow edge changes、双击断开连线和移除选中节点上游引用。
-- 删除连线仍通过 `removeReferenceForEdge` 同步清理目标节点引用，并写入 `"删除连线"` history。
-- 修改连线仍写入 `"修改连线"` history。
-- 只包含 select 的 edge changes 仍只更新 `edgesRef` / `setEdges`，不写入 history。
-- 移除选中节点上游引用仍通过 `syncTextModeWithReferences` 同步 text mode，并写入 `"移除上游引用"` history。
-- `WorkflowCanvas.tsx` 只保留 edge mutation hook 参数和 React Flow handler 接线。
-- 新增连线主逻辑仍留在 `use-edge-connections.ts`。
+- `use-image-crop-runner.ts` 维护 `runImageCrop` 外层执行链路。
+- `WorkflowCanvas.tsx` 只保留 `useImageCropRunner` 参数和 crop submit event 对 `runImageCrop` 的调用。
+- 裁剪仍先稳定源图，再按原顺序归一化裁剪像素范围、执行 `planCropCommandDryRun`、调用 `executeCropCommand`。
+- 裁剪成功仍通过 `applyCanvasStateChange("裁剪图片", ...)` 写入画布历史，并显示 executor 返回的成功 notice。
+- 裁剪媒体历史仍通过 `historyService.createHistoryItem(operation.historyItemPayload)` 写入，写入失败仍显示 `createHistoryWriteFailureNotice("crop")`。
+- 裁剪仍由 crop executor 持有真实本地像素裁剪、IndexedDB 资产存储和 operation 构建。
+- `WorkflowCanvas.tsx` 不再直接导入或调用 crop executor / crop dry-run。
+- Redraw / Outpaint / Image Generation runner 未在 Phase 7A 迁移。
 - 不触碰 Agent / provider / API。
-- Phase 6F 验证通过。
+- Phase 7A 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 7 - Extract Image Operation Runners
+下一 Phase：Phase 7B - Extract Image Outpaint Runner
 
 目标：
 
-- 在 canvas interactions 已完成主要拆分后，开始把 `runImageRedraw` / `runImageCrop` / `runImageExpand` / `runImageGeneration` 外层调度从 shell 中迁移到 operation runner hook。
+- 在 Crop runner 已完成小步迁移后，继续只拆一个图片操作 runner，建议迁移 `runImageExpand` / Outpaint 外层调度到 `canvas-operations`。
 - 保持 executor 边界、history、notice、selection 和 overlay 行为等价。
 - 不触碰 Agent / provider / API。
 
-Phase 7 预计白名单：
+Phase 7B 预计白名单：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
 - `src/components/workflow/canvas-operations/*`
-- 必要时更新 operation / executor 边界验证脚本
+- 必要时更新 Outpaint / WorkflowCanvas 边界验证脚本
 
-Phase 7 验证：
+Phase 7B 验证：
 
 ```bash
 git diff --check
@@ -120,6 +135,7 @@ npx.cmd tsc --noEmit
 npm.cmd run lint
 node scripts/verify-crop-command-executor.mjs
 node scripts/verify-outpaint-command-executor.mjs
+node scripts/verify-outpaint-command-dry-run.mjs
 node scripts/verify-redraw-command-executor.mjs
 node scripts/verify-image-generation-command-executor.mjs
 node scripts/verify-workflow-canvas-executor-boundaries.mjs
@@ -592,3 +608,55 @@ node scripts/verify-workflow-canvas-closeout-audit.mjs
 
 - 等 Min 确认后进入 Phase 7。
 - Phase 7 建议开始拆图片操作外层 runner，但这一阶段风险更高，必须继续小步处理并重点守住 executor 边界、history、notice、selection 和 overlay。
+
+### Phase 7A - Extract Image Crop Runner
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-operations/use-image-crop-runner.ts`。
+- 将 `runImageCrop` 从 `WorkflowCanvas.tsx` 移入 `useImageCropRunner`。
+- 裁剪外层 runner 仍按原顺序执行源图稳定化、裁剪像素范围归一化、`planCropCommandDryRun` 和 `executeCropCommand`。
+- 裁剪成功仍通过 `applyCanvasStateChange("裁剪图片", operation.afterSnapshot, generationBeforeSnapshot)` 写入画布历史。
+- 裁剪成功 notice 仍使用 executor 返回的 `operation.noticeMessage`。
+- 裁剪媒体历史仍通过 `historyService.createHistoryItem(operation.historyItemPayload)` 写入，失败仍显示 `createHistoryWriteFailureNotice("crop")`。
+- `WorkflowCanvas.tsx` 不再直接导入 `executeCropCommand` / `planCropCommandDryRun`。
+- `WorkflowCanvas.tsx` 只保留 `useImageCropRunner` 参数和 crop submit event 对 `runImageCrop` 的调用。
+- 更新裁剪、重绘、图片生成和全局 closeout 相关 guardrail 脚本，让验证边界跟随新的 crop runner 文件。
+- `WorkflowCanvas.tsx` 从约 7631 行降到约 7471 行。
+- `use-image-crop-runner.ts` 当前约 243 行。
+- 未迁移 Redraw / Outpaint / Image Generation runner。
+- 未修改 crop / expand / redraw / generation executor 语义。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API。
+
+验证结果：
+
+- `git diff --check` 通过。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-crop-command-executor.mjs` 通过。
+- `node scripts\verify-crop-command-dry-run.mjs` 通过。
+- `node scripts\verify-canvas-crop.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-outpaint-command-executor.mjs` 通过。
+- `node scripts\verify-outpaint-command-dry-run.mjs` 通过。
+- `node scripts\verify-redraw-command-executor.mjs` 通过。
+- `node scripts\verify-redraw-command-dry-run.mjs` 通过。
+- `node scripts\verify-redraw-closeout-audit.mjs` 通过。
+- `node scripts\verify-image-generation-command-executor.mjs` 通过。
+- `node scripts\verify-image-generation-command-dry-run.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- Playwright 临时项目页面冒烟通过：`/canvas/project/codex-phase7a-smoke` 渲染 `.react-flow` 和 `.react-flow__pane`，console/page error 为空。
+
+项目保存：
+
+- 已创建 `.codex-runlogs/project-saves/20260605-192615`，保留最近两个保存点。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 7B。
+- Phase 7B 建议继续只选一个图片操作 runner，优先拆 `runImageExpand` / Outpaint；不要同时迁移 Redraw 和 Image Generation。
