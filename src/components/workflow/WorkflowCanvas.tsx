@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { useRouter } from "next/navigation";
 import {
   addEdge,
-  applyEdgeChanges,
   BaseEdge,
   getBezierPath,
   ReactFlowProvider,
@@ -12,7 +11,6 @@ import {
   useNodesState,
   useReactFlow,
   useViewport,
-  type EdgeChange,
   type EdgeProps,
   type EdgeTypes,
   type NodeTypes,
@@ -29,6 +27,7 @@ import { ASSET_HISTORY_PAGE_LIMIT } from "./canvas-panels/asset-history-panel-co
 import { useAssetsPanel } from "./canvas-panels/use-assets-panel";
 import { useHistoryPanel } from "./canvas-panels/use-history-panel";
 import { useCanvasGroupDragging } from "./canvas-interactions/use-canvas-group-dragging";
+import { useEdgeMutations } from "./canvas-interactions/use-edge-mutations";
 import { useNodeDragging } from "./canvas-interactions/use-node-dragging";
 import { useCanvasShortcuts } from "./canvas-interactions/use-canvas-shortcuts";
 import { useEdgeConnections } from "./canvas-interactions/use-edge-connections";
@@ -161,8 +160,6 @@ import {
 import {
   createWorkflowNodeReference,
   ensureReferenceForEdge,
-  removeReferenceForEdge,
-  syncTextModeWithReferences,
   syncNodeReferencesWithEdges,
   upsertWorkflowNodeReference,
   validateEdgeReferenceConsistency,
@@ -5146,105 +5143,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setSelectedGroupId,
   });
 
-  const onEdgesChange = useCallback(
-    (changes: EdgeChange<WorkflowCanvasEdge>[]) => {
-      if (shouldIgnoreSelectionOnlyChanges(changes)) return;
-
-      const before = getCurrentCanvasSnapshot();
-      const nextEdges = applyEdgeChanges(changes, before.edges);
-      const removedEdges = before.edges.filter(
-        (edge) => !nextEdges.some((nextEdge) => nextEdge.id === edge.id)
-      );
-      const hasStructuralChange = changes.some((change) => change.type !== "select");
-
-      if (!hasStructuralChange) {
-        edgesRef.current = nextEdges;
-        setEdges(nextEdges);
-        return;
-      }
-
-      let nextNodes = before.nodes;
-      for (const removedEdge of removedEdges) {
-        nextNodes = removeReferenceForEdge(nextNodes, removedEdge, nextEdges);
-      }
-
-      applyCanvasStateChange(
-        removedEdges.length > 0 ? "删除连线" : "修改连线",
-        createCanvasSnapshotRef.current(nextNodes, nextEdges, {
-          selectedNodeId: before.selection.selectedNodeId,
-          selectedNodeIds: before.selection.selectedNodeIds,
-          selectedEdgeIds: before.selection.selectedEdgeIds.filter((edgeId) => nextEdges.some((edge) => edge.id === edgeId)),
-        }),
-        before
-      );
-    },
-    [applyCanvasStateChange, getCurrentCanvasSnapshot, setEdges, shouldIgnoreSelectionOnlyChanges]
-  );
-
-  const deleteEdgeById = useCallback(
-    (edgeId: string) => {
-      const before = getCurrentCanvasSnapshot();
-      const edgeToDelete = before.edges.find((edge) => edge.id === edgeId);
-      if (!edgeToDelete) return;
-
-      const nextEdges = before.edges.filter((edge) => edge.id !== edgeId);
-      const nextNodes = removeReferenceForEdge(before.nodes, edgeToDelete, nextEdges);
-      applyCanvasStateChange(
-        "删除连线",
-        createCanvasSnapshotRef.current(nextNodes, nextEdges, {
-          selectedNodeId: before.selection.selectedNodeId,
-          selectedNodeIds: before.selection.selectedNodeIds,
-          selectedEdgeIds: before.selection.selectedEdgeIds.filter((id) => id !== edgeId),
-        }),
-        before
-      );
-    },
-    [applyCanvasStateChange, getCurrentCanvasSnapshot]
-  );
-
-  const removeSelectedNodeReference = useCallback(
-    (sourceNodeId: string) => {
-      if (!selectedNodeId) return;
-
-      const before = getCurrentCanvasSnapshot();
-      const targetNode = before.nodes.find((node) => node.id === selectedNodeId);
-      if (!targetNode) return;
-
-      const references = targetNode.data.references ?? [];
-      if (!references.some((reference) => reference.sourceNodeId === sourceNodeId)) return;
-
-      const nextEdges = before.edges.filter((edge) => !(edge.source === sourceNodeId && edge.target === targetNode.id));
-      const nextEdgeIds = new Set(nextEdges.map((edge) => edge.id));
-      const nextNodes = before.nodes.map((node) => {
-        if (node.id !== targetNode.id) return node;
-
-        const nextReferences = (node.data.references ?? []).filter((reference) => reference.sourceNodeId !== sourceNodeId);
-        return syncTextModeWithReferences(node, nextReferences);
-      });
-
-      applyCanvasStateChange(
-        "移除上游引用",
-        createCanvasSnapshotRef.current(nextNodes, nextEdges, {
-          selectedNodeId: before.selection.selectedNodeId,
-          selectedNodeIds: before.selection.selectedNodeIds,
-          selectedEdgeIds: before.selection.selectedEdgeIds.filter((id) => nextEdgeIds.has(id)),
-        }),
-        before
-      );
-      showNotice("已移除上游引用。");
-    },
-    [applyCanvasStateChange, getCurrentCanvasSnapshot, selectedNodeId, showNotice]
-  );
-
-  const onEdgeDoubleClick = useCallback(
-    (event: ReactMouseEvent, edge: WorkflowCanvasEdge) => {
-      event.preventDefault();
-      event.stopPropagation();
-      deleteEdgeById(edge.id);
-      showNotice("已断开连线。");
-    },
-    [deleteEdgeById, showNotice]
-  );
+  const { onEdgesChange, onEdgeDoubleClick, removeSelectedNodeReference } = useEdgeMutations({
+    selectedNodeId,
+    edgesRef,
+    createCanvasSnapshotRef,
+    getCurrentCanvasSnapshot,
+    applyCanvasStateChange,
+    setEdges,
+    shouldIgnoreSelectionOnlyChanges,
+    showNotice,
+  });
 
   const clearReferenceMenu = useCallback(() => {
     setReferenceMenu(null);

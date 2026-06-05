@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 6E - Extract Node Dragging
+当前 Phase：Phase 6F - Extract Edge Mutation Hook
 
 当前状态：
 
@@ -30,18 +30,19 @@
 - 已抽离分组拖拽执行链路到 `use-canvas-group-dragging.ts`，包括 group drag ref、pointer move/up/cancel 监听、组内节点位移和 history commit。
 - 已抽离框选 / 选择拖拽执行链路到 `use-selection-drag.ts`，包括 selection drag ref、pointer capture、精确框选快照、selectionEnd / selectionChange 同步和 selection-only changes 抑制。
 - 已抽离节点拖拽执行链路到 `use-node-dragging.ts`，包括普通拖拽 history commit、单节点 snap guides、Alt 拖拽复制预览和复制提交。
+- 已抽离删除 / 修改连线执行链路到 `use-edge-mutations.ts`，包括 `onEdgesChange`、双击断开连线和移除选中节点上游引用。
 - `WorkflowCanvas.tsx` 仍保留使用资产、删除资产、历史项使用、保存到资产等画布业务动作入口，未在本阶段迁移执行语义。
 - `WorkflowCanvas.tsx` 仍保留当前 document 创建入口、导入 JSON 的显式保存动作、项目入口动作和画布业务动作。
-- `WorkflowCanvas.tsx` 仍保留删除/修改连线和图片操作调度等主逻辑，Phase 6E 只迁移节点拖拽链路。
+- `WorkflowCanvas.tsx` 仍保留图片操作调度等主逻辑，Phase 6F 只迁移删除 / 修改连线链路。
 - 未修改画布行为。
 - 未修改 operation / executor。
 - 未修改 history / undo / redo。
-- 未修改 selection / overlay / notice 行为；节点拖拽语义保持等价。
+- 未修改 selection / overlay / notice 行为；连线删除 / 修改语义保持等价。
 - 不触碰 Agent / provider / API。
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 7723 行。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 7631 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
 - `src/components/workflow/canvas-core/canvas-snapshot-controller.ts` 当前约 73 行。
 - `src/components/workflow/canvas-panels/use-assets-panel.ts` 当前约 164 行。
@@ -53,18 +54,19 @@
 - `src/components/workflow/canvas-interactions/use-canvas-group-dragging.ts` 当前约 133 行。
 - `src/components/workflow/canvas-interactions/use-selection-drag.ts` 当前约 391 行。
 - `src/components/workflow/canvas-interactions/use-node-dragging.ts` 当前约 434 行。
+- `src/components/workflow/canvas-interactions/use-edge-mutations.ts` 当前约 150 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
-- `WorkflowCanvas.tsx` 仍承担 shell、删除连线和图片操作调度等大量职责；assets / history 列表面板状态、hydration helpers、persistence 主链路、keyboard shortcuts、新增连线链路、分组拖拽链路、框选 / 选择拖拽链路和节点拖拽链路已不再堆在壳子内。
+- `WorkflowCanvas.tsx` 仍承担 shell 和图片操作调度等大量职责；assets / history 列表面板状态、hydration helpers、persistence 主链路、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路和节点拖拽链路已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 6E 允许修改：
+Phase 6F 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-interactions/use-node-dragging.ts`
+- `src/components/workflow/canvas-interactions/use-edge-mutations.ts`
 
-Phase 6E 禁止修改：
+Phase 6F 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
@@ -77,47 +79,50 @@ Phase 6E 禁止修改：
 - history / undo / redo 语义
 - selection / overlay / notice 行为
 - project document schema
-- 删除或修改连线主逻辑
+- 新增连线主逻辑
 
 ## Current Phase Acceptance
 
-Phase 6E 完成标准：
+Phase 6F 完成标准：
 
-- `use-node-dragging.ts` 维护普通节点拖拽、snap guides、Alt 拖拽复制预览和复制提交。
-- 单节点拖拽仍通过 `calculateNodeSnap` / `createNodeSnapTargets` 计算吸附，拖拽结束仍写入 `"移动节点"` history。
-- 多节点普通拖拽仍不启用 snap guides。
-- Alt 拖拽复制仍在移动不足阈值时恢复拖拽前快照，实际移动后通过 `applyCanvasStateChange` 写入 `"复制节点"` / `"复制多个节点"`。
-- `WorkflowCanvas.tsx` 只保留节点拖拽 hook 参数和 React Flow handler 接线。
-- 删除/修改连线主逻辑未迁移。
+- `use-edge-mutations.ts` 维护 React Flow edge changes、双击断开连线和移除选中节点上游引用。
+- 删除连线仍通过 `removeReferenceForEdge` 同步清理目标节点引用，并写入 `"删除连线"` history。
+- 修改连线仍写入 `"修改连线"` history。
+- 只包含 select 的 edge changes 仍只更新 `edgesRef` / `setEdges`，不写入 history。
+- 移除选中节点上游引用仍通过 `syncTextModeWithReferences` 同步 text mode，并写入 `"移除上游引用"` history。
+- `WorkflowCanvas.tsx` 只保留 edge mutation hook 参数和 React Flow handler 接线。
+- 新增连线主逻辑仍留在 `use-edge-connections.ts`。
 - 不触碰 Agent / provider / API。
-- Phase 6E 验证通过。
+- Phase 6F 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 6F - Extract Edge Mutation Hook
+下一 Phase：Phase 7 - Extract Image Operation Runners
 
 目标：
 
-- 在快捷键 hook、新增连线 hook、分组拖拽 hook、框选 hook 和节点拖拽 hook 已抽离后，继续从删除 / 修改连线中选择最小高内聚链路拆出。
-- 保持 edge reference、selection 和 undo / redo 行为等价。
+- 在 canvas interactions 已完成主要拆分后，开始把 `runImageRedraw` / `runImageCrop` / `runImageExpand` / `runImageGeneration` 外层调度从 shell 中迁移到 operation runner hook。
+- 保持 executor 边界、history、notice、selection 和 overlay 行为等价。
 - 不触碰 Agent / provider / API。
 
-Phase 6F 预计白名单：
+Phase 7 预计白名单：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-interactions/*`
-- 必要时更新 interaction / canvas history 相关验证脚本
+- `src/components/workflow/canvas-operations/*`
+- 必要时更新 operation / executor 边界验证脚本
 
-Phase 6F 验证：
+Phase 7 验证：
 
 ```bash
 git diff --check
 npx.cmd tsc --noEmit
 npm.cmd run lint
-npm.cmd run verify:canvas-history
-node scripts/verify-canvas-groups.mjs
-node scripts/verify-node-snapping.mjs
+node scripts/verify-crop-command-executor.mjs
+node scripts/verify-outpaint-command-executor.mjs
+node scripts/verify-redraw-command-executor.mjs
+node scripts/verify-image-generation-command-executor.mjs
+node scripts/verify-workflow-canvas-executor-boundaries.mjs
 node scripts/verify-workflow-canvas-closeout-audit.mjs
 ```
 
@@ -546,3 +551,44 @@ node scripts/verify-workflow-canvas-closeout-audit.mjs
 
 - 等 Min 确认后进入 Phase 6F。
 - Phase 6F 建议继续只选一个交互链路拆分，优先从删除/修改连线和上游引用同步中拆最小 hook。
+
+### Phase 6F - Extract Edge Mutation Hook
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-interactions/use-edge-mutations.ts`。
+- 将 `onEdgesChange`、`deleteEdgeById`、`removeSelectedNodeReference` 和 `onEdgeDoubleClick` 从 `WorkflowCanvas.tsx` 移入 `useEdgeMutations`。
+- React Flow edge select-only changes 仍只更新 `edgesRef` / `setEdges`，不写入 history。
+- 删除 / 修改连线仍通过 `applyCanvasStateChange` 写入 `"删除连线"` / `"修改连线"`。
+- 删除连线仍通过 `removeReferenceForEdge` 同步清理目标节点上游引用。
+- 从选中节点移除上游引用仍通过 `syncTextModeWithReferences` 同步 text mode，并写入 `"移除上游引用"`。
+- 双击连线仍阻止默认事件、断开对应连线并显示 `"已断开连线。"` notice。
+- `WorkflowCanvas.tsx` 只保留 `useEdgeMutations` 参数和 React Flow handler 接线。
+- `WorkflowCanvas.tsx` 从约 7723 行降到约 7631 行。
+- `use-edge-mutations.ts` 当前约 150 行。
+- 未迁移新增连线主逻辑。
+- 未修改 operation / executor。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API。
+
+验证结果：
+
+- `git diff --check` 通过。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-groups.mjs` 通过。
+- `node scripts\verify-node-snapping.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- Playwright 临时 server 项目连线 mutation 冒烟通过：预置一条 image -> text 连线和 text 引用，双击连线后边被删除且 text 引用清空；`Ctrl+Z` 后边和引用恢复；console/page/resource error 为空；临时项目已清理。
+
+项目保存：
+
+- 已创建 `.codex-runlogs/project-saves/20260605-191323`，保留最近两个保存点。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 7。
+- Phase 7 建议开始拆图片操作外层 runner，但这一阶段风险更高，必须继续小步处理并重点守住 executor 边界、history、notice、selection 和 overlay。
