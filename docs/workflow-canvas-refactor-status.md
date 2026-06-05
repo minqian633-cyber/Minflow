@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 6A - Extract Canvas Shortcuts
+当前 Phase：Phase 6B - Extract Edge Connections
 
 当前状态：
 
@@ -26,18 +26,19 @@
 - 已抽离 workflow document legacy 读取、storage quota 判断、节点 asset hydration 到 `workflow-document-hydration.ts`。
 - 已抽离保存 / 加载 / server-local fallback / auto-save 到 `use-canvas-persistence.ts`。
 - 已抽离画布键盘快捷键监听到 `use-canvas-shortcuts.ts`。
+- 已抽离新增连线执行链路到 `use-edge-connections.ts`，包括 connect start/end refs、已有节点连接提交、上游引用同步和引用菜单打开入口。
 - `WorkflowCanvas.tsx` 仍保留使用资产、删除资产、历史项使用、保存到资产等画布业务动作入口，未在本阶段迁移执行语义。
 - `WorkflowCanvas.tsx` 仍保留当前 document 创建入口、导入 JSON 的显式保存动作、项目入口动作和画布业务动作。
-- `WorkflowCanvas.tsx` 仍保留拖拽、框选、连线和分组移动主逻辑，Phase 6A 未触碰这些高风险交互。
+- `WorkflowCanvas.tsx` 仍保留拖拽、框选、删除/修改连线和分组移动主逻辑，Phase 6B 只迁移新增连线链路。
 - 未修改画布行为。
 - 未修改 operation / executor。
 - 未修改 history / undo / redo。
-- 未修改 selection / drag 逻辑。
+- 未修改 selection / drag / group movement 逻辑。
 - 不触碰 Agent / provider / API。
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 8494 行。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 8416 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
 - `src/components/workflow/canvas-core/canvas-snapshot-controller.ts` 当前约 73 行。
 - `src/components/workflow/canvas-panels/use-assets-panel.ts` 当前约 164 行。
@@ -45,18 +46,19 @@
 - `src/components/workflow/canvas-persistence/workflow-document-hydration.ts` 当前约 136 行。
 - `src/components/workflow/canvas-persistence/use-canvas-persistence.ts` 当前约 327 行。
 - `src/components/workflow/canvas-interactions/use-canvas-shortcuts.ts` 当前约 148 行。
+- `src/components/workflow/canvas-interactions/use-edge-connections.ts` 当前约 146 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
-- `WorkflowCanvas.tsx` 仍承担 shell、拖拽/框选/连线/分组移动和图片操作调度等大量职责；assets / history 列表面板状态、hydration helpers、persistence 主链路和 keyboard shortcuts 已不再堆在壳子内。
+- `WorkflowCanvas.tsx` 仍承担 shell、拖拽/框选/删除连线/分组移动和图片操作调度等大量职责；assets / history 列表面板状态、hydration helpers、persistence 主链路、keyboard shortcuts 和新增连线链路已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 6A 允许修改：
+Phase 6B 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-interactions/use-canvas-shortcuts.ts`
+- `src/components/workflow/canvas-interactions/use-edge-connections.ts`
 
-Phase 6A 禁止修改：
+Phase 6B 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
@@ -69,32 +71,32 @@ Phase 6A 禁止修改：
 - history / undo / redo 语义
 - selection / drag / overlay / notice 行为
 - project document schema
-- 节点拖拽 / 框选 / 连线 / 分组移动主逻辑
+- 节点拖拽 / 框选 / 删除或修改连线 / 分组移动主逻辑
 
 ## Current Phase Acceptance
 
-Phase 6A 完成标准：
+Phase 6B 完成标准：
 
-- `use-canvas-shortcuts.ts` 维护全局 `keydown` 监听。
-- undo / redo 快捷键仍通过 `getCanvasHistoryKeyboardIntent` 进入 `undoCanvasAction` / `redoCanvasAction`。
-- 图片节点聚焦快捷键仍清理浮层菜单并调用 `focusImageNodeOnCanvas`。
-- Delete / Backspace 删除节点或连线时，仍同步清理引用、groups、asset refs，并写入 history。
-- `WorkflowCanvas.tsx` 只传入当前 selection、snapshot、history 和 UI 清理入口。
-- 拖拽、框选、连线、分组移动主逻辑未迁移。
+- `use-edge-connections.ts` 维护 `onConnect` / `onConnectStart` / `onConnectEnd`。
+- connect start/end refs 和 successful connection pair ref 不再留在 `WorkflowCanvas.tsx`。
+- 新增节点连线时仍通过 `ensureReferenceForEdge` 同步上游引用，并通过 `applyCanvasStateChange` 写入 history。
+- 拖到已有节点时仍跳过下一次 pane click；拖到空白区域时仍打开引用菜单。
+- `WorkflowCanvas.tsx` 只传入 snapshot、history commit、notice 和 UI 菜单清理入口。
+- 拖拽、框选、删除/修改连线、分组移动主逻辑未迁移。
 - 不触碰 Agent / provider / API。
-- Phase 6A 验证通过。
+- Phase 6B 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 6B - Extract Next Canvas Interaction Hook
+下一 Phase：Phase 6C - Extract Next Canvas Interaction Hook
 
 目标：
 
-- 在快捷键 hook 已抽离后，继续从选区、框选、节点拖拽、连线、分组拖拽中选择一个最小高内聚链路拆出。
+- 在快捷键 hook 和新增连线 hook 已抽离后，继续从选区、框选、节点拖拽、分组拖拽中选择一个最小高内聚链路拆出。
 - 保持 selection、drag、edge reference、group movement 和 undo / redo 行为等价。
 - 不触碰 Agent / provider / API。
 
-Phase 6B 预计白名单：
+Phase 6C 预计白名单：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
@@ -102,7 +104,7 @@ Phase 6B 预计白名单：
 - `src/components/workflow/canvas-state/*`
 - 必要时更新 interaction / canvas history 相关验证脚本
 
-Phase 6B 验证：
+Phase 6C 验证：
 
 ```bash
 git diff --check
@@ -386,3 +388,38 @@ node scripts/verify-workflow-canvas-closeout-audit.mjs
 
 - 等 Min 确认后进入 Phase 6B。
 - Phase 6B 继续只选一个交互链路拆分，不一次性动拖拽、框选、连线和分组移动全部逻辑。
+
+### Phase 6B - Extract Edge Connections
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-interactions/use-edge-connections.ts`。
+- 将 `connectExistingNodes`、`onConnect`、`onConnectStart`、`onConnectEnd` 从 `WorkflowCanvas.tsx` 移入 `useEdgeConnections`。
+- 将 connect start ref 和 successful connection pair ref 从 `WorkflowCanvas.tsx` 移入 hook。
+- 新增连线仍通过 `ensureReferenceForEdge` 同步上游引用，并通过 `applyCanvasStateChange` 写入 history。
+- 拖到已有节点时仍设置 `skipNextPaneClickRef`，拖到空白区域时仍打开引用菜单。
+- `WorkflowCanvas.tsx` 只保留菜单清理、引用菜单打开、snapshot/history/notice 等入口参数。
+- `WorkflowCanvas.tsx` 从约 8494 行降到约 8416 行。
+- `use-edge-connections.ts` 当前约 146 行。
+- 未迁移节点拖拽、框选、删除/修改连线、分组移动主逻辑。
+- 未修改 operation / executor。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API。
+
+验证结果：
+
+- `git diff --check` 通过。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-groups.mjs` 通过。
+- `node scripts\verify-node-snapping.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- Playwright 临时项目冒烟通过：页面 `.react-flow` / `.react-flow__pane` 渲染正常；自动创建两个文本节点并拖拽 handle 后生成 1 条边；console/page error 为空；临时项目已清理。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 6C。
+- Phase 6C 继续只选一个交互链路拆分，优先从节点拖拽、框选、分组移动中选择最小闭环。

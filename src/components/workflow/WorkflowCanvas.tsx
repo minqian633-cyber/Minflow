@@ -12,14 +12,11 @@ import {
   useNodesState,
   useReactFlow,
   useViewport,
-  type Connection,
   type EdgeChange,
   type EdgeProps,
   type EdgeTypes,
-  type FinalConnectionState,
   type NodeChange,
   type NodeTypes,
-  type OnConnectStartParams,
   type OnNodeDrag,
   type NodeMouseHandler,
   type OnSelectionChangeParams,
@@ -35,6 +32,7 @@ import { ASSET_HISTORY_PAGE_LIMIT } from "./canvas-panels/asset-history-panel-co
 import { useAssetsPanel } from "./canvas-panels/use-assets-panel";
 import { useHistoryPanel } from "./canvas-panels/use-history-panel";
 import { useCanvasShortcuts } from "./canvas-interactions/use-canvas-shortcuts";
+import { useEdgeConnections } from "./canvas-interactions/use-edge-connections";
 import { CanvasStage } from "./canvas-shell/CanvasStage";
 import { CanvasControls } from "./canvas-shell/CanvasToolbarComponents";
 import { EmptyState } from "./canvas-shell/EmptyState";
@@ -394,15 +392,6 @@ type GroupDragContext = {
   nodeIds: string[];
   moved: boolean;
 };
-
-function getClientPoint(event: MouseEvent | TouchEvent): { x: number; y: number } | null {
-  if ("changedTouches" in event) {
-    const touch = event.changedTouches[0];
-    return touch ? { x: touch.clientX, y: touch.clientY } : null;
-  }
-
-  return { x: event.clientX, y: event.clientY };
-}
 
 function isEditableEventTarget(target: EventTarget | null) {
   return isCanvasEditableEventTarget(target);
@@ -1213,19 +1202,6 @@ function findCodexPlaceholderNode(snapshot: CanvasSnapshot, placeholderId?: stri
 function getNodeIdFromEventTarget(target: EventTarget | null): string | null {
   if (!(target instanceof HTMLElement)) return null;
   return target.closest(".react-flow__node")?.getAttribute("data-id") ?? null;
-}
-
-function getNodeIdAtClientPoint(point: { x: number; y: number }): string | null {
-  const elements = document.elementsFromPoint(point.x, point.y);
-
-  for (const element of elements) {
-    if (!(element instanceof HTMLElement)) continue;
-    const nodeElement = element.closest(".react-flow__node");
-    const nodeId = nodeElement?.getAttribute("data-id");
-    if (nodeId) return nodeId;
-  }
-
-  return null;
 }
 
 function cloneWorkflowReferences(references: WorkflowNodeReference[]): WorkflowNodeReference[] {
@@ -2577,8 +2553,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const workflowIdRef = useRef("local-workflow");
   const noticeTimerRef = useRef<number | null>(null);
-  const connectionStartRef = useRef<OnConnectStartParams | null>(null);
-  const successfulConnectionPairRef = useRef<string | null>(null);
   const pendingCodexReferenceNodeIdsRef = useRef<string[]>([]);
   const codexGenerationBeforeSnapshotByPlaceholderRef = useRef(new globalThis.Map<string, CanvasSnapshot>());
   const nodesRef = useRef<WorkflowCanvasNode[]>(initialNodes);
@@ -5399,35 +5373,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice(`已保存 ${assets.length} 个历史结果到资产库。`);
   }, [clearAssetListCache, clearHistoryListCache, historyItems, refreshAssets, refreshHistory, selectedHistoryIds, setSelectedHistoryIds, showNotice]);
 
-  const connectExistingNodes = useCallback(
-    (sourceNodeId: string, targetNodeId: string) => {
-      const before = getCurrentCanvasSnapshot();
-      if (sourceNodeId === targetNodeId) return false;
-      if (!before.nodes.some((node) => node.id === sourceNodeId) || !before.nodes.some((node) => node.id === targetNodeId)) return false;
-
-      const nextEdge: WorkflowCanvasEdge = {
-        id: `edge-${sourceNodeId}-${targetNodeId}-${Date.now()}`,
-        source: sourceNodeId,
-        sourceHandle: "right",
-        target: targetNodeId,
-        targetHandle: "left",
-        type: "workflow",
-        animated: false,
-      };
-      const nextEdges = addEdge(nextEdge, before.edges);
-      const nextNodes = ensureReferenceForEdge(before.nodes, nextEdge);
-
-      applyCanvasStateChange(
-        "新增连线",
-        createCanvasSnapshotRef.current(nextNodes, nextEdges, before.selection),
-        before
-      );
-
-      return true;
-    },
-    [applyCanvasStateChange, getCurrentCanvasSnapshot]
-  );
-
   const onEdgesChange = useCallback(
     (changes: EdgeChange<WorkflowCanvasEdge>[]) => {
       const selectionDrag = selectionDragRef.current;
@@ -5530,52 +5475,29 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [deleteEdgeById, showNotice]
   );
 
-  const onConnect = useCallback(
-    (connection: Connection) => {
-      connectionStartRef.current = null;
-      setReferenceMenu(null);
-      if (connection.source && connection.target) {
-        successfulConnectionPairRef.current = `${connection.source}->${connection.target}`;
-        connectExistingNodes(connection.source, connection.target);
-      }
-    },
-    [connectExistingNodes]
-  );
+  const clearReferenceMenu = useCallback(() => {
+    setReferenceMenu(null);
+  }, []);
 
-  const onConnectStart = useCallback((_event: MouseEvent | TouchEvent, params: OnConnectStartParams) => {
-    connectionStartRef.current = params;
-    successfulConnectionPairRef.current = null;
+  const clearConnectStartMenus = useCallback(() => {
     setAddMenuPosition(null);
     setReferenceMenu(null);
   }, []);
 
-  const onConnectEnd = useCallback(
-    (event: MouseEvent | TouchEvent, connectionState: FinalConnectionState) => {
-      const sourceNodeId = connectionStartRef.current?.nodeId ?? connectionState.fromNode?.id ?? null;
-      connectionStartRef.current = null;
+  const openReferenceMenu = useCallback((position: { x: number; y: number }, sourceNodeId: string) => {
+    setReferenceMenu({ position, sourceNodeId });
+  }, []);
 
-      if (!sourceNodeId) return;
-
-      const point = getClientPoint(event);
-      if (!point) return;
-
-      const targetNodeId = connectionState.toNode?.id ?? getNodeIdAtClientPoint(point);
-      if (targetNodeId && targetNodeId !== sourceNodeId) {
-        skipNextPaneClickRef.current = true;
-        const connectionPair = `${sourceNodeId}->${targetNodeId}`;
-        if (successfulConnectionPairRef.current !== connectionPair && connectExistingNodes(sourceNodeId, targetNodeId)) {
-          showNotice("已接入上游引用。");
-        }
-        successfulConnectionPairRef.current = null;
-        return;
-      }
-
-      successfulConnectionPairRef.current = null;
-      skipNextPaneClickRef.current = true;
-      setReferenceMenu({ position: point, sourceNodeId });
-    },
-    [connectExistingNodes, showNotice]
-  );
+  const { onConnect, onConnectStart, onConnectEnd } = useEdgeConnections({
+    createCanvasSnapshotRef,
+    getCurrentCanvasSnapshot,
+    applyCanvasStateChange,
+    clearReferenceMenu,
+    clearConnectStartMenus,
+    openReferenceMenu,
+    skipNextPaneClickRef,
+    showNotice,
+  });
 
   const applyCanvasSelectionState = useCallback(
     (nodeIds: string[], edgeIds: string[]) => {
