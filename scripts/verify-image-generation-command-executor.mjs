@@ -458,6 +458,199 @@ assert(
   "runImageGeneration should have an isolated cancellation cleanup section"
 );
 const cancellationCleanupSource = runImageGenerationSource.slice(cancellationCleanupStart, cancellationCleanupEnd);
+const migratedImageGenerationDelegations = [
+  {
+    helper: "buildImageGenerationCommandEmptyPromptWarningStatePatch",
+    workflowCall: "buildImageGenerationCommandEmptyPromptWarningStatePatch({",
+    label: "empty prompt warning state patch",
+  },
+  {
+    helper: "buildImageGenerationCommandRunningStatePatch",
+    workflowCall: "buildImageGenerationCommandRunningStatePatch({",
+    label: "running state patch",
+  },
+  {
+    helper: "buildImageGenerationCommandHistoryParams",
+    workflowCall: "buildImageGenerationCommandHistoryParams({",
+    label: "history params",
+  },
+  {
+    helper: "buildImageGenerationCommandRequestParams",
+    workflowCall: "buildImageGenerationCommandRequestParams({",
+    label: "request params",
+  },
+  {
+    helper: "buildImageGenerationCommandRunningHistoryItem",
+    workflowCall: "buildImageGenerationCommandRunningHistoryItem({",
+    label: "running history item",
+  },
+  {
+    helper: "executeImageGenerationCommand",
+    workflowCall: "await executeImageGenerationCommand({",
+    label: "payload execution",
+  },
+  {
+    helper: "buildImageGenerationCommandResolvedModelImagesDiagnostics",
+    workflowCall: "buildImageGenerationCommandResolvedModelImagesDiagnostics({",
+    label: "resolved model image diagnostics",
+  },
+  {
+    helper: "buildImageGenerationCommandSuccessHistoryWriteRequests",
+    workflowCall: "buildImageGenerationCommandSuccessHistoryWriteRequests({",
+    label: "success history write requests",
+  },
+  {
+    helper: "buildImageGenerationCommandSuccessOperation",
+    workflowCall: "buildImageGenerationCommandSuccessOperation({",
+    label: "success operation",
+  },
+  {
+    helper: "buildImageGenerationCommandFailureHistoryPatch",
+    workflowCall: "buildImageGenerationCommandFailureHistoryPatch({",
+    label: "failure history patch",
+  },
+  {
+    helper: "buildImageGenerationCommandFailureStatePatch",
+    workflowCall: "buildImageGenerationCommandFailureStatePatch({",
+    label: "failure state patch",
+  },
+];
+const remainingWorkflowCanvasBoundaries = [
+  {
+    needle: "runDetailPageScreenGeneration(node, options)",
+    label: "detail screen dispatch",
+  },
+  {
+    needle: "runLongImageStitch(node, { nodes: options?.nodes, edges })",
+    label: "detail stitch dispatch",
+  },
+  {
+    needle: "getCurrentCanvasSnapshot()",
+    label: "snapshot timing",
+  },
+  {
+    needle: "const abortController = new AbortController();",
+    label: "abort controller lifecycle",
+  },
+  {
+    needle: "setNodes(patchEmptyPromptWarningNodes)",
+    label: "empty prompt patch commit",
+  },
+  {
+    needle: "setNodes(patchRunningNodes)",
+    label: "running patch commit",
+  },
+  {
+    needle: "setNodes(patchFailureNodes)",
+    label: "failure patch commit",
+  },
+  {
+    needle: "historyService.createHistoryItem(runningHistoryItemPayload)",
+    label: "running history write",
+  },
+  {
+    needle: "historyService.updateHistoryItem(request.historyId, request.patch)",
+    label: "success history update",
+  },
+  {
+    needle: "historyService.createHistoryItem(request.payload)",
+    label: "success history create",
+  },
+  {
+    needle: ".updateHistoryItem(primaryHistoryId, failureHistoryPatch)",
+    label: "failure history write",
+  },
+  {
+    needle: "historyListCacheRef.current.clear();",
+    label: "history cache invalidation",
+  },
+  {
+    needle: "refreshHistory({ force: true })",
+    label: "history modal refresh",
+  },
+  {
+    needle: "applyCanvasStateChange(operation.historyLabel",
+    label: "canvas success commit",
+  },
+  {
+    needle: "showNotice(operation.noticeMessage)",
+    label: "success notice",
+  },
+  {
+    needle: "showNotice(finalMessageSafe)",
+    label: "failure notice",
+  },
+  {
+    needle: "normalizeWorkflowRunErrorMessage(error",
+    label: "caller error normalization",
+  },
+  {
+    needle: "buildCancelledGenerationError()",
+    label: "cancellation error mapping",
+  },
+  {
+    needle: "getImageModelId(imageParams.model)",
+    label: "API settings model resolution",
+  },
+  {
+    needle: "getImageModelConfigId(imageParams.model)",
+    label: "API settings model config resolution",
+  },
+];
+
+for (const delegation of migratedImageGenerationDelegations) {
+  assertIncludes(
+    executorSource,
+    delegation.helper,
+    `image generation closeout migrated helper ${delegation.label}`
+  );
+  assertOccurrenceCount(
+    runImageGenerationSource,
+    delegation.workflowCall,
+    1,
+    `WorkflowCanvas image generation closeout delegation ${delegation.label}`
+  );
+}
+
+for (const boundary of remainingWorkflowCanvasBoundaries) {
+  assertIncludes(
+    runImageGenerationSource,
+    boundary.needle,
+    `WorkflowCanvas image generation closeout caller boundary ${boundary.label}`
+  );
+}
+
+assertInOrder(
+  runImageGenerationSource,
+  [
+    "if (isDetailPageScreenNode(node))",
+    "if (isDetailPageStitchNode(node))",
+    "const contextNodes = options?.nodes ?? nodes;",
+    "if (!prompt) {",
+    "buildImageGenerationCommandEmptyPromptWarningStatePatch({",
+    "const generationBeforeSnapshot = getCurrentCanvasSnapshot();",
+    "const abortController = new AbortController();",
+    "buildImageGenerationCommandRunningStatePatch({",
+    "buildImageGenerationCommandHistoryParams({",
+    "buildImageGenerationCommandRunningHistoryItem({",
+    "historyService.createHistoryItem(runningHistoryItemPayload)",
+    "buildImageGenerationCommandRequestParams({",
+    "await executeImageGenerationCommand({",
+    "buildImageGenerationCommandResolvedModelImagesDiagnostics({",
+    "buildImageGenerationCommandSuccessHistoryWriteRequests({",
+    "const currentSnapshot = getCurrentCanvasSnapshot();",
+    "buildImageGenerationCommandSuccessOperation({",
+    "applyCanvasStateChange(operation.historyLabel",
+    "showNotice(operation.noticeMessage)",
+    "} catch (error) {",
+    "buildImageGenerationCommandFailureHistoryPatch({",
+    "buildImageGenerationCommandFailureStatePatch({",
+    "showNotice(finalMessageSafe)",
+    "} finally {",
+    "imageGenerationControllersRef.current.delete(generationTargetNode.id);",
+  ],
+  "WorkflowCanvas image generation closeout execution order"
+);
 
 assertIncludes(runImageGenerationSource, "await executeImageGenerationCommand({", "WorkflowCanvas should delegate image generation payload execution");
 assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "WorkflowCanvas should keep history writes");
@@ -712,6 +905,7 @@ console.log("planned side effects: ok");
 console.log("executor owns image generation payload execution detail: ok");
 console.log("caller-boundary purity: ok");
 console.log("diagnostic safety: ok");
+console.log("WorkflowCanvas image generation closeout audit: ok");
 console.log("WorkflowCanvas image generation high-coupling boundary audit: ok");
 console.log("WorkflowCanvas image generation remaining caller boundaries: ok");
 console.log("WorkflowCanvas minimal image generation integration: ok");
