@@ -24,6 +24,7 @@ function assertNotIncludes(source, needle, label) {
 const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
 const dryRunSource = read("src/components/workflow/generation/image-generation-command-dry-run.ts");
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const imageGenerationRunnerSource = read("src/components/workflow/canvas-operations/use-image-generation-runner.ts");
 
 for (const exportName of [
   "CanvasCommand",
@@ -150,10 +151,21 @@ for (const allowedDiagnosticField of [
   assertIncludes(dryRunSource, allowedDiagnosticField, `safe image generation diagnostic field ${allowedDiagnosticField}`);
 }
 
-const generationStart = workflowCanvasSource.indexOf("const runImageGeneration = useCallback(");
-const generationEnd = workflowCanvasSource.indexOf("const handleNodeImageRedrawExit = (event: Event) => {", generationStart);
-assert(generationStart > 0 && generationEnd > generationStart, "workflow canvas should have an isolated runImageGeneration implementation");
-const runImageGenerationSource = workflowCanvasSource.slice(generationStart, generationEnd);
+assertIncludes(
+  workflowCanvasSource,
+  'from "./canvas-operations/use-image-generation-runner"',
+  "WorkflowCanvas should import image generation runner hook"
+);
+assertNotIncludes(
+  workflowCanvasSource,
+  'from "./generation/image-generation-command-executor"',
+  "WorkflowCanvas should not import image generation executor directly"
+);
+
+const generationStart = imageGenerationRunnerSource.indexOf("const runImageGeneration = useCallback(");
+const generationEnd = imageGenerationRunnerSource.indexOf("  return { runImageGeneration };", generationStart);
+assert(generationStart > 0 && generationEnd > generationStart, "image generation runner should have an isolated runImageGeneration implementation");
+const runImageGenerationSource = imageGenerationRunnerSource.slice(generationStart, generationEnd);
 const runningPatchStart = runImageGenerationSource.indexOf("imageGenerationControllersRef.current.set");
 const runningPatchEnd = runImageGenerationSource.indexOf("const historySource = resolvedImageUrls.length", runningPatchStart);
 assert(runningPatchStart > 0 && runningPatchEnd > runningPatchStart, "runImageGeneration should have an isolated running patch section");

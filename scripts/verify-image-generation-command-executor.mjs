@@ -55,6 +55,7 @@ const executorSource = read("src/components/workflow/generation/image-generation
 const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
 const dryRunSource = read("src/components/workflow/generation/image-generation-command-dry-run.ts");
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const imageGenerationRunnerSource = read("src/components/workflow/canvas-operations/use-image-generation-runner.ts");
 
 for (const typeName of ["CanvasCommand", "GenerateImageCanvasCommand"]) {
   assertIncludes(commandTypesSource, typeName, `command type dependency ${typeName}`);
@@ -371,32 +372,52 @@ for (const allowedDiagnosticField of [
 }
 
 assertIncludes(dryRunSource, "planImageGenerationCommandDryRun", "Phase 7-1 dry-run should remain in place");
-assert(!workflowCanvasSource.includes("executeImageGenerationCommandPilot"), "WorkflowCanvas must not call image generation executor pilot");
-assert(
-  !workflowCanvasSource.includes("executeImageGenerationCommandDryRunIntegration"),
-  "WorkflowCanvas must not call image generation dry-run integration"
+for (const productionSource of [
+  { label: "WorkflowCanvas", source: workflowCanvasSource },
+  { label: "image generation runner", source: imageGenerationRunnerSource },
+]) {
+  assert(!productionSource.source.includes("executeImageGenerationCommandPilot"), `${productionSource.label} must not call image generation executor pilot`);
+  assert(
+    !productionSource.source.includes("executeImageGenerationCommandDryRunIntegration"),
+    `${productionSource.label} must not call image generation dry-run integration`
+  );
+}
+assertIncludes(
+  workflowCanvasSource,
+  'from "./canvas-operations/use-image-generation-runner"',
+  "WorkflowCanvas should import image generation runner hook"
 );
-assertIncludes(workflowCanvasSource, "buildImageGenerationCommandEmptyPromptWarningStatePatch", "WorkflowCanvas should import image generation empty prompt warning patch wrapper");
-assertIncludes(workflowCanvasSource, "buildImageGenerationCommandSuccessOperation", "WorkflowCanvas should import image generation success operation wrapper");
-assertIncludes(workflowCanvasSource, "buildImageGenerationCommandRunningStatePatch", "WorkflowCanvas should import image generation running patch wrapper");
-assertIncludes(workflowCanvasSource, "buildImageGenerationCommandFailureStatePatch", "WorkflowCanvas should import image generation failure patch wrapper");
-assertIncludes(workflowCanvasSource, "buildImageGenerationCommandHistoryParams", "WorkflowCanvas should import image generation history params wrapper");
-assertIncludes(workflowCanvasSource, "buildImageGenerationCommandResolvedModelImagesDiagnostics", "WorkflowCanvas should import image generation diagnostics wrapper");
-assertIncludes(workflowCanvasSource, "buildImageGenerationCommandRequestParams", "WorkflowCanvas should import image generation request params wrapper");
-assertIncludes(workflowCanvasSource, "buildImageGenerationCommandRunningHistoryItem", "WorkflowCanvas should import image generation running history wrapper");
-assertIncludes(workflowCanvasSource, "buildImageGenerationCommandSuccessHistoryWriteRequests", "WorkflowCanvas should import image generation success history wrapper");
-assertIncludes(workflowCanvasSource, "buildImageGenerationCommandFailureHistoryPatch", "WorkflowCanvas should import image generation failure history wrapper");
-assertIncludes(workflowCanvasSource, "executeImageGenerationCommand", "WorkflowCanvas should import real image generation executor");
+assertNotIncludes(
+  workflowCanvasSource,
+  'from "./generation/image-generation-command-executor"',
+  "WorkflowCanvas should not import image generation executor directly"
+);
+assertIncludes(
+  imageGenerationRunnerSource,
+  'from "../generation/image-generation-command-executor"',
+  "image generation runner should import real image generation executor"
+);
+assertIncludes(imageGenerationRunnerSource, "buildImageGenerationCommandEmptyPromptWarningStatePatch", "image generation runner should import image generation empty prompt warning patch wrapper");
+assertIncludes(imageGenerationRunnerSource, "buildImageGenerationCommandSuccessOperation", "image generation runner should import image generation success operation wrapper");
+assertIncludes(imageGenerationRunnerSource, "buildImageGenerationCommandRunningStatePatch", "image generation runner should import image generation running patch wrapper");
+assertIncludes(imageGenerationRunnerSource, "buildImageGenerationCommandFailureStatePatch", "image generation runner should import image generation failure patch wrapper");
+assertIncludes(imageGenerationRunnerSource, "buildImageGenerationCommandHistoryParams", "image generation runner should import image generation history params wrapper");
+assertIncludes(imageGenerationRunnerSource, "buildImageGenerationCommandResolvedModelImagesDiagnostics", "image generation runner should import image generation diagnostics wrapper");
+assertIncludes(imageGenerationRunnerSource, "buildImageGenerationCommandRequestParams", "image generation runner should import image generation request params wrapper");
+assertIncludes(imageGenerationRunnerSource, "buildImageGenerationCommandRunningHistoryItem", "image generation runner should import image generation running history wrapper");
+assertIncludes(imageGenerationRunnerSource, "buildImageGenerationCommandSuccessHistoryWriteRequests", "image generation runner should import image generation success history wrapper");
+assertIncludes(imageGenerationRunnerSource, "buildImageGenerationCommandFailureHistoryPatch", "image generation runner should import image generation failure history wrapper");
+assertIncludes(imageGenerationRunnerSource, "executeImageGenerationCommand", "image generation runner should import real image generation executor");
 assertNotIncludes(
   workflowCanvasSource,
   'from "./generation/image-generation-operation"',
   "WorkflowCanvas should not import image generation operation directly"
 );
 
-const generationStart = workflowCanvasSource.indexOf("const runImageGeneration = useCallback(");
-const generationEnd = workflowCanvasSource.indexOf("const handleNodeImageRedrawExit = (event: Event) => {", generationStart);
-assert(generationStart > 0 && generationEnd > generationStart, "workflow canvas should have an isolated runImageGeneration implementation");
-const runImageGenerationSource = workflowCanvasSource.slice(generationStart, generationEnd);
+const generationStart = imageGenerationRunnerSource.indexOf("const runImageGeneration = useCallback(");
+const generationEnd = imageGenerationRunnerSource.indexOf("  return { runImageGeneration };", generationStart);
+assert(generationStart > 0 && generationEnd > generationStart, "image generation runner should have an isolated runImageGeneration implementation");
+const runImageGenerationSource = imageGenerationRunnerSource.slice(generationStart, generationEnd);
 const detailBranchEnd = runImageGenerationSource.indexOf("const contextNodes = options?.nodes ?? nodes;");
 assert(detailBranchEnd > 0, "runImageGeneration should keep early detail page branch section");
 const detailBranchSource = runImageGenerationSource.slice(0, detailBranchEnd);

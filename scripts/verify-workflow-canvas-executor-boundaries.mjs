@@ -63,6 +63,7 @@ const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
 const cropRunnerSource = read("src/components/workflow/canvas-operations/use-image-crop-runner.ts");
 const outpaintRunnerSource = read("src/components/workflow/canvas-operations/use-image-outpaint-runner.ts");
 const redrawRunnerSource = read("src/components/workflow/canvas-operations/use-image-redraw-runner.ts");
+const imageGenerationRunnerSource = read("src/components/workflow/canvas-operations/use-image-generation-runner.ts");
 const executorSources = {
   redraw: read("src/components/workflow/redraw/redraw-command-executor.ts"),
   crop: read("src/components/workflow/crop/crop-command-executor.ts"),
@@ -80,6 +81,7 @@ assertRequiredFiles([
   "src/components/workflow/canvas-operations/use-image-crop-runner.ts",
   "src/components/workflow/canvas-operations/use-image-outpaint-runner.ts",
   "src/components/workflow/canvas-operations/use-image-redraw-runner.ts",
+  "src/components/workflow/canvas-operations/use-image-generation-runner.ts",
 ]);
 
 assertInOrder(
@@ -88,7 +90,7 @@ assertInOrder(
     "const { runImageRedraw } = useImageRedrawRunner({",
     "const { runImageCrop } = useImageCropRunner({",
     "const { runImageExpand } = useImageOutpaintRunner({",
-    "const runImageGeneration = useCallback(",
+    "const { runImageGeneration } = useImageGenerationRunner({",
     "const handleNodeImageRedrawExit = (event: Event) => {",
     "const handleNodeImageExpandExit = (event: Event) => {",
     "const handleNodeImageCropExit = (event: Event) => {",
@@ -121,11 +123,15 @@ for (const redrawPilotNeedle of ["executeRedrawCommandPilot", "executeRedrawComm
   assertNotIncludes(redrawRunnerSource, redrawPilotNeedle, "redraw runner production command boundary");
 }
 
+for (const imageGenerationPilotNeedle of ["executeImageGenerationCommandPilot", "executeImageGenerationCommandDryRunIntegration"]) {
+  assertNotIncludes(imageGenerationRunnerSource, imageGenerationPilotNeedle, "image generation runner production command boundary");
+}
+
 for (const importNeedle of [
   'import { useImageRedrawRunner, type ImageRedrawProcessMode } from "./canvas-operations/use-image-redraw-runner";',
   'import { useImageCropRunner } from "./canvas-operations/use-image-crop-runner";',
   'import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-runner";',
-  'executeImageGenerationCommand,\n} from "./generation/image-generation-command-executor";',
+  'import { useImageGenerationRunner } from "./canvas-operations/use-image-generation-runner";',
 ]) {
   assertIncludes(workflowCanvasSource, importNeedle, `WorkflowCanvas real executor import ${importNeedle}`);
 }
@@ -134,6 +140,7 @@ assertNotIncludes(workflowCanvasSource, "await executeRedrawCommand({", "Workflo
 assertNotIncludes(workflowCanvasSource, "executeCropCommand", "WorkflowCanvas should not import or call crop executor directly");
 assertNotIncludes(workflowCanvasSource, "executeOutpaintCommand", "WorkflowCanvas should not import or call outpaint executor directly");
 assertNotIncludes(workflowCanvasSource, "planOutpaintCommandDryRun", "WorkflowCanvas should not run outpaint dry-run directly");
+assertNotIncludes(workflowCanvasSource, "executeImageGenerationCommand", "WorkflowCanvas should not import or call image generation executor directly");
 assertIncludes(
   cropRunnerSource,
   'import { executeCropCommand } from "../crop/crop-command-executor";',
@@ -148,6 +155,11 @@ assertIncludes(
   redrawRunnerSource,
   'from "../redraw/redraw-command-executor"',
   "redraw runner real executor import"
+);
+assertIncludes(
+  imageGenerationRunnerSource,
+  'from "../generation/image-generation-command-executor"',
+  "image generation runner real executor import"
 );
 
 const redrawSection = getBetween(
@@ -169,10 +181,10 @@ const outpaintSection = getBetween(
   "Image outpaint runner section"
 );
 const imageGenerationSection = getBetween(
-  workflowCanvasSource,
+  imageGenerationRunnerSource,
   "const runImageGeneration = useCallback(",
-  "const handleNodeImageRedrawExit = (event: Event) => {",
-  "WorkflowCanvas image generation section"
+  "return { runImageGeneration };",
+  "Image generation runner section"
 );
 const editEventSection = getBetween(
   workflowCanvasSource,
