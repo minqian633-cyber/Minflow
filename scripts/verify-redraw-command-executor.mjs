@@ -42,6 +42,7 @@ for (const typeName of ["CanvasCommand", "RedrawImageCanvasCommand", "CanvasComm
 for (const executorExport of [
   "executeRedrawCommandPilot",
   "executeRedrawCommand",
+  "buildRedrawCommandRequestParams",
   "buildRedrawCommandRunningOperation",
   "buildRedrawCommandFailurePatch",
   "buildRedrawCommandFailureHistoryPatch",
@@ -55,6 +56,10 @@ for (const executorExport of [
   "RedrawCommandExecutionInput",
   "RedrawCommandExecutionResult",
   "RedrawCommandExecutionDiagnostic",
+  "RedrawCommandRequestParams",
+  "RedrawCommandRequestParamsInput",
+  "RedrawCommandRequestParamsResult",
+  "RedrawCommandRequestParamsDiagnostic",
   "RedrawCommandRunningOperationInput",
   "RedrawCommandRunningOperationResult",
   "RedrawCommandRunningOperationDiagnostic",
@@ -147,6 +152,9 @@ for (const realExecutionNeedle of [
   "buildImageRedrawSuccessOperation",
   "buildImageRedrawFailurePatch",
   "requireRunningOperationBuilderAdapter",
+  "buildRedrawCommandRequestParams",
+  "getRedrawCommandRatioForRequest",
+  "getRedrawCommandCountForRequest",
   "createHistorySuccessWriteRequest",
   "buildRedrawCommandFailureHistoryPatch",
   "buildRedrawCommandSuccessHistoryWriteRequests",
@@ -171,6 +179,12 @@ const executionDiagnosticTypeSource = getBetween(
   "export type RedrawCommandExecutionResult",
   "redraw execution diagnostic type"
 );
+const requestParamsDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type RedrawCommandRequestParamsDiagnostic",
+  "export type RedrawCommandRequestParamsResult",
+  "redraw request params diagnostic type"
+);
 const successHistoryWriteRequestsDiagnosticTypeSource = getBetween(
   executorSource,
   "export type RedrawCommandSuccessHistoryWriteRequestsDiagnostic",
@@ -183,7 +197,13 @@ const failureHistoryPatchDiagnosticTypeSource = getBetween(
   "export type RedrawCommandFailureHistoryPatchResult",
   "redraw failure history patch diagnostic type"
 );
-const diagnosticSafetySource = `${diagnosticTypeSource}\n${executionDiagnosticTypeSource}\n${successHistoryWriteRequestsDiagnosticTypeSource}\n${failureHistoryPatchDiagnosticTypeSource}`;
+const diagnosticSafetySource = [
+  diagnosticTypeSource,
+  executionDiagnosticTypeSource,
+  requestParamsDiagnosticTypeSource,
+  successHistoryWriteRequestsDiagnosticTypeSource,
+  failureHistoryPatchDiagnosticTypeSource,
+].join("\n");
 
 for (const leakNeedle of [
   "rawUrl",
@@ -241,6 +261,7 @@ assert(redrawStart > 0 && redrawEnd > redrawStart, "workflow canvas should have 
 const runImageRedrawSource = workflowCanvasSource.slice(redrawStart, redrawEnd);
 
 assertIncludes(runImageRedrawSource, "await executeRedrawCommand({", "WorkflowCanvas should delegate redraw success execution");
+assertIncludes(runImageRedrawSource, "buildRedrawCommandRequestParams({", "WorkflowCanvas should delegate redraw request params construction");
 assertIncludes(runImageRedrawSource, "buildRedrawCommandRunningOperation({", "WorkflowCanvas should delegate redraw running operation construction");
 assertIncludes(runImageRedrawSource, "buildRedrawCommandFailurePatch({", "WorkflowCanvas should delegate redraw failure patch construction");
 assertIncludes(
@@ -264,6 +285,13 @@ assertIncludes(
 assertIncludes(runImageRedrawSource, "applyCanvasStateChange(successOperation.historyLabel", "WorkflowCanvas should keep canvas commit");
 assertIncludes(runImageRedrawSource, "showNotice(successOperation.noticeMessage", "WorkflowCanvas should keep success notice");
 assertIncludes(runImageRedrawSource, "setActiveRedrawNodeId", "WorkflowCanvas should keep overlay lifecycle");
+assertIncludes(runImageRedrawSource, "model: getImageModelId(imageParams.model)", "WorkflowCanvas should keep API settings model resolution");
+assertIncludes(
+  runImageRedrawSource,
+  "modelConfigId: getImageModelConfigId(imageParams.model)",
+  "WorkflowCanvas should keep API settings model config resolution"
+);
+assertIncludes(runImageRedrawSource, "...requestParams", "WorkflowCanvas should pass executor-built redraw request params");
 
 for (const realExecutionNeedle of [
   'fetch("/api/ai/image"',
@@ -273,6 +301,8 @@ for (const realExecutionNeedle of [
   "createHistorySuccessWriteRequest(",
   "successOperation.historyItemPayloads.map",
   ".updateHistoryItem(primaryHistoryId, {",
+  "ratio: getImageRatioForRequest(imageParams)",
+  "count: getImageCountForRequest(redrawMultiplier)",
   "prepareRemoteImageResultAsset",
   "const payload =",
   "seenGeneratedUrls",

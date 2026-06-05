@@ -68,6 +68,7 @@ import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import {
   buildRedrawCommandFailurePatch,
   buildRedrawCommandFailureHistoryPatch,
+  buildRedrawCommandRequestParams,
   buildRedrawCommandRunningOperation,
   buildRedrawCommandSuccessHistoryWriteRequests,
   executeRedrawCommand,
@@ -3196,10 +3197,6 @@ function getImageModelId(model: string) {
 
 function getImageModelConfigId(model: string) {
   return findApiSettingsDefaultModel("image", getImageModelId(model))?.id ?? findApiSettingsDefaultModel("image", model)?.id;
-}
-
-function getImageRatioForRequest(params: WorkflowImageParams) {
-  return params.aspectRatio.includes(":") ? params.aspectRatio : "1:1";
 }
 
 function getImageCountForRequest(multiplier: string) {
@@ -8300,6 +8297,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       }
 
       try {
+        const { requestParams } = buildRedrawCommandRequestParams({
+          sourceImageParams: imageParams,
+          redrawMultiplier,
+          model: getImageModelId(imageParams.model),
+          modelConfigId: getImageModelConfigId(imageParams.model),
+        });
         const { operation: successOperation } = await executeRedrawCommand({
           activeCanvasId,
           getCurrentSnapshot: getCurrentCanvasSnapshot,
@@ -8317,12 +8320,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           lockUnmaskedPixels,
           redrawMultiplier,
           maskDataUrl: input.maskDataUrl,
-          ratio: getImageRatioForRequest(imageParams),
-          quality: imageParams.quality,
-          resolution: imageParams.resolution,
-          count: getImageCountForRequest(redrawMultiplier),
-          model: getImageModelId(imageParams.model),
-          modelConfigId: getImageModelConfigId(imageParams.model),
+          ...requestParams,
           adapters: {
             modelImageAdapter: {
               kind: "model-image",

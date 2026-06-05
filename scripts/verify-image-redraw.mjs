@@ -38,7 +38,8 @@ assertIncludes(workflowCanvas, "redrawProcessMode", "redraw process mode metadat
 assertIncludes(workflowCanvas, 'input.processMode === "manual"', "manual redraw mode branch");
 assertIncludes(workflowCanvas, "redrawProcessMode === \"auto\"", "auto redraw mode locks pixels");
 assertIncludes(workflowCanvas, "normalizeRedrawImageMultiplier", "redraw count normalizes unsupported multipliers");
-assertIncludes(workflowCanvas, "count: getImageCountForRequest(redrawMultiplier)", "redraw count uses normalized multiplier");
+assertIncludes(workflowCanvas, "buildRedrawCommandRequestParams({", "redraw request params delegate to executor");
+assertIncludes(redrawExecutor, "getRedrawCommandCountForRequest(input.redrawMultiplier)", "redraw count uses normalized multiplier");
 assertIncludes(workflowCanvas, "await executeRedrawCommand({", "redraw frontend delegates success execution");
 assertIncludes(redrawExecutor, 'editMode: "inpaint"', "redraw API edit mode");
 assertIncludes(workflowCanvas, "lockUnmaskedPixels: true", "redraw pixel lock flag");

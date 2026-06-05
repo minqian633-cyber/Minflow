@@ -223,6 +223,30 @@ export type RedrawApiRequestBody = {
   modelConfigId?: string;
 };
 
+export type RedrawCommandRequestParams = Pick<
+  RedrawApiRequestBody,
+  "ratio" | "resolution" | "quality" | "count" | "model" | "modelConfigId"
+>;
+
+export type RedrawCommandRequestParamsInput = {
+  sourceImageParams: Pick<WorkflowImageParams, "aspectRatio" | "resolution" | "quality">;
+  redrawMultiplier: string;
+  model: string;
+  modelConfigId?: string;
+};
+
+export type RedrawCommandRequestParamsDiagnostic = {
+  ratio: string;
+  count: number;
+  modelPresent: boolean;
+  hasModelConfigId: boolean;
+};
+
+export type RedrawCommandRequestParamsResult = {
+  requestParams: RedrawCommandRequestParams;
+  diagnostic: RedrawCommandRequestParamsDiagnostic;
+};
+
 type NormalizedRedrawGeneratedImage = {
   url: string;
   metadata?: Record<string, unknown>;
@@ -373,6 +397,17 @@ function isSupportedQuality(quality: unknown): boolean {
 
 function isSupportedResolution(resolution: unknown): boolean {
   return resolution === "1k" || resolution === "2k" || resolution === "4k";
+}
+
+function getRedrawCommandRatioForRequest(sourceImageParams: Pick<WorkflowImageParams, "aspectRatio">): string {
+  return sourceImageParams.aspectRatio.includes(":") ? sourceImageParams.aspectRatio : "1:1";
+}
+
+function getRedrawCommandCountForRequest(redrawMultiplier: string): number {
+  const count = Number.parseInt(redrawMultiplier, 10);
+  if (!Number.isFinite(count)) return 1;
+
+  return Math.min(Math.max(count, 1), 8);
 }
 
 function createEmptyPlannedSideEffects(): RedrawCommandPlannedSideEffects {
@@ -706,6 +741,29 @@ function requireSuccessOperationBuilderAdapter(adapter: RedrawSuccessOperationBu
     upsertNodeArtifact: adapter.upsertNodeArtifact,
     upsertNodeHistoryEntry: adapter.upsertNodeHistoryEntry,
     updateNodeOutputArtifacts: adapter.updateNodeOutputArtifacts,
+  };
+}
+
+export function buildRedrawCommandRequestParams(
+  input: RedrawCommandRequestParamsInput
+): RedrawCommandRequestParamsResult {
+  const requestParams: RedrawCommandRequestParams = {
+    ratio: getRedrawCommandRatioForRequest(input.sourceImageParams),
+    resolution: input.sourceImageParams.resolution,
+    quality: input.sourceImageParams.quality,
+    count: getRedrawCommandCountForRequest(input.redrawMultiplier),
+    model: input.model,
+    modelConfigId: input.modelConfigId,
+  };
+
+  return {
+    requestParams,
+    diagnostic: {
+      ratio: requestParams.ratio,
+      count: requestParams.count,
+      modelPresent: Boolean(requestParams.model.trim()),
+      hasModelConfigId: Boolean(requestParams.modelConfigId),
+    },
   };
 }
 
