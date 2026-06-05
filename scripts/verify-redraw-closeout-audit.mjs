@@ -125,16 +125,28 @@ for (const callerBoundaryNeedle of [
   assertIncludes(runImageRedrawSource, callerBoundaryNeedle, `redraw caller-owned boundary ${callerBoundaryNeedle}`);
 }
 
-for (const remainingConstructionNeedle of [
+for (const shellAdapterBoundaryNeedle of [
+  "adapters: {",
+  "runningOperationBuilderAdapter: {",
+  "successOperationBuilderAdapter: {",
+  "failurePatchBuilderAdapter: {",
+  "modelImageAdapter: {",
+  "apiAdapter: {",
+  "resultAssetAdapter: {",
   'createImageNode: (position, index) => createWorkflowNode("image", position, index)',
   "addRedrawEdge: (redrawEdge, currentEdges) => addEdge(redrawEdge, currentEdges)",
   "ensureReferenceForRedrawEdge: ensureReferenceForEdge",
   "createSnapshot: (snapshotNodes, snapshotEdges, selection) =>",
+  "createCanvasSnapshotRef.current(snapshotNodes, snapshotEdges, selection)",
+  "resolveModelImageUrl",
+  "resolvePixelLockSourceImageUrl",
+  "readImageDimensions",
+  "trackAssetObjectUrl",
   "upsertNodeArtifact",
   "upsertNodeHistoryEntry",
   "updateNodeOutputArtifacts",
 ]) {
-  assertIncludes(runImageRedrawSource, remainingConstructionNeedle, `redraw remaining shell construction ${remainingConstructionNeedle}`);
+  assertIncludes(runImageRedrawSource, shellAdapterBoundaryNeedle, `redraw shell adapter boundary ${shellAdapterBoundaryNeedle}`);
 }
 
 for (const movedOutNeedle of [
@@ -205,5 +217,6 @@ assertNotIncludes(workflowCanvasSource, 'from "./redraw/redraw-operation"', "Wor
 
 console.log("redraw closeout delegated stages: ok");
 console.log("redraw closeout caller-owned shell boundaries: ok");
-console.log("redraw closeout remaining shell construction audit: ok");
+console.log("redraw closeout shell adapter boundaries: ok");
 console.log("redraw closeout moved-out execution details: ok");
+console.log("redraw closeout complete: ok");
