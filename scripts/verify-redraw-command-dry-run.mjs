@@ -28,6 +28,7 @@ function assertMatches(source, pattern, label) {
 const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
 const redrawDryRunSource = read("src/components/workflow/redraw/redraw-command-dry-run.ts");
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const redrawRunnerSource = read("src/components/workflow/canvas-operations/use-image-redraw-runner.ts");
 
 for (const exportName of [
   "CanvasCommand",
@@ -158,10 +159,16 @@ assertMatches(
   "safe diagnostic should expose only URL length"
 );
 
-const redrawStart = workflowCanvasSource.indexOf("const runImageRedraw = useCallback(");
-const redrawEnd = workflowCanvasSource.indexOf("const { runImageCrop } = useImageCropRunner({", redrawStart);
-assert(redrawStart > 0 && redrawEnd > redrawStart, "workflow canvas should still have an isolated runImageRedraw implementation");
-const runImageRedrawSource = workflowCanvasSource.slice(redrawStart, redrawEnd);
+assertIncludes(
+  workflowCanvasSource,
+  "const { runImageRedraw } = useImageRedrawRunner({",
+  "WorkflowCanvas should wire the redraw runner hook"
+);
+assertNotIncludes(workflowCanvasSource, "const runImageRedraw = useCallback(", "WorkflowCanvas should not keep local redraw runner");
+const redrawStart = redrawRunnerSource.indexOf("const runImageRedraw = useCallback(");
+const redrawEnd = redrawRunnerSource.indexOf("return { runImageRedraw };", redrawStart);
+assert(redrawStart > 0 && redrawEnd > redrawStart, "redraw runner should still have an isolated runImageRedraw implementation");
+const runImageRedrawSource = redrawRunnerSource.slice(redrawStart, redrawEnd);
 
 assertIncludes(runImageRedrawSource, "await executeRedrawCommand({", "Phase 9 should delegate real redraw success execution");
 assertIncludes(
@@ -203,6 +210,6 @@ for (const agentNeedle of ["useWorkflowAgent", "agent", "Agent", "toolCall", "ca
 console.log("redraw command types: ok");
 console.log("redraw dry-run purity: ok");
 console.log("redraw diagnostic safety: ok");
-console.log("WorkflowCanvas keeps redraw dry-run out of production flow: ok");
+console.log("redraw runner keeps redraw dry-run out of production flow: ok");
 console.log("no executor takeover: ok");
 console.log("no Agent integration: ok");

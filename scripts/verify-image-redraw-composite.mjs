@@ -8,6 +8,7 @@ const repoRoot = process.cwd();
 const sourcePath = path.join(repoRoot, "src/lib/ai/image-composite.ts");
 const routePath = path.join(repoRoot, "src/app/api/ai/image/route.ts");
 const workflowCanvasPath = path.join(repoRoot, "src/components/workflow/WorkflowCanvas.tsx");
+const redrawRunnerPath = path.join(repoRoot, "src/components/workflow/canvas-operations/use-image-redraw-runner.ts");
 const redrawExecutorPath = path.join(repoRoot, "src/components/workflow/redraw/redraw-command-executor.ts");
 const redrawOperationPath = path.join(repoRoot, "src/components/workflow/redraw/redraw-operation.ts");
 const verifyTempDir = path.join(repoRoot, ".codex-runlogs/verify");
@@ -457,9 +458,11 @@ async function main() {
   assertIncludes(route, ".codex-runlogs", "raw edit debug stays outside persisted project data");
 
   const workflowCanvas = readFileSync(workflowCanvasPath, "utf8");
+  const redrawRunner = readFileSync(redrawRunnerPath, "utf8");
   const redrawExecutor = readFileSync(redrawExecutorPath, "utf8");
   const redrawOperation = readFileSync(redrawOperationPath, "utf8");
-  assertIncludes(workflowCanvas, "buildRedrawCommandRunOptions({", "redraw frontend delegates run options");
+  assertIncludes(workflowCanvas, "const { runImageRedraw } = useImageRedrawRunner({", "redraw runner hook wiring");
+  assertIncludes(redrawRunner, "buildRedrawCommandRunOptions({", "redraw frontend delegates run options");
   assertIncludes(redrawExecutor, "lockUnmaskedPixels = redrawProcessMode === \"auto\"", "redraw executor pixel lock flag");
   assertIncludes(redrawExecutor, "pixelLockSourceImageUrl", "redraw executor original source payload");
   assertIncludes(redrawExecutor, "preserveDimensions: true", "redraw executor mask/image size guard");

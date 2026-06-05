@@ -282,6 +282,7 @@ assert.equal(storedOriginals.length, 1, "stable source upload route should save 
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
 const cropRunnerSource = read("src/components/workflow/canvas-operations/use-image-crop-runner.ts");
 const outpaintRunnerSource = read("src/components/workflow/canvas-operations/use-image-outpaint-runner.ts");
+const redrawRunnerSource = read("src/components/workflow/canvas-operations/use-image-redraw-runner.ts");
 const workflowDataSource = read("src/components/workflow/workflow-data.ts");
 const helperSource = read("src/components/workflow/workflow-image-source.ts");
 const routeSource = read("src/app/api/workflow/stable-image-source/route.ts");
@@ -326,10 +327,15 @@ assertNotIncludes(cropSource, 'fetch("/api/ai/outpaint"', "crop should not call 
 assertNotIncludes(cropSource, 'fetch("/api/ai/image"', "crop should not call image generation");
 assertIncludes(cropScriptSource, "crop workflow must not call the image AI API", "existing crop verification should still guard local crop");
 
-const redrawStart = workflowCanvasSource.indexOf("const runImageRedraw = useCallback(");
-const redrawEnd = workflowCanvasSource.indexOf("const { runImageCrop } = useImageCropRunner({", redrawStart);
+assertIncludes(
+  workflowCanvasSource,
+  "const { runImageRedraw } = useImageRedrawRunner({",
+  "WorkflowCanvas should wire the redraw runner hook"
+);
+const redrawStart = redrawRunnerSource.indexOf("const runImageRedraw = useCallback(");
+const redrawEnd = redrawRunnerSource.indexOf("return { runImageRedraw };", redrawStart);
 assert(redrawStart > 0 && redrawEnd > redrawStart, "runImageRedraw block should be present");
-const redrawSource = workflowCanvasSource.slice(redrawStart, redrawEnd);
+const redrawSource = redrawRunnerSource.slice(redrawStart, redrawEnd);
 assertIncludes(redrawSource, "await stabilizeWorkflowImageNodeSource(generationTargetNode)", "redraw should normalize source URL before AI edit");
 
 assertIncludes(helperSource, "isStableWorkflowImageSourceUrl", "helper should expose stable URL detection");

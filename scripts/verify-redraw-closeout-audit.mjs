@@ -54,15 +54,21 @@ function getBetween(source, startNeedle, endNeedle, label) {
 }
 
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const redrawRunnerSource = read("src/components/workflow/canvas-operations/use-image-redraw-runner.ts");
 const redrawExecutorSource = read("src/components/workflow/redraw/redraw-command-executor.ts");
 const redrawDryRunSource = read("src/components/workflow/redraw/redraw-command-dry-run.ts");
 
-assertOccurrenceCount(workflowCanvasSource, "const runImageRedraw = useCallback(", 1, "WorkflowCanvas redraw runner");
-const runImageRedrawSource = getBetween(
+assertIncludes(
   workflowCanvasSource,
+  "const { runImageRedraw } = useImageRedrawRunner({",
+  "WorkflowCanvas redraw runner hook wiring"
+);
+assertNotIncludes(workflowCanvasSource, "const runImageRedraw = useCallback(", "WorkflowCanvas local redraw runner");
+const runImageRedrawSource = getBetween(
+  redrawRunnerSource,
   "const runImageRedraw = useCallback(",
-  "const { runImageCrop } = useImageCropRunner({",
-  "WorkflowCanvas redraw runner"
+  "return { runImageRedraw };",
+  "image redraw runner"
 );
 
 for (const delegatedNeedle of [
@@ -213,6 +219,8 @@ for (const executorForbiddenNeedle of [
 assertIncludes(redrawDryRunSource, "planRedrawCommandDryRun", "redraw closeout keeps dry-run planning in place");
 assertNotIncludes(workflowCanvasSource, "executeRedrawCommandPilot", "WorkflowCanvas must not call redraw pilot");
 assertNotIncludes(workflowCanvasSource, "executeRedrawCommandDryRunIntegration", "WorkflowCanvas must not call redraw dry-run integration");
+assertNotIncludes(redrawRunnerSource, "executeRedrawCommandPilot", "redraw runner must not call redraw pilot");
+assertNotIncludes(redrawRunnerSource, "executeRedrawCommandDryRunIntegration", "redraw runner must not call redraw dry-run integration");
 assertNotIncludes(workflowCanvasSource, 'from "./redraw/redraw-operation"', "WorkflowCanvas must not import redraw operation directly");
 
 console.log("redraw closeout delegated stages: ok");

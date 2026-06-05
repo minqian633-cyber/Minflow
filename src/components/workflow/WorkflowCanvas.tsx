@@ -32,6 +32,7 @@ import { useNodeDragging } from "./canvas-interactions/use-node-dragging";
 import { useCanvasShortcuts } from "./canvas-interactions/use-canvas-shortcuts";
 import { useEdgeConnections } from "./canvas-interactions/use-edge-connections";
 import { useSelectionDrag } from "./canvas-interactions/use-selection-drag";
+import { useImageRedrawRunner, type ImageRedrawProcessMode } from "./canvas-operations/use-image-redraw-runner";
 import { useImageCropRunner } from "./canvas-operations/use-image-crop-runner";
 import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-runner";
 import { CanvasStage } from "./canvas-shell/CanvasStage";
@@ -42,16 +43,7 @@ import { PromptPanelAnchor } from "./canvas-shell/PromptPanelAnchor";
 import { CANVAS_IMAGE_FOCUS_DURATION_MS, CANVAS_IMAGE_FOCUS_ZOOM, clampCanvasZoom, type WorkflowTheme } from "./canvas-shell/canvas-view-constants";
 import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "./crop/crop-geometry";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
-import {
-  buildRedrawCommandFailurePatch,
-  buildRedrawCommandFailureHistoryPatch,
-  buildRedrawCommandRequestParams,
-  buildRedrawCommandResultNodePosition,
-  buildRedrawCommandRunOptions,
-  buildRedrawCommandRunningOperation,
-  buildRedrawCommandSuccessHistoryWriteRequests,
-  executeRedrawCommand,
-} from "./redraw/redraw-command-executor";
+import { buildRedrawCommandResultNodePosition } from "./redraw/redraw-command-executor";
 import {
   buildImageGenerationCommandEmptyPromptWarningStatePatch,
   buildImageGenerationCommandFailureHistoryPatch,
@@ -69,7 +61,6 @@ import {
   getActiveImageEditModeState,
   getActiveImageEditNodeIds,
   shouldClearActiveImageEditNode,
-  shouldKeepRedrawOverlayAfterSubmit,
 } from "./image-edit-mode";
 import {
   createCanvasSelectionSnapshot,
@@ -281,7 +272,6 @@ type NodeImagePreviewState = {
   width?: number;
   height?: number;
 };
-type RedrawProcessMode = "auto" | "manual";
 type RedrawSubmitEventDetail = {
   nodeId?: string;
   prompt?: string;
@@ -289,12 +279,10 @@ type RedrawSubmitEventDetail = {
   maskWidth?: number;
   maskHeight?: number;
   multiplier?: string;
-  processMode?: RedrawProcessMode;
+  processMode?: ImageRedrawProcessMode;
   onComplete?: (result: { ok: boolean; error?: string }) => void;
 };
 
-const REDRAW_RUNNING_NOTICE_MESSAGE = "局部重绘中，已从原图接出新的图片节点。";
-const REDRAW_SUCCESS_NOTICE_MESSAGE = "局部重绘完成，已从原图接出新图片节点。";
 type ExpandSubmitEventDetail = {
   nodeId?: string;
   prompt?: string;
@@ -5956,276 +5944,38 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [commitGeneratedImageResult, edges, nodes, setNodes, showNotice]
   );
 
-  const runImageRedraw = useCallback(
-    async (input: {
-      nodeId: string;
-      prompt: string;
-      maskDataUrl: string;
-      maskWidth: number;
-      maskHeight: number;
-      multiplier?: string;
-      processMode?: RedrawProcessMode;
-    }) => {
-      let generationBeforeSnapshot = getCurrentCanvasSnapshot();
-      let generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
-      if (!generationTargetNode || generationTargetNode.data.kind !== "image") {
-        throw new Error("没有找到可重绘的图片节点。");
-      }
-
-      await stabilizeWorkflowImageNodeSource(generationTargetNode);
-      generationBeforeSnapshot = getCurrentCanvasSnapshot();
-      generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
-      if (!generationTargetNode || generationTargetNode.data.kind !== "image") {
-        throw new Error("没有找到可重绘的图片节点。");
-      }
-
-      const imageParams = generationTargetNode.data.params as WorkflowImageParams;
-      const sourceImageUrl = imageParams.sourceImageUrl;
-      if (!sourceImageUrl) {
-        throw new Error("这个图片节点没有可重绘的原图。");
-      }
-
-      if (
-        imageParams.sourceImageWidth &&
-        imageParams.sourceImageHeight &&
-        (imageParams.sourceImageWidth !== input.maskWidth || imageParams.sourceImageHeight !== input.maskHeight)
-      ) {
-        throw new Error("重绘遮罩尺寸和原图不一致，请重新进入重绘后再试。");
-      }
-
-      const runId = `run-${generationTargetNode.id}-redraw-${Date.now()}`;
-      const startedAt = new Date().toISOString();
-      const { runOptions } = buildRedrawCommandRunOptions({
-        prompt: input.prompt,
-        processMode: input.processMode,
-        multiplier: input.multiplier,
-        fallbackMultiplier: imageParams.multiplier,
-      });
-      const { redrawMultiplier } = runOptions;
-      const { resultNodePosition } = buildRedrawCommandResultNodePosition({
-        sourceNode: generationTargetNode,
-        sourceImageParams: imageParams,
-      });
-      const { operation: runningOperation } = buildRedrawCommandRunningOperation({
-        activeCanvasId,
-        beforeSnapshot: generationBeforeSnapshot,
-        sourceNode: generationTargetNode,
-        sourceImageParams: imageParams,
-        sourceImageUrl,
-        maskWidth: input.maskWidth,
-        maskHeight: input.maskHeight,
-        ...runOptions,
-        runId,
-        startedAt,
-        resultNodePosition,
-        edgeCreatedAt: Date.now(),
-        adapters: {
-          runningOperationBuilderAdapter: {
-            kind: "running-operation-builder",
-            canBuildRunningOperation: true,
-            createImageNode: (position, index) => createWorkflowNode("image", position, index),
-            addRedrawEdge: (redrawEdge, currentEdges) => addEdge(redrawEdge, currentEdges),
-            ensureReferenceForRedrawEdge: ensureReferenceForEdge,
-          },
-        },
-      });
-      const { resultBaseNode, edge: redrawEdge, historyParams, inputArtifactIds } = runningOperation;
-      const shouldRestoreRedrawOverlayOnFailure = shouldKeepRedrawOverlayAfterSubmit({
-        activeRedrawNodeId,
-        sourceNodeId: generationTargetNode.id,
-      });
-      const runningNodes = shouldRestoreRedrawOverlayOnFailure
-        ? runningOperation.runningNodes.map((currentNode): WorkflowCanvasNode => {
-            if (currentNode.id === generationTargetNode.id) {
-              return { ...currentNode, selected: true };
-            }
-            if (currentNode.id === resultBaseNode.id) {
-              return { ...currentNode, selected: false };
-            }
-            return currentNode;
-          })
-        : runningOperation.runningNodes;
-      let primaryHistoryId: string | null = null;
-      let historyStartedAt = startedAt;
-      nodesRef.current = runningNodes;
-      edgesRef.current = runningOperation.runningEdges;
-      setNodes(runningNodes);
-      setEdges(runningOperation.runningEdges);
-      if (shouldRestoreRedrawOverlayOnFailure) {
-        selectionRef.current = {
-          selectedNodeId: generationTargetNode.id,
-          selectedNodeIds: [generationTargetNode.id],
-          selectedEdgeIds: [],
-        };
-        setSelectedNodeId(generationTargetNode.id);
-        setSelectedNodeIds([generationTargetNode.id]);
-        setSelectedEdgeIds([]);
-        setSelectedGroupId(null);
-      }
-      showNotice(runningOperation.noticeMessage || REDRAW_RUNNING_NOTICE_MESSAGE);
-
-      try {
-        const runningHistory = await historyService.createHistoryItem(runningOperation.runningHistoryItemPayload);
-        primaryHistoryId = runningHistory.id;
-        historyStartedAt = runningHistory.createdAt;
-        clearHistoryListCache();
-        if (activeModal === "history") void refreshHistory({ force: true });
-      } catch {
-        primaryHistoryId = null;
-      }
-
-      try {
-        const { requestParams } = buildRedrawCommandRequestParams({
-          sourceImageParams: imageParams,
-          redrawMultiplier,
-          model: getImageModelId(imageParams.model),
-          modelConfigId: getImageModelConfigId(imageParams.model),
-        });
-        const { operation: successOperation } = await executeRedrawCommand({
-          activeCanvasId,
-          getCurrentSnapshot: getCurrentCanvasSnapshot,
-          sourceNode: generationTargetNode,
-          sourceImageParams: imageParams,
-          sourceImageUrl,
-          resultBaseNode,
-          edge: redrawEdge,
-          historyParams,
-          inputArtifactIds,
-          runId,
-          historyStartedAt,
-          ...runOptions,
-          maskDataUrl: input.maskDataUrl,
-          ...requestParams,
-          adapters: {
-            modelImageAdapter: {
-              kind: "model-image",
-              canResolveModelImage: true,
-              canResolvePixelLockSource: true,
-              resolveModelImageUrl,
-              resolvePixelLockSourceImageUrl,
-            },
-            apiAdapter: {
-              kind: "redraw-api",
-              canRequestRedraw: true,
-            },
-            resultAssetAdapter: {
-              kind: "result-asset",
-              canPrepareRemoteResultAsset: true,
-              readImageDimensions,
-              trackAssetObjectUrl,
-            },
-            successOperationBuilderAdapter: {
-              kind: "success-operation-builder",
-              canBuildSuccessOperation: true,
-              addRedrawEdge: (redrawEdge, currentEdges) => addEdge(redrawEdge, currentEdges),
-              ensureReferenceForRedrawEdge: ensureReferenceForEdge,
-              createSnapshot: (snapshotNodes, snapshotEdges, selection) =>
-                createCanvasSnapshotRef.current(snapshotNodes, snapshotEdges, selection),
-              upsertNodeArtifact,
-              upsertNodeHistoryEntry,
-              updateNodeOutputArtifacts,
-            },
-          },
-        });
-
-        const { requests: successHistoryWriteRequests } = buildRedrawCommandSuccessHistoryWriteRequests({
-          historyItemPayloads: successOperation.historyItemPayloads,
-          primaryHistoryId,
-        });
-        await Promise.all(
-          successHistoryWriteRequests.map(async (request) => {
-            if (request.kind === "update") {
-              return historyService.updateHistoryItem(request.historyId, request.patch);
-            }
-
-            return historyService.createHistoryItem(request.payload);
-          })
-        );
-        clearHistoryListCache();
-        if (activeModal === "history") void refreshHistory({ force: true });
-
-        applyCanvasStateChange(successOperation.historyLabel, successOperation.afterSnapshot, generationBeforeSnapshot);
-        showNotice(successOperation.noticeMessage || REDRAW_SUCCESS_NOTICE_MESSAGE);
-      } catch (error) {
-        const message = normalizeWorkflowRunErrorMessage(error, "局部重绘失败");
-        const completedAt = new Date().toISOString();
-        if (primaryHistoryId) {
-          const { patch: failureHistoryPatch } = buildRedrawCommandFailureHistoryPatch({
-            sourceNode: generationTargetNode,
-            resultNodeId: resultBaseNode.id,
-            historyParams,
-          });
-          void historyService
-            .updateHistoryItem(primaryHistoryId, failureHistoryPatch)
-            .finally(() => {
-              clearHistoryListCache();
-              if (activeModal === "history") void refreshHistory({ force: true });
-            });
-        }
-
-        setNodes((current) => {
-          const { patch: failurePatch } = buildRedrawCommandFailurePatch({
-            nodes: current,
-            resultNodeId: resultBaseNode.id,
-            runId,
-            startedAt,
-            completedAt,
-            inputArtifactIds,
-            message,
-            adapters: {
-              failurePatchBuilderAdapter: {
-                kind: "failure-patch-builder",
-                canBuildFailurePatch: true,
-                upsertNodeHistoryEntry,
-              },
-            },
-          });
-          const nextNodes = shouldRestoreRedrawOverlayOnFailure
-            ? failurePatch.nodes.map((currentNode): WorkflowCanvasNode => {
-                if (currentNode.id === generationTargetNode.id) {
-                  return { ...currentNode, selected: true };
-                }
-                if (currentNode.id === resultBaseNode.id) {
-                  return { ...currentNode, selected: false };
-                }
-                return currentNode;
-              })
-            : failurePatch.nodes;
-
-          nodesRef.current = nextNodes;
-          return nextNodes;
-        });
-        if (shouldRestoreRedrawOverlayOnFailure) {
-          selectionRef.current = {
-            selectedNodeId: generationTargetNode.id,
-            selectedNodeIds: [generationTargetNode.id],
-            selectedEdgeIds: [],
-          };
-          setSelectedNodeId(generationTargetNode.id);
-          setSelectedNodeIds([generationTargetNode.id]);
-          setSelectedEdgeIds([]);
-          setSelectedGroupId(null);
-          setActiveRedrawNodeId(generationTargetNode.id);
-        }
-        showNotice(message);
-        throw error instanceof Error ? error : new Error(message);
-      }
-    },
-    [
-      activeCanvasId,
-      activeModal,
-      activeRedrawNodeId,
-      applyCanvasStateChange,
-      clearHistoryListCache,
-      getCurrentCanvasSnapshot,
-      refreshHistory,
-      setEdges,
-      setNodes,
-      showNotice,
-      stabilizeWorkflowImageNodeSource,
-      trackAssetObjectUrl,
-    ]
-  );
+  const { runImageRedraw } = useImageRedrawRunner({
+    activeCanvasId,
+    activeModal,
+    activeRedrawNodeId,
+    createCanvasSnapshotRef,
+    getCurrentCanvasSnapshot,
+    applyCanvasStateChange,
+    clearHistoryListCache,
+    refreshHistory,
+    showNotice,
+    stabilizeWorkflowImageNodeSource,
+    trackAssetObjectUrl,
+    normalizeWorkflowRunErrorMessage,
+    nodesRef,
+    edgesRef,
+    selectionRef,
+    setNodes,
+    setEdges,
+    setSelectedNodeId,
+    setSelectedNodeIds,
+    setSelectedEdgeIds,
+    setSelectedGroupId,
+    setActiveRedrawNodeId,
+    getImageModelId,
+    getImageModelConfigId,
+    resolveModelImageUrl,
+    resolvePixelLockSourceImageUrl,
+    readImageDimensions,
+    upsertNodeArtifact,
+    upsertNodeHistoryEntry,
+    updateNodeOutputArtifacts,
+  });
 
   const { runImageCrop } = useImageCropRunner({
     activeCanvasId,

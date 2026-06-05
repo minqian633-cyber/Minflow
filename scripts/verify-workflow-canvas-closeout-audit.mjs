@@ -56,6 +56,7 @@ function getBetween(source, startNeedle, endNeedle, label) {
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
 const cropRunnerSource = read("src/components/workflow/canvas-operations/use-image-crop-runner.ts");
 const outpaintRunnerSource = read("src/components/workflow/canvas-operations/use-image-outpaint-runner.ts");
+const redrawRunnerSource = read("src/components/workflow/canvas-operations/use-image-redraw-runner.ts");
 const verificationScripts = {
   workflowBoundary: read("scripts/verify-workflow-canvas-executor-boundaries.mjs"),
   redrawCloseout: read("scripts/verify-redraw-closeout-audit.mjs"),
@@ -71,6 +72,7 @@ for (const requiredFile of [
   "src/components/workflow/generation/image-generation-command-executor.ts",
   "src/components/workflow/canvas-operations/use-image-crop-runner.ts",
   "src/components/workflow/canvas-operations/use-image-outpaint-runner.ts",
+  "src/components/workflow/canvas-operations/use-image-redraw-runner.ts",
   "scripts/verify-redraw-closeout-audit.mjs",
   "scripts/verify-workflow-canvas-executor-boundaries.mjs",
 ]) {
@@ -93,17 +95,24 @@ assertIncludes(
 );
 assertIncludes(
   workflowCanvasSource,
+  'from "./canvas-operations/use-image-redraw-runner"',
+  "WorkflowCanvas redraw runner hook import"
+);
+assertIncludes(
+  workflowCanvasSource,
   'from "./canvas-operations/use-image-outpaint-runner"',
   "WorkflowCanvas outpaint runner hook import"
 );
 assertNotIncludes(workflowCanvasSource, 'from "./crop/crop-command-executor"', "WorkflowCanvas direct crop executor import");
 assertNotIncludes(workflowCanvasSource, 'from "./expand/outpaint-command-executor"', "WorkflowCanvas direct outpaint executor import");
 assertNotIncludes(workflowCanvasSource, 'from "./expand/outpaint-command-dry-run"', "WorkflowCanvas direct outpaint dry-run import");
+assertNotIncludes(workflowCanvasSource, "executeRedrawCommand,", "WorkflowCanvas direct redraw executor import");
+assertNotIncludes(workflowCanvasSource, "await executeRedrawCommand({", "WorkflowCanvas direct redraw executor call");
+assertIncludes(redrawRunnerSource, 'from "../redraw/redraw-command-executor"', "redraw runner real executor import");
 assertIncludes(cropRunnerSource, 'from "../crop/crop-command-executor"', "crop runner real executor import");
 assertIncludes(outpaintRunnerSource, 'from "../expand/outpaint-command-executor"', "outpaint runner real executor import");
 
 for (const realExecutorImport of [
-  'from "./redraw/redraw-command-executor"',
   'from "./generation/image-generation-command-executor"',
 ]) {
   assertIncludes(workflowCanvasSource, realExecutorImport, `WorkflowCanvas real executor import ${realExecutorImport}`);
@@ -112,7 +121,7 @@ for (const realExecutorImport of [
 assertInOrder(
   workflowCanvasSource,
   [
-    "const runImageRedraw = useCallback(",
+    "const { runImageRedraw } = useImageRedrawRunner({",
     "const { runImageCrop } = useImageCropRunner({",
     "const { runImageExpand } = useImageOutpaintRunner({",
     "const runImageGeneration = useCallback(",
@@ -124,10 +133,10 @@ assertInOrder(
 );
 
 const redrawSection = getBetween(
-  workflowCanvasSource,
+  redrawRunnerSource,
   "const runImageRedraw = useCallback(",
-  "const { runImageCrop } = useImageCropRunner({",
-  "WorkflowCanvas redraw shell section"
+  "return { runImageRedraw };",
+  "Image redraw runner shell section"
 );
 const cropSection = getBetween(
   cropRunnerSource,
@@ -170,6 +179,14 @@ for (const outpaintProductionPilotNeedle of ["executeOutpaintCommandPilot", "exe
     outpaintRunnerSource,
     outpaintProductionPilotNeedle,
     `outpaint runner production pilot boundary ${outpaintProductionPilotNeedle}`
+  );
+}
+
+for (const redrawProductionPilotNeedle of ["executeRedrawCommandPilot", "executeRedrawCommandDryRunIntegration"]) {
+  assertNotIncludes(
+    redrawRunnerSource,
+    redrawProductionPilotNeedle,
+    `redraw runner production pilot boundary ${redrawProductionPilotNeedle}`
   );
 }
 

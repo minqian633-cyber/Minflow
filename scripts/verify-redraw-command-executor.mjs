@@ -33,6 +33,7 @@ const executorSource = read("src/components/workflow/redraw/redraw-command-execu
 const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
 const dryRunSource = read("src/components/workflow/redraw/redraw-command-dry-run.ts");
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const redrawRunnerSource = read("src/components/workflow/canvas-operations/use-image-redraw-runner.ts");
 
 for (const typeName of ["CanvasCommand", "RedrawImageCanvasCommand", "CanvasCommandDiagnosticUrlKind"]) {
   assertIncludes(commandTypesSource, typeName, `command type dependency ${typeName}`);
@@ -272,7 +273,14 @@ for (const allowedDiagnosticField of [
 assertIncludes(dryRunSource, "planRedrawCommandDryRun", "Phase 6-1 dry-run should remain in place");
 assert(!workflowCanvasSource.includes("executeRedrawCommandPilot"), "WorkflowCanvas must not call redraw executor pilot");
 assert(!workflowCanvasSource.includes("executeRedrawCommandDryRunIntegration"), "WorkflowCanvas must not call redraw dry-run integration");
-assertIncludes(workflowCanvasSource, 'from "./redraw/redraw-command-executor"', "WorkflowCanvas should import real redraw executor");
+assertIncludes(
+  workflowCanvasSource,
+  'import { useImageRedrawRunner, type ImageRedrawProcessMode } from "./canvas-operations/use-image-redraw-runner";',
+  "WorkflowCanvas should import redraw runner hook"
+);
+assertIncludes(redrawRunnerSource, 'from "../redraw/redraw-command-executor"', "redraw runner should import real redraw executor");
+assertNotIncludes(workflowCanvasSource, "executeRedrawCommand,", "WorkflowCanvas should not import real redraw executor");
+assertNotIncludes(workflowCanvasSource, "await executeRedrawCommand({", "WorkflowCanvas should not call redraw executor directly");
 assertNotIncludes(
   workflowCanvasSource,
   'from "./redraw/redraw-operation"',
@@ -284,10 +292,16 @@ assertNotIncludes(
   "WorkflowCanvas should not import canvas history request helpers directly"
 );
 
-const redrawStart = workflowCanvasSource.indexOf("const runImageRedraw = useCallback(");
-const redrawEnd = workflowCanvasSource.indexOf("const { runImageCrop } = useImageCropRunner({", redrawStart);
-assert(redrawStart > 0 && redrawEnd > redrawStart, "workflow canvas should have an isolated runImageRedraw implementation");
-const runImageRedrawSource = workflowCanvasSource.slice(redrawStart, redrawEnd);
+assertIncludes(
+  workflowCanvasSource,
+  "const { runImageRedraw } = useImageRedrawRunner({",
+  "WorkflowCanvas should wire the redraw runner hook"
+);
+assertNotIncludes(workflowCanvasSource, "const runImageRedraw = useCallback(", "WorkflowCanvas should not keep local redraw runner");
+const redrawStart = redrawRunnerSource.indexOf("const runImageRedraw = useCallback(");
+const redrawEnd = redrawRunnerSource.indexOf("return { runImageRedraw };", redrawStart);
+assert(redrawStart > 0 && redrawEnd > redrawStart, "redraw runner should have an isolated runImageRedraw implementation");
+const runImageRedrawSource = redrawRunnerSource.slice(redrawStart, redrawEnd);
 
 assertIncludes(runImageRedrawSource, "await executeRedrawCommand({", "WorkflowCanvas should delegate redraw success execution");
 assertIncludes(runImageRedrawSource, "buildRedrawCommandRunOptions({", "WorkflowCanvas should delegate redraw run options construction");
@@ -356,4 +370,4 @@ console.log("planned side effects: ok");
 console.log("executor owns real redraw execution detail: ok");
 console.log("caller-boundary purity: ok");
 console.log("diagnostic safety: ok");
-console.log("WorkflowCanvas minimal redraw integration: ok");
+console.log("WorkflowCanvas minimal redraw runner integration: ok");
