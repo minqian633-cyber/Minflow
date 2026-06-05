@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 7D - Extract Image Generation Runner
+当前 Phase：Phase 8 - Closeout
 
 当前状态：
 
@@ -41,6 +41,7 @@
 - `WorkflowCanvas.tsx` 不再直接导入或调用 outpaint executor / outpaint dry-run，只保留 `useImageOutpaintRunner` hook 接线和扩图 submit 事件调用。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 redraw executor，只保留 `useImageRedrawRunner` hook 接线和重绘 submit 事件调用。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 image generation executor，只保留 `useImageGenerationRunner` hook 接线和生图入口调用。
+- Phase 8 closeout 已完成；`WorkflowCanvas.tsx` 已明显变薄并移除四类图片操作 runner，但仍不是完全纯壳子。
 - 未修改画布行为。
 - 未修改 crop / expand / redraw / generation executor 语义。
 - 未修改 history / undo / redo。
@@ -71,20 +72,17 @@
 
 ## Current Phase Whitelist
 
-Phase 7D 允许修改：
+Phase 8 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
-- `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-operations/use-image-generation-runner.ts`
-- `scripts/verify-image-generation-command-executor.mjs`
-- `scripts/verify-image-generation-command-dry-run.mjs`
-- `scripts/verify-workflow-canvas-executor-boundaries.mjs`
-- `scripts/verify-workflow-canvas-closeout-audit.mjs`
+- 不修改运行时代码。
+- 不修改验证脚本，除非 closeout audit 本身发现脚本错误。
 
-Phase 7D 禁止修改：
+Phase 8 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
+- `src/components/workflow/**` 运行时代码
 - project document schema
 - `.minflow-data`
 - `.env*`
@@ -92,45 +90,43 @@ Phase 7D 禁止修改：
 - API route
 - provider / model mapping / request payload semantics
 - crop / expand / redraw / generation executor 语义
-- Crop / Outpaint / Redraw runner 主逻辑
+- Crop / Outpaint / Redraw / Image Generation runner 主逻辑
 - history / undo / redo 语义
 - selection / overlay / notice 行为
 - project document schema
-- 非 Image Generation 图片操作主逻辑
+- 任何新的拆分或重构
 
 ## Current Phase Acceptance
 
-Phase 7D 完成标准：
+Phase 8 完成标准：
 
-- `use-image-generation-runner.ts` 维护 `runImageGeneration` 外层执行链路。
-- `WorkflowCanvas.tsx` 只保留 `useImageGenerationRunner` 参数和生图入口对 `runImageGeneration` 的调用。
-- 图片生成仍保持详情页单屏生成 / 长图拼接早期分支，并通过回调接回原执行链路。
-- 图片生成仍按原顺序执行 prompt 合并、空 prompt warning patch、abort controller 注册、running patch、running history、request params、executor 调用、success history、success operation、failure history 和 failure patch。
-- 图片生成成功仍通过 `applyCanvasStateChange(operation.historyLabel, operation.afterSnapshot, operation.beforeSnapshot)` 写入画布历史。
-- 图片生成失败或取消仍 patch 目标节点、更新 failure history、清理 abort controller，并显示原 notice。
-- 图片生成仍由 generation executor 持有真实 `/api/ai/image` 请求、远端结果资产准备和 success payload 构建。
-- `WorkflowCanvas.tsx` 不再直接导入或调用 image generation executor。
+- 记录 `WorkflowCanvas.tsx` 最终行数。
+- 记录每个拆分目录的职责。
+- 记录本轮 Phase commit。
+- 记录 Phase 8 完整验证结果。
+- 记录仍需人工或下一轮拆分检查的地方。
 - 不触碰 Agent / provider / API。
-- Phase 7D 验证通过。
+- Phase 8 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 8 - Closeout
+下一 Phase：待 Min 决定下一轮 Backlog
 
 目标：
 
-- 收尾复核 `WorkflowCanvas.tsx` 是否已经达到 shell 目标。
-- 统计最终行数、目录职责和 Phase commit。
-- 查漏仍留在 `WorkflowCanvas.tsx` 内的大块 UI / panel / persistence / operation runner。
+- 本轮 WorkflowCanvas 瘦身主计划已完成 closeout。
+- 后续不自动继续新拆分；如果继续，建议先从 closeout 记录的剩余大块中重新选一个 Phase。
 - 不触碰 Agent / provider / API。
 
-Phase 8 预计白名单：
+下一轮候选方向：
 
-- `docs/workflow-canvas-refactor-status.md`
-- 必要时更新 closeout / boundary 验证脚本
-- 若只做审计记录，不修改运行时代码
+- TopBar / API Settings UI 和状态拆分。
+- Canvas asset / history 具体动作拆分。
+- 导入 / 导出 / 上传 / 粘贴图片链路拆分。
+- Codex sidecar 图像占位 / 导入链路拆分。
+- Visual Reverse / 详情页辅助流程拆分。
 
-Phase 8 验证：
+Phase 8 已运行验证：
 
 ```bash
 git diff --check
@@ -835,3 +831,83 @@ node scripts/verify-workflow-canvas-closeout-audit.mjs
 
 - 等 Min 确认后进入 Phase 8 - Closeout。
 - Phase 8 建议先做收尾审计，不急着继续迁移业务动作；重点确认 `WorkflowCanvas.tsx` 是否已经达到 shell 目标，并汇总每个目录职责、最终行数和 Phase commit。
+
+### Phase 8 - Closeout
+
+状态：complete
+
+Closeout 结论：
+
+- `WorkflowCanvas.tsx` 当前约 6750 行，已经从 Phase 1 前约 9928 行明显下降。
+- `WorkflowCanvas.tsx` 已不再直接承载 assets/history 面板列表状态、项目保存主链路、主要 canvas 交互 hooks、Crop / Outpaint / Redraw / Image Generation 外层 runner。
+- `WorkflowCanvas.tsx` 已不再直接导入或调用 crop / outpaint / redraw / image generation command executor。
+- 当前结果符合“功能各回各家”的阶段性目标，但还没有达到长期目标里的完全纯 shell。
+- 不建议把本轮 closeout 说成“WorkflowCanvas 已经只剩壳子”；更准确的状态是：核心图片操作 runner 和多条高风险交互链路已拆出，剩余业务入口仍需下一轮小步拆分。
+
+最终行数：
+
+- `src/components/workflow/WorkflowCanvas.tsx`：约 6750 行。
+- `src/components/workflow/canvas-shell/*`：6 个文件，约 876 行。
+- `src/components/workflow/canvas-core/*`：1 个文件，约 72 行。
+- `src/components/workflow/canvas-panels/*`：4 个文件，约 537 行。
+- `src/components/workflow/canvas-persistence/*`：2 个文件，约 463 行。
+- `src/components/workflow/canvas-interactions/*`：6 个文件，约 1402 行。
+- `src/components/workflow/canvas-operations/*`：4 个文件，约 1380 行。
+- `src/components/workflow/crop/*`：10 个文件，约 2191 行。
+- `src/components/workflow/expand/*`：5 个文件，约 1624 行。
+- `src/components/workflow/redraw/*`：8 个文件，约 2817 行。
+- `src/components/workflow/generation/*`：3 个文件，约 1797 行。
+
+拆分目录职责：
+
+- `canvas-shell/`：React Flow stage、工具栏、空状态、图片节点菜单、画布显示常量等 UI shell。
+- `canvas-core/`：画布 snapshot 创建、应用前准备、history commit 边界。
+- `canvas-panels/`：资产 / 历史面板列表状态、缓存、分页、筛选和对话框。
+- `canvas-persistence/`：workflow document hydration、保存 / 加载 / fallback / auto-save。
+- `canvas-interactions/`：快捷键、新增连线、分组拖拽、框选、节点拖拽、删除 / 修改连线。
+- `canvas-operations/`：Crop、Outpaint、Redraw、Image Generation 的外层 runner hook。
+- `crop/`、`expand/`、`redraw/`、`generation/`：对应操作的 executor / operation / dry-run / builder 边界。
+
+本轮 Phase commit：
+
+- Phase 0：`2a5dff7 docs: add workflow canvas refactor plan`
+- Phase 1：`00e639c refactor: extract workflow canvas ui components`
+- Phase 2：`48a92a2 refactor: extract workflow canvas stage`
+- Phase 3：`1cd1692 refactor: extract canvas snapshot controller`
+- Guardrail maintenance：`5da0cd1 test: update canvas group verifier`
+- Phase 4：`347ebfc refactor: extract canvas asset history panels`
+- Phase 5A：`b9c3f98 refactor: extract workflow document hydration`
+- Phase 5B：`f2b98dd refactor: extract canvas persistence hook`
+- Phase 6A：`d9ec544 refactor: extract canvas shortcuts hook`
+- Phase 6B：`270415f refactor: extract edge connection hook`
+- Phase 6C：`1c25ba7 refactor: extract canvas group dragging hook`
+- Phase 6D：`c1d344d refactor: extract canvas selection drag hook`
+- Phase 6E：`423332a refactor: extract node dragging hook`
+- Phase 6F：`e386587 refactor: extract edge mutation hook`
+- Phase 7A：`0de1291 refactor: extract image crop runner`
+- Phase 7B：`8f5c2bb refactor: extract image outpaint runner`
+- Phase 7C：`e4474b1 refactor: extract image redraw runner`
+- Phase 7D：`f4887d0 refactor: extract image generation runner`
+
+Phase 8 验证结果：
+
+- `git diff --check` 通过。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过；第一次 244 秒工具超时，第二次使用更长超时通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- `node scripts\verify-canvas-assets.mjs` 通过。
+- `node scripts\verify-canvas-groups.mjs` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+
+仍需下一轮检查 / 拆分的地方：
+
+- `TopBar` / `ApiSettingsModal` 仍在 `WorkflowCanvas.tsx` 内，且包含 API settings 本地草稿、服务端保存、测试连接等状态。
+- 资产和历史的具体动作仍在 `WorkflowCanvas.tsx` 内，包括使用资产、删除资产、上传资产、使用历史项、删除历史项、保存历史项到资产、批量删除 / 下载 / 保存。
+- 图片上传、粘贴、拖放、导入 JSON、项目入口动作仍在 `WorkflowCanvas.tsx` 内。
+- Codex sidecar 图像占位、导入生成图、运行 sidecar API image generation 的链路仍在 `WorkflowCanvas.tsx` 内。
+- Visual Reverse、详情页单屏生成、长图拼接等辅助业务流程仍在 `WorkflowCanvas.tsx` 内。
+- `WorkflowCanvas.tsx` 仍承担大量状态入口和 UI 生命周期接线；下一轮如果继续，需要重新按小 Phase 选择一个职责拆，不要一次性大拆。
