@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 5B - Extract Persistence Save/Load Hook
+当前 Phase：Phase 6A - Extract Canvas Shortcuts
 
 当前状态：
 
@@ -25,8 +25,10 @@
 - 已抽离 history 面板列表状态、缓存、分页刷新、zoom 和批量选择状态到 `use-history-panel.ts`。
 - 已抽离 workflow document legacy 读取、storage quota 判断、节点 asset hydration 到 `workflow-document-hydration.ts`。
 - 已抽离保存 / 加载 / server-local fallback / auto-save 到 `use-canvas-persistence.ts`。
+- 已抽离画布键盘快捷键监听到 `use-canvas-shortcuts.ts`。
 - `WorkflowCanvas.tsx` 仍保留使用资产、删除资产、历史项使用、保存到资产等画布业务动作入口，未在本阶段迁移执行语义。
 - `WorkflowCanvas.tsx` 仍保留当前 document 创建入口、导入 JSON 的显式保存动作、项目入口动作和画布业务动作。
+- `WorkflowCanvas.tsx` 仍保留拖拽、框选、连线和分组移动主逻辑，Phase 6A 未触碰这些高风险交互。
 - 未修改画布行为。
 - 未修改 operation / executor。
 - 未修改 history / undo / redo。
@@ -35,26 +37,26 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 8554 行。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 8494 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
 - `src/components/workflow/canvas-core/canvas-snapshot-controller.ts` 当前约 73 行。
 - `src/components/workflow/canvas-panels/use-assets-panel.ts` 当前约 164 行。
 - `src/components/workflow/canvas-panels/use-history-panel.ts` 当前约 237 行。
 - `src/components/workflow/canvas-persistence/workflow-document-hydration.ts` 当前约 136 行。
 - `src/components/workflow/canvas-persistence/use-canvas-persistence.ts` 当前约 327 行。
+- `src/components/workflow/canvas-interactions/use-canvas-shortcuts.ts` 当前约 148 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
-- `WorkflowCanvas.tsx` 仍承担 shell、交互和图片操作调度等大量职责；assets / history 列表面板状态、hydration helpers 和 persistence 主链路已不再堆在壳子内。
+- `WorkflowCanvas.tsx` 仍承担 shell、拖拽/框选/连线/分组移动和图片操作调度等大量职责；assets / history 列表面板状态、hydration helpers、persistence 主链路和 keyboard shortcuts 已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 5B 允许修改：
+Phase 6A 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-persistence/*`
-- `scripts/verify-canvas-project-persistence.mjs`
+- `src/components/workflow/canvas-interactions/use-canvas-shortcuts.ts`
 
-Phase 5B 禁止修改：
+Phase 6A 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
@@ -67,30 +69,32 @@ Phase 5B 禁止修改：
 - history / undo / redo 语义
 - selection / drag / overlay / notice 行为
 - project document schema
+- 节点拖拽 / 框选 / 连线 / 分组移动主逻辑
 
 ## Current Phase Acceptance
 
-Phase 5B 完成标准：
+Phase 6A 完成标准：
 
-- `use-canvas-persistence.ts` 维护 `saveWorkflow`、`persistProjectDocumentToServer`、恢复 effect、server/local fallback、local fallback backfill 和 auto-save effect。
-- `WorkflowCanvas.tsx` 只消费 `lastSavedAt`、`setLastSavedAt`、`saveWorkflow`、`persistProjectDocumentToServer`。
-- `scripts/verify-canvas-project-persistence.mjs` 改为检查 persistence hook 中的保存 / 加载主流程标记和 fallback 顺序。
-- 保存 / 加载 / 自动保存行为等价。
-- stable image source hydration 不倒退。
+- `use-canvas-shortcuts.ts` 维护全局 `keydown` 监听。
+- undo / redo 快捷键仍通过 `getCanvasHistoryKeyboardIntent` 进入 `undoCanvasAction` / `redoCanvasAction`。
+- 图片节点聚焦快捷键仍清理浮层菜单并调用 `focusImageNodeOnCanvas`。
+- Delete / Backspace 删除节点或连线时，仍同步清理引用、groups、asset refs，并写入 history。
+- `WorkflowCanvas.tsx` 只传入当前 selection、snapshot、history 和 UI 清理入口。
+- 拖拽、框选、连线、分组移动主逻辑未迁移。
 - 不触碰 Agent / provider / API。
-- Phase 5B 验证通过。
+- Phase 6A 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 6 - Extract Canvas Interactions
+下一 Phase：Phase 6B - Extract Next Canvas Interaction Hook
 
 目标：
 
-- 把选区、框选、节点拖拽、连线、分组拖拽、快捷键逐步拆成独立 hooks。
+- 在快捷键 hook 已抽离后，继续从选区、框选、节点拖拽、连线、分组拖拽中选择一个最小高内聚链路拆出。
 - 保持 selection、drag、edge reference、group movement 和 undo / redo 行为等价。
 - 不触碰 Agent / provider / API。
 
-Phase 6 预计白名单：
+Phase 6B 预计白名单：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
@@ -98,7 +102,7 @@ Phase 6 预计白名单：
 - `src/components/workflow/canvas-state/*`
 - 必要时更新 interaction / canvas history 相关验证脚本
 
-Phase 6 验证：
+Phase 6B 验证：
 
 ```bash
 git diff --check
@@ -348,3 +352,37 @@ node scripts/verify-workflow-canvas-closeout-audit.mjs
 
 - 等 Min 确认后进入 Phase 6 - Extract Canvas Interactions。
 - Phase 6 风险高于 Phase 5，需要优先保护 selection、drag、edge reference、group movement 和 undo / redo 行为。
+
+### Phase 6A - Extract Canvas Shortcuts
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-interactions/use-canvas-shortcuts.ts`。
+- 将全局 `keydown` effect 从 `WorkflowCanvas.tsx` 移入 `useCanvasShortcuts`。
+- undo / redo 快捷键仍通过 `getCanvasHistoryKeyboardIntent`，并保持 editable target 不触发画布历史。
+- 图片节点聚焦快捷键仍按原顺序读取 selection、清理浮层菜单、调用 `focusImageNodeOnCanvas`。
+- Delete / Backspace 删除节点或连线时，仍同步移除边引用、清理 text node reference 状态、清理 groups / asset refs，并通过 `applyCanvasStateChange` 写入 history。
+- `WorkflowCanvas.tsx` 只保留两个 UI 清理回调，并把 snapshot、selection、nodes refs 和动作入口传给 hook。
+- `WorkflowCanvas.tsx` 从约 8554 行降到约 8494 行。
+- `use-canvas-shortcuts.ts` 当前约 148 行。
+- 未迁移节点拖拽、框选、连线、分组移动主逻辑。
+- 未修改 operation / executor。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API。
+
+验证结果：
+
+- `git diff --check` 通过。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-groups.mjs` 通过。
+- `node scripts\verify-node-snapping.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 6B。
+- Phase 6B 继续只选一个交互链路拆分，不一次性动拖拽、框选、连线和分组移动全部逻辑。
