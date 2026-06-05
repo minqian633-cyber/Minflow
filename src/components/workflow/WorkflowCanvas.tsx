@@ -15,11 +15,9 @@ import {
   type EdgeChange,
   type EdgeProps,
   type EdgeTypes,
-  type NodeChange,
   type NodeTypes,
   type OnNodeDrag,
   type NodeMouseHandler,
-  type OnSelectionChangeParams,
 } from "@xyflow/react";
 import { Bell, ChevronDown, Eye, EyeOff, Link2, Settings2, Share2, UserCircle, X } from "lucide-react";
 import WorkflowNode from "./WorkflowNode";
@@ -34,6 +32,7 @@ import { useHistoryPanel } from "./canvas-panels/use-history-panel";
 import { useCanvasGroupDragging } from "./canvas-interactions/use-canvas-group-dragging";
 import { useCanvasShortcuts } from "./canvas-interactions/use-canvas-shortcuts";
 import { useEdgeConnections } from "./canvas-interactions/use-edge-connections";
+import { useSelectionDrag } from "./canvas-interactions/use-selection-drag";
 import { CanvasStage } from "./canvas-shell/CanvasStage";
 import { CanvasControls } from "./canvas-shell/CanvasToolbarComponents";
 import { EmptyState } from "./canvas-shell/EmptyState";
@@ -83,8 +82,6 @@ import {
   shouldClearRedrawModeOnPaneClick,
   shouldOpenAddMenuForPaneClick,
   shouldPreserveActiveEditSelectionOnPaneClick,
-  shouldPreserveSelectionForActiveEditMode,
-  shouldRestoreActiveEditSelectionOnEmptySelection,
 } from "./canvas-selection";
 import type { ExpandAspectPreset, ExpandMargins, ExpandRect, ExpandSize } from "./expand/expand-geometry";
 import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
@@ -357,34 +354,6 @@ type NodeSnapDragContext = {
   lastGuideSignature?: string;
 };
 
-type SelectionScreenRect = {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-};
-
-type SelectionNodeScreenRect = {
-  nodeId: string;
-  rect: SelectionScreenRect;
-};
-
-type SelectionDragContext = {
-  pointerId: number;
-  start: { x: number; y: number };
-  current: { x: number; y: number };
-  active: boolean;
-  nodeScreenRects?: SelectionNodeScreenRect[];
-  lastNodeIds?: string[];
-  lastEdgeIds?: string[];
-};
-
-type SelectionDragSnapshot = {
-  nodeIds: string[];
-  edgeIds: string[];
-  changed: boolean;
-};
-
 function isEditableEventTarget(target: EventTarget | null) {
   return isCanvasEditableEventTarget(target);
 }
@@ -412,91 +381,6 @@ function getFloatingMenuPosition(point: { x: number; y: number }, size: { width:
     x: Math.min(Math.max(point.x, padding), maxX),
     y: Math.min(Math.max(point.y, padding), maxY),
   };
-}
-
-function getSelectionDragRect(selectionDrag: SelectionDragContext | null): SelectionScreenRect | null {
-  if (!selectionDrag?.active) return null;
-
-  const { start, current } = selectionDrag;
-  return {
-    left: Math.min(start.x, current.x),
-    top: Math.min(start.y, current.y),
-    right: Math.max(start.x, current.x),
-    bottom: Math.max(start.y, current.y),
-  };
-}
-
-function doScreenRectsIntersect(
-  first: { left: number; top: number; right: number; bottom: number },
-  second: { left: number; top: number; right: number; bottom: number }
-) {
-  return first.left <= second.right && first.right >= second.left && first.top <= second.bottom && first.bottom >= second.top;
-}
-
-function getNodeElementById(nodeId: string) {
-  const escapedNodeId = CSS.escape(nodeId);
-  return document.querySelector<HTMLElement>(`.react-flow__node[data-id="${escapedNodeId}"]`);
-}
-
-function getNodeScreenRects(nodes: WorkflowCanvasNode[]): SelectionNodeScreenRect[] {
-  const nodeScreenRects: SelectionNodeScreenRect[] = [];
-
-  for (const node of nodes) {
-    if (node.hidden) continue;
-
-    const nodeElement = getNodeElementById(node.id);
-    if (!nodeElement) continue;
-
-    const nodeRect = getNodeVisualRect(nodeElement, node);
-    if (nodeRect.width <= 0 || nodeRect.height <= 0) continue;
-
-    nodeScreenRects.push({
-      nodeId: node.id,
-      rect: {
-        left: nodeRect.left,
-        top: nodeRect.top,
-        right: nodeRect.left + nodeRect.width,
-        bottom: nodeRect.top + nodeRect.height,
-      },
-    });
-  }
-
-  return nodeScreenRects;
-}
-
-function getNodeIdsInsideScreenRect(nodeScreenRects: SelectionNodeScreenRect[], rect: SelectionScreenRect) {
-  const nodeIds: string[] = [];
-
-  for (const nodeScreenRect of nodeScreenRects) {
-    if (doScreenRectsIntersect(rect, nodeScreenRect.rect)) {
-      nodeIds.push(nodeScreenRect.nodeId);
-    }
-  }
-
-  return nodeIds;
-}
-
-function getEdgeIdsConnectedToSelectedNodes(edges: WorkflowCanvasEdge[], selectedNodeIds: ReadonlySet<string>) {
-  const edgeIds: string[] = [];
-
-  for (const edge of edges) {
-    if (selectedNodeIds.has(edge.source) || selectedNodeIds.has(edge.target)) {
-      edgeIds.push(edge.id);
-    }
-  }
-
-  return edgeIds;
-}
-
-function areStringArraysEqual(first: readonly string[] | undefined, second: readonly string[] | undefined) {
-  if (first === second) return true;
-  if (!first || !second || first.length !== second.length) return false;
-
-  for (let index = 0; index < first.length; index += 1) {
-    if (first[index] !== second[index]) return false;
-  }
-
-  return true;
 }
 
 function getNodeImageFileName(node: WorkflowCanvasNode, params: WorkflowImageParams) {
@@ -2446,34 +2330,6 @@ function clearInterruptedImageGeneration(node: WorkflowCanvasNode, message: stri
   };
 }
 
-function getNodeVisualRect(nodeElement: HTMLElement, selectedNode: WorkflowCanvasNode) {
-  const baseRect = nodeElement.getBoundingClientRect();
-  let left = baseRect.left;
-  let top = baseRect.top;
-  let right = baseRect.right;
-  let bottom = baseRect.bottom;
-
-  if (selectedNode.data.kind === "text") {
-    const textArea = nodeElement.querySelector("textarea");
-    if (textArea instanceof HTMLElement) {
-      const textRect = textArea.getBoundingClientRect();
-      left = Math.min(left, textRect.left);
-      top = Math.min(top, textRect.top);
-      right = Math.max(right, textRect.right);
-      bottom = Math.max(bottom, textRect.bottom);
-    }
-  }
-
-  return {
-    left,
-    top,
-    right,
-    bottom,
-    width: right - left,
-    height: bottom - top,
-  };
-}
-
 function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const router = useRouter();
   const reactFlow = useReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>();
@@ -2487,7 +2343,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<string[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
-  const [selectionDragActive, setSelectionDragActive] = useState(false);
   const [activeRedrawNodeId, setActiveRedrawNodeId] = useState<string | null>(null);
   const [activeExpandNodeId, setActiveExpandNodeId] = useState<string | null>(null);
   const [activeCropNodeId, setActiveCropNodeId] = useState<string | null>(null);
@@ -2558,9 +2413,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   });
   const nodeDragSnapshotRef = useRef<CanvasSnapshot | null>(null);
   const nodeSnapDragRef = useRef<NodeSnapDragContext | null>(null);
-  const selectionDragRef = useRef<SelectionDragContext | null>(null);
-  const skipSelectionChangeAfterDragRef = useRef(false);
-  const skipSelectionChangeAfterDragTimerRef = useRef<number | null>(null);
   const lastCanvasPointerRef = useRef<{ x: number; y: number } | null>(null);
   const pasteSerialRef = useRef(0);
   const skipNextPaneClickRef = useRef(false);
@@ -3710,10 +3562,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       if (noticeTimerRef.current !== null) {
         window.clearTimeout(noticeTimerRef.current);
         noticeTimerRef.current = null;
-      }
-      if (skipSelectionChangeAfterDragTimerRef.current !== null) {
-        window.clearTimeout(skipSelectionChangeAfterDragTimerRef.current);
-        skipSelectionChangeAfterDragTimerRef.current = null;
       }
       assetObjectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
       assetObjectUrlsRef.current.clear();
@@ -5295,11 +5143,75 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice(`已保存 ${assets.length} 个历史结果到资产库。`);
   }, [clearAssetListCache, clearHistoryListCache, historyItems, refreshAssets, refreshHistory, selectedHistoryIds, setSelectedHistoryIds, showNotice]);
 
+  const applyCanvasSelectionState = useCallback(
+    (nodeIds: string[], edgeIds: string[]) => {
+      const selectedNodeIdSet = new Set(nodeIds);
+      const selectedEdgeIdSet = new Set(edgeIds);
+      const nextSelection = createCanvasSelectionSnapshot(nodeIds, edgeIds);
+
+      selectionRef.current = nextSelection;
+      setSelectedNodeIds(nodeIds);
+      setSelectedEdgeIds(edgeIds);
+      setSelectedNodeId(nextSelection.selectedNodeId);
+      setSelectedGroupId(null);
+
+      setNodes((current) => {
+        let changed = false;
+        const nextNodes = current.map((node) => {
+          const selected = selectedNodeIdSet.has(node.id);
+          if (node.selected === selected) return node;
+          changed = true;
+          return { ...node, selected };
+        });
+
+        if (changed) nodesRef.current = nextNodes;
+        return changed ? nextNodes : current;
+      });
+
+      setEdges((current) => {
+        let changed = false;
+        const nextEdges = current.map((edge) => {
+          const selected = selectedEdgeIdSet.has(edge.id);
+          if (edge.selected === selected) return edge;
+          changed = true;
+          return { ...edge, selected };
+        });
+
+        if (changed) edgesRef.current = nextEdges;
+        return changed ? nextEdges : current;
+      });
+    },
+    [setEdges, setNodes]
+  );
+
+  const {
+    selectionDragActive,
+    shouldIgnoreSelectionOnlyChanges,
+    handleSelectionPointerDownCapture,
+    handleSelectionPointerMoveCapture,
+    handleSelectionPointerUpCapture,
+    handleSelectionPointerCancelCapture,
+    onWorkflowNodesChange,
+    onSelectionChange,
+    onSelectionEnd,
+  } = useSelectionDrag({
+    activeImageEditNodeId: activeImageEditModeState.activeNodeId,
+    nodesRef,
+    edgesRef,
+    selectionRef,
+    onNodesChange,
+    applyCanvasSelectionState,
+    getBlankCanvasGroupIdAtClientPoint,
+    startCanvasGroupDrag,
+    setSelectedNodeIds,
+    setSelectedEdgeIds,
+    setSelectedNodeId,
+    setSelectedGroupId,
+  });
+
   const onEdgesChange = useCallback(
     (changes: EdgeChange<WorkflowCanvasEdge>[]) => {
-      const selectionDrag = selectionDragRef.current;
-      const onlySelectionChanges = changes.every((change) => change.type === "select");
-      if (selectionDrag?.active && onlySelectionChanges) return;
+      if (shouldIgnoreSelectionOnlyChanges(changes)) return;
 
       const before = getCurrentCanvasSnapshot();
       const nextEdges = applyEdgeChanges(changes, before.edges);
@@ -5329,7 +5241,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         before
       );
     },
-    [applyCanvasStateChange, getCurrentCanvasSnapshot, setEdges]
+    [applyCanvasStateChange, getCurrentCanvasSnapshot, setEdges, shouldIgnoreSelectionOnlyChanges]
   );
 
   const deleteEdgeById = useCallback(
@@ -5421,47 +5333,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice,
   });
 
-  const applyCanvasSelectionState = useCallback(
-    (nodeIds: string[], edgeIds: string[]) => {
-      const selectedNodeIdSet = new Set(nodeIds);
-      const selectedEdgeIdSet = new Set(edgeIds);
-      const nextSelection = createCanvasSelectionSnapshot(nodeIds, edgeIds);
-
-      selectionRef.current = nextSelection;
-      setSelectedNodeIds(nodeIds);
-      setSelectedEdgeIds(edgeIds);
-      setSelectedNodeId(nextSelection.selectedNodeId);
-      setSelectedGroupId(null);
-
-      setNodes((current) => {
-        let changed = false;
-        const nextNodes = current.map((node) => {
-          const selected = selectedNodeIdSet.has(node.id);
-          if (node.selected === selected) return node;
-          changed = true;
-          return { ...node, selected };
-        });
-
-        if (changed) nodesRef.current = nextNodes;
-        return changed ? nextNodes : current;
-      });
-
-      setEdges((current) => {
-        let changed = false;
-        const nextEdges = current.map((edge) => {
-          const selected = selectedEdgeIdSet.has(edge.id);
-          if (edge.selected === selected) return edge;
-          changed = true;
-          return { ...edge, selected };
-        });
-
-        if (changed) edgesRef.current = nextEdges;
-        return changed ? nextEdges : current;
-      });
-    },
-    [setEdges, setNodes]
-  );
-
   const focusImageNodeOnCanvas = useCallback(
     (node: WorkflowCanvasNode) => {
       if (node.data.kind !== "image") return;
@@ -5510,171 +5381,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     },
     [applyCanvasSelectionState, focusImageNodeOnCanvas, showNotice]
   );
-
-  const getPreciseSelectionDragSnapshot = useCallback((): SelectionDragSnapshot | null => {
-    const selectionDrag = selectionDragRef.current;
-    if (!selectionDrag) return null;
-
-    const selectionRect = getSelectionDragRect(selectionDrag);
-    if (!selectionRect) return null;
-
-    const nodeScreenRects = selectionDrag.nodeScreenRects ?? getNodeScreenRects(nodesRef.current);
-    selectionDrag.nodeScreenRects = nodeScreenRects;
-
-    const nodeIds = getNodeIdsInsideScreenRect(nodeScreenRects, selectionRect);
-    if (areStringArraysEqual(selectionDrag.lastNodeIds, nodeIds) && selectionDrag.lastEdgeIds) {
-      return {
-        nodeIds: selectionDrag.lastNodeIds ?? nodeIds,
-        edgeIds: selectionDrag.lastEdgeIds,
-        changed: false,
-      };
-    }
-
-    const selectedNodeIdSet = new Set(nodeIds);
-    const edgeIds = getEdgeIdsConnectedToSelectedNodes(edgesRef.current, selectedNodeIdSet);
-    const changed = !areStringArraysEqual(selectionDrag.lastNodeIds, nodeIds) || !areStringArraysEqual(selectionDrag.lastEdgeIds, edgeIds);
-    selectionDrag.lastNodeIds = nodeIds;
-    selectionDrag.lastEdgeIds = edgeIds;
-
-    return {
-      nodeIds,
-      edgeIds,
-      changed,
-    };
-  }, []);
-
-  const handleSelectionPointerDownCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button === 0 && event.isPrimary && !event.ctrlKey) {
-      const target = event.target instanceof Element ? event.target : null;
-      if (!target?.closest(".nodrag, .nopan, .nokey, .react-flow__node")) {
-        const groupId = getBlankCanvasGroupIdAtClientPoint(event.clientX, event.clientY);
-        if (groupId) {
-          event.preventDefault();
-          event.stopPropagation();
-          startCanvasGroupDrag(groupId, event.pointerId, event.clientX, event.clientY);
-          return;
-        }
-      }
-    }
-
-    if (event.button !== 0 || !event.ctrlKey || !event.isPrimary) return;
-    if (event.target instanceof Element && event.target.closest(".nokey")) return;
-
-    const point = { x: event.clientX, y: event.clientY };
-    selectionDragRef.current = {
-      pointerId: event.pointerId,
-      start: point,
-      current: point,
-      active: false,
-    };
-  }, [getBlankCanvasGroupIdAtClientPoint, startCanvasGroupDrag]);
-
-  const handleSelectionPointerMoveCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    const selectionDrag = selectionDragRef.current;
-    if (!selectionDrag || selectionDrag.pointerId !== event.pointerId) return;
-
-    selectionDrag.current = { x: event.clientX, y: event.clientY };
-    if (!selectionDrag.active) {
-      const nextActive = Math.hypot(selectionDrag.current.x - selectionDrag.start.x, selectionDrag.current.y - selectionDrag.start.y) > 1;
-      selectionDrag.active = nextActive;
-      if (nextActive) {
-        setSelectionDragActive(true);
-      }
-    }
-  }, []);
-
-  const handleSelectionPointerUpCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    const pointerId = event.pointerId;
-    window.setTimeout(() => {
-      if (selectionDragRef.current?.pointerId === pointerId) {
-        selectionDragRef.current = null;
-        setSelectionDragActive(false);
-      }
-    }, 0);
-  }, []);
-
-  const handleSelectionPointerCancelCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (selectionDragRef.current?.pointerId === event.pointerId) {
-      selectionDragRef.current = null;
-      setSelectionDragActive(false);
-    }
-  }, []);
-
-  const onSelectionEnd = useCallback(() => {
-    const preciseSelection = getPreciseSelectionDragSnapshot();
-    if (preciseSelection) {
-      if (skipSelectionChangeAfterDragTimerRef.current !== null) {
-        window.clearTimeout(skipSelectionChangeAfterDragTimerRef.current);
-      }
-      skipSelectionChangeAfterDragRef.current = true;
-      skipSelectionChangeAfterDragTimerRef.current = window.setTimeout(() => {
-        skipSelectionChangeAfterDragRef.current = false;
-        skipSelectionChangeAfterDragTimerRef.current = null;
-      }, 120);
-      applyCanvasSelectionState(preciseSelection.nodeIds, preciseSelection.edgeIds);
-    }
-    selectionDragRef.current = null;
-    setSelectionDragActive(false);
-  }, [applyCanvasSelectionState, getPreciseSelectionDragSnapshot]);
-
-  const onWorkflowNodesChange = useCallback(
-    (changes: NodeChange<WorkflowCanvasNode>[]) => {
-      const selectionDrag = selectionDragRef.current;
-      const onlySelectionChanges = changes.every((change) => change.type === "select");
-      if (selectionDrag?.active && onlySelectionChanges) return;
-
-      const activeImageEditNodeId = activeImageEditModeState.activeNodeId;
-      const shouldPreserveActiveSelection = shouldPreserveSelectionForActiveEditMode(activeImageEditNodeId, changes);
-      const nextChanges =
-        shouldPreserveActiveSelection
-          ? changes.map((change) =>
-              change.type === "select" && change.id === activeImageEditNodeId && !change.selected
-                ? { ...change, selected: true }
-                : change
-            )
-          : changes;
-
-      onNodesChange(nextChanges);
-    },
-    [activeImageEditModeState.activeNodeId, onNodesChange]
-  );
-
-  const onSelectionChange = useCallback(({ nodes: selectedNodes, edges: selectedEdges }: OnSelectionChangeParams<WorkflowCanvasNode, WorkflowCanvasEdge>) => {
-    const preciseSelection = getPreciseSelectionDragSnapshot();
-    if (preciseSelection) {
-      return;
-    }
-
-    if (skipSelectionChangeAfterDragRef.current) {
-      skipSelectionChangeAfterDragRef.current = false;
-      if (skipSelectionChangeAfterDragTimerRef.current !== null) {
-        window.clearTimeout(skipSelectionChangeAfterDragTimerRef.current);
-        skipSelectionChangeAfterDragTimerRef.current = null;
-      }
-      return;
-    }
-
-    const nodeIds = selectedNodes.map((node) => node.id);
-    const edgeIds = selectedEdges.map((edge) => edge.id);
-    const activeImageEditNodeId = activeImageEditModeState.activeNodeId;
-    if (shouldRestoreActiveEditSelectionOnEmptySelection(activeImageEditNodeId, nodeIds, edgeIds)) {
-      const restoredNodeIds = [activeImageEditNodeId];
-      const nextSelection = createCanvasSelectionSnapshot(restoredNodeIds, []);
-      selectionRef.current = nextSelection;
-      setSelectedNodeIds(nextSelection.selectedNodeIds);
-      setSelectedEdgeIds(nextSelection.selectedEdgeIds);
-      setSelectedNodeId(nextSelection.selectedNodeId);
-      setSelectedGroupId(null);
-      return;
-    }
-
-    const nextSelection = createCanvasSelectionSnapshot(nodeIds, edgeIds);
-    selectionRef.current = nextSelection;
-    setSelectedNodeIds(nextSelection.selectedNodeIds);
-    setSelectedEdgeIds(nextSelection.selectedEdgeIds);
-    setSelectedNodeId(nextSelection.selectedNodeId);
-    setSelectedGroupId(null);
-  }, [activeImageEditModeState.activeNodeId, getPreciseSelectionDragSnapshot]);
 
   const onNodeClick = useCallback<NodeMouseHandler<WorkflowCanvasNode>>((event, node) => {
     setSelectedGroupId(null);
