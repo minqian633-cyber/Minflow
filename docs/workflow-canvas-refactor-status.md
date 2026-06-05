@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 6D - Extract Selection Drag
+当前 Phase：Phase 6E - Extract Node Dragging
 
 当前状态：
 
@@ -29,18 +29,19 @@
 - 已抽离新增连线执行链路到 `use-edge-connections.ts`，包括 connect start/end refs、已有节点连接提交、上游引用同步和引用菜单打开入口。
 - 已抽离分组拖拽执行链路到 `use-canvas-group-dragging.ts`，包括 group drag ref、pointer move/up/cancel 监听、组内节点位移和 history commit。
 - 已抽离框选 / 选择拖拽执行链路到 `use-selection-drag.ts`，包括 selection drag ref、pointer capture、精确框选快照、selectionEnd / selectionChange 同步和 selection-only changes 抑制。
+- 已抽离节点拖拽执行链路到 `use-node-dragging.ts`，包括普通拖拽 history commit、单节点 snap guides、Alt 拖拽复制预览和复制提交。
 - `WorkflowCanvas.tsx` 仍保留使用资产、删除资产、历史项使用、保存到资产等画布业务动作入口，未在本阶段迁移执行语义。
 - `WorkflowCanvas.tsx` 仍保留当前 document 创建入口、导入 JSON 的显式保存动作、项目入口动作和画布业务动作。
-- `WorkflowCanvas.tsx` 仍保留节点拖拽、删除/修改连线主逻辑，Phase 6D 只迁移框选 / 选择拖拽链路。
+- `WorkflowCanvas.tsx` 仍保留删除/修改连线和图片操作调度等主逻辑，Phase 6E 只迁移节点拖拽链路。
 - 未修改画布行为。
 - 未修改 operation / executor。
 - 未修改 history / undo / redo。
-- 未修改 selection / node drag / overlay / notice 行为。
+- 未修改 selection / overlay / notice 行为；节点拖拽语义保持等价。
 - 不触碰 Agent / provider / API。
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 8044 行。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 7723 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
 - `src/components/workflow/canvas-core/canvas-snapshot-controller.ts` 当前约 73 行。
 - `src/components/workflow/canvas-panels/use-assets-panel.ts` 当前约 164 行。
@@ -51,18 +52,19 @@
 - `src/components/workflow/canvas-interactions/use-edge-connections.ts` 当前约 146 行。
 - `src/components/workflow/canvas-interactions/use-canvas-group-dragging.ts` 当前约 133 行。
 - `src/components/workflow/canvas-interactions/use-selection-drag.ts` 当前约 391 行。
+- `src/components/workflow/canvas-interactions/use-node-dragging.ts` 当前约 434 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
-- `WorkflowCanvas.tsx` 仍承担 shell、节点拖拽、删除连线和图片操作调度等大量职责；assets / history 列表面板状态、hydration helpers、persistence 主链路、keyboard shortcuts、新增连线链路、分组拖拽链路和框选 / 选择拖拽链路已不再堆在壳子内。
+- `WorkflowCanvas.tsx` 仍承担 shell、删除连线和图片操作调度等大量职责；assets / history 列表面板状态、hydration helpers、persistence 主链路、keyboard shortcuts、新增连线链路、分组拖拽链路、框选 / 选择拖拽链路和节点拖拽链路已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 6D 允许修改：
+Phase 6E 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-interactions/use-selection-drag.ts`
+- `src/components/workflow/canvas-interactions/use-node-dragging.ts`
 
-Phase 6D 禁止修改：
+Phase 6E 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
@@ -73,43 +75,41 @@ Phase 6D 禁止修改：
 - API route
 - operation / executor 文件
 - history / undo / redo 语义
-- selection 语义 / node drag / overlay / notice 行为
+- selection / overlay / notice 行为
 - project document schema
-- 节点拖拽 / 删除或修改连线主逻辑
+- 删除或修改连线主逻辑
 
 ## Current Phase Acceptance
 
-Phase 6D 完成标准：
+Phase 6E 完成标准：
 
-- `use-selection-drag.ts` 维护框选 pointer capture、selection drag active state 和精确框选快照。
-- Ctrl + drag 框选仍使用 React Flow `selectionKeyCode="Control"` 和 `SelectionMode.Partial` 语义。
-- 框选期间 nodes / edges selection-only changes 仍被抑制，避免 React Flow 中间态覆盖精确框选结果。
-- `onSelectionEnd` 仍通过 `applyCanvasSelectionState` 写回节点 / 边 selection，不写入 history。
-- active image edit 的空 selection 恢复逻辑仍保留。
-- `WorkflowCanvas.tsx` 只保留 selection state 应用入口和 hook 参数。
-- 节点拖拽、删除/修改连线主逻辑未迁移。
+- `use-node-dragging.ts` 维护普通节点拖拽、snap guides、Alt 拖拽复制预览和复制提交。
+- 单节点拖拽仍通过 `calculateNodeSnap` / `createNodeSnapTargets` 计算吸附，拖拽结束仍写入 `"移动节点"` history。
+- 多节点普通拖拽仍不启用 snap guides。
+- Alt 拖拽复制仍在移动不足阈值时恢复拖拽前快照，实际移动后通过 `applyCanvasStateChange` 写入 `"复制节点"` / `"复制多个节点"`。
+- `WorkflowCanvas.tsx` 只保留节点拖拽 hook 参数和 React Flow handler 接线。
+- 删除/修改连线主逻辑未迁移。
 - 不触碰 Agent / provider / API。
-- Phase 6D 验证通过。
+- Phase 6E 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 6E - Extract Next Canvas Interaction Hook
+下一 Phase：Phase 6F - Extract Edge Mutation Hook
 
 目标：
 
-- 在快捷键 hook、新增连线 hook、分组拖拽 hook 和框选 hook 已抽离后，继续从节点拖拽或删除 / 修改连线中选择一个最小高内聚链路拆出。
-- 保持 selection、drag、edge reference、group movement 和 undo / redo 行为等价。
+- 在快捷键 hook、新增连线 hook、分组拖拽 hook、框选 hook 和节点拖拽 hook 已抽离后，继续从删除 / 修改连线中选择最小高内聚链路拆出。
+- 保持 edge reference、selection 和 undo / redo 行为等价。
 - 不触碰 Agent / provider / API。
 
-Phase 6E 预计白名单：
+Phase 6F 预计白名单：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
 - `src/components/workflow/canvas-interactions/*`
-- `src/components/workflow/canvas-state/*`
 - 必要时更新 interaction / canvas history 相关验证脚本
 
-Phase 6E 验证：
+Phase 6F 验证：
 
 ```bash
 git diff --check
@@ -505,3 +505,44 @@ node scripts/verify-workflow-canvas-closeout-audit.mjs
 
 - 等 Min 确认后进入 Phase 6E。
 - Phase 6E 继续只选一个交互链路拆分，建议从节点拖拽开始，但需要继续小步处理 snap、Alt duplicate 和 history。
+
+### Phase 6E - Extract Node Dragging
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-interactions/use-node-dragging.ts`。
+- 将 `AltDragDuplicateSnapshot`、`NodeSnapDragContext`、普通拖拽 snapshot ref、snap drag ref 和 Alt 拖拽复制 ref 从 `WorkflowCanvas.tsx` 移入 `useNodeDragging`。
+- 将 `onNodeDragStart` / `onNodeDrag` / `onNodeDragStop` 从 `WorkflowCanvas.tsx` 移入 hook。
+- 普通拖拽仍在拖动开始时记录拖拽前快照，拖拽结束后通过 `commitCanvasHistory("移动节点", before, after)` 写入 history。
+- 单节点拖拽仍通过 `calculateNodeSnap` / `createNodeSnapTargets` 计算吸附，并由 hook 维护 `snapGuides`。
+- 多节点普通拖拽仍不启用 snap guides。
+- Alt 拖拽复制仍保留预览节点 / 预览边、移动不足阈值恢复快照、实际移动后写入 `"复制节点"` / `"复制多个节点"` 的语义。
+- `WorkflowCanvas.tsx` 只保留 `useNodeDragging` 参数和 React Flow handler 接线。
+- `WorkflowCanvas.tsx` 从约 8044 行降到约 7723 行。
+- `use-node-dragging.ts` 当前约 434 行。
+- 未迁移删除/修改连线主逻辑。
+- 未修改 operation / executor。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API。
+
+验证结果：
+
+- `git diff --check` 通过。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-groups.mjs` 通过。
+- `node scripts\verify-node-snapping.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- Playwright 临时 server 项目节点拖拽冒烟通过：预置两个文本节点，拖动一个节点后位置改变；`Ctrl+Z` 后节点回到原位；Alt 拖拽复制产生新节点；撤销后复制节点被移除；console/page/resource error 为空；临时项目已清理。
+
+项目保存：
+
+- 已创建 `.codex-runlogs/project-saves/20260605-185635`，保留最近两个保存点。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 6F。
+- Phase 6F 建议继续只选一个交互链路拆分，优先从删除/修改连线和上游引用同步中拆最小 hook。
