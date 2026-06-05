@@ -68,6 +68,7 @@ const executorSources = {
 };
 
 assertRequiredFiles([
+  "scripts/verify-workflow-canvas-closeout-audit.mjs",
   "scripts/verify-redraw-command-executor.mjs",
   "scripts/verify-redraw-closeout-audit.mjs",
   "scripts/verify-crop-command-executor.mjs",
