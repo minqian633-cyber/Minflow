@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type Dispatch, type DragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type Dispatch, type DragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type SetStateAction } from "react";
 import { useRouter } from "next/navigation";
 import {
   addEdge,
@@ -25,42 +25,21 @@ import {
   type FinalConnectionState,
   type NodeChange,
   type NodeTypes,
+  type OnConnectStartParams,
   type OnNodeDrag,
   type NodeMouseHandler,
-  type OnConnectStartParams,
   type OnSelectionChangeParams,
 } from "@xyflow/react";
-import {
-  Bell,
-  ChevronDown,
-  Download,
-  Eye,
-  EyeOff,
-  FileText,
-  Grid3X3,
-  Layers3,
-  Link2,
-  Map,
-  Moon,
-  Play,
-  Redo2,
-  Scan,
-  Send,
-  Settings2,
-  Share2,
-  Sun,
-  Type,
-  Undo2,
-  Ungroup,
-  UserCircle,
-  Video,
-  WandSparkles,
-  X,
-} from "lucide-react";
+import { Bell, ChevronDown, Eye, EyeOff, Link2, Settings2, Share2, UserCircle, X } from "lucide-react";
 import WorkflowNode from "./WorkflowNode";
 import LeftDock from "./LeftDock";
 import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
-import BottomPromptBar from "./BottomPromptBar";
+import { AddCanvasAssetsDialog, type AddCanvasAssetsDialogCandidate, type AddCanvasAssetsDialogState, type AddCanvasAssetsDialogStats } from "./canvas-panels/AddCanvasAssetsDialog";
+import { CanvasControls, CanvasGroupFrame, CanvasGroupToolbar, CanvasMultiSelectToolbar, CanvasSnapGuides } from "./canvas-shell/CanvasToolbarComponents";
+import { EmptyState } from "./canvas-shell/EmptyState";
+import { ImageNodeContextMenu } from "./canvas-shell/ImageNodeContextMenu";
+import { PromptPanelAnchor } from "./canvas-shell/PromptPanelAnchor";
+import { CANVAS_IMAGE_FOCUS_DURATION_MS, CANVAS_IMAGE_FOCUS_ZOOM, CANVAS_MAX_ZOOM, CANVAS_MIN_ZOOM, clampCanvasZoom, type WorkflowTheme } from "./canvas-shell/canvas-view-constants";
 import { executeCropCommand } from "./crop/crop-command-executor";
 import { planCropCommandDryRun } from "./crop/crop-command-dry-run";
 import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "./crop/crop-geometry";
@@ -161,7 +140,6 @@ import {
   findWorkflowCanvasGroupForNode,
   getCanvasItemsBounds,
   layoutCanvasItems,
-  type CanvasGroupBounds,
   type CanvasLayoutItem,
   type CanvasLayoutMode,
 } from "./canvas-groups";
@@ -213,7 +191,6 @@ import type {
   WorkflowDocument,
   WorkflowImageParams,
   WorkflowModal,
-  WorkflowNodeKind,
   WorkflowNodeParams,
   WorkflowNodeReference,
   WorkflowNodeRunHistoryEntry,
@@ -309,9 +286,6 @@ const NODE_IMAGE_EXPAND_EXIT_EVENT = "minflow:workflow-node-expand-exit";
 const NODE_IMAGE_CROP_SUBMIT_EVENT = "minflow:workflow-node-image-crop-submit";
 const NODE_IMAGE_CROP_EXIT_EVENT = "minflow:workflow-node-crop-exit";
 const CANVAS_GROUP_PADDING = 28;
-const CANVAS_GROUP_TOOLBAR_OFFSET = 18;
-const CANVAS_FLOATING_TOOLBAR_MIN_VISUAL_ZOOM = 0.88;
-const CANVAS_FLOATING_TOOLBAR_MAX_COUNTER_SCALE = 3.5;
 const CANVAS_LAYOUT_GAP = 72;
 const CODEX_RESULT_NODE_GAP = 76;
 const MODEL_REFERENCE_IMAGE_MAX_DIMENSION = 2048;
@@ -321,16 +295,8 @@ const MODEL_REFERENCE_IMAGE_QUALITY_STEPS = [0.9, 0.82, 0.74, 0.66];
 const REDRAW_PIXEL_LOCK_SOURCE_DATA_URL_MAX_CHARS = 18 * 1024 * 1024;
 const IMAGE_FRAME_MIN_RATIO = 9 / 16;
 const IMAGE_FRAME_MAX_RATIO = 2.15;
-const CANVAS_MIN_ZOOM = 0.05;
-const CANVAS_MAX_ZOOM = 1.8;
-const CANVAS_ZOOM_CONTROL_BASE = 100;
-const CANVAS_ZOOM_CONTROL_MIN = Math.round(CANVAS_MIN_ZOOM * CANVAS_ZOOM_CONTROL_BASE);
-const CANVAS_ZOOM_CONTROL_MAX = Math.round(CANVAS_MAX_ZOOM * CANVAS_ZOOM_CONTROL_BASE);
-const CANVAS_IMAGE_FOCUS_ZOOM = 1.15;
-const CANVAS_IMAGE_FOCUS_DURATION_MS = 320;
 const IMAGE_PROMPT_BOX_MIN_HEIGHT = 48;
 const IMAGE_PROMPT_BOX_MAX_HEIGHT = 280;
-type WorkflowTheme = "dark" | "light";
 type ImageContextMenuState = {
   nodeId: string;
   position: { x: number; y: number };
@@ -459,13 +425,6 @@ type HistoryListCacheEntry = {
   inFlightPromise?: Promise<void>;
 };
 
-const quickActions = [
-  { kind: "text" as const, label: "文字生视频", icon: Type },
-  { kind: "image" as const, label: "图片换背景", icon: WandSparkles },
-  { kind: "image" as const, label: "首尾帧生视频", icon: Video },
-  { kind: "image" as const, label: "我的工作流", icon: FileText },
-];
-
 function getClientPoint(event: MouseEvent | TouchEvent): { x: number; y: number } | null {
   if ("changedTouches" in event) {
     const touch = event.changedTouches[0];
@@ -486,14 +445,6 @@ function isImageFile(file: File): boolean {
 
 function shouldTrackNodeParamsHistory(params: Partial<WorkflowNodeParams>): boolean {
   return Object.keys(params).some((key) => key !== "prompt" && key !== "promptBoxHeight");
-}
-
-function clampCanvasZoom(zoom: number) {
-  return Math.min(CANVAS_MAX_ZOOM, Math.max(CANVAS_MIN_ZOOM, zoom));
-}
-
-function zoomToControlValue(zoom: number) {
-  return Math.round(clampCanvasZoom(zoom) * CANVAS_ZOOM_CONTROL_BASE);
 }
 
 function clampImagePromptBoxHeight(height: number) {
@@ -2577,586 +2528,6 @@ function TopBar({
   );
 }
 
-type CanvasControlsProps = {
-  edgeFlowEnabled: boolean;
-  minimapVisible: boolean;
-  theme: WorkflowTheme;
-  canUndo: boolean;
-  canRedo: boolean;
-  undoShortcutLabel: string;
-  redoShortcutLabel: string;
-  onToggleEdgeFlow: () => void;
-  onToggleMinimap: () => void;
-  onToggleTheme: () => void;
-  onUndo: () => void;
-  onRedo: () => void;
-};
-
-function CanvasControls({
-  edgeFlowEnabled,
-  minimapVisible,
-  theme,
-  canUndo,
-  canRedo,
-  undoShortcutLabel,
-  redoShortcutLabel,
-  onToggleEdgeFlow,
-  onToggleMinimap,
-  onToggleTheme,
-  onUndo,
-  onRedo,
-}: CanvasControlsProps) {
-  const reactFlow = useReactFlow();
-  const viewport = useViewport();
-  const zoom = zoomToControlValue(viewport.zoom);
-
-  return (
-    <div className="absolute bottom-3 left-16 z-30 flex items-center gap-1.5">
-      <div className="mf-toolbar flex h-[26px] items-center gap-1.5 rounded-full border border-white/10 bg-[#1d1d20]/90 px-2 text-zinc-400 shadow-lg backdrop-blur">
-        <button type="button" onClick={() => reactFlow.fitView({ padding: 0.24 })} className="rounded-full p-0.5 hover:bg-white/10 hover:text-white" title="适配视图">
-          <Map className="h-3 w-3" />
-        </button>
-        <button type="button" className="rounded-full p-0.5 hover:bg-white/10 hover:text-white" title="网格">
-          <Grid3X3 className="h-3 w-3" />
-        </button>
-        <button type="button" onClick={() => reactFlow.zoomTo(1)} className="rounded-full p-0.5 hover:bg-white/10 hover:text-white" title="重置缩放">
-          <Scan className="h-3 w-3" />
-        </button>
-        <input
-          aria-label="缩放"
-          type="range"
-          min={CANVAS_ZOOM_CONTROL_MIN}
-          max={CANVAS_ZOOM_CONTROL_MAX}
-          value={zoom}
-          onChange={(event) => {
-            const next = Number(event.target.value);
-            reactFlow.zoomTo(next / CANVAS_ZOOM_CONTROL_BASE);
-          }}
-          className="h-1 w-[52px] accent-[#1effc9]"
-        />
-      </div>
-      <button
-        type="button"
-        onClick={onUndo}
-        disabled={!canUndo}
-        className="mf-button flex h-[26px] w-[26px] items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-        title={`撤销 (${undoShortcutLabel})`}
-        aria-label="撤销"
-      >
-        <Undo2 className="h-3 w-3" />
-      </button>
-      <button
-        type="button"
-        onClick={onRedo}
-        disabled={!canRedo}
-        className="mf-button flex h-[26px] w-[26px] items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-        title={`重做 (${redoShortcutLabel})`}
-        aria-label="重做"
-      >
-        <Redo2 className="h-3 w-3" />
-      </button>
-      <button
-        type="button"
-        onClick={onToggleEdgeFlow}
-        className="mf-button flex h-[26px] w-[26px] items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white"
-        data-active={edgeFlowEnabled}
-        title={edgeFlowEnabled ? "关闭连线流光" : "开启连线流光"}
-        aria-pressed={edgeFlowEnabled}
-      >
-        <WandSparkles className="h-3 w-3" />
-      </button>
-      <button
-        type="button"
-        onClick={onToggleMinimap}
-        className="mf-button flex h-[26px] w-[26px] items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white"
-        data-active={minimapVisible}
-        title={minimapVisible ? "隐藏缩略图" : "显示缩略图"}
-        aria-pressed={minimapVisible}
-      >
-        {minimapVisible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-      </button>
-      <button
-        type="button"
-        onClick={onToggleTheme}
-        className="mf-button flex h-[26px] w-[26px] items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white"
-        title={theme === "dark" ? "切换亮色主题" : "切换暗色主题"}
-        aria-label={theme === "dark" ? "切换亮色主题" : "切换暗色主题"}
-      >
-        {theme === "dark" ? <Sun className="h-3 w-3" /> : <Moon className="h-3 w-3" />}
-      </button>
-    </div>
-  );
-}
-
-function CanvasSnapGuides({ guides, zoom }: { guides: NodeSnapGuide[]; zoom: number }) {
-  if (guides.length === 0) return null;
-
-  const lineSize = Math.max(1 / Math.max(zoom, 0.25), 0.6);
-
-  return (
-    <ViewportPortal>
-      <div className="pointer-events-none absolute left-0 top-0 z-[1000]">
-        {guides.map((guide, index) => {
-          const isVertical = guide.orientation === "vertical";
-          const length = Math.max(1, guide.end - guide.start);
-          const dashColor = "rgba(126, 255, 214, 0.72)";
-          const dashPattern = isVertical
-            ? `repeating-linear-gradient(to bottom, ${dashColor} 0, ${dashColor} 12px, transparent 12px, transparent 22px)`
-            : `repeating-linear-gradient(to right, ${dashColor} 0, ${dashColor} 12px, transparent 12px, transparent 22px)`;
-
-          return (
-            <div
-              key={`${guide.orientation}-${guide.position}-${index}`}
-              data-testid="node-snap-guide"
-              data-orientation={guide.orientation}
-              className="absolute shadow-[0_0_8px_rgba(126,255,214,0.32)]"
-              style={{
-                transform: isVertical
-                  ? `translate(${guide.position}px, ${guide.start}px)`
-                  : `translate(${guide.start}px, ${guide.position}px)`,
-                width: isVertical ? lineSize : length,
-                height: isVertical ? length : lineSize,
-                backgroundImage: dashPattern,
-              }}
-            />
-          );
-        })}
-      </div>
-    </ViewportPortal>
-  );
-}
-
-const layoutModeOptions: Array<{ mode: CanvasLayoutMode; label: string }> = [
-  { mode: "grid", label: "宫格布局" },
-  { mode: "horizontal", label: "水平布局" },
-  { mode: "vertical", label: "垂直布局" },
-];
-
-function CanvasLayoutMenuButton({ onLayout, size = "default" }: { onLayout: (mode: CanvasLayoutMode) => void; size?: "default" | "large" }) {
-  const [open, setOpen] = useState(false);
-  const isLarge = size === "large";
-
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.stopPropagation();
-          setOpen((current) => !current);
-        }}
-        className={`${isLarge ? "h-10 px-4 text-sm" : "h-8 px-3"} flex items-center gap-2 rounded-full text-zinc-200 transition hover:bg-white/10 hover:text-white`}
-      >
-        <Grid3X3 className={isLarge ? "h-[18px] w-[18px]" : "h-4 w-4"} />
-        <span>布局</span>
-        <ChevronDown className={`${isLarge ? "h-4 w-4" : "h-3.5 w-3.5"} text-zinc-500`} />
-      </button>
-      {open ? (
-        <div className="absolute left-0 top-[calc(100%+8px)] z-50 w-36 overflow-hidden rounded-xl border border-white/10 bg-[#242426]/98 p-1.5 text-xs text-zinc-200 shadow-[0_18px_48px_rgba(0,0,0,0.45)] backdrop-blur-xl">
-          {layoutModeOptions.map((option) => (
-            <button
-              key={option.mode}
-              type="button"
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                setOpen(false);
-                onLayout(option.mode);
-              }}
-              className="block w-full rounded-lg px-3 py-2.5 text-left transition hover:bg-white/10 hover:text-white"
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function CanvasFloatingToolbar({
-  bounds,
-  children,
-  size = "default",
-}: {
-  bounds: Pick<CanvasGroupBounds, "centerX" | "top">;
-  children: ReactNode;
-  size?: "default" | "large";
-}) {
-  const viewport = useViewport();
-  const counterScale = Math.min(
-    CANVAS_FLOATING_TOOLBAR_MAX_COUNTER_SCALE,
-    Math.max(1, CANVAS_FLOATING_TOOLBAR_MIN_VISUAL_ZOOM / Math.max(viewport.zoom, 0.001))
-  );
-
-  return (
-    <div
-      className={[
-        "nodrag nopan pointer-events-auto absolute z-[1200] flex w-max items-center border border-white/12 bg-[#202123]/96 font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl",
-        size === "large" ? "gap-2 rounded-[22px] px-4 py-2.5 text-sm" : "gap-1 rounded-[18px] px-3 py-2 text-[13px]",
-      ].join(" ")}
-      style={{
-        transform: `translate(${bounds.centerX}px, ${bounds.top - CANVAS_GROUP_TOOLBAR_OFFSET}px) translate(-50%, -100%) scale(${counterScale})`,
-        transformOrigin: "center bottom",
-      }}
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
-    >
-      {children}
-    </div>
-  );
-}
-
-function CanvasMultiSelectToolbar({
-  bounds,
-  onCreateAsset,
-  onCreateGroup,
-  onBatchDownload,
-  onLayout,
-}: {
-  bounds: CanvasGroupBounds;
-  onCreateAsset: () => void;
-  onCreateGroup: () => void;
-  onBatchDownload: () => void;
-  onLayout: (mode: CanvasLayoutMode) => void;
-}) {
-  return (
-    <CanvasFloatingToolbar bounds={bounds}>
-      <button type="button" onClick={onCreateAsset} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white">
-        <FileText className="h-4 w-4" />
-        <span>创建资产</span>
-      </button>
-      <button type="button" onClick={onCreateGroup} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white">
-        <Layers3 className="h-4 w-4" />
-        <span>打组</span>
-      </button>
-      <div className="mx-1 h-7 w-px bg-white/10" />
-      <button type="button" onClick={onBatchDownload} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white">
-        <Download className="h-4 w-4" />
-        <span>批量下载</span>
-      </button>
-      <div className="mx-1 h-7 w-px bg-white/10" />
-      <CanvasLayoutMenuButton onLayout={onLayout} />
-    </CanvasFloatingToolbar>
-  );
-}
-
-function CanvasGroupFrame({
-  group,
-  bounds,
-  selected,
-  onSelect,
-  onMovePointerDown,
-}: {
-  group: WorkflowCanvasGroup;
-  bounds: CanvasGroupBounds;
-  selected: boolean;
-  onSelect: () => void;
-  onMovePointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
-}) {
-  const dragHandleClassName = "nodrag nopan nokey pointer-events-auto absolute cursor-move";
-  const viewport = useViewport();
-  const labelCounterScale = Math.min(
-    CANVAS_FLOATING_TOOLBAR_MAX_COUNTER_SCALE,
-    Math.max(1, CANVAS_FLOATING_TOOLBAR_MIN_VISUAL_ZOOM / Math.max(viewport.zoom, 0.001))
-  );
-
-  return (
-    <div
-      className={[
-        "pointer-events-none absolute z-[400] rounded-2xl border bg-[rgba(128,128,128,0.22)] shadow-[0_0_34px_rgba(45,255,206,0.08)]",
-        selected ? "border-[#6fffe0]/55" : "border-[#58f6d3]/24",
-      ].join(" ")}
-      style={{
-        transform: `translate(${bounds.left}px, ${bounds.top}px)`,
-        width: bounds.width,
-        height: bounds.height,
-      }}
-    >
-      <div
-        aria-hidden="true"
-        className={`${dragHandleClassName} left-0 right-0 top-0 h-5 rounded-t-2xl`}
-        onPointerDown={onMovePointerDown}
-        onClick={(event) => {
-          event.stopPropagation();
-          onSelect();
-        }}
-      />
-      <div
-        aria-hidden="true"
-        className={`${dragHandleClassName} bottom-0 left-0 right-0 h-5 rounded-b-2xl`}
-        onPointerDown={onMovePointerDown}
-        onClick={(event) => {
-          event.stopPropagation();
-          onSelect();
-        }}
-      />
-      <div
-        aria-hidden="true"
-        className={`${dragHandleClassName} bottom-0 left-0 top-0 w-5 rounded-l-2xl`}
-        onPointerDown={onMovePointerDown}
-        onClick={(event) => {
-          event.stopPropagation();
-          onSelect();
-        }}
-      />
-      <div
-        aria-hidden="true"
-        className={`${dragHandleClassName} bottom-0 right-0 top-0 w-5 rounded-r-2xl`}
-        onPointerDown={onMovePointerDown}
-        onClick={(event) => {
-          event.stopPropagation();
-          onSelect();
-        }}
-      />
-      <button
-        type="button"
-        onPointerDown={onMovePointerDown}
-        onClick={(event) => {
-          event.stopPropagation();
-          onSelect();
-        }}
-        className="nodrag nopan nokey pointer-events-auto absolute left-1/2 top-0 max-w-[260px] -translate-x-1/2 -translate-y-1/2 cursor-move truncate rounded-full border border-white/12 bg-[#202123]/94 px-4 py-1.5 text-sm font-semibold text-zinc-200 shadow-[0_10px_30px_rgba(0,0,0,0.32)] backdrop-blur-xl transition hover:border-[#6fffe0]/45 hover:text-white"
-        style={{
-          transform: `translate(-50%, -50%) scale(${labelCounterScale})`,
-          transformOrigin: "center center",
-        }}
-        title={group.name}
-      >
-        {group.name}
-      </button>
-    </div>
-  );
-}
-
-function CanvasGroupToolbar({
-  group,
-  bounds,
-  onLayout,
-  onRunGroup,
-  onRename,
-  onUngroup,
-}: {
-  group: WorkflowCanvasGroup;
-  bounds: CanvasGroupBounds;
-  onLayout: (mode: CanvasLayoutMode) => void;
-  onRunGroup: () => void;
-  onRename: (name: string) => void;
-  onUngroup: () => void;
-}) {
-  const [draftName, setDraftName] = useState(group.name);
-
-  const commitName = useCallback(() => {
-    onRename(draftName);
-  }, [draftName, onRename]);
-
-  return (
-    <CanvasFloatingToolbar bounds={bounds} size="large">
-      <span className="mx-1 h-5 w-5 rounded-full border border-white/25 bg-white/10 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]" />
-      <div className="mx-1 h-8 w-px bg-white/10" />
-      <CanvasLayoutMenuButton onLayout={onLayout} size="large" />
-      <div className="mx-1 h-8 w-px bg-white/10" />
-      <button type="button" onClick={onRunGroup} className="flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm text-[#67ffd8] transition hover:bg-[#67ffd8]/10 hover:text-[#a7ffe9]">
-        <Play className="h-[18px] w-[18px]" />
-        <span>整组执行</span>
-      </button>
-      <div className="mx-1 h-8 w-px bg-white/10" />
-      <input
-        value={draftName}
-        onChange={(event) => setDraftName(event.target.value)}
-        onBlur={commitName}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.currentTarget.blur();
-          }
-        }}
-        onPointerDown={(event) => event.stopPropagation()}
-        className="h-10 w-52 rounded-full border border-transparent bg-white/[0.03] px-4 text-center text-sm font-semibold text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/10 focus:border-[#6fffe0]/50 focus:bg-black/20"
-        aria-label="组名"
-      />
-      <div className="mx-1 h-8 w-px bg-white/10" />
-      <button type="button" onClick={onUngroup} className="flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm text-zinc-200 transition hover:bg-white/10 hover:text-white">
-        <Ungroup className="h-[18px] w-[18px]" />
-        <span>解组</span>
-      </button>
-    </CanvasFloatingToolbar>
-  );
-}
-
-const canvasAssetGroupOptions: Array<{ key: CanvasAssetGroup | "all"; label: string }> = [
-  { key: "all", label: "全部" },
-  { key: "person", label: "人物" },
-  { key: "scene", label: "场景" },
-  { key: "object", label: "物品" },
-  { key: "style", label: "风格" },
-  { key: "other", label: "其他" },
-];
-
-type AddCanvasAssetsDialogStats = {
-  selectedCount: number;
-  imageCount: number;
-  addableCount: number;
-  skippedNonImage: number;
-  skippedUnstable: number;
-  duplicateCount: number;
-};
-
-type AddCanvasAssetsDialogCandidate = {
-  node: WorkflowCanvasNode;
-  source: CanvasAssetSource;
-};
-
-type AddCanvasAssetsDialogState = {
-  candidates: AddCanvasAssetsDialogCandidate[];
-  selectedCount: number;
-  imageCount: number;
-  skippedNonImage: number;
-  skippedUnstable: number;
-};
-
-function AddCanvasAssetsDialog({
-  group,
-  stats,
-  saving,
-  onGroupChange,
-  onClose,
-  onConfirm,
-}: {
-  group: CanvasAssetGroup | "all";
-  stats: AddCanvasAssetsDialogStats;
-  saving: boolean;
-  onGroupChange: (group: CanvasAssetGroup | "all") => void;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  const canAdd = group !== "all" && stats.addableCount > 0 && !saving;
-
-  return (
-    <div className="absolute inset-0 z-[1800] flex items-center justify-center bg-black/48 p-5 backdrop-blur-sm" onPointerDown={onClose}>
-      <section
-        className="mf-modal-panel w-[560px] max-w-full overflow-hidden rounded-2xl border border-white/12 bg-[#191a1c]/97 text-zinc-100 shadow-[0_34px_110px_rgba(0,0,0,0.62)] backdrop-blur-xl"
-        onPointerDown={(event) => event.stopPropagation()}
-      >
-        <header className="flex items-center justify-between border-b border-white/10 px-6 py-4">
-          <h3 className="text-base font-semibold">添加到现有资产</h3>
-          <button type="button" onClick={onClose} className="rounded-lg p-2 text-zinc-500 transition hover:bg-white/8 hover:text-white" aria-label="关闭">
-            <X className="h-4 w-4" />
-          </button>
-        </header>
-
-        <div className="px-6 py-5">
-          <div className="flex flex-wrap gap-2">
-            {canvasAssetGroupOptions.map((option) => (
-              <button
-                key={option.key}
-                type="button"
-                onClick={() => onGroupChange(option.key)}
-                className={[
-                  "rounded-full border px-4 py-2 text-sm font-medium transition",
-                  group === option.key
-                    ? "border-[#00d7aa]/35 bg-[#00d7aa]/18 text-[#35e9c5]"
-                    : "border-white/10 bg-black/10 text-zinc-400 hover:border-white/18 hover:text-white",
-                ].join(" ")}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.035] p-5">
-            <div className="grid grid-cols-2 gap-3 text-sm">
-              <div>
-                <p className="text-zinc-500">已选节点</p>
-                <p className="mt-1 text-lg font-semibold text-white">{stats.selectedCount}</p>
-              </div>
-              <div>
-                <p className="text-zinc-500">可添加图片</p>
-                <p className="mt-1 text-lg font-semibold text-[#67ffd8]">{stats.addableCount}</p>
-              </div>
-              <div>
-                <p className="text-zinc-500">图片节点</p>
-                <p className="mt-1 text-sm text-zinc-200">{stats.imageCount}</p>
-              </div>
-              <div>
-                <p className="text-zinc-500">已跳过</p>
-                <p className="mt-1 text-sm text-zinc-200">{stats.skippedNonImage + stats.skippedUnstable + stats.duplicateCount}</p>
-              </div>
-            </div>
-
-            <div className="mt-5 space-y-2 text-xs text-zinc-500">
-              {group === "all" ? <p className="text-amber-200/80">“全部”只用于查看候选，请选择人物、场景、物品、风格或其他后再添加。</p> : null}
-              {stats.skippedNonImage > 0 ? <p>已跳过 {stats.skippedNonImage} 个非图片节点。</p> : null}
-              {stats.skippedUnstable > 0 ? <p>部分图片缺少可保存的图片来源，已跳过 {stats.skippedUnstable} 个。</p> : null}
-              {stats.duplicateCount > 0 ? <p>已存在的资产已跳过 {stats.duplicateCount} 个。</p> : null}
-              {stats.imageCount === 0 ? <p>当前选区没有可添加的图片节点。</p> : null}
-            </div>
-          </div>
-        </div>
-
-        <footer className="flex justify-end gap-3 border-t border-white/10 px-6 py-4">
-          <button type="button" onClick={onClose} className="rounded-xl border border-white/12 px-4 py-2 text-sm text-zinc-300 transition hover:bg-white/8 hover:text-white">
-            取消
-          </button>
-          <button
-            type="button"
-            disabled={!canAdd}
-            onClick={onConfirm}
-            className="rounded-xl bg-white px-5 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:bg-zinc-600 disabled:text-zinc-300"
-          >
-            {saving ? "添加中..." : "添加"}
-          </button>
-        </footer>
-      </section>
-    </div>
-  );
-}
-
-function EmptyState({ onAddNode }: { onAddNode: (kind: WorkflowNodeKind) => void }) {
-  return (
-    <div className="pointer-events-auto absolute left-1/2 top-1/2 z-20 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-8 text-zinc-500">
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={() => onAddNode("image")}
-          className="rounded-lg bg-white/10 px-4 py-2 text-sm font-semibold text-white shadow-lg hover:bg-white/16"
-        >
-          双击屏幕
-        </button>
-        <span className="text-sm">画布自由生成</span>
-      </div>
-      <div className="flex flex-wrap justify-center gap-3">
-        {quickActions.map((action) => {
-          const Icon = action.icon;
-          return (
-            <button
-              type="button"
-              key={action.label}
-              onClick={() => onAddNode(action.kind)}
-              className="flex items-center gap-2 rounded-lg border border-white/10 bg-[#202126]/90 px-4 py-2 text-sm text-zinc-400 hover:bg-white/10 hover:text-white"
-            >
-              <Icon className="h-4 w-4" />
-              {action.label}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-type PromptPanelAnchorProps = {
-  selectedNode: WorkflowCanvasNode;
-  onUpdateParams: (params: Partial<WorkflowNodeParams>) => void;
-  onRunCheck: () => void;
-  onPickImage: () => void;
-  onRemoveReference: (sourceNodeId: string) => void;
-  onUpdatePromptHeight: (height: number) => void;
-};
-
-function getPromptPanelScale(zoom: number) {
-  return Math.min(1.24, Math.max(0.46, zoom * 1.1));
-}
-
 function findApiSettingsDefaultModel(tab: ApiSettingsTab, model: string) {
   const normalized = model.trim().toLowerCase();
   if (!normalized) return undefined;
@@ -3326,141 +2697,6 @@ function getNodeVisualRect(nodeElement: HTMLElement, selectedNode: WorkflowCanva
     width: right - left,
     height: bottom - top,
   };
-}
-
-function PromptPanelAnchor({ selectedNode, onUpdateParams, onRunCheck, onPickImage, onRemoveReference, onUpdatePromptHeight }: PromptPanelAnchorProps) {
-  const viewport = useViewport();
-  const [anchor, setAnchor] = useState<{ left: number; top: number; width: number; scale: number } | null>(null);
-
-  const updateAnchor = useCallback(() => {
-    const nodeElement = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${selectedNode.id}"]`);
-    if (!nodeElement) {
-      setAnchor(null);
-      return;
-    }
-
-    const rect = getNodeVisualRect(nodeElement, selectedNode);
-    const scale = getPromptPanelScale(viewport.zoom);
-    const width = Math.min(700, Math.max(320, (window.innerWidth - 96) / scale));
-    const visualWidth = width * scale;
-    const centeredLeft = rect.left + rect.width / 2;
-    const left = Math.min(Math.max(centeredLeft - visualWidth / 2, 16), Math.max(16, window.innerWidth - visualWidth - 16));
-    const gap = Math.max(8, 18 * scale);
-    const top = rect.bottom + gap;
-
-    setAnchor({ left, top, width, scale });
-  }, [selectedNode, viewport.zoom]);
-
-  useLayoutEffect(() => {
-    const frame = window.requestAnimationFrame(updateAnchor);
-    return () => window.cancelAnimationFrame(frame);
-  }, [selectedNode.position.x, selectedNode.position.y, selectedNode.selected, updateAnchor, viewport.x, viewport.y, viewport.zoom]);
-
-  useLayoutEffect(() => {
-    const nodeElement = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${selectedNode.id}"]`);
-    if (!nodeElement) return;
-
-    let frame = 0;
-    const scheduleUpdate = () => {
-      if (frame) window.cancelAnimationFrame(frame);
-      frame = window.requestAnimationFrame(updateAnchor);
-    };
-    const observer = new ResizeObserver(scheduleUpdate);
-
-    observer.observe(nodeElement);
-    const textArea = nodeElement.querySelector("textarea");
-    if (textArea instanceof HTMLElement) {
-      observer.observe(textArea);
-    }
-    scheduleUpdate();
-
-    return () => {
-      if (frame) window.cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
-  }, [selectedNode.id, updateAnchor]);
-
-  useEffect(() => {
-    window.addEventListener("resize", updateAnchor);
-    return () => window.removeEventListener("resize", updateAnchor);
-  }, [updateAnchor]);
-
-  if (!anchor) return null;
-
-  return (
-    <div
-      className="absolute z-30"
-      style={{
-        left: anchor.left,
-        top: anchor.top,
-        width: anchor.width,
-        transform: `scale(${anchor.scale})`,
-        transformOrigin: "top left",
-      }}
-    >
-      <BottomPromptBar
-        selectedNode={selectedNode}
-        onUpdateParams={onUpdateParams}
-        onRunCheck={onRunCheck}
-        onPickImage={onPickImage}
-        onRemoveReference={onRemoveReference}
-        onUpdatePromptHeight={onUpdatePromptHeight}
-        resizeScale={anchor.scale}
-      />
-    </div>
-  );
-}
-
-function ImageNodeContextMenu({
-  position,
-  highlighted,
-  onToggleHighlight,
-  onSendToCanvas,
-  onAddAsset,
-}: {
-  position: { x: number; y: number };
-  highlighted: boolean;
-  onToggleHighlight: () => void;
-  onSendToCanvas: () => void;
-  onAddAsset: () => void;
-}) {
-  return (
-    <div
-      className="mf-image-context-menu absolute z-[70] w-56 rounded-xl border px-2 py-2 text-sm font-semibold shadow-[0_24px_80px_rgba(0,0,0,0.5)] backdrop-blur-xl"
-      style={{ left: position.x, top: position.y }}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-      }}
-      onPointerDown={(event) => event.stopPropagation()}
-    >
-      <div className="mf-image-context-menu-title px-3 pb-2 pt-1 text-xs font-medium">操作</div>
-      <button
-        type="button"
-        className="mf-image-context-menu-item flex h-11 w-full items-center gap-3 rounded-lg px-3 text-left transition"
-        onClick={onToggleHighlight}
-      >
-        <WandSparkles className="h-4 w-4 shrink-0" />
-        <span>{highlighted ? "取消高亮" : "高亮显示"}</span>
-      </button>
-      <button
-        type="button"
-        className="mf-image-context-menu-item flex h-11 w-full items-center gap-3 rounded-lg px-3 text-left transition"
-        onClick={onSendToCanvas}
-      >
-        <Send className="h-4 w-4 shrink-0" />
-        <span>发送画布</span>
-      </button>
-      <button
-        type="button"
-        className="mf-image-context-menu-item flex h-11 w-full items-center gap-3 rounded-lg px-3 text-left transition"
-        onClick={onAddAsset}
-      >
-        <FileText className="h-4 w-4 shrink-0" />
-        <span>加入资产</span>
-      </button>
-    </div>
-  );
 }
 
 function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
