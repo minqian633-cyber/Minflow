@@ -251,6 +251,29 @@ export type RedrawCommandRunOptionsResult = {
   diagnostic: RedrawCommandRunOptionsDiagnostic;
 };
 
+export type RedrawCommandResultNodePosition = {
+  x: number;
+  y: number;
+};
+
+export type RedrawCommandResultNodePositionInput = {
+  sourceNode: Pick<WorkflowCanvasNode, "id" | "position">;
+  sourceImageParams: Pick<WorkflowImageParams, "displayImageWidth">;
+};
+
+export type RedrawCommandResultNodePositionDiagnostic = {
+  sourceNodeId: string;
+  displayWidth: number;
+  sourceFrameWidth: number;
+  resultWidth: number;
+  resultGap: number;
+};
+
+export type RedrawCommandResultNodePositionResult = {
+  resultNodePosition: RedrawCommandResultNodePosition;
+  diagnostic: RedrawCommandResultNodePositionDiagnostic;
+};
+
 export type RedrawCommandRequestParams = Pick<
   RedrawApiRequestBody,
   "ratio" | "resolution" | "quality" | "count" | "model" | "modelConfigId"
@@ -440,6 +463,10 @@ function getRedrawCommandCountForRequest(redrawMultiplier: string): number {
 
 const DEFAULT_REDRAW_COMMAND_PROMPT =
   "\u6839\u636e\u5468\u56f4\u5185\u5bb9\u81ea\u7136\u4fee\u590d/\u8865\u5168\u9009\u4e2d\u533a\u57df";
+const REDRAW_COMMAND_RESULT_NODE_GAP = 96;
+const REDRAW_COMMAND_RESULT_NODE_FALLBACK_WIDTH = 360;
+const REDRAW_COMMAND_RESULT_NODE_MIN_WIDTH = 180;
+const REDRAW_COMMAND_RESULT_NODE_MAX_WIDTH = 760;
 
 function normalizeRedrawCommandProcessMode(processMode: RedrawCommandRunOptionsInput["processMode"]): RedrawProcessMode {
   return processMode === "manual" ? "manual" : "auto";
@@ -455,6 +482,13 @@ function normalizeRedrawCommandMultiplier(multiplier: string | undefined): Redra
     default:
       return "1x";
   }
+}
+
+function getRedrawCommandClampedResultWidth(width: number): number {
+  return Math.min(
+    Math.max(Math.round(width), REDRAW_COMMAND_RESULT_NODE_MIN_WIDTH),
+    REDRAW_COMMAND_RESULT_NODE_MAX_WIDTH
+  );
 }
 
 function createEmptyPlannedSideEffects(): RedrawCommandPlannedSideEffects {
@@ -788,6 +822,30 @@ function requireSuccessOperationBuilderAdapter(adapter: RedrawSuccessOperationBu
     upsertNodeArtifact: adapter.upsertNodeArtifact,
     upsertNodeHistoryEntry: adapter.upsertNodeHistoryEntry,
     updateNodeOutputArtifacts: adapter.updateNodeOutputArtifacts,
+  };
+}
+
+export function buildRedrawCommandResultNodePosition(
+  input: RedrawCommandResultNodePositionInput
+): RedrawCommandResultNodePositionResult {
+  const displayWidth =
+    typeof input.sourceImageParams.displayImageWidth === "number" ? input.sourceImageParams.displayImageWidth : 0;
+  const sourceFrameWidth = displayWidth > 0 ? displayWidth : REDRAW_COMMAND_RESULT_NODE_FALLBACK_WIDTH;
+  const clampedWidth = getRedrawCommandClampedResultWidth(sourceFrameWidth);
+  const resultNodePosition = {
+    x: input.sourceNode.position.x + clampedWidth + REDRAW_COMMAND_RESULT_NODE_GAP,
+    y: input.sourceNode.position.y,
+  };
+
+  return {
+    resultNodePosition,
+    diagnostic: {
+      sourceNodeId: input.sourceNode.id,
+      displayWidth,
+      sourceFrameWidth,
+      resultWidth: clampedWidth,
+      resultGap: REDRAW_COMMAND_RESULT_NODE_GAP,
+    },
   };
 }
 

@@ -62,6 +62,10 @@ for (const executorExport of [
   "RedrawCommandRunOptionsInput",
   "RedrawCommandRunOptionsResult",
   "RedrawCommandRunOptionsDiagnostic",
+  "RedrawCommandResultNodePosition",
+  "RedrawCommandResultNodePositionInput",
+  "RedrawCommandResultNodePositionResult",
+  "RedrawCommandResultNodePositionDiagnostic",
   "RedrawCommandRequestParams",
   "RedrawCommandRequestParamsInput",
   "RedrawCommandRequestParamsResult",
@@ -161,6 +165,8 @@ for (const realExecutionNeedle of [
   "buildRedrawCommandRunOptions",
   "normalizeRedrawCommandProcessMode",
   "normalizeRedrawCommandMultiplier",
+  "buildRedrawCommandResultNodePosition",
+  "getRedrawCommandClampedResultWidth",
   "buildRedrawCommandRequestParams",
   "getRedrawCommandRatioForRequest",
   "getRedrawCommandCountForRequest",
@@ -194,6 +200,12 @@ const runOptionsDiagnosticTypeSource = getBetween(
   "export type RedrawCommandRunOptionsResult",
   "redraw run options diagnostic type"
 );
+const resultNodePositionDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type RedrawCommandResultNodePositionDiagnostic",
+  "export type RedrawCommandResultNodePositionResult",
+  "redraw result node position diagnostic type"
+);
 const requestParamsDiagnosticTypeSource = getBetween(
   executorSource,
   "export type RedrawCommandRequestParamsDiagnostic",
@@ -216,6 +228,7 @@ const diagnosticSafetySource = [
   diagnosticTypeSource,
   executionDiagnosticTypeSource,
   runOptionsDiagnosticTypeSource,
+  resultNodePositionDiagnosticTypeSource,
   requestParamsDiagnosticTypeSource,
   successHistoryWriteRequestsDiagnosticTypeSource,
   failureHistoryPatchDiagnosticTypeSource,
@@ -278,6 +291,7 @@ const runImageRedrawSource = workflowCanvasSource.slice(redrawStart, redrawEnd);
 
 assertIncludes(runImageRedrawSource, "await executeRedrawCommand({", "WorkflowCanvas should delegate redraw success execution");
 assertIncludes(runImageRedrawSource, "buildRedrawCommandRunOptions({", "WorkflowCanvas should delegate redraw run options construction");
+assertIncludes(runImageRedrawSource, "buildRedrawCommandResultNodePosition({", "WorkflowCanvas should delegate redraw result position construction");
 assertIncludes(runImageRedrawSource, "buildRedrawCommandRequestParams({", "WorkflowCanvas should delegate redraw request params construction");
 assertIncludes(runImageRedrawSource, "buildRedrawCommandRunningOperation({", "WorkflowCanvas should delegate redraw running operation construction");
 assertIncludes(runImageRedrawSource, "buildRedrawCommandFailurePatch({", "WorkflowCanvas should delegate redraw failure patch construction");
@@ -310,6 +324,7 @@ assertIncludes(
 );
 assertIncludes(runImageRedrawSource, "...requestParams", "WorkflowCanvas should pass executor-built redraw request params");
 assertIncludes(runImageRedrawSource, "...runOptions", "WorkflowCanvas should pass executor-built redraw run options");
+assertIncludes(runImageRedrawSource, "resultNodePosition,", "WorkflowCanvas should pass executor-built redraw result position");
 
 for (const realExecutionNeedle of [
   'fetch("/api/ai/image"',
@@ -326,6 +341,7 @@ for (const realExecutionNeedle of [
   "redrawProcessMode === \"auto\"",
   "redrawPixelLockMetadata",
   "normalizeRedrawImageMultiplier(",
+  "resultNodePosition: getRedrawResultNodePosition(generationTargetNode, imageParams)",
   "prepareRemoteImageResultAsset",
   "const payload =",
   "seenGeneratedUrls",

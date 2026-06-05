@@ -67,6 +67,7 @@ const runImageRedrawSource = getBetween(
 
 for (const delegatedNeedle of [
   "buildRedrawCommandRunOptions({",
+  "buildRedrawCommandResultNodePosition({",
   "buildRedrawCommandRunningOperation({",
   "buildRedrawCommandRequestParams({",
   "await executeRedrawCommand({",
@@ -81,6 +82,7 @@ assertInOrder(
   runImageRedrawSource,
   [
     "const { runOptions } = buildRedrawCommandRunOptions({",
+    "const { resultNodePosition } = buildRedrawCommandResultNodePosition({",
     "const { operation: runningOperation } = buildRedrawCommandRunningOperation({",
     "setNodes(runningNodes)",
     "historyService.createHistoryItem(runningOperation.runningHistoryItemPayload)",
@@ -124,7 +126,6 @@ for (const callerBoundaryNeedle of [
 }
 
 for (const remainingConstructionNeedle of [
-  "resultNodePosition: getRedrawResultNodePosition(generationTargetNode, imageParams)",
   'createImageNode: (position, index) => createWorkflowNode("image", position, index)',
   "addRedrawEdge: (redrawEdge, currentEdges) => addEdge(redrawEdge, currentEdges)",
   "ensureReferenceForRedrawEdge: ensureReferenceForEdge",
@@ -154,6 +155,7 @@ for (const movedOutNeedle of [
   "redrawProcessMode === \"auto\"",
   "redrawPixelLockMetadata",
   "normalizeRedrawImageMultiplier(",
+  "resultNodePosition: getRedrawResultNodePosition(generationTargetNode, imageParams)",
   "quality: imageParams.quality",
   "resolution: imageParams.resolution",
   "RedrawOperationImageInput",
@@ -165,6 +167,8 @@ for (const executorOwnedNeedle of [
   "buildRedrawCommandRunOptions",
   "normalizeRedrawCommandProcessMode",
   "normalizeRedrawCommandMultiplier",
+  "buildRedrawCommandResultNodePosition",
+  "getRedrawCommandClampedResultWidth",
   "buildRedrawCommandRequestParams",
   "getRedrawCommandRatioForRequest",
   "getRedrawCommandCountForRequest",

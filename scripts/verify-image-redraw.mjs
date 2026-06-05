@@ -50,7 +50,8 @@ assertIncludes(redrawExecutor, "pixelLockSourceImageUrl", "redraw pixel lock sou
 assertIncludes(redrawExecutor, "preserveDimensions: true", "redraw model image size preservation");
 assertIncludes(redrawOperation, 'composeMode: "pixel_locked"', "redraw pixel lock metadata");
 assertIncludes(workflowCanvas, "resultBaseNode", "redraw creates a result node");
-assertIncludes(workflowCanvas, "getRedrawResultNodePosition", "redraw result node placement");
+assertIncludes(workflowCanvas, "buildRedrawCommandResultNodePosition({", "redraw result node placement delegates to executor");
+assertIncludes(redrawExecutor, "buildRedrawCommandResultNodePosition", "redraw executor owns result node placement");
 assertIncludes(workflowCanvas, "addEdge(redrawEdge", "redraw result edge");
 assertIncludes(workflowCanvas, "局部重绘完成，已从原图接出新图片节点。", "redraw result node notice");
 assertIncludes(workflowCanvas, "局部重绘中，已从原图接出新的图片节点。", "redraw running result node notice");

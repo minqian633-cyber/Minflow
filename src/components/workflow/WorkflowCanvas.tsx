@@ -69,6 +69,7 @@ import {
   buildRedrawCommandFailurePatch,
   buildRedrawCommandFailureHistoryPatch,
   buildRedrawCommandRequestParams,
+  buildRedrawCommandResultNodePosition,
   buildRedrawCommandRunOptions,
   buildRedrawCommandRunningOperation,
   buildRedrawCommandSuccessHistoryWriteRequests,
@@ -3243,16 +3244,9 @@ function getImageNodeRestingStatus(node: WorkflowCanvasNode): WorkflowCanvasNode
 }
 
 const REDRAW_RESULT_NODE_GAP = 96;
-const REDRAW_RESULT_NODE_FALLBACK_WIDTH = 360;
 
 function getRedrawResultNodePosition(sourceNode: WorkflowCanvasNode, sourceParams: WorkflowImageParams) {
-  const displayWidth = typeof sourceParams.displayImageWidth === "number" ? sourceParams.displayImageWidth : 0;
-  const sourceFrameWidth = displayWidth > 0 ? displayWidth : REDRAW_RESULT_NODE_FALLBACK_WIDTH;
-
-  return {
-    x: sourceNode.position.x + Math.min(Math.max(Math.round(sourceFrameWidth), 180), 760) + REDRAW_RESULT_NODE_GAP,
-    y: sourceNode.position.y,
-  };
+  return buildRedrawCommandResultNodePosition({ sourceNode, sourceImageParams: sourceParams }).resultNodePosition;
 }
 
 function getOutpaintAspectRatioLabel(targetFrameRect: ExpandRect, aspectRatioPreset: ExpandAspectPreset, fallback: string) {
@@ -8220,6 +8214,10 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         fallbackMultiplier: imageParams.multiplier,
       });
       const { redrawMultiplier } = runOptions;
+      const { resultNodePosition } = buildRedrawCommandResultNodePosition({
+        sourceNode: generationTargetNode,
+        sourceImageParams: imageParams,
+      });
       const { operation: runningOperation } = buildRedrawCommandRunningOperation({
         activeCanvasId,
         beforeSnapshot: generationBeforeSnapshot,
@@ -8231,7 +8229,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         ...runOptions,
         runId,
         startedAt,
-        resultNodePosition: getRedrawResultNodePosition(generationTargetNode, imageParams),
+        resultNodePosition,
         edgeCreatedAt: Date.now(),
         adapters: {
           runningOperationBuilderAdapter: {
