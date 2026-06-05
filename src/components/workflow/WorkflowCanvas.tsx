@@ -67,6 +67,7 @@ import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "./crop
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import {
   buildRedrawCommandFailurePatch,
+  buildRedrawCommandFailureHistoryPatch,
   buildRedrawCommandRunningOperation,
   buildRedrawCommandSuccessHistoryWriteRequests,
   executeRedrawCommand,
@@ -8376,13 +8377,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         const message = normalizeWorkflowRunErrorMessage(error, "局部重绘失败");
         const completedAt = new Date().toISOString();
         if (primaryHistoryId) {
+          const { patch: failureHistoryPatch } = buildRedrawCommandFailureHistoryPatch({
+            sourceNode: generationTargetNode,
+            resultNodeId: resultBaseNode.id,
+            historyParams,
+          });
           void historyService
-            .updateHistoryItem(primaryHistoryId, {
-              status: "failed",
-              title: `${generationTargetNode.data.title} 局部重绘失败`,
-              nodeId: resultBaseNode.id,
-              params: historyParams,
-            })
+            .updateHistoryItem(primaryHistoryId, failureHistoryPatch)
             .finally(() => {
               historyListCacheRef.current.clear();
               if (activeModal === "history") void refreshHistory({ force: true });

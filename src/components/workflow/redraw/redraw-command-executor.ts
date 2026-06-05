@@ -1,4 +1,5 @@
 import type { CanvasCommandDiagnosticUrlKind, RedrawImageCanvasCommand } from "../canvas-command-types";
+import type { HistoryUpdateInput } from "../asset-history-types";
 import type { CanvasSelectionSnapshot, CanvasSnapshot } from "../canvas-history";
 import {
   createHistorySuccessWriteRequest,
@@ -311,6 +312,22 @@ export type RedrawCommandFailurePatchDiagnostic = {
 export type RedrawCommandFailurePatchResult = {
   patch: ImageRedrawFailurePatchResult;
   diagnostic: RedrawCommandFailurePatchDiagnostic;
+};
+
+export type RedrawCommandFailureHistoryPatchInput = {
+  sourceNode: WorkflowCanvasNode;
+  resultNodeId: string;
+  historyParams: RedrawHistoryParams;
+};
+
+export type RedrawCommandFailureHistoryPatchDiagnostic = {
+  sourceNodeId: string;
+  resultNodeId: string;
+};
+
+export type RedrawCommandFailureHistoryPatchResult = {
+  patch: HistoryUpdateInput;
+  diagnostic: RedrawCommandFailureHistoryPatchDiagnostic;
 };
 
 export type RedrawCommandSuccessHistoryWriteRequestsInput = {
@@ -751,6 +768,23 @@ export function buildRedrawCommandFailurePatch(
       runId: input.runId,
       resultNodeId: input.resultNodeId,
       inputArtifactCount: input.inputArtifactIds.length,
+    },
+  };
+}
+
+export function buildRedrawCommandFailureHistoryPatch(
+  input: RedrawCommandFailureHistoryPatchInput
+): RedrawCommandFailureHistoryPatchResult {
+  return {
+    patch: {
+      status: "failed",
+      title: `${input.sourceNode.data.title} 局部重绘失败`,
+      nodeId: input.resultNodeId,
+      params: input.historyParams,
+    },
+    diagnostic: {
+      sourceNodeId: input.sourceNode.id,
+      resultNodeId: input.resultNodeId,
     },
   };
 }

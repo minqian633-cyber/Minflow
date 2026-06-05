@@ -51,7 +51,8 @@ assertIncludes(workflowCanvas, "getRedrawResultNodePosition", "redraw result nod
 assertIncludes(workflowCanvas, "addEdge(redrawEdge", "redraw result edge");
 assertIncludes(workflowCanvas, "局部重绘完成，已从原图接出新图片节点。", "redraw result node notice");
 assertIncludes(workflowCanvas, "局部重绘中，已从原图接出新的图片节点。", "redraw running result node notice");
-assertIncludes(workflowCanvas, "nodeId: resultBaseNode.id", "redraw history belongs to result node");
+assertIncludes(workflowCanvas, "buildRedrawCommandFailureHistoryPatch({", "redraw failure history patch delegates to executor");
+assertIncludes(redrawExecutor, "nodeId: input.resultNodeId", "redraw failure history belongs to result node");
 const redrawSubmitStart = workflowCanvas.indexOf("const handleNodeImageRedrawSubmit = (event: Event) => {");
 const redrawSubmitEnd = workflowCanvas.indexOf("window.addEventListener(NODE_IMAGE_REDRAW_EXIT_EVENT", redrawSubmitStart);
 assert(redrawSubmitStart > 0 && redrawSubmitEnd > redrawSubmitStart, "workflow canvas should have an isolated redraw submit handler");
