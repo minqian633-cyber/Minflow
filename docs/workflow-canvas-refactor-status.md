@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 9H - Extract Generated Image Result Commit
+当前 Phase：Phase 9I - Extract Canvas Group Actions
 
 当前状态：
 
@@ -44,6 +44,7 @@
 - 已抽离 Codex sidecar 生成中图片占位节点入口到 `canvas-operations/use-codex-image-placeholder-actions.ts`，包括占位节点查找、结果节点避让定位、running 占位节点创建、可选源图连线和引用同步。
 - 已抽离节点图片预览 / 下载 / 设为主图入口到 `canvas-operations/use-node-image-actions.ts`，包括节点图片事件监听、lightbox 打开、主图 artifact 切换、引用同步和节点图片保存请求。
 - 已抽离生成图片结果落画布提交入口到 `canvas-operations/use-generated-image-result-commit.ts`，包括生成图尺寸读取、workflow asset 存储、image artifact 构建、节点 success patch、history / outputs 更新和下游 references 同步。
+- 已抽离画布分组 / 布局 / 图片高亮入口到 `canvas-interactions/use-canvas-group-actions.ts`，包括分组创建、重命名、解组、选区布局、组内布局、空白分组命中判断和图片节点高亮切换。
 - `WorkflowCanvas.tsx` 仍保留当前 document 创建入口和画布业务动作。
 - `WorkflowCanvas.tsx` 仍保留资产拖放 wrapper，用于区分资产 payload 和图片文件 drop；资产 / 历史 modal 动作仍归 `useCanvasAssetHistoryActions`。
 - `WorkflowCanvas.tsx` 不再直接持有 `useRouter`、项目 create/delete/read/save、导入 JSON normalization 或节点 asset hydration 的实现细节。
@@ -51,6 +52,7 @@
 - `WorkflowCanvas.tsx` 不再直接持有 Codex sidecar 生成中占位节点创建、占位节点 ID 读取或结果节点避让定位的纯前端实现细节。
 - `WorkflowCanvas.tsx` 不再直接持有节点图片预览、节点图片下载或设为主图的前端事件处理实现细节。
 - `WorkflowCanvas.tsx` 不再直接持有详情页单屏生成 / 长图拼接共用的生成图片结果 success commit 实现细节。
+- `WorkflowCanvas.tsx` 不再直接持有 canvas group / layout / highlight 的纯前端实现细节，只保留 group action hook 接线和 bounds helper 调用。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 crop executor / crop dry-run，只保留 `useImageCropRunner` hook 接线和裁剪 submit 事件调用。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 outpaint executor / outpaint dry-run，只保留 `useImageOutpaintRunner` hook 接线和扩图 submit 事件调用。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 redraw executor，只保留 `useImageRedrawRunner` hook 接线和重绘 submit 事件调用。
@@ -64,7 +66,7 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 4592 行（以 Node 换行统计为准）。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 4387 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-shell/CanvasTopBar.tsx` 当前约 997 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
 - `src/components/workflow/canvas-core/canvas-snapshot-controller.ts` 当前约 73 行。
@@ -76,6 +78,7 @@
 - `src/components/workflow/canvas-persistence/use-canvas-project-actions.ts` 当前约 192 行。
 - `src/components/workflow/canvas-interactions/use-canvas-shortcuts.ts` 当前约 148 行。
 - `src/components/workflow/canvas-interactions/use-edge-connections.ts` 当前约 146 行。
+- `src/components/workflow/canvas-interactions/use-canvas-group-actions.ts` 当前约 316 行。
 - `src/components/workflow/canvas-interactions/use-canvas-group-dragging.ts` 当前约 133 行。
 - `src/components/workflow/canvas-interactions/use-selection-drag.ts` 当前约 391 行。
 - `src/components/workflow/canvas-interactions/use-node-dragging.ts` 当前约 434 行。
@@ -91,17 +94,17 @@
 - `src/components/workflow/canvas-operations/use-node-image-actions.ts` 当前约 237 行。
 - `src/components/workflow/canvas-operations/use-generated-image-result-commit.ts` 当前约 158 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
-- `WorkflowCanvas.tsx` 仍承担 shell 和部分画布业务动作入口；TopBar / API settings UI 状态、assets / history 具体动作、assets / history 列表面板状态、hydration helpers、persistence 主链路、project/import actions、一键详情页插入入口、Codex sidecar 生成中占位节点入口、节点图片预览 / 下载 / 设主图入口、生成图片结果落画布提交入口、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路、节点拖拽链路、图片上传 / 粘贴 / 图片文件拖放链路、Crop runner、Outpaint runner、Redraw runner 和 Image Generation runner 已不再堆在壳子内。
+- `WorkflowCanvas.tsx` 仍承担 shell 和部分画布业务动作入口；TopBar / API settings UI 状态、assets / history 具体动作、assets / history 列表面板状态、hydration helpers、persistence 主链路、project/import actions、一键详情页插入入口、Codex sidecar 生成中占位节点入口、节点图片预览 / 下载 / 设主图入口、生成图片结果落画布提交入口、canvas group / layout / highlight 入口、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路、节点拖拽链路、图片上传 / 粘贴 / 图片文件拖放链路、Crop runner、Outpaint runner、Redraw runner 和 Image Generation runner 已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 9H 允许修改：
+Phase 9I 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-operations/use-generated-image-result-commit.ts`
+- `src/components/workflow/canvas-interactions/use-canvas-group-actions.ts`
 
-Phase 9H 禁止修改：
+Phase 9I 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
@@ -127,33 +130,32 @@ Phase 9H 禁止修改：
 
 ## Current Phase Acceptance
 
-Phase 9H 完成标准：
+Phase 9I 完成标准：
 
-- `use-generated-image-result-commit.ts` 承载生成图片结果落画布 success commit 入口。
-- `WorkflowCanvas.tsx` 只保留 generated image result commit hook 接线和详情页单屏 / 长图拼接调用。
-- 生成图尺寸读取、asset 存储、artifact、history、outputs、references 同步行为等价。
-- 不修改 `/api/generate-screen`、`/api/workflow/long-image-stitch` route、payload 或请求语义。
-- 不迁移 Codex sidecar、Visual Reverse、详情页生成 / 拼接请求主流程。
+- `use-canvas-group-actions.ts` 承载 canvas group / layout / highlight 纯前端入口。
+- `WorkflowCanvas.tsx` 只保留 group action hook 接线、group bounds / selected bounds helper 调用和 JSX handler 传递。
+- 分组创建、重命名、解组、选区布局、组内布局、空白分组命中判断、图片高亮 notice 和 history label 行为等价。
+- 不修改 group dragging、selection drag、node dragging、edge、API 或 executor 语义。
 - 不触碰 Agent / provider / API route。
-- Phase 9H 验证通过。
+- Phase 9I 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 9I - Extract Remaining Canvas Business Entry Actions（待 Min 确认）
+下一 Phase：Phase 9J - Extract Remaining Canvas Business Entry Actions（待 Min 确认）
 
 目标：
 
 - 继续从 closeout 记录的剩余大块中按小 Phase 拆分。
-- 建议下一步只选择一个剩余职责：继续拆 canvas group / layout 这类纯前端小入口，或拆 Visual Reverse / 详情页生成辅助流程里的非请求 helper。
+- 建议下一步只选择一个剩余职责：继续拆 Visual Reverse / 详情页生成辅助流程里的非请求 helper，或拆 Codex sidecar 剩余纯前端辅助小块。
 - 不触碰 Agent / provider / API。
 
 下一轮候选方向：
 
 - Codex sidecar 剩余纯前端辅助小块拆分；如果牵到 API/provider，立即停止。
 - Visual Reverse / 详情页生成辅助流程继续按纯前端小块拆分；不移动 fetch。
-- Canvas group / layout / highlight 这类纯前端入口拆分。
+- 继续清理 `WorkflowCanvas.tsx` 中仍可独立的小型前端 helper，但不碰请求主流程。
 
-Phase 9H 已运行验证：
+Phase 9I 已运行验证：
 
 ```bash
 git diff --check
@@ -163,6 +165,8 @@ npm.cmd run build
 npm.cmd run verify:canvas-history
 node scripts/verify-canvas-project-persistence.mjs
 node scripts/verify-canvas-image-source-stability.mjs
+node scripts/verify-canvas-groups.mjs
+npm.cmd run verify:node-snapping
 node scripts/verify-workflow-canvas-executor-boundaries.mjs
 node scripts/verify-workflow-canvas-closeout-audit.mjs
 Browser DOM smoke: open `/canvas/project/codex-phase7d-smoke`, confirm `.react-flow` and `.react-flow__pane` render, console error = 0
@@ -1272,3 +1276,49 @@ Phase 8 验证结果：
 
 - 等 Min 确认后进入 Phase 9I。
 - Phase 9I 建议继续只选一个剩余职责，优先拆 canvas group / layout / highlight 这类纯前端入口；如果拆 Visual Reverse / 详情页辅助流程，必须只拆非请求 helper，不移动 fetch。
+
+### Phase 9I - Extract Canvas Group Actions
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-interactions/use-canvas-group-actions.ts`。
+- 将空白分组命中判断、分组创建、重命名、解组、选区布局、组内布局和图片节点高亮切换从 `WorkflowCanvas.tsx` 移入 `useCanvasGroupActions`。
+- 将 group bounds、selected nodes bounds、node center 和 layout item 这些分组 / 布局前端 helper 移到同一 hook 文件中，`WorkflowCanvas.tsx` 只保留 helper 调用和 hook 接线。
+- 分组创建仍使用原 notice、history label、selection 设置和已有组检查；解组仍保留组内节点并选中组内节点。
+- 选区布局和组内布局仍使用原 `CANVAS_LAYOUT_GAP`，并通过同一 `applyCanvasStateChange` 写入 history。
+- 图片节点高亮仍使用原 history label、notice 和 context menu 关闭行为。
+- `WorkflowCanvas.tsx` 从约 4592 行降到约 4387 行。
+- `use-canvas-group-actions.ts` 当前约 316 行。
+- 未修改 group dragging、selection drag、node dragging、edge mutation 或 React Flow stage 行为。
+- 未修改 API route、provider / model mapping / request payload semantics。
+- 未修改 crop / expand / redraw / generation executor 语义。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API route。
+
+验证结果：
+
+- `rg -n "fetch\(|/api/|provider|workflow-agent|useWorkflowAgent|codex|generate-screen|long-image-stitch" src\components\workflow\canvas-interactions\use-canvas-group-actions.ts` 无匹配。
+- `rg -n "createCanvasGroupId|layoutCanvasNodeIds|getWorkflowNodeLayoutItem|findWorkflowCanvasGroupForNode|createCanvasGroup\(|layoutCanvasItems|getCanvasItemsBounds|CanvasLayoutItem|CanvasLayoutMode|CANVAS_GROUP_PADDING" src\components\workflow\WorkflowCanvas.tsx` 无匹配。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过；第一次 240s 超时，单独延长超时重跑通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-canvas-groups.mjs` 通过。
+- `npm.cmd run verify:node-snapping` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- 浏览器 DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，`.react-flow` 和 `.react-flow__pane` 渲染成功；console error 为 0。
+
+项目保存：
+
+- 已创建 `.codex-runlogs/project-saves/20260606-000631`，保留最近两个保存点。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 9J。
+- Phase 9J 建议继续只选一个剩余职责，优先拆 Visual Reverse / 详情页生成辅助流程里的非请求 helper，或拆 Codex sidecar 剩余纯前端辅助小块；若牵到 API/provider/fetch 主流程，立即停止并缩小范围。
