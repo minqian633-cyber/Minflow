@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 4 - Extract Assets And History Panels
+当前 Phase：Phase 5A - Extract Workflow Document Hydration
 
 当前状态：
 
@@ -23,7 +23,9 @@
 - 已抽离 snapshot / history commit 入口到 `canvas-snapshot-controller.ts`。
 - 已抽离 assets 面板列表状态、缓存、分页刷新到 `use-assets-panel.ts`。
 - 已抽离 history 面板列表状态、缓存、分页刷新、zoom 和批量选择状态到 `use-history-panel.ts`。
+- 已抽离 workflow document legacy 读取、storage quota 判断、节点 asset hydration 到 `workflow-document-hydration.ts`。
 - `WorkflowCanvas.tsx` 仍保留使用资产、删除资产、历史项使用、保存到资产等画布业务动作入口，未在本阶段迁移执行语义。
+- `WorkflowCanvas.tsx` 仍保留保存 / 加载主流程、server/local fallback 顺序、auto-save effect 和 persistence signature，本阶段不提前迁移 save/load hook。
 - 未修改画布行为。
 - 未修改 operation / executor。
 - 未修改 history / undo / redo。
@@ -32,64 +34,69 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 8866 行。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 8738 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
 - `src/components/workflow/canvas-core/canvas-snapshot-controller.ts` 当前约 73 行。
 - `src/components/workflow/canvas-panels/use-assets-panel.ts` 当前约 164 行。
 - `src/components/workflow/canvas-panels/use-history-panel.ts` 当前约 237 行。
+- `src/components/workflow/canvas-persistence/workflow-document-hydration.ts` 当前约 136 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
-- `WorkflowCanvas.tsx` 仍承担 shell、保存、交互和图片操作调度等大量职责；assets / history 列表面板状态已不再堆在壳子内。
+- `WorkflowCanvas.tsx` 仍承担 shell、保存主流程、交互和图片操作调度等大量职责；assets / history 列表面板状态和 hydration helpers 已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 4 允许修改：
+Phase 5A 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-shell/*`
-- `src/components/workflow/canvas-panels/*`
+- `src/components/workflow/canvas-persistence/*`
 
-Phase 4 禁止修改：
+Phase 5A 禁止修改：
 
-- `src/lib/**`
 - `src/app/api/**`
-- `asset-history-service.ts` 默认行为
-- asset / history 返回结构
+- `src/lib/**` 运行时代码
+- project document schema
+- `.minflow-data`
+- `.env*`
 - Agent 文件
 - API route
 - operation / executor 文件
 - history / undo / redo 语义
 - selection / drag / overlay / notice 行为
+- 保存 / 加载 / auto-save 主流程迁移
 
 ## Current Phase Acceptance
 
-Phase 4 完成标准：
+Phase 5A 完成标准：
 
-- assets 面板列表状态、缓存、分页刷新在 `use-assets-panel.ts` 中维护。
-- history 面板列表状态、缓存、分页刷新、zoom 和批量选择状态在 `use-history-panel.ts` 中维护。
-- `WorkflowCanvas.tsx` 只消费 hooks 输出的 `assetState` / `historyState`，不再直接维护 assets / history 列表缓存。
-- 使用资产、删除资产、历史项使用、保存到资产、批量删除 / 下载 / 保存行为等价。
+- `readLegacyWorkflowDocument`、`isWorkflowStorageQuotaError`、`hydrateWorkflowNodeAssets` 在 `workflow-document-hydration.ts` 中维护。
+- `WorkflowCanvas.tsx` 只导入 hydration helpers，不再直接维护该段资产恢复细节。
+- 保存 / 加载 / 自动保存主流程仍在 `WorkflowCanvas.tsx`，避免本小步越界。
+- `scripts/verify-canvas-project-persistence.mjs` 所依赖的保存 / 加载主流程标记仍保持稳定。
+- stable image source hydration 不倒退。
 - 不触碰 Agent / provider / API。
-- Phase 4 验证通过。
+- Phase 5A 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 5 - Extract Persistence And Hydration
+下一 Phase：Phase 5B - Extract Persistence Save/Load Hook
 
 目标：
 
-- 把项目读取、hydration、server/local fallback、auto-save 从 shell 中拆出去。
+- 在 Phase 5A 已抽离 hydration helper 的基础上，继续把保存 / 加载 / server-local fallback / auto-save 从 shell 中拆出去。
 - 保持保存 / 加载 / 自动保存行为等价。
 - 不触碰 Agent / provider / API。
+- 如果需要同步更新 `scripts/verify-canvas-project-persistence.mjs` 的扫描边界，必须作为明确的验证脚本维护改动处理。
 
-Phase 5 白名单：
+Phase 5B 预计白名单：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
 - `src/components/workflow/canvas-persistence/*`
+- 必要时经确认后更新 `scripts/verify-canvas-project-persistence.mjs`
 - 必要时只读复核 `project-storage.ts` / `workflow-storage.ts`
 
-Phase 5 验证：
+Phase 5B 验证：
 
 ```bash
 git diff --check
@@ -250,3 +257,54 @@ node scripts/verify-canvas-image-source-stability.mjs
 下一步：
 
 - 等 Min 确认后进入 Phase 5 - Extract Persistence And Hydration。
+
+### Guardrail Maintenance - Image Source Stability Verifier
+
+状态：complete
+
+完成结果：
+
+- 更新 `scripts/verify-canvas-image-source-stability.mjs`，让验证脚本跟随当前 executor 边界。
+- 验证脚本现在确认 `runImageExpand` 在调用 `executeOutpaintCommand` 前稳定图片来源。
+- 验证脚本现在确认 outpaint executor 持有 `/api/ai/outpaint` 请求。
+- 验证脚本现在确认 `runImageCrop` 在调用 `executeCropCommand` 前稳定图片来源。
+- 验证脚本现在确认 crop executor 持有 `exportImageCropToBlob`。
+- 该维护已单独提交：`29235ab test: update image source stability verifier`。
+
+验证结果：
+
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+
+### Phase 5A - Extract Workflow Document Hydration
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-persistence/workflow-document-hydration.ts`。
+- 抽离 `readLegacyWorkflowDocument`，继续兼容旧 `localStorage` workflow document。
+- 抽离 `isWorkflowStorageQuotaError`，保持本地存储 quota 错误判断不变。
+- 抽离 `hydrateWorkflowNodeAssets`，继续负责从 workflow asset storage 恢复 image node、references、artifacts 的稳定 object URL。
+- `WorkflowCanvas.tsx` 改为导入 hydration helpers，不再直接维护这段资产恢复细节。
+- 保存 / 加载主流程、server/local fallback 顺序、auto-save effect、persistence signature 仍保留在 `WorkflowCanvas.tsx`，避免本小步越界。
+- `WorkflowCanvas.tsx` 从约 8866 行降到约 8738 行。
+- `workflow-document-hydration.ts` 当前约 136 行。
+- 未修改 project document schema。
+- 未修改 API route。
+- 未修改 operation / executor。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API。
+
+验证结果：
+
+- `git diff --check` 通过。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 5B - Extract Persistence Save/Load Hook。
+- Phase 5B 可以继续抽离保存 / 加载 / fallback / auto-save；如果验证脚本仍扫描 `WorkflowCanvas.tsx` 内部实现标记，需要先明确同步更新 `scripts/verify-canvas-project-persistence.mjs` 的 guardrail。
