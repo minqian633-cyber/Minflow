@@ -201,7 +201,7 @@ node scripts/verify-canvas-project-persistence.mjs
 
 额外复核：
 
-- `node scripts/verify-canvas-groups.mjs` 未通过；原因是该脚本仍只扫描 `WorkflowCanvas.tsx` 中的 group frame 字符串，而 Phase 2 已将相关 JSX 移入 `CanvasStage.tsx` / `CanvasToolbarComponents.tsx`。本 Phase 未修改 `scripts/`，因为它不在 Phase 3 白名单。
+- `node scripts/verify-canvas-groups.mjs` 已在后续验证脚本维护中更新扫描范围，现在同时检查 `WorkflowCanvas.tsx`、`CanvasStage.tsx` 和 `CanvasToolbarComponents.tsx`，当前通过。
 
 下一步：
 
