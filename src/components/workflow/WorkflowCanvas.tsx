@@ -117,8 +117,6 @@ import {
 import { createWorkflowAssetObjectUrl, getWorkflowAsset, loadWorkflowAssetObjectUrl, storeWorkflowImageUrl } from "./workflow-storage";
 import { applyWorkflowImageStableSourceToNode, ensureWorkflowImageStableSourceUrl } from "./workflow-image-source";
 import {
-  cloneCanvasSnapshot,
-  commitCanvasHistoryAction,
   createCanvasHistoryState,
   getCanvasHistoryKeyboardIntent,
   isCanvasEditableEventTarget,
@@ -127,10 +125,15 @@ import {
   type CanvasSelectionSnapshot,
   type CanvasSnapshot,
 } from "./canvas-history";
-import { createHistoryWriteFailureNotice, createSafeErrorDiagnostic } from "./canvas-operation-notices";
-import { createWorkflowCanvasSnapshotWithDefaults } from "./canvas-snapshot";
 import {
-  cleanupWorkflowCanvasGroups,
+  commitCanvasSnapshotHistory,
+  createCanvasSnapshotFromState,
+  getCanvasAssetRefsForSnapshotNodes,
+  getCanvasGroupsForSnapshotNodes,
+  prepareCanvasSnapshotForApply,
+} from "./canvas-core/canvas-snapshot-controller";
+import { createHistoryWriteFailureNotice, createSafeErrorDiagnostic } from "./canvas-operation-notices";
+import {
   createCanvasGroup,
   findWorkflowCanvasGroupForNode,
   getCanvasItemsBounds,
@@ -141,7 +144,6 @@ import {
 import {
   addCanvasAssetRefs,
   buildSavedFromCanvasAssetPayload,
-  cleanupCanvasAssetRefsAfterNodeDelete,
   detectDuplicateCanvasAssetRefs,
   extractCanvasAssetSourceFromHistory,
   extractCanvasAssetSourceFromNode,
@@ -569,14 +571,6 @@ function getWorkflowNodeCenter(node: WorkflowCanvasNode) {
     x: layoutItem.x + layoutItem.width / 2,
     y: layoutItem.y + layoutItem.height / 2,
   };
-}
-
-function getCanvasGroupsForNodes(groups: WorkflowCanvasGroup[], nodes: WorkflowCanvasNode[]) {
-  return cleanupWorkflowCanvasGroups(groups, nodes.map((node) => node.id));
-}
-
-function getCanvasAssetRefsForNodes(refs: WorkflowCanvasAssetRef[], nodes: WorkflowCanvasNode[]) {
-  return cleanupCanvasAssetRefsAfterNodeDelete(refs, nodes);
 }
 
 function getGroupBounds(group: WorkflowCanvasGroup, nodes: WorkflowCanvasNode[], padding = CANVAS_GROUP_PADDING) {
@@ -2938,11 +2932,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       snapshotGroups?: WorkflowCanvasGroup[],
       snapshotAssetRefs?: WorkflowCanvasAssetRef[]
     ) =>
-      createWorkflowCanvasSnapshotWithDefaults(
-        snapshotNodes,
-        snapshotEdges,
-        selection,
+      createCanvasSnapshotFromState(
         {
+          nodes: snapshotNodes,
+          edges: snapshotEdges,
+          selection,
           canvasGroups: canvasGroupsRef.current,
           canvasAssetRefs: canvasAssetRefsRef.current,
         },
@@ -2967,9 +2961,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
   const applyCanvasSnapshot = useCallback(
     (snapshot: CanvasSnapshot) => {
-      const nextSnapshot = cloneCanvasSnapshot(snapshot);
-      const nextGroups = getCanvasGroupsForNodes(nextSnapshot.canvasGroups, nextSnapshot.nodes);
-      const nextAssetRefs = getCanvasAssetRefsForNodes(nextSnapshot.canvasAssetRefs, nextSnapshot.nodes);
+      const {
+        snapshot: nextSnapshot,
+        canvasGroups: nextGroups,
+        canvasAssetRefs: nextAssetRefs,
+      } = prepareCanvasSnapshotForApply(snapshot);
       nodesRef.current = nextSnapshot.nodes;
       edgesRef.current = nextSnapshot.edges;
       canvasGroupsRef.current = nextGroups;
@@ -2988,7 +2984,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   );
 
   const commitCanvasHistory = useCallback((label: string, before: CanvasSnapshot, after: CanvasSnapshot) => {
-    setCanvasHistory((current) => commitCanvasHistoryAction(current, label, before, after));
+    setCanvasHistory((current) => commitCanvasSnapshotHistory(current, label, before, after));
   }, []);
 
   const applyCanvasStateChange = useCallback(
@@ -8615,8 +8611,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           const nextReferences = references.filter((reference) => !nodeIds.has(reference.sourceNodeId));
           return nextReferences.length === references.length ? node : syncTextModeWithReferences(node, nextReferences);
         });
-      const nextGroups = getCanvasGroupsForNodes(before.canvasGroups, nextNodes);
-      const nextAssetRefs = getCanvasAssetRefsForNodes(before.canvasAssetRefs, nextNodes);
+      const nextGroups = getCanvasGroupsForSnapshotNodes(before.canvasGroups, nextNodes);
+      const nextAssetRefs = getCanvasAssetRefsForSnapshotNodes(before.canvasAssetRefs, nextNodes);
 
       applyCanvasStateChange(
         nodeIds.size > 0 ? "删除节点" : "删除连线",

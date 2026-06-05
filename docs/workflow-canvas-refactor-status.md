@@ -14,12 +14,13 @@
 
 ## Current State
 
-当前 Phase：Phase 2 - Extract Canvas Shell
+当前 Phase：Phase 3 - Extract Canvas State And History Boundary
 
 当前状态：
 
 - 已抽离低风险 UI 子组件。
 - 已抽离 React Flow 画布舞台到 `CanvasStage.tsx`。
+- 已抽离 snapshot / history commit 入口到 `canvas-snapshot-controller.ts`。
 - 未修改画布行为。
 - 未修改 operation / executor。
 - 未修改 history / undo / redo。
@@ -28,20 +29,23 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 9128 行。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 9124 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
+- `src/components/workflow/canvas-core/canvas-snapshot-controller.ts` 当前约 73 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
 - `WorkflowCanvas.tsx` 仍承担 shell、UI、状态协调、资源、历史、保存、交互和图片操作调度等大量职责。
 
 ## Current Phase Whitelist
 
-Phase 2 允许修改：
+Phase 3 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
 - `src/components/workflow/canvas-shell/*`
+- `src/components/workflow/canvas-state/*`
+- `src/components/workflow/canvas-core/*`
 
-Phase 2 禁止修改：
+Phase 3 禁止修改：
 
 - `src/lib/**`
 - `src/app/api/**`
@@ -54,40 +58,39 @@ Phase 2 禁止修改：
 
 ## Current Phase Acceptance
 
-Phase 2 完成标准：
+Phase 3 完成标准：
 
-- React Flow stage 从 `WorkflowCanvas.tsx` 移出。
-- `CanvasStage.tsx` 独立承载 React Flow、group frame / toolbar、snap guides、background、minimap。
-- 组件 props 保持显式。
-- 不改变 state / operation / history / persistence 语义。
-- Phase 2 验证通过。
+- snapshot 创建入口有独立 controller。
+- snapshot 应用前清理 groups / asset refs 的规则有独立 controller。
+- history commit 入口仍然单一清晰。
+- 不改变 undo / redo、selection、history commit 行为。
+- Phase 3 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 3 - Extract Canvas State And History Boundary
+下一 Phase：Phase 4 - Extract Assets And History Panels
 
 目标：
 
-- 把 nodes / edges / groups / asset refs / snapshot / history commit 收拢到稳定 hook 或 controller。
-- 保持 undo / redo、selection、history commit 行为等价。
+- 把 asset modal / history modal 的列表状态、缓存、分页和批量操作从 shell 中拿出去。
+- 保持使用资产、删除资产、历史项使用、批量操作行为等价。
 - 不触碰 Agent / provider / API。
 
-Phase 3 白名单：
+Phase 4 白名单：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
 - `src/components/workflow/canvas-shell/*`
-- `src/components/workflow/canvas-state/*`
-- `src/components/workflow/canvas-core/*`
+- `src/components/workflow/canvas-panels/*`
 
-Phase 3 验证：
+Phase 4 验证：
 
 ```bash
 git diff --check
 npx.cmd tsc --noEmit
 npm.cmd run lint
-npm.cmd run verify:canvas-history
-node scripts/verify-workflow-canvas-closeout-audit.mjs
+node scripts/verify-canvas-assets.mjs
+node scripts/verify-canvas-project-persistence.mjs
 ```
 
 ## Phase Log
@@ -167,3 +170,39 @@ node scripts/verify-workflow-canvas-closeout-audit.mjs
 下一步：
 
 - 等 Min 确认后进入 Phase 3 - Extract Canvas State And History Boundary。
+
+### Phase 3 - Extract Canvas State And History Boundary
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-core/canvas-snapshot-controller.ts`。
+- 将 snapshot 创建入口收拢到 `createCanvasSnapshotFromState`。
+- 将 snapshot 应用前的 clone、groups 清理、asset refs 清理收拢到 `prepareCanvasSnapshotForApply`。
+- 将 history commit action 收拢到 `commitCanvasSnapshotHistory`。
+- 将删除节点后的 groups / asset refs 清理调用改为走 controller 入口。
+- `WorkflowCanvas.tsx` 从约 9128 行降到约 9124 行。
+- `canvas-snapshot-controller.ts` 当前约 73 行。
+- 未修改 operation / executor。
+- 未修改 history / undo / redo 语义。
+- 未修改 selection / drag 行为。
+- 未触碰 Agent / provider / API。
+
+验证结果：
+
+- `git diff --check` 通过。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts/verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts/verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- `http://127.0.0.1:3020/studio/workflow` HTTP 200，包含 Next app marker。
+
+额外复核：
+
+- `node scripts/verify-canvas-groups.mjs` 未通过；原因是该脚本仍只扫描 `WorkflowCanvas.tsx` 中的 group frame 字符串，而 Phase 2 已将相关 JSX 移入 `CanvasStage.tsx` / `CanvasToolbarComponents.tsx`。本 Phase 未修改 `scripts/`，因为它不在 Phase 3 白名单。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 4 - Extract Assets And History Panels。
