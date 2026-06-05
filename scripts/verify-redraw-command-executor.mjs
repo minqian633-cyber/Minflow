@@ -42,6 +42,8 @@ for (const typeName of ["CanvasCommand", "RedrawImageCanvasCommand", "CanvasComm
 for (const executorExport of [
   "executeRedrawCommandPilot",
   "executeRedrawCommand",
+  "buildRedrawCommandRunningOperation",
+  "buildRedrawCommandFailurePatch",
   "executeRedrawCommandDryRunIntegration",
   "RedrawCommandExecutorInput",
   "RedrawCommandExecutorResult",
@@ -51,6 +53,12 @@ for (const executorExport of [
   "RedrawCommandExecutionInput",
   "RedrawCommandExecutionResult",
   "RedrawCommandExecutionDiagnostic",
+  "RedrawCommandRunningOperationInput",
+  "RedrawCommandRunningOperationResult",
+  "RedrawCommandRunningOperationDiagnostic",
+  "RedrawCommandFailurePatchInput",
+  "RedrawCommandFailurePatchResult",
+  "RedrawCommandFailurePatchDiagnostic",
 ]) {
   assertIncludes(executorSource, executorExport, `redraw command executor export ${executorExport}`);
 }
@@ -103,8 +111,6 @@ for (const plannedOperationField of [
 }
 
 for (const sideEffectNeedle of [
-  "buildImageRedrawRunningOperation",
-  "buildImageRedrawFailurePatch",
   "applyCanvasStateChange",
   "historyService",
   "showNotice",
@@ -129,9 +135,13 @@ for (const realExecutionNeedle of [
   "resolveModelImageUrl",
   "resolvePixelLockSourceImageUrl",
   "prepareRemoteImageResultAsset",
+  "buildImageRedrawRunningOperation",
   "buildImageRedrawSuccessOperation",
+  "buildImageRedrawFailurePatch",
+  "requireRunningOperationBuilderAdapter",
   "requestRedrawWithFetch",
   "normalizeGeneratedImages",
+  "requireFailurePatchBuilderAdapter",
   "preserveDimensions: true",
   "pixelLockSourceImageUrl",
 ]) {
@@ -190,7 +200,12 @@ for (const allowedDiagnosticField of [
 assertIncludes(dryRunSource, "planRedrawCommandDryRun", "Phase 6-1 dry-run should remain in place");
 assert(!workflowCanvasSource.includes("executeRedrawCommandPilot"), "WorkflowCanvas must not call redraw executor pilot");
 assert(!workflowCanvasSource.includes("executeRedrawCommandDryRunIntegration"), "WorkflowCanvas must not call redraw dry-run integration");
-assertIncludes(workflowCanvasSource, "import { executeRedrawCommand }", "WorkflowCanvas should import real redraw executor");
+assertIncludes(workflowCanvasSource, 'from "./redraw/redraw-command-executor"', "WorkflowCanvas should import real redraw executor");
+assertNotIncludes(
+  workflowCanvasSource,
+  'from "./redraw/redraw-operation"',
+  "WorkflowCanvas should not import redraw operation directly"
+);
 
 const redrawStart = workflowCanvasSource.indexOf("const runImageRedraw = useCallback(");
 const redrawEnd = workflowCanvasSource.indexOf("const runImageCrop = useCallback(", redrawStart);
@@ -198,8 +213,10 @@ assert(redrawStart > 0 && redrawEnd > redrawStart, "workflow canvas should have 
 const runImageRedrawSource = workflowCanvasSource.slice(redrawStart, redrawEnd);
 
 assertIncludes(runImageRedrawSource, "await executeRedrawCommand({", "WorkflowCanvas should delegate redraw success execution");
-assertIncludes(runImageRedrawSource, "buildImageRedrawRunningOperation({", "WorkflowCanvas should keep running operation patch");
-assertIncludes(runImageRedrawSource, "buildImageRedrawFailurePatch({", "WorkflowCanvas should keep failure patch");
+assertIncludes(runImageRedrawSource, "buildRedrawCommandRunningOperation({", "WorkflowCanvas should delegate redraw running operation construction");
+assertIncludes(runImageRedrawSource, "buildRedrawCommandFailurePatch({", "WorkflowCanvas should delegate redraw failure patch construction");
+assertIncludes(runImageRedrawSource, "setNodes(runningNodes)", "WorkflowCanvas should keep running canvas patch");
+assertIncludes(runImageRedrawSource, "setNodes((current) =>", "WorkflowCanvas should keep failure canvas patch");
 assertIncludes(runImageRedrawSource, "historyService.createHistoryItem", "WorkflowCanvas should keep history writes");
 assertIncludes(runImageRedrawSource, "applyCanvasStateChange(successOperation.historyLabel", "WorkflowCanvas should keep canvas commit");
 assertIncludes(runImageRedrawSource, "showNotice(successOperation.noticeMessage", "WorkflowCanvas should keep success notice");
@@ -207,7 +224,9 @@ assertIncludes(runImageRedrawSource, "setActiveRedrawNodeId", "WorkflowCanvas sh
 
 for (const realExecutionNeedle of [
   'fetch("/api/ai/image"',
+  "buildImageRedrawRunningOperation({",
   "buildImageRedrawSuccessOperation({",
+  "buildImageRedrawFailurePatch({",
   "prepareRemoteImageResultAsset",
   "const payload =",
   "seenGeneratedUrls",

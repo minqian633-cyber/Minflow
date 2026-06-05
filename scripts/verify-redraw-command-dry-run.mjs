@@ -163,10 +163,28 @@ const redrawEnd = workflowCanvasSource.indexOf("const runImageCrop = useCallback
 assert(redrawStart > 0 && redrawEnd > redrawStart, "workflow canvas should still have an isolated runImageRedraw implementation");
 const runImageRedrawSource = workflowCanvasSource.slice(redrawStart, redrawEnd);
 
-assertIncludes(runImageRedrawSource, "await executeRedrawCommand({", "Phase 6-3 should delegate real redraw success execution");
-assertIncludes(runImageRedrawSource, "buildImageRedrawRunningOperation({", "Phase 6-3 should keep running builder in WorkflowCanvas");
-assertIncludes(runImageRedrawSource, "buildImageRedrawFailurePatch({", "Phase 6-3 should keep failure patch in WorkflowCanvas");
-assert(!runImageRedrawSource.includes("planRedrawCommandDryRun({"), "Phase 6-3 should not add runtime dry-run logging yet");
+assertIncludes(runImageRedrawSource, "await executeRedrawCommand({", "Phase 9 should delegate real redraw success execution");
+assertIncludes(
+  runImageRedrawSource,
+  "buildRedrawCommandRunningOperation({",
+  "Phase 9 should delegate redraw running operation construction"
+);
+assertIncludes(
+  runImageRedrawSource,
+  "buildRedrawCommandFailurePatch({",
+  "Phase 9 should delegate redraw failure patch construction"
+);
+assertNotIncludes(
+  runImageRedrawSource,
+  "buildImageRedrawRunningOperation({",
+  "Phase 9 should not build redraw running operation directly in WorkflowCanvas"
+);
+assertNotIncludes(
+  runImageRedrawSource,
+  "buildImageRedrawFailurePatch({",
+  "Phase 9 should not build redraw failure patch directly in WorkflowCanvas"
+);
+assert(!runImageRedrawSource.includes("planRedrawCommandDryRun({"), "Phase 9 should keep dry-run out of production flow");
 
 for (const executorNeedle of [
   "executeCanvasCommand",

@@ -6,7 +6,11 @@ import {
 } from "../image-result-asset";
 import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 import {
+  buildImageRedrawFailurePatch,
+  buildImageRedrawRunningOperation,
   buildImageRedrawSuccessOperation,
+  type ImageRedrawFailurePatchResult,
+  type ImageRedrawRunningOperationResult,
   type ImageRedrawSuccessOperationResult,
   type RedrawHistoryParams,
   type RedrawOperationImageInput,
@@ -44,6 +48,10 @@ export type RedrawResultAssetAdapter = {
 export type RedrawRunningOperationBuilderAdapter = {
   kind: "running-operation-builder";
   canBuildRunningOperation: boolean;
+  buildRunningOperation?: typeof buildImageRedrawRunningOperation;
+  addRedrawEdge?: Parameters<typeof buildImageRedrawRunningOperation>[0]["addRedrawEdge"];
+  ensureReferenceForRedrawEdge?: Parameters<typeof buildImageRedrawRunningOperation>[0]["ensureReferenceForRedrawEdge"];
+  createImageNode?: Parameters<typeof buildImageRedrawRunningOperation>[0]["createImageNode"];
 };
 
 export type RedrawSuccessOperationBuilderAdapter = {
@@ -68,6 +76,8 @@ export type RedrawSuccessOperationBuilderAdapter = {
 export type RedrawFailurePatchBuilderAdapter = {
   kind: "failure-patch-builder";
   canBuildFailurePatch: boolean;
+  buildFailurePatch?: typeof buildImageRedrawFailurePatch;
+  upsertNodeHistoryEntry?: Parameters<typeof buildImageRedrawFailurePatch>[0]["upsertNodeHistoryEntry"];
 };
 
 export type RedrawExecutorClockAdapter = {
@@ -254,6 +264,47 @@ export type RedrawCommandExecutionDiagnostic = {
 export type RedrawCommandExecutionResult = {
   operation: ImageRedrawSuccessOperationResult;
   diagnostic: RedrawCommandExecutionDiagnostic;
+};
+
+export type RedrawCommandRunningOperationInput = Omit<
+  Parameters<typeof buildImageRedrawRunningOperation>[0],
+  "addRedrawEdge" | "ensureReferenceForRedrawEdge" | "createImageNode"
+> & {
+  adapters: {
+    runningOperationBuilderAdapter: RedrawRunningOperationBuilderAdapter;
+  };
+};
+
+export type RedrawCommandRunningOperationDiagnostic = {
+  runId: string;
+  sourceNodeId: string;
+  resultNodeId: string;
+  inputArtifactCount: number;
+};
+
+export type RedrawCommandRunningOperationResult = {
+  operation: ImageRedrawRunningOperationResult;
+  diagnostic: RedrawCommandRunningOperationDiagnostic;
+};
+
+export type RedrawCommandFailurePatchInput = Omit<
+  Parameters<typeof buildImageRedrawFailurePatch>[0],
+  "upsertNodeHistoryEntry"
+> & {
+  adapters: {
+    failurePatchBuilderAdapter: RedrawFailurePatchBuilderAdapter;
+  };
+};
+
+export type RedrawCommandFailurePatchDiagnostic = {
+  runId: string;
+  resultNodeId: string;
+  inputArtifactCount: number;
+};
+
+export type RedrawCommandFailurePatchResult = {
+  patch: ImageRedrawFailurePatchResult;
+  diagnostic: RedrawCommandFailurePatchDiagnostic;
 };
 
 function toFiniteNumber(value: unknown): number {
@@ -574,6 +625,30 @@ function requireResultAssetAdapter(adapter: RedrawResultAssetAdapter) {
   };
 }
 
+function requireRunningOperationBuilderAdapter(adapter: RedrawRunningOperationBuilderAdapter) {
+  if (!adapter.canBuildRunningOperation) throw new Error("局部重绘运行态操作构造适配器不可用。");
+  if (!adapter.addRedrawEdge) throw new Error("局部重绘运行态连线适配器不可用。");
+  if (!adapter.ensureReferenceForRedrawEdge) throw new Error("局部重绘运行态引用同步适配器不可用。");
+  if (!adapter.createImageNode) throw new Error("局部重绘运行态节点构造适配器不可用。");
+
+  return {
+    buildRunningOperation: adapter.buildRunningOperation ?? buildImageRedrawRunningOperation,
+    addRedrawEdge: adapter.addRedrawEdge,
+    ensureReferenceForRedrawEdge: adapter.ensureReferenceForRedrawEdge,
+    createImageNode: adapter.createImageNode,
+  };
+}
+
+function requireFailurePatchBuilderAdapter(adapter: RedrawFailurePatchBuilderAdapter) {
+  if (!adapter.canBuildFailurePatch) throw new Error("局部重绘失败态补丁构造适配器不可用。");
+  if (!adapter.upsertNodeHistoryEntry) throw new Error("局部重绘失败态节点历史适配器不可用。");
+
+  return {
+    buildFailurePatch: adapter.buildFailurePatch ?? buildImageRedrawFailurePatch,
+    upsertNodeHistoryEntry: adapter.upsertNodeHistoryEntry,
+  };
+}
+
 function requireSuccessOperationBuilderAdapter(adapter: RedrawSuccessOperationBuilderAdapter) {
   if (!adapter.canBuildSuccessOperation) throw new Error("局部重绘成功操作构造适配器不可用。");
   if (!adapter.addRedrawEdge) throw new Error("局部重绘连线适配器不可用。");
@@ -591,6 +666,69 @@ function requireSuccessOperationBuilderAdapter(adapter: RedrawSuccessOperationBu
     upsertNodeArtifact: adapter.upsertNodeArtifact,
     upsertNodeHistoryEntry: adapter.upsertNodeHistoryEntry,
     updateNodeOutputArtifacts: adapter.updateNodeOutputArtifacts,
+  };
+}
+
+export function buildRedrawCommandRunningOperation(
+  input: RedrawCommandRunningOperationInput
+): RedrawCommandRunningOperationResult {
+  const runningOperationBuilderAdapter = requireRunningOperationBuilderAdapter(
+    input.adapters.runningOperationBuilderAdapter
+  );
+  const operation = runningOperationBuilderAdapter.buildRunningOperation({
+    activeCanvasId: input.activeCanvasId,
+    beforeSnapshot: input.beforeSnapshot,
+    sourceNode: input.sourceNode,
+    sourceImageParams: input.sourceImageParams,
+    sourceImageUrl: input.sourceImageUrl,
+    maskWidth: input.maskWidth,
+    maskHeight: input.maskHeight,
+    prompt: input.prompt,
+    redrawProcessMode: input.redrawProcessMode,
+    lockUnmaskedPixels: input.lockUnmaskedPixels,
+    redrawMultiplier: input.redrawMultiplier,
+    runId: input.runId,
+    startedAt: input.startedAt,
+    resultNodePosition: input.resultNodePosition,
+    edgeCreatedAt: input.edgeCreatedAt,
+    createImageNode: runningOperationBuilderAdapter.createImageNode,
+    addRedrawEdge: runningOperationBuilderAdapter.addRedrawEdge,
+    ensureReferenceForRedrawEdge: runningOperationBuilderAdapter.ensureReferenceForRedrawEdge,
+  });
+
+  return {
+    operation,
+    diagnostic: {
+      runId: input.runId,
+      sourceNodeId: input.sourceNode.id,
+      resultNodeId: operation.resultNodeId,
+      inputArtifactCount: operation.inputArtifactIds.length,
+    },
+  };
+}
+
+export function buildRedrawCommandFailurePatch(
+  input: RedrawCommandFailurePatchInput
+): RedrawCommandFailurePatchResult {
+  const failurePatchBuilderAdapter = requireFailurePatchBuilderAdapter(input.adapters.failurePatchBuilderAdapter);
+  const patch = failurePatchBuilderAdapter.buildFailurePatch({
+    nodes: input.nodes,
+    resultNodeId: input.resultNodeId,
+    runId: input.runId,
+    startedAt: input.startedAt,
+    completedAt: input.completedAt,
+    inputArtifactIds: input.inputArtifactIds,
+    message: input.message,
+    upsertNodeHistoryEntry: failurePatchBuilderAdapter.upsertNodeHistoryEntry,
+  });
+
+  return {
+    patch,
+    diagnostic: {
+      runId: input.runId,
+      resultNodeId: input.resultNodeId,
+      inputArtifactCount: input.inputArtifactIds.length,
+    },
   };
 }
 

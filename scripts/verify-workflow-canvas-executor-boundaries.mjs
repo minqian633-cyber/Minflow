@@ -103,7 +103,7 @@ for (const pilotNeedle of [
 
 for (const importNeedle of [
   'import { executeCropCommand } from "./crop/crop-command-executor";',
-  'import { executeRedrawCommand } from "./redraw/redraw-command-executor";',
+  'executeRedrawCommand,\n} from "./redraw/redraw-command-executor";',
   'import { executeOutpaintCommand } from "./expand/outpaint-command-executor";',
   'executeImageGenerationCommand,\n} from "./generation/image-generation-command-executor";',
 ]) {
@@ -153,11 +153,15 @@ const commandSections = [
       "resolveModelImageUrl",
       "resolvePixelLockSourceImageUrl",
       "prepareRemoteImageResultAsset",
+      "buildImageRedrawRunningOperation",
       "buildImageRedrawSuccessOperation",
+      "buildImageRedrawFailurePatch",
     ],
     callerBoundaryNeedles: [
-      "buildImageRedrawRunningOperation({",
-      "buildImageRedrawFailurePatch({",
+      "buildRedrawCommandRunningOperation({",
+      "buildRedrawCommandFailurePatch({",
+      "setNodes(runningNodes)",
+      "setNodes((current) =>",
       "historyService.createHistoryItem",
       "historyService.updateHistoryItem",
       "applyCanvasStateChange(successOperation.historyLabel",
@@ -166,7 +170,9 @@ const commandSections = [
     ],
     movedOutOfWorkflowNeedles: [
       'fetch("/api/ai/image"',
+      "buildImageRedrawRunningOperation({",
       "buildImageRedrawSuccessOperation({",
+      "buildImageRedrawFailurePatch({",
       "prepareRemoteImageResultAsset",
       "RedrawOperationImageInput",
     ],

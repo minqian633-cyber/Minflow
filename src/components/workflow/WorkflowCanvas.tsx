@@ -66,10 +66,10 @@ import { planCropCommandDryRun } from "./crop/crop-command-dry-run";
 import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "./crop/crop-geometry";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import {
-  buildImageRedrawFailurePatch,
-  buildImageRedrawRunningOperation,
-} from "./redraw/redraw-operation";
-import { executeRedrawCommand } from "./redraw/redraw-command-executor";
+  buildRedrawCommandFailurePatch,
+  buildRedrawCommandRunningOperation,
+  executeRedrawCommand,
+} from "./redraw/redraw-command-executor";
 import { executeOutpaintCommand } from "./expand/outpaint-command-executor";
 import { planOutpaintCommandDryRun } from "./expand/outpaint-command-dry-run";
 import {
@@ -8227,7 +8227,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           : { lockUnmaskedPixels: false };
       const lockUnmaskedPixels = redrawPixelLockMetadata.lockUnmaskedPixels;
       const redrawMultiplier = normalizeRedrawImageMultiplier(input.multiplier ?? imageParams.multiplier);
-      const runningOperation = buildImageRedrawRunningOperation({
+      const { operation: runningOperation } = buildRedrawCommandRunningOperation({
         activeCanvasId,
         beforeSnapshot: generationBeforeSnapshot,
         sourceNode: generationTargetNode,
@@ -8243,9 +8243,15 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         startedAt,
         resultNodePosition: getRedrawResultNodePosition(generationTargetNode, imageParams),
         edgeCreatedAt: Date.now(),
-        createImageNode: (position, index) => createWorkflowNode("image", position, index),
-        addRedrawEdge: (redrawEdge, currentEdges) => addEdge(redrawEdge, currentEdges),
-        ensureReferenceForRedrawEdge: ensureReferenceForEdge,
+        adapters: {
+          runningOperationBuilderAdapter: {
+            kind: "running-operation-builder",
+            canBuildRunningOperation: true,
+            createImageNode: (position, index) => createWorkflowNode("image", position, index),
+            addRedrawEdge: (redrawEdge, currentEdges) => addEdge(redrawEdge, currentEdges),
+            ensureReferenceForRedrawEdge: ensureReferenceForEdge,
+          },
+        },
       });
       const { resultBaseNode, edge: redrawEdge, historyParams, inputArtifactIds } = runningOperation;
       const shouldRestoreRedrawOverlayOnFailure = shouldKeepRedrawOverlayAfterSubmit({
@@ -8381,7 +8387,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         }
 
         setNodes((current) => {
-          const failurePatch = buildImageRedrawFailurePatch({
+          const { patch: failurePatch } = buildRedrawCommandFailurePatch({
             nodes: current,
             resultNodeId: resultBaseNode.id,
             runId,
@@ -8389,10 +8395,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             completedAt,
             inputArtifactIds,
             message,
-            upsertNodeHistoryEntry,
-          }).nodes;
+            adapters: {
+              failurePatchBuilderAdapter: {
+                kind: "failure-patch-builder",
+                canBuildFailurePatch: true,
+                upsertNodeHistoryEntry,
+              },
+            },
+          });
           const nextNodes = shouldRestoreRedrawOverlayOnFailure
-            ? failurePatch.map((currentNode): WorkflowCanvasNode => {
+            ? failurePatch.nodes.map((currentNode): WorkflowCanvasNode => {
                 if (currentNode.id === generationTargetNode.id) {
                   return { ...currentNode, selected: true };
                 }
@@ -8401,7 +8413,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
                 }
                 return currentNode;
               })
-            : failurePatch;
+            : failurePatch.nodes;
 
           nodesRef.current = nextNodes;
           return nextNodes;
