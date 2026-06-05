@@ -68,6 +68,7 @@ import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import {
   buildRedrawCommandFailurePatch,
   buildRedrawCommandRunningOperation,
+  buildRedrawCommandSuccessHistoryWriteRequests,
   executeRedrawCommand,
 } from "./redraw/redraw-command-executor";
 import { executeOutpaintCommand } from "./expand/outpaint-command-executor";
@@ -148,7 +149,6 @@ import {
   type CanvasSelectionSnapshot,
   type CanvasSnapshot,
 } from "./canvas-history";
-import { createHistorySuccessWriteRequest } from "./canvas-history-requests";
 import { createHistoryWriteFailureNotice, createSafeErrorDiagnostic } from "./canvas-operation-notices";
 import { createWorkflowCanvasSnapshotWithDefaults } from "./canvas-snapshot";
 import {
@@ -8354,9 +8354,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           },
         });
 
+        const { requests: successHistoryWriteRequests } = buildRedrawCommandSuccessHistoryWriteRequests({
+          historyItemPayloads: successOperation.historyItemPayloads,
+          primaryHistoryId,
+        });
         await Promise.all(
-          successOperation.historyItemPayloads.map(async (historyItem) => {
-            const request = createHistorySuccessWriteRequest(historyItem, primaryHistoryId);
+          successHistoryWriteRequests.map(async (request) => {
             if (request.kind === "update") {
               return historyService.updateHistoryItem(request.historyId, request.patch);
             }

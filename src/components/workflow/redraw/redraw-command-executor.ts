@@ -1,6 +1,10 @@
 import type { CanvasCommandDiagnosticUrlKind, RedrawImageCanvasCommand } from "../canvas-command-types";
 import type { CanvasSelectionSnapshot, CanvasSnapshot } from "../canvas-history";
 import {
+  createHistorySuccessWriteRequest,
+  type CanvasHistorySuccessWriteRequest,
+} from "../canvas-history-requests";
+import {
   prepareRemoteImageResultAsset,
   type PreparedRemoteImageResultAsset,
 } from "../image-result-asset";
@@ -12,9 +16,11 @@ import {
   type ImageRedrawFailurePatchResult,
   type ImageRedrawRunningOperationResult,
   type ImageRedrawSuccessOperationResult,
+  type RedrawHistoryItemPayload,
   type RedrawHistoryParams,
   type RedrawOperationImageInput,
   type RedrawProcessMode,
+  type RedrawSuccessHistoryItemPayloadEntry,
 } from "./redraw-operation";
 
 type RedrawCommandMaskSummary = {
@@ -305,6 +311,23 @@ export type RedrawCommandFailurePatchDiagnostic = {
 export type RedrawCommandFailurePatchResult = {
   patch: ImageRedrawFailurePatchResult;
   diagnostic: RedrawCommandFailurePatchDiagnostic;
+};
+
+export type RedrawCommandSuccessHistoryWriteRequestsInput = {
+  historyItemPayloads: RedrawSuccessHistoryItemPayloadEntry[];
+  primaryHistoryId: string | null;
+};
+
+export type RedrawCommandSuccessHistoryWriteRequestsDiagnostic = {
+  requestCount: number;
+  updateCount: number;
+  createCount: number;
+  hasPrimaryHistoryId: boolean;
+};
+
+export type RedrawCommandSuccessHistoryWriteRequestsResult = {
+  requests: CanvasHistorySuccessWriteRequest<RedrawHistoryItemPayload>[];
+  diagnostic: RedrawCommandSuccessHistoryWriteRequestsDiagnostic;
 };
 
 function toFiniteNumber(value: unknown): number {
@@ -728,6 +751,25 @@ export function buildRedrawCommandFailurePatch(
       runId: input.runId,
       resultNodeId: input.resultNodeId,
       inputArtifactCount: input.inputArtifactIds.length,
+    },
+  };
+}
+
+export function buildRedrawCommandSuccessHistoryWriteRequests(
+  input: RedrawCommandSuccessHistoryWriteRequestsInput
+): RedrawCommandSuccessHistoryWriteRequestsResult {
+  const requests = input.historyItemPayloads.map((entry) =>
+    createHistorySuccessWriteRequest(entry, input.primaryHistoryId)
+  );
+  const updateCount = requests.filter((request) => request.kind === "update").length;
+
+  return {
+    requests,
+    diagnostic: {
+      requestCount: requests.length,
+      updateCount,
+      createCount: requests.length - updateCount,
+      hasPrimaryHistoryId: Boolean(input.primaryHistoryId),
     },
   };
 }

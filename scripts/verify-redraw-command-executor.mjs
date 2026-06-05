@@ -44,6 +44,7 @@ for (const executorExport of [
   "executeRedrawCommand",
   "buildRedrawCommandRunningOperation",
   "buildRedrawCommandFailurePatch",
+  "buildRedrawCommandSuccessHistoryWriteRequests",
   "executeRedrawCommandDryRunIntegration",
   "RedrawCommandExecutorInput",
   "RedrawCommandExecutorResult",
@@ -59,6 +60,9 @@ for (const executorExport of [
   "RedrawCommandFailurePatchInput",
   "RedrawCommandFailurePatchResult",
   "RedrawCommandFailurePatchDiagnostic",
+  "RedrawCommandSuccessHistoryWriteRequestsInput",
+  "RedrawCommandSuccessHistoryWriteRequestsResult",
+  "RedrawCommandSuccessHistoryWriteRequestsDiagnostic",
 ]) {
   assertIncludes(executorSource, executorExport, `redraw command executor export ${executorExport}`);
 }
@@ -139,6 +143,8 @@ for (const realExecutionNeedle of [
   "buildImageRedrawSuccessOperation",
   "buildImageRedrawFailurePatch",
   "requireRunningOperationBuilderAdapter",
+  "createHistorySuccessWriteRequest",
+  "buildRedrawCommandSuccessHistoryWriteRequests",
   "requestRedrawWithFetch",
   "normalizeGeneratedImages",
   "requireFailurePatchBuilderAdapter",
@@ -160,7 +166,13 @@ const executionDiagnosticTypeSource = getBetween(
   "export type RedrawCommandExecutionResult",
   "redraw execution diagnostic type"
 );
-const diagnosticSafetySource = `${diagnosticTypeSource}\n${executionDiagnosticTypeSource}`;
+const successHistoryWriteRequestsDiagnosticTypeSource = getBetween(
+  executorSource,
+  "export type RedrawCommandSuccessHistoryWriteRequestsDiagnostic",
+  "export type RedrawCommandSuccessHistoryWriteRequestsResult",
+  "redraw success history write requests diagnostic type"
+);
+const diagnosticSafetySource = `${diagnosticTypeSource}\n${executionDiagnosticTypeSource}\n${successHistoryWriteRequestsDiagnosticTypeSource}`;
 
 for (const leakNeedle of [
   "rawUrl",
@@ -206,6 +218,11 @@ assertNotIncludes(
   'from "./redraw/redraw-operation"',
   "WorkflowCanvas should not import redraw operation directly"
 );
+assertNotIncludes(
+  workflowCanvasSource,
+  'from "./canvas-history-requests"',
+  "WorkflowCanvas should not import canvas history request helpers directly"
+);
 
 const redrawStart = workflowCanvasSource.indexOf("const runImageRedraw = useCallback(");
 const redrawEnd = workflowCanvasSource.indexOf("const runImageCrop = useCallback(", redrawStart);
@@ -215,6 +232,11 @@ const runImageRedrawSource = workflowCanvasSource.slice(redrawStart, redrawEnd);
 assertIncludes(runImageRedrawSource, "await executeRedrawCommand({", "WorkflowCanvas should delegate redraw success execution");
 assertIncludes(runImageRedrawSource, "buildRedrawCommandRunningOperation({", "WorkflowCanvas should delegate redraw running operation construction");
 assertIncludes(runImageRedrawSource, "buildRedrawCommandFailurePatch({", "WorkflowCanvas should delegate redraw failure patch construction");
+assertIncludes(
+  runImageRedrawSource,
+  "buildRedrawCommandSuccessHistoryWriteRequests({",
+  "WorkflowCanvas should delegate redraw success history request construction"
+);
 assertIncludes(runImageRedrawSource, "setNodes(runningNodes)", "WorkflowCanvas should keep running canvas patch");
 assertIncludes(runImageRedrawSource, "setNodes((current) =>", "WorkflowCanvas should keep failure canvas patch");
 assertIncludes(runImageRedrawSource, "historyService.createHistoryItem", "WorkflowCanvas should keep history writes");
@@ -227,6 +249,8 @@ for (const realExecutionNeedle of [
   "buildImageRedrawRunningOperation({",
   "buildImageRedrawSuccessOperation({",
   "buildImageRedrawFailurePatch({",
+  "createHistorySuccessWriteRequest(",
+  "successOperation.historyItemPayloads.map",
   "prepareRemoteImageResultAsset",
   "const payload =",
   "seenGeneratedUrls",
