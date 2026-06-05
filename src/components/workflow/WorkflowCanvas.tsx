@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
-import { useRouter } from "next/navigation";
 import {
   addEdge,
   BaseEdge,
@@ -21,7 +20,7 @@ import LeftDock from "./LeftDock";
 import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
 import { AddCanvasAssetsDialog, type AddCanvasAssetsDialogCandidate, type AddCanvasAssetsDialogState, type AddCanvasAssetsDialogStats } from "./canvas-panels/AddCanvasAssetsDialog";
 import { useCanvasPersistence } from "./canvas-persistence/use-canvas-persistence";
-import { hydrateWorkflowNodeAssets } from "./canvas-persistence/workflow-document-hydration";
+import { useCanvasProjectActions } from "./canvas-persistence/use-canvas-project-actions";
 import { ASSET_HISTORY_PAGE_LIMIT } from "./canvas-panels/asset-history-panel-constants";
 import { useAssetsPanel } from "./canvas-panels/use-assets-panel";
 import { useHistoryPanel } from "./canvas-panels/use-history-panel";
@@ -83,18 +82,8 @@ import { assetService, historyService } from "./asset-history-service";
 import {
   buildWorkflowDocument,
   createWorkflowNode,
-  normalizeWorkflowDocument,
   validateWorkflow,
-  WORKFLOW_STORAGE_KEY,
 } from "./workflow-data";
-import {
-  createCanvasProject,
-  deleteCanvasProjectFromServer,
-  deleteCanvasProject,
-  readProjectDocument,
-  saveProjectDocument,
-  stripVolatileHistoryForLocalStorage,
-} from "./project-storage";
 import { createWorkflowAssetObjectUrl, getWorkflowAsset, loadWorkflowAssetObjectUrl, storeWorkflowImageUrl } from "./workflow-storage";
 import { applyWorkflowImageStableSourceToNode, ensureWorkflowImageStableSourceUrl } from "./workflow-image-source";
 import {
@@ -1031,7 +1020,6 @@ function clearInterruptedImageGeneration(node: WorkflowCanvasNode, message: stri
 }
 
 function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
-  const router = useRouter();
   const reactFlow = useReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>();
   const viewport = useViewport();
   const activeCanvasId = projectId ?? DEFAULT_CANVAS_ID;
@@ -1095,7 +1083,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [workflowName, setWorkflowName] = useState("Untitled");
   const [notice, setNotice] = useState<string | null>(null);
   const canvasRootRef = useRef<HTMLDivElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const workflowIdRef = useRef("local-workflow");
   const noticeTimerRef = useRef<number | null>(null);
   const pendingCodexReferenceNodeIdsRef = useRef<string[]>([]);
@@ -2484,6 +2471,28 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       canvasHistory,
       workflowName,
     },
+  });
+
+  const {
+    fileInputRef,
+    openProjectHome,
+    createNewProjectFromCanvas,
+    deleteCurrentProject,
+    onWorkflowImportInputChange,
+  } = useCanvasProjectActions({
+    projectId,
+    workflowName,
+    workflowIdRef,
+    createCanvasSnapshotRef,
+    applyCanvasSnapshot,
+    setCanvasHistory,
+    setWorkflowName,
+    setLastSavedAt,
+    saveWorkflow,
+    persistProjectDocumentToServer,
+    setViewport: setCanvasViewport,
+    showNotice,
+    trackAssetObjectUrl,
   });
 
   useEffect(() => {
@@ -4690,106 +4699,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice,
   });
 
-  const openProjectHome = useCallback(() => {
-    saveWorkflow(false);
-    router.push("/canvas/projects");
-  }, [router, saveWorkflow]);
-
-  const createNewProjectFromCanvas = useCallback(() => {
-    saveWorkflow(false);
-    const project = createCanvasProject("未命名项目");
-    const document = readProjectDocument(project.id);
-    if (document) {
-      persistProjectDocumentToServer(project.id, document, false);
-    }
-    router.push(`/canvas/project/${encodeURIComponent(project.id)}`);
-  }, [persistProjectDocumentToServer, router, saveWorkflow]);
-
-  const deleteCurrentProject = useCallback(() => {
-    if (!projectId) {
-      showNotice("当前是旧版单画布入口，不能作为项目删除。");
-      return;
-    }
-
-    const confirmed = window.confirm(`确定删除「${workflowName.trim() || "未命名项目"}」吗？删除后不会进入回收站。`);
-    if (!confirmed) return;
-
-    void deleteCanvasProjectFromServer(projectId)
-      .catch((error) => {
-        console.warn("[workflow-canvas] failed to delete project file", error);
-        showNotice("项目文件删除失败，未删除浏览器备份。");
-        throw error;
-      })
-      .then(() => {
-        deleteCanvasProject(projectId);
-        router.push("/canvas/projects");
-      })
-      .catch(() => undefined);
-  }, [projectId, router, showNotice, workflowName]);
-
-  const importWorkflow = useCallback(
-    async (file: File) => {
-      try {
-        const text = await file.text();
-        const document = normalizeWorkflowDocument(JSON.parse(text));
-        if (!document) {
-          showNotice("导入失败：JSON 不是有效的 workflow 文档。");
-          return;
-        }
-
-        const hydratedNodes = await hydrateWorkflowNodeAssets(
-          document.nodes.map((node) => ({ ...node, selected: false })),
-          trackAssetObjectUrl
-        );
-        const documentId = projectId ?? document.id;
-        const storedDocument = buildWorkflowDocument({
-          id: documentId,
-          name: document.name,
-          nodes: hydratedNodes,
-          edges: document.edges,
-          canvasGroups: document.canvasGroups,
-          canvasAssetRefs: document.canvasAssetRefs,
-          viewport: document.viewport,
-          history: createCanvasHistoryState(),
-        });
-
-        workflowIdRef.current = documentId;
-        setWorkflowName(document.name);
-        applyCanvasSnapshot(
-          createCanvasSnapshotRef.current(hydratedNodes, document.edges, {
-            selectedNodeId: null,
-            selectedNodeIds: [],
-            selectedEdgeIds: [],
-          }, document.canvasGroups, document.canvasAssetRefs)
-        );
-        setCanvasHistory(createCanvasHistoryState());
-        reactFlow.setViewport(document.viewport, { duration: 0 });
-        if (projectId) {
-          persistProjectDocumentToServer(projectId, storedDocument, true);
-          saveProjectDocument(projectId, storedDocument);
-        } else {
-          localStorage.setItem(WORKFLOW_STORAGE_KEY, JSON.stringify(stripVolatileHistoryForLocalStorage(storedDocument)));
-        }
-        setLastSavedAt(new Date(storedDocument.updatedAt).toLocaleTimeString("zh-CN", { hour12: false }));
-        showNotice("工作流 JSON 已导入。");
-      } catch {
-        showNotice("导入失败：无法解析这个 JSON 文件。");
-      } finally {
-        if (fileInputRef.current) fileInputRef.current.value = "";
-      }
-    },
-    [
-      applyCanvasSnapshot,
-      persistProjectDocumentToServer,
-      projectId,
-      reactFlow,
-      setWorkflowName,
-      setLastSavedAt,
-      showNotice,
-      trackAssetObjectUrl,
-    ]
-  );
-
   const minimapNodeColor = useCallback(
     (node: WorkflowCanvasNode) =>
       theme === "light"
@@ -4986,10 +4895,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         type="file"
         accept="application/json,.json"
         className="hidden"
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          if (file) void importWorkflow(file);
-        }}
+        onChange={onWorkflowImportInputChange}
       />
       <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={onImageInputChange} />
       <TopBar

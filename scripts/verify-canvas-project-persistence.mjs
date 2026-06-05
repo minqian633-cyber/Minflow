@@ -237,9 +237,10 @@ const dataRootSource = readSource("src/lib/minflow-data-root.ts");
 const projectStorageSource = readSource("src/components/workflow/project-storage.ts");
 const workflowCanvasSource = readSource("src/components/workflow/WorkflowCanvas.tsx");
 const canvasPersistenceSource = readSource("src/components/workflow/canvas-persistence/use-canvas-persistence.ts");
+const canvasProjectActionsSource = readSource("src/components/workflow/canvas-persistence/use-canvas-project-actions.ts");
 const workflowTypesSource = readSource("src/components/workflow/workflow-types.ts");
 const workflowDataSource = readSource("src/components/workflow/workflow-data.ts");
-const workflowRuntimePersistenceSource = `${workflowCanvasSource}\n${canvasPersistenceSource}`;
+const workflowRuntimePersistenceSource = `${workflowCanvasSource}\n${canvasPersistenceSource}\n${canvasProjectActionsSource}`;
 
 assertIncludes(storeSource, "assertSafeCanvasProjectId", "project id safety guard");
 assertIncludes(storeSource, "writeFile(tempFilePath", "atomic temp write");
