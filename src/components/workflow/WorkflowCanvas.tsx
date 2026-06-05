@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   addEdge,
@@ -32,6 +32,12 @@ import { useNodeDragging } from "./canvas-interactions/use-node-dragging";
 import { useCanvasShortcuts } from "./canvas-interactions/use-canvas-shortcuts";
 import { useEdgeConnections } from "./canvas-interactions/use-edge-connections";
 import { useSelectionDrag } from "./canvas-interactions/use-selection-drag";
+import { useCanvasImageInputActions } from "./canvas-interactions/use-canvas-image-input-actions";
+import {
+  readImageDimensions,
+  uploadWorkflowStableImageSource,
+  type StableWorkflowImageUploadResult,
+} from "./canvas-interactions/canvas-image-input-helpers";
 import { useImageRedrawRunner, type ImageRedrawProcessMode } from "./canvas-operations/use-image-redraw-runner";
 import { useImageCropRunner } from "./canvas-operations/use-image-crop-runner";
 import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-runner";
@@ -123,10 +129,6 @@ import {
   type CanvasAssetGroup,
   type CanvasAssetSource,
 } from "./canvas-assets";
-import {
-  getClipboardImagePastePayload,
-  type ClipboardImageSource,
-} from "./clipboard-images";
 import type { NodeSnapInput } from "./node-snapping";
 import {
   createOneClickDetailPageWorkflowTemplate,
@@ -300,11 +302,6 @@ function isEditableEventTarget(target: EventTarget | null) {
   return isCanvasEditableEventTarget(target);
 }
 
-function isImageFile(file: File): boolean {
-  if (file.type.startsWith("image/")) return true;
-  return /\.(avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(file.name);
-}
-
 function shouldTrackNodeParamsHistory(params: Partial<WorkflowNodeParams>): boolean {
   return Object.keys(params).some((key) => key !== "prompt" && key !== "promptBoxHeight");
 }
@@ -445,17 +442,6 @@ function getWorkflowNodeSnapInput(node: WorkflowCanvasNode): NodeSnapInput {
   };
 }
 
-function getFirstImageFile(files: FileList | null): File | null {
-  if (!files) return null;
-  return Array.from(files).find(isImageFile) ?? null;
-}
-
-function hasImageFileTransfer(dataTransfer: DataTransfer): boolean {
-  const items = Array.from(dataTransfer.items ?? []);
-  if (items.some((item) => item.kind === "file" && (!item.type || item.type.startsWith("image/")))) return true;
-  return Boolean(getFirstImageFile(dataTransfer.files));
-}
-
 function hasAssetDragTransfer(dataTransfer: DataTransfer) {
   return Array.from(dataTransfer.types).includes(ASSET_DRAG_MIME);
 }
@@ -473,50 +459,9 @@ function readAssetDragPayload(dataTransfer: DataTransfer): AssetDragPayload | nu
   }
 }
 
-type UploadedWorkflowImage = {
-  sourceImageUrl: string;
-  sourceImageName: string;
-  sourceImageArtifactId?: string;
-  sourceImageWidth?: number;
-  sourceImageHeight?: number;
-  mimeType?: string;
-  sizeBytes?: number;
-  mediaRef?: string;
-  thumbnailUrl?: string;
-  thumbnailRef?: string;
-  previewUrl?: string;
-};
-
-type PreparedPastedWorkflowImage = UploadedWorkflowImage & {
-  status?: WorkflowCanvasNode["data"]["status"];
-};
-
-type StableWorkflowImageUploadResult = {
-  imageUrl: string;
-  width?: number;
-  height?: number;
-  mimeType?: string;
-  sizeBytes?: number;
-  mediaRef?: string;
-  thumbnailUrl?: string;
-  thumbnailRef?: string;
-  previewUrl?: string;
-};
-
-function readImageDimensions(sourceImageUrl: string): Promise<{ width?: number; height?: number }> {
-  return new Promise((resolve, reject) => {
-    const previewImage = new window.Image();
-
-    previewImage.onerror = () => reject(new Error("image-size-read-failed"));
-    previewImage.onload = () => {
-      resolve({
-        width: previewImage.naturalWidth || undefined,
-        height: previewImage.naturalHeight || undefined,
-      });
-    };
-
-    previewImage.src = sourceImageUrl;
-  });
+function getNodeIdFromEventTarget(target: EventTarget | null): string | null {
+  if (!(target instanceof HTMLElement)) return null;
+  return target.closest(".react-flow__node")?.getAttribute("data-id") ?? null;
 }
 
 function blobToDataUrl(blob: Blob): Promise<string> {
@@ -873,54 +818,6 @@ function updateNodeOutputArtifacts(
   return outputs.map((output) => (output.id === outputId ? { ...output, artifactIds } : output));
 }
 
-async function readImageFile(file: File): Promise<UploadedWorkflowImage> {
-  const uploaded = await uploadWorkflowStableImageSource(file, file.name);
-  return {
-    sourceImageUrl: uploaded.imageUrl,
-    sourceImageName: file.name,
-    sourceImageWidth: uploaded.width,
-    sourceImageHeight: uploaded.height,
-    mimeType: uploaded.mimeType,
-    sizeBytes: uploaded.sizeBytes,
-    mediaRef: uploaded.mediaRef,
-    thumbnailUrl: uploaded.thumbnailUrl,
-    thumbnailRef: uploaded.thumbnailRef,
-    previewUrl: uploaded.previewUrl,
-  };
-}
-
-async function readImageUrlForCanvas(url: string, fileName: string): Promise<PreparedPastedWorkflowImage> {
-  const dimensions: { width?: number; height?: number } = await readImageDimensions(url).catch(() => ({}));
-
-  try {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("asset-fetch-failed");
-    const blob = await response.blob();
-    const uploaded = await uploadWorkflowStableImageSource(blob, fileName);
-
-    return {
-      sourceImageUrl: uploaded.imageUrl,
-      sourceImageName: fileName,
-      sourceImageWidth: uploaded.width ?? dimensions.width,
-      sourceImageHeight: uploaded.height ?? dimensions.height,
-      mimeType: uploaded.mimeType,
-      sizeBytes: uploaded.sizeBytes,
-      mediaRef: uploaded.mediaRef,
-      thumbnailUrl: uploaded.thumbnailUrl,
-      thumbnailRef: uploaded.thumbnailRef,
-      previewUrl: uploaded.previewUrl,
-    };
-  } catch {
-    return {
-      sourceImageUrl: "",
-      sourceImageName: fileName,
-      sourceImageWidth: dimensions.width,
-      sourceImageHeight: dimensions.height,
-      status: "error",
-    };
-  }
-}
-
 async function loadCodexGeneratedImage(projectId: string, event: CodexSidecarGeneratedImageEvent) {
   if (!isFinalCodexCanvasImageEvent(event)) {
     throw new Error("Codex image is not a final Minflow image.");
@@ -1015,100 +912,6 @@ function findCodexPlaceholderNode(snapshot: CanvasSnapshot, placeholderId?: stri
       (node) => node.data.kind === "image" && getCodexPlaceholderIdFromNode(node) === normalizedPlaceholderId
     ) ?? null
   );
-}
-
-function getNodeIdFromEventTarget(target: EventTarget | null): string | null {
-  if (!(target instanceof HTMLElement)) return null;
-  return target.closest(".react-flow__node")?.getAttribute("data-id") ?? null;
-}
-
-function readPositiveNumber(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
-}
-
-function readPayloadString(value: unknown) {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
-function safeWorkflowImageFileName(fileName: string | undefined, mimeType?: string) {
-  const normalizedMime = mimeType?.split(";")[0]?.trim().toLowerCase();
-  const extension =
-    normalizedMime === "image/jpeg" || normalizedMime === "image/jpg"
-      ? "jpg"
-      : normalizedMime === "image/webp"
-        ? "webp"
-        : normalizedMime === "image/gif"
-          ? "gif"
-          : normalizedMime === "image/svg+xml"
-            ? "svg"
-            : normalizedMime === "image/avif"
-              ? "avif"
-              : "png";
-  const baseName = (fileName || "image")
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/[. ]+$/g, "")
-    .slice(0, 100);
-  const safeBaseName = baseName || "image";
-  if (/\.(avif|gif|jpe?g|png|svg|webp)$/i.test(safeBaseName)) return safeBaseName;
-  return `${safeBaseName}.${extension}`;
-}
-
-async function uploadWorkflowStableImageSource(blob: Blob, fileName: string): Promise<StableWorkflowImageUploadResult> {
-  const mimeType = blob.type || "image/png";
-  const uploadBlob = blob.type ? blob : blob.slice(0, blob.size, mimeType);
-  const formData = new FormData();
-  formData.set("file", uploadBlob, safeWorkflowImageFileName(fileName, mimeType));
-
-  const response = await fetch("/api/workflow/stable-image-source", {
-    method: "POST",
-    body: formData,
-  });
-  const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-  const imageUrl = readPayloadString(payload?.imageUrl);
-  if (!response.ok || !imageUrl) {
-    throw new Error(readPayloadString(payload?.error) ?? "image-stable-upload-failed");
-  }
-
-  return {
-    imageUrl,
-    width: readPositiveNumber(payload?.width),
-    height: readPositiveNumber(payload?.height),
-    mimeType: readPayloadString(payload?.mimeType),
-    sizeBytes: readPositiveNumber(payload?.sizeBytes),
-    mediaRef: readPayloadString(payload?.mediaRef),
-    thumbnailUrl: readPayloadString(payload?.thumbnailUrl),
-    thumbnailRef: readPayloadString(payload?.thumbnailRef),
-    previewUrl: readPayloadString(payload?.previewUrl),
-  };
-}
-
-function buildWorkflowImageArtifact(node: WorkflowCanvasNode, image: UploadedWorkflowImage): WorkflowArtifact {
-  const artifactId = image.sourceImageArtifactId || `artifact-${node.id}-image-current`;
-  const metadata: Record<string, unknown> = {
-    storage: image.mediaRef ? "asset-media" : "url",
-  };
-  if (image.mediaRef) metadata.mediaRef = image.mediaRef;
-  if (image.thumbnailUrl) metadata.thumbnailUrl = image.thumbnailUrl;
-  if (image.thumbnailRef) metadata.thumbnailRef = image.thumbnailRef;
-  if (image.previewUrl) metadata.previewUrl = image.previewUrl;
-  if (image.mimeType) metadata.mimeType = image.mimeType;
-  if (image.sizeBytes) metadata.sizeBytes = image.sizeBytes;
-
-  return {
-    id: artifactId,
-    kind: "image",
-    label: image.sourceImageName || node.data.title,
-    createdAt: new Date().toISOString(),
-    sourceNodeId: node.id,
-    sourceOutputId: "image",
-    url: image.sourceImageUrl,
-    mimeType: image.mimeType,
-    width: image.sourceImageWidth,
-    height: image.sourceImageHeight,
-    metadata,
-  };
 }
 
 function findApiSettingsDefaultModel(tab: ApiSettingsTab, model: string) {
@@ -1293,7 +1096,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const canvasRootRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const workflowIdRef = useRef("local-workflow");
   const noticeTimerRef = useRef<number | null>(null);
   const pendingCodexReferenceNodeIdsRef = useRef<string[]>([]);
@@ -1307,10 +1109,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     selectedNodeIds: [],
     selectedEdgeIds: [],
   });
-  const lastCanvasPointerRef = useRef<{ x: number; y: number } | null>(null);
-  const pasteSerialRef = useRef(0);
   const skipNextPaneClickRef = useRef(false);
-  const pendingImageTargetRef = useRef<string | null>(null);
   const assetObjectUrlsRef = useRef<Set<string>>(new Set());
   const edgeReferenceValidationSignatureRef = useRef<string | null>(null);
   const imageGenerationControllersRef = useRef<globalThis.Map<string, AbortController>>(new globalThis.Map());
@@ -2760,217 +2559,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [applyCanvasStateChange, getCurrentCanvasSnapshot, reactFlow]
   );
 
-  const applyImageToNode = useCallback(
-    (nodeId: string, image: UploadedWorkflowImage) => {
-      const before = getCurrentCanvasSnapshot();
-      const nextNodes = before.nodes.map((node): WorkflowCanvasNode => {
-          if (node.id === nodeId && node.data.kind === "image") {
-            const artifact = buildWorkflowImageArtifact(node, image);
-            return {
-              ...node,
-              selected: true,
-              data: {
-                ...node.data,
-                status: "ready",
-                thumbnailUrl: image.thumbnailUrl ?? node.data.thumbnailUrl,
-                params: {
-                  ...(node.data.params as WorkflowImageParams),
-                  ...image,
-                },
-                artifacts: [artifact, ...(node.data.artifacts ?? []).filter((item) => item.id !== artifact.id)],
-                outputs: updateNodeOutputArtifacts(node.data.outputs, "image", [artifact.id]),
-              },
-            };
-          }
-
-          const references = node.data.references ?? [];
-          const hasUpdatedReference = references.some((reference) => reference.sourceNodeId === nodeId);
-
-          if (!hasUpdatedReference) return { ...node, selected: false };
-
-          return {
-            ...node,
-            selected: false,
-            data: {
-              ...node.data,
-              references: references.map((reference) =>
-                reference.sourceNodeId === nodeId
-                  ? {
-                      ...reference,
-                      label: image.sourceImageName || reference.label,
-                      imageUrl: image.sourceImageUrl,
-                      imageName: image.sourceImageName,
-                      imageArtifactId: image.sourceImageArtifactId,
-                    }
-                  : reference
-              ),
-            },
-          };
-        });
-
-      applyCanvasStateChange(
-        "更新节点图片",
-        createCanvasSnapshotRef.current(nextNodes, before.edges, {
-          selectedNodeId: nodeId,
-          selectedNodeIds: [nodeId],
-          selectedEdgeIds: [],
-        }),
-        before
-      );
-      setAddMenuPosition(null);
-      setReferenceMenu(null);
-    },
-    [applyCanvasStateChange, getCurrentCanvasSnapshot]
-  );
-
-  const addImageNodeFromUpload = useCallback(
-    (image: UploadedWorkflowImage, screenPoint: { x: number; y: number }) => {
-      const position = reactFlow.screenToFlowPosition(screenPoint);
-      const before = getCurrentCanvasSnapshot();
-      const node = createWorkflowNode("image", position, before.nodes.length);
-      const artifact = buildWorkflowImageArtifact(node, image);
-      const nextNode: WorkflowCanvasNode = {
-        ...node,
-        selected: true,
-        data: {
-          ...node.data,
-          status: "ready",
-          thumbnailUrl: image.thumbnailUrl,
-          params: {
-            ...(node.data.params as WorkflowImageParams),
-            ...image,
-          },
-          artifacts: [artifact],
-          outputs: updateNodeOutputArtifacts(node.data.outputs, "image", [artifact.id]),
-        },
-      };
-
-      applyCanvasStateChange(
-        "上传图片节点",
-        createCanvasSnapshotRef.current(
-          [...before.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })), nextNode],
-          before.edges,
-          {
-            selectedNodeId: nextNode.id,
-            selectedNodeIds: [nextNode.id],
-            selectedEdgeIds: [],
-          }
-        ),
-        before
-      );
-
-      setAddMenuPosition(null);
-      setReferenceMenu(null);
-    },
-    [applyCanvasStateChange, getCurrentCanvasSnapshot, reactFlow]
-  );
-
-  const addImageNodesFromPaste = useCallback(
-    (images: PreparedPastedWorkflowImage[], screenPoint: { x: number; y: number }) => {
-      const readyImages = images.filter((image) => image.sourceImageUrl && image.status !== "error");
-      if (readyImages.length === 0) return;
-
-      const before = getCurrentCanvasSnapshot();
-      const basePosition = reactFlow.screenToFlowPosition(screenPoint);
-      const createdNodes: WorkflowCanvasNode[] = readyImages.map((image, index) => {
-        const node = createWorkflowNode("image", {
-          x: basePosition.x + (index % 4) * 36,
-          y: basePosition.y + Math.floor(index / 4) * 36,
-        }, before.nodes.length + index);
-        const artifact = buildWorkflowImageArtifact(node, image);
-
-        return {
-          ...node,
-          selected: true,
-          data: {
-            ...node.data,
-            status: image.status ?? "ready",
-            thumbnailUrl: image.thumbnailUrl,
-            params: {
-              ...(node.data.params as WorkflowImageParams),
-              sourceImageUrl: image.sourceImageUrl,
-              sourceImageName: image.sourceImageName,
-              sourceImageArtifactId: image.sourceImageArtifactId,
-              sourceImageWidth: image.sourceImageWidth,
-              sourceImageHeight: image.sourceImageHeight,
-            },
-            artifacts: [artifact],
-            outputs: updateNodeOutputArtifacts(node.data.outputs, "image", [artifact.id]),
-          },
-        };
-      });
-
-      applyCanvasStateChange(
-        readyImages.length > 1 ? "粘贴多张图片" : "粘贴图片",
-        createCanvasSnapshotRef.current(
-          [...before.nodes.map((node): WorkflowCanvasNode => ({ ...node, selected: false })), ...createdNodes],
-          before.edges,
-          {
-            selectedNodeId: createdNodes[0]?.id ?? null,
-            selectedNodeIds: createdNodes.map((node) => node.id),
-            selectedEdgeIds: [],
-          }
-        ),
-        before
-      );
-    },
-    [applyCanvasStateChange, getCurrentCanvasSnapshot, reactFlow]
-  );
-
-  const prepareClipboardImageSource = useCallback(
-    async (source: ClipboardImageSource): Promise<PreparedPastedWorkflowImage> => {
-      if (source.kind === "file") {
-        return readImageFile(source.file);
-      }
-
-      return readImageUrlForCanvas(source.url, source.fileName);
-    },
-    []
-  );
-
-  const getPasteScreenPoint = useCallback(() => {
-    return lastCanvasPointerRef.current ?? {
-      x: window.innerWidth / 2,
-      y: Math.max(160, window.innerHeight / 2 - 80),
-    };
-  }, []);
-
-  const insertClipboardImagesIntoCanvas = useCallback(
-    async (sources: ClipboardImageSource[], screenPoint: { x: number; y: number }) => {
-      const pasteSerial = (pasteSerialRef.current += 1);
-      const images: PreparedPastedWorkflowImage[] = [];
-      let failedCount = 0;
-
-      for (const source of sources) {
-        try {
-          const image = await prepareClipboardImageSource(source);
-          images.push(image);
-          if (image.status === "error") failedCount += 1;
-        } catch {
-          failedCount += 1;
-        }
-      }
-
-      if (pasteSerial !== pasteSerialRef.current) return;
-
-      const readyImageCount = images.filter((image) => image.sourceImageUrl && image.status !== "error").length;
-      if (readyImageCount === 0) {
-        showNotice("图片粘贴失败，请换一张图片再试。");
-        return;
-      }
-
-      addImageNodesFromPaste(images, screenPoint);
-
-      if (failedCount > 0) {
-        showNotice(readyImageCount > 1 ? `已粘贴 ${readyImageCount} 张图片，部分图片保存失败。` : "已粘贴图片，但有图片保存失败。");
-        return;
-      }
-
-      showNotice(readyImageCount > 1 ? `已粘贴 ${readyImageCount} 张图片` : "已粘贴图片");
-    },
-    [addImageNodesFromPaste, prepareClipboardImageSource, showNotice]
-  );
-
   const insertMediaNodeToCanvas = useCallback(
     (payload: MediaInsertPayload, screenPoint?: { x: number; y: number }) => {
       if (payload.mediaType !== "image") {
@@ -3034,6 +2622,75 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       return true;
     },
     [applyCanvasStateChange, getCurrentCanvasSnapshot, reactFlow, showNotice, trackAssetObjectUrl]
+  );
+
+  const {
+    imageInputRef,
+    openSelectedImagePicker,
+    onImageInputChange,
+    onCanvasImageDragOver,
+    onCanvasImageDrop,
+    onCanvasPointerMove,
+  } = useCanvasImageInputActions({
+    activeModal,
+    selectedNode,
+    nodes,
+    screenToFlowPosition: reactFlow.screenToFlowPosition,
+    createCanvasSnapshotRef,
+    getCurrentCanvasSnapshot,
+    applyCanvasStateChange,
+    updateNodeOutputArtifacts,
+    setAddMenuPosition,
+    setReferenceMenu,
+    showNotice,
+    isEditableEventTarget,
+  });
+
+  const onCanvasDragOver = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (hasAssetDragTransfer(event.dataTransfer)) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+        return;
+      }
+
+      onCanvasImageDragOver(event);
+    },
+    [onCanvasImageDragOver]
+  );
+
+  const onCanvasDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      const assetPayload = readAssetDragPayload(event.dataTransfer);
+      if (assetPayload) {
+        event.preventDefault();
+        event.stopPropagation();
+        const inserted = insertMediaNodeToCanvas(
+          {
+            sourceType: "asset",
+            sourceId: assetPayload.assetId,
+            mediaType: assetPayload.mediaType === "image" || assetPayload.mediaType === "video" || assetPayload.mediaType === "audio" ? assetPayload.mediaType : "image",
+            url: assetPayload.url,
+            thumbnailUrl: assetPayload.thumbnailUrl,
+            name: assetPayload.name,
+            width: assetPayload.width,
+            height: assetPayload.height,
+          },
+          { x: event.clientX, y: event.clientY }
+        );
+        if (inserted) {
+          void assetService.recordUse(assetPayload.assetId, activeCanvasId, "drag_to_canvas").then(() => {
+            clearAssetListCache();
+            return refreshAssets({ force: true });
+          });
+          showNotice("资产已添加到画布，并已自动选中。");
+        }
+        return;
+      }
+
+      onCanvasImageDrop(event);
+    },
+    [activeCanvasId, clearAssetListCache, insertMediaNodeToCanvas, onCanvasImageDrop, refreshAssets, showNotice]
   );
 
   const createCodexGeneratingImagePlaceholder = useCallback(
@@ -3725,139 +3382,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       trackAssetObjectUrl,
     ]
   );
-
-  const loadImageFile = useCallback(
-    async (file: File, screenPoint: { x: number; y: number }, targetNodeId?: string | null) => {
-      if (!isImageFile(file)) {
-        showNotice("请选择图片文件。");
-        return;
-      }
-
-      try {
-        const image = await readImageFile(file);
-        const targetNode = targetNodeId ? nodes.find((node) => node.id === targetNodeId) : null;
-
-        if (targetNode?.data.kind === "image") {
-          applyImageToNode(targetNode.id, image);
-        } else {
-          addImageNodeFromUpload(image, screenPoint);
-        }
-
-        showNotice(`已加载图片：${file.name}`);
-      } catch {
-        showNotice("图片读取失败，请换一张图片再试。");
-      }
-    },
-    [addImageNodeFromUpload, applyImageToNode, nodes, showNotice]
-  );
-
-  const openSelectedImagePicker = useCallback(() => {
-    if (!selectedNode || selectedNode.data.kind !== "image") return;
-    pendingImageTargetRef.current = selectedNode.id;
-    imageInputRef.current?.click();
-  }, [selectedNode]);
-
-  const onImageInputChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const file = getFirstImageFile(event.target.files);
-      const targetNodeId = pendingImageTargetRef.current;
-      pendingImageTargetRef.current = null;
-
-      if (file) {
-        void loadImageFile(file, { x: window.innerWidth / 2, y: Math.max(160, window.innerHeight / 2 - 80) }, targetNodeId);
-      }
-
-      event.currentTarget.value = "";
-    },
-    [loadImageFile]
-  );
-
-  const onCanvasDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
-    if (!hasImageFileTransfer(event.dataTransfer) && !hasAssetDragTransfer(event.dataTransfer)) return;
-
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
-  }, []);
-
-  const onCanvasDrop = useCallback(
-    (event: DragEvent<HTMLDivElement>) => {
-      const assetPayload = readAssetDragPayload(event.dataTransfer);
-      if (assetPayload) {
-        event.preventDefault();
-        event.stopPropagation();
-        const inserted = insertMediaNodeToCanvas(
-          {
-            sourceType: "asset",
-            sourceId: assetPayload.assetId,
-            mediaType: assetPayload.mediaType === "image" || assetPayload.mediaType === "video" || assetPayload.mediaType === "audio" ? assetPayload.mediaType : "image",
-            url: assetPayload.url,
-            thumbnailUrl: assetPayload.thumbnailUrl,
-            name: assetPayload.name,
-            width: assetPayload.width,
-            height: assetPayload.height,
-          },
-          { x: event.clientX, y: event.clientY }
-        );
-        if (inserted) {
-          void assetService.recordUse(assetPayload.assetId, activeCanvasId, "drag_to_canvas").then(() => {
-            clearAssetListCache();
-            return refreshAssets({ force: true });
-          });
-          showNotice("资产已添加到画布，并已自动选中。");
-        }
-        return;
-      }
-
-      const file = getFirstImageFile(event.dataTransfer.files);
-      if (!file) return;
-
-      event.preventDefault();
-      event.stopPropagation();
-      void loadImageFile(file, { x: event.clientX, y: event.clientY }, getNodeIdFromEventTarget(event.target));
-    },
-    [activeCanvasId, clearAssetListCache, insertMediaNodeToCanvas, loadImageFile, refreshAssets, showNotice]
-  );
-
-  const onCanvasPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!(event.target instanceof HTMLElement)) return;
-    if (!event.target.closest(".react-flow")) return;
-    if (isEditableEventTarget(event.target)) return;
-
-    lastCanvasPointerRef.current = {
-      x: event.clientX,
-      y: event.clientY,
-    };
-  }, []);
-
-  const handleCanvasPaste = useCallback(
-    (event: ClipboardEvent) => {
-      if (activeModal) return;
-      if (isEditableEventTarget(event.target)) return;
-      if (!event.clipboardData) return;
-
-      const payload = getClipboardImagePastePayload(event.clipboardData);
-      if (payload.sources.length === 0) {
-        if (payload.errors.length > 0) {
-          event.preventDefault();
-          showNotice(payload.errors[0]);
-        }
-        return;
-      }
-
-      event.preventDefault();
-      void insertClipboardImagesIntoCanvas(payload.sources, getPasteScreenPoint());
-
-      if (payload.errors.length > 0) {
-        showNotice(payload.errors[0]);
-      }
-    },
-    [activeModal, getPasteScreenPoint, insertClipboardImagesIntoCanvas, showNotice]
-  );
-
-  useEffect(() => {
-    window.addEventListener("paste", handleCanvasPaste);
-    return () => window.removeEventListener("paste", handleCanvasPaste);
-  }, [handleCanvasPaste]);
 
   const closeAssetHistoryModal = useCallback(() => setActiveModal(null), []);
 
