@@ -14,13 +14,16 @@
 
 ## Current State
 
-当前 Phase：Phase 3 - Extract Canvas State And History Boundary
+当前 Phase：Phase 4 - Extract Assets And History Panels
 
 当前状态：
 
 - 已抽离低风险 UI 子组件。
 - 已抽离 React Flow 画布舞台到 `CanvasStage.tsx`。
 - 已抽离 snapshot / history commit 入口到 `canvas-snapshot-controller.ts`。
+- 已抽离 assets 面板列表状态、缓存、分页刷新到 `use-assets-panel.ts`。
+- 已抽离 history 面板列表状态、缓存、分页刷新、zoom 和批量选择状态到 `use-history-panel.ts`。
+- `WorkflowCanvas.tsx` 仍保留使用资产、删除资产、历史项使用、保存到资产等画布业务动作入口，未在本阶段迁移执行语义。
 - 未修改画布行为。
 - 未修改 operation / executor。
 - 未修改 history / undo / redo。
@@ -29,68 +32,72 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 9124 行。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 8866 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
 - `src/components/workflow/canvas-core/canvas-snapshot-controller.ts` 当前约 73 行。
+- `src/components/workflow/canvas-panels/use-assets-panel.ts` 当前约 164 行。
+- `src/components/workflow/canvas-panels/use-history-panel.ts` 当前约 237 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
-- `WorkflowCanvas.tsx` 仍承担 shell、UI、状态协调、资源、历史、保存、交互和图片操作调度等大量职责。
+- `WorkflowCanvas.tsx` 仍承担 shell、保存、交互和图片操作调度等大量职责；assets / history 列表面板状态已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 3 允许修改：
-
-- `docs/workflow-canvas-refactor-status.md`
-- `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-shell/*`
-- `src/components/workflow/canvas-state/*`
-- `src/components/workflow/canvas-core/*`
-
-Phase 3 禁止修改：
-
-- `src/lib/**`
-- `src/app/api/**`
-- operation / executor 文件
-- Agent 文件
-- API route
-- history 实现
-- selection / drag 逻辑
-- persistence 语义
-
-## Current Phase Acceptance
-
-Phase 3 完成标准：
-
-- snapshot 创建入口有独立 controller。
-- snapshot 应用前清理 groups / asset refs 的规则有独立 controller。
-- history commit 入口仍然单一清晰。
-- 不改变 undo / redo、selection、history commit 行为。
-- Phase 3 验证通过。
-
-## Next Phase
-
-下一 Phase：Phase 4 - Extract Assets And History Panels
-
-目标：
-
-- 把 asset modal / history modal 的列表状态、缓存、分页和批量操作从 shell 中拿出去。
-- 保持使用资产、删除资产、历史项使用、批量操作行为等价。
-- 不触碰 Agent / provider / API。
-
-Phase 4 白名单：
+Phase 4 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
 - `src/components/workflow/canvas-shell/*`
 - `src/components/workflow/canvas-panels/*`
 
-Phase 4 验证：
+Phase 4 禁止修改：
+
+- `src/lib/**`
+- `src/app/api/**`
+- `asset-history-service.ts` 默认行为
+- asset / history 返回结构
+- Agent 文件
+- API route
+- operation / executor 文件
+- history / undo / redo 语义
+- selection / drag / overlay / notice 行为
+
+## Current Phase Acceptance
+
+Phase 4 完成标准：
+
+- assets 面板列表状态、缓存、分页刷新在 `use-assets-panel.ts` 中维护。
+- history 面板列表状态、缓存、分页刷新、zoom 和批量选择状态在 `use-history-panel.ts` 中维护。
+- `WorkflowCanvas.tsx` 只消费 hooks 输出的 `assetState` / `historyState`，不再直接维护 assets / history 列表缓存。
+- 使用资产、删除资产、历史项使用、保存到资产、批量删除 / 下载 / 保存行为等价。
+- 不触碰 Agent / provider / API。
+- Phase 4 验证通过。
+
+## Next Phase
+
+下一 Phase：Phase 5 - Extract Persistence And Hydration
+
+目标：
+
+- 把项目读取、hydration、server/local fallback、auto-save 从 shell 中拆出去。
+- 保持保存 / 加载 / 自动保存行为等价。
+- 不触碰 Agent / provider / API。
+
+Phase 5 白名单：
+
+- `docs/workflow-canvas-refactor-status.md`
+- `src/components/workflow/WorkflowCanvas.tsx`
+- `src/components/workflow/canvas-persistence/*`
+- 必要时只读复核 `project-storage.ts` / `workflow-storage.ts`
+
+Phase 5 验证：
 
 ```bash
 git diff --check
 npx.cmd tsc --noEmit
 npm.cmd run lint
-node scripts/verify-canvas-assets.mjs
+npm.cmd run build
 node scripts/verify-canvas-project-persistence.mjs
+node scripts/verify-canvas-image-source-stability.mjs
 ```
 
 ## Phase Log
@@ -205,4 +212,41 @@ node scripts/verify-canvas-project-persistence.mjs
 
 下一步：
 
-- 等 Min 确认后进入 Phase 4 - Extract Assets And History Panels。
+- 已进入 Phase 4 - Extract Assets And History Panels。
+
+### Phase 4 - Extract Assets And History Panels
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-panels/asset-history-panel-constants.ts`。
+- 新增 `src/components/workflow/canvas-panels/use-assets-panel.ts`，承载资产面板 items / category / query / loading / error / hasMore / list cache / refresh。
+- 新增 `src/components/workflow/canvas-panels/use-history-panel.ts`，承载历史面板 items / counts / media type / zoom / sort / batch mode / selected ids / loading / error / hasMore / list cache / refresh。
+- `WorkflowCanvas.tsx` 改为消费 `assetState` / `historyState`，并通过 `clearAssetListCache` / `clearHistoryListCache` 触发缓存失效。
+- 使用资产、删除资产、上传资产、历史项使用、保存到资产、批量删除 / 下载 / 保存等业务动作仍保留在 `WorkflowCanvas.tsx`，本阶段不迁移执行语义。
+- `WorkflowCanvas.tsx` 从约 9124 行降到约 8866 行。
+- 未修改 `asset-history-service.ts` 默认行为。
+- 未修改 API route、asset / history 返回结构。
+- 未修改 operation / executor。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API。
+
+验证结果：
+
+- `git diff --check` 通过。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `node scripts/verify-canvas-assets.mjs` 通过。
+- `node scripts/verify-canvas-project-persistence.mjs` 通过。
+
+额外复核：
+
+- `http://127.0.0.1:3020/studio/workflow` HTTP 200，包含 Next app marker。
+- 内置浏览器打开已有项目后 `.react-flow` 存在。
+- 内置浏览器打开资产弹窗，`workflow-assets-modal` 可见。
+- 内置浏览器打开历史弹窗，`workflow-history-modal` 可见。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 5 - Extract Persistence And Hydration。

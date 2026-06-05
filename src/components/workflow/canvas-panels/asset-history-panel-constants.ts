@@ -1,0 +1,2 @@
+export const ASSET_HISTORY_LIST_CACHE_TTL_MS = 45_000;
+export const ASSET_HISTORY_PAGE_LIMIT = 30;

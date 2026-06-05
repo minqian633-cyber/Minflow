@@ -29,6 +29,9 @@ import WorkflowNode from "./WorkflowNode";
 import LeftDock from "./LeftDock";
 import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
 import { AddCanvasAssetsDialog, type AddCanvasAssetsDialogCandidate, type AddCanvasAssetsDialogState, type AddCanvasAssetsDialogStats } from "./canvas-panels/AddCanvasAssetsDialog";
+import { ASSET_HISTORY_PAGE_LIMIT } from "./canvas-panels/asset-history-panel-constants";
+import { useAssetsPanel } from "./canvas-panels/use-assets-panel";
+import { useHistoryPanel } from "./canvas-panels/use-history-panel";
 import { CanvasStage } from "./canvas-shell/CanvasStage";
 import { CanvasControls } from "./canvas-shell/CanvasToolbarComponents";
 import { EmptyState } from "./canvas-shell/EmptyState";
@@ -195,11 +198,8 @@ import type {
 } from "./workflow-types";
 import type {
   Asset,
-  AssetCategory,
   AssetDragPayload,
-  HistoryCounts,
   HistoryItem,
-  HistoryMediaType,
   MediaInsertPayload,
 } from "./asset-history-types";
 
@@ -269,8 +269,6 @@ const initialNodes: WorkflowCanvasNode[] = [];
 const initialEdges: WorkflowCanvasEdge[] = [];
 const ASSET_DRAG_MIME = "application/x-minflow-asset";
 const DEFAULT_CANVAS_ID = "canvas_001";
-const ASSET_HISTORY_LIST_CACHE_TTL_MS = 45_000;
-const ASSET_HISTORY_PAGE_LIMIT = 30;
 const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
 const NODE_RESIZE_HISTORY_EVENT = "minflow:workflow-node-resize-history";
 const NODE_IMAGE_DOWNLOAD_EVENT = "minflow:workflow-node-image-download";
@@ -399,27 +397,6 @@ type GroupDragContext = {
   beforeSnapshot: CanvasSnapshot;
   nodeIds: string[];
   moved: boolean;
-};
-
-type AssetListCacheEntry = {
-  items: Asset[];
-  lastFetchedAt: number;
-  isFetching: boolean;
-  hasMore: boolean;
-  nextCursor: string | null;
-  error?: string | null;
-  inFlightPromise?: Promise<void>;
-};
-
-type HistoryListCacheEntry = {
-  items: HistoryItem[];
-  counts: HistoryCounts;
-  lastFetchedAt: number;
-  isFetching: boolean;
-  hasMore: boolean;
-  nextCursor: string | null;
-  error?: string | null;
-  inFlightPromise?: Promise<void>;
 };
 
 function getClientPoint(event: MouseEvent | TouchEvent): { x: number; y: number } | null {
@@ -2723,28 +2700,31 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   });
   const [agentImageReferenceNodeIds, setAgentImageReferenceNodeIds] = useState<string[]>([]);
   const [agentImageReferencesPinned, setAgentImageReferencesPinned] = useState(false);
-  const [assetItems, setAssetItems] = useState<Asset[]>([]);
-  const [assetCategory, setAssetCategory] = useState<AssetCategory>("all");
-  const [assetQuery, setAssetQuery] = useState("");
-  const [assetLoading, setAssetLoading] = useState(false);
-  const [assetLoadingMore, setAssetLoadingMore] = useState(false);
-  const [assetHasMore, setAssetHasMore] = useState(false);
-  const [assetError, setAssetError] = useState<string | null>(null);
-  const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
-  const [historyCounts, setHistoryCounts] = useState<HistoryCounts>({ image: 0, video: 0, audio: 0 });
-  const [historyMediaType, setHistoryMediaType] = useState<HistoryMediaType>("image");
-  const [historyZoom, setHistoryZoom] = useState(() => {
-    if (typeof localStorage === "undefined") return 150;
-    const storedZoom = Number(localStorage.getItem("minai.workflow.history.zoom"));
-    return [75, 100, 125, 150, 175, 200].includes(storedZoom) ? storedZoom : 150;
-  });
-  const [historySort, setHistorySort] = useState<"desc" | "asc">("desc");
-  const [historyBatchMode, setHistoryBatchMode] = useState(false);
-  const [selectedHistoryIds, setSelectedHistoryIds] = useState<string[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
-  const [historyHasMore, setHistoryHasMore] = useState(false);
-  const [historyError, setHistoryError] = useState<string | null>(null);
+  const {
+    state: assetState,
+    category: assetCategory,
+    setCategory: setAssetCategory,
+    setQuery: setAssetQuery,
+    refreshAssets,
+    clearAssetListCache,
+  } = useAssetsPanel();
+  const {
+    state: historyState,
+    items: historyItems,
+    selectedIds: selectedHistoryIds,
+    setSelectedIds: setSelectedHistoryIds,
+    setBatchMode: setHistoryBatchMode,
+    setMediaType: setHistoryMediaType,
+    setSort: setHistorySort,
+    setZoomLevel: setHistoryZoomLevel,
+    toggleBatchMode: toggleHistoryBatchMode,
+    toggleSelected: toggleHistorySelected,
+    clearSelected: clearSelectedHistory,
+    selectAllVisible: selectAllVisibleHistory,
+    invertVisibleSelection: invertVisibleHistorySelection,
+    refreshHistory,
+    clearHistoryListCache,
+  } = useHistoryPanel({ activeCanvasId });
   const [addMenuPosition, setAddMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const [referenceMenu, setReferenceMenu] = useState<{ position: { x: number; y: number }; sourceNodeId: string } | null>(null);
   const [imageContextMenu, setImageContextMenu] = useState<ImageContextMenuState | null>(null);
@@ -2788,10 +2768,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const workflowStorageQuotaNoticeShownRef = useRef(false);
   const projectFileSaveNoticeShownRef = useRef(false);
   const imageGenerationControllersRef = useRef<globalThis.Map<string, AbortController>>(new globalThis.Map());
-  const assetListCacheRef = useRef<globalThis.Map<string, AssetListCacheEntry>>(new globalThis.Map());
-  const historyListCacheRef = useRef<globalThis.Map<string, HistoryListCacheEntry>>(new globalThis.Map());
-  const activeAssetListKeyRef = useRef("");
-  const activeHistoryListKeyRef = useRef("");
 
   useEffect(() => {
     const handleCanvasZoomWheel = (event: WheelEvent) => {
@@ -3720,200 +3696,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     };
   }, []);
 
-  const refreshAssets = useCallback(async (options: { force?: boolean; append?: boolean } = {}) => {
-    const cacheKey = JSON.stringify({ scope: "personal", category: assetCategory, q: assetQuery });
-    activeAssetListKeyRef.current = cacheKey;
-    let cached = assetListCacheRef.current.get(cacheKey);
-    const isAppend = Boolean(options.append);
-    const isFresh = cached && Date.now() - cached.lastFetchedAt < ASSET_HISTORY_LIST_CACHE_TTL_MS;
-
-    if (!isAppend && cached) {
-      setAssetItems(cached.items);
-      setAssetHasMore(cached.hasMore);
-      setAssetError(null);
-      setAssetLoading(false);
-      if (!options.force && isFresh) return;
-    }
-
-    if (cached?.isFetching && cached.inFlightPromise) {
-      return cached.inFlightPromise;
-    }
-
-    if (isAppend && (!cached?.hasMore || !cached.nextCursor)) {
-      return;
-    }
-
-    if (!cached) {
-      cached = {
-        items: [],
-        lastFetchedAt: 0,
-        isFetching: false,
-        hasMore: false,
-        nextCursor: null,
-      };
-      assetListCacheRef.current.set(cacheKey, cached);
-    }
-
-    const cursor = isAppend ? cached.nextCursor : null;
-    if (isAppend) {
-      setAssetLoadingMore(true);
-    } else if (cached.items.length === 0) {
-      setAssetLoading(true);
-    }
-    setAssetError(null);
-
-    const request = (async () => {
-      try {
-        const result = await assetService.listAssets({
-          scope: "personal",
-          category: assetCategory,
-          q: assetQuery,
-          limit: ASSET_HISTORY_PAGE_LIMIT,
-          cursor,
-        });
-        const previousItems = assetListCacheRef.current.get(cacheKey)?.items ?? [];
-        const nextEntry: AssetListCacheEntry = {
-          items: isAppend ? [...previousItems, ...result.items] : result.items,
-          lastFetchedAt: Date.now(),
-          isFetching: false,
-          hasMore: Boolean(result.hasMore),
-          nextCursor: result.nextCursor ?? null,
-          error: null,
-        };
-        assetListCacheRef.current.set(cacheKey, nextEntry);
-        if (activeAssetListKeyRef.current === cacheKey) {
-          setAssetItems(nextEntry.items);
-          setAssetHasMore(nextEntry.hasMore);
-          setAssetError(null);
-        }
-      } catch {
-        const failedEntry = assetListCacheRef.current.get(cacheKey);
-        if (failedEntry) {
-          failedEntry.isFetching = false;
-          failedEntry.inFlightPromise = undefined;
-          failedEntry.error = "资产加载失败，请稍后重试。";
-        }
-        if (activeAssetListKeyRef.current === cacheKey) {
-          setAssetError("资产加载失败，请稍后重试。");
-        }
-      } finally {
-        const currentEntry = assetListCacheRef.current.get(cacheKey);
-        if (currentEntry) {
-          currentEntry.isFetching = false;
-          currentEntry.inFlightPromise = undefined;
-        }
-        if (activeAssetListKeyRef.current === cacheKey) {
-          setAssetLoading(false);
-          setAssetLoadingMore(false);
-        }
-      }
-    })();
-
-    cached.isFetching = true;
-    cached.inFlightPromise = request;
-    assetListCacheRef.current.set(cacheKey, cached);
-    return request;
-  }, [assetCategory, assetQuery]);
-
-  const refreshHistory = useCallback(async (options: { force?: boolean; append?: boolean } = {}) => {
-    const cacheKey = JSON.stringify({ canvasId: activeCanvasId, mediaType: historyMediaType, sort: historySort });
-    activeHistoryListKeyRef.current = cacheKey;
-    let cached = historyListCacheRef.current.get(cacheKey);
-    const isAppend = Boolean(options.append);
-    const isFresh = cached && Date.now() - cached.lastFetchedAt < ASSET_HISTORY_LIST_CACHE_TTL_MS;
-
-    if (!isAppend && cached) {
-      setHistoryItems(cached.items);
-      setHistoryCounts(cached.counts);
-      setHistoryHasMore(cached.hasMore);
-      setHistoryError(null);
-      setHistoryLoading(false);
-      if (!options.force && isFresh) return;
-    }
-
-    if (cached?.isFetching && cached.inFlightPromise) {
-      return cached.inFlightPromise;
-    }
-
-    if (isAppend && (!cached?.hasMore || !cached.nextCursor)) {
-      return;
-    }
-
-    if (!cached) {
-      cached = {
-        items: [],
-        counts: { image: 0, video: 0, audio: 0 },
-        lastFetchedAt: 0,
-        isFetching: false,
-        hasMore: false,
-        nextCursor: null,
-      };
-      historyListCacheRef.current.set(cacheKey, cached);
-    }
-
-    const cursor = isAppend ? cached.nextCursor : null;
-    if (isAppend) {
-      setHistoryLoadingMore(true);
-    } else if (cached.items.length === 0) {
-      setHistoryLoading(true);
-    }
-    setHistoryError(null);
-
-    const request = (async () => {
-      try {
-        const result = await historyService.listHistory({
-          canvasId: activeCanvasId,
-          mediaType: historyMediaType,
-          sort: historySort,
-          limit: ASSET_HISTORY_PAGE_LIMIT,
-          cursor,
-        });
-        const previousItems = historyListCacheRef.current.get(cacheKey)?.items ?? [];
-        const nextEntry: HistoryListCacheEntry = {
-          items: isAppend ? [...previousItems, ...result.items] : result.items,
-          counts: result.counts,
-          lastFetchedAt: Date.now(),
-          isFetching: false,
-          hasMore: Boolean(result.hasMore),
-          nextCursor: result.nextCursor ?? null,
-          error: null,
-        };
-        historyListCacheRef.current.set(cacheKey, nextEntry);
-        if (activeHistoryListKeyRef.current === cacheKey) {
-          setHistoryItems(nextEntry.items);
-          setHistoryCounts(nextEntry.counts);
-          setHistoryHasMore(nextEntry.hasMore);
-          setHistoryError(null);
-        }
-      } catch {
-        const failedEntry = historyListCacheRef.current.get(cacheKey);
-        if (failedEntry) {
-          failedEntry.isFetching = false;
-          failedEntry.inFlightPromise = undefined;
-          failedEntry.error = "历史加载失败，请稍后重试。";
-        }
-        if (activeHistoryListKeyRef.current === cacheKey) {
-          setHistoryError("历史加载失败，请稍后重试。");
-        }
-      } finally {
-        const currentEntry = historyListCacheRef.current.get(cacheKey);
-        if (currentEntry) {
-          currentEntry.isFetching = false;
-          currentEntry.inFlightPromise = undefined;
-        }
-        if (activeHistoryListKeyRef.current === cacheKey) {
-          setHistoryLoading(false);
-          setHistoryLoadingMore(false);
-        }
-      }
-    })();
-
-    cached.isFetching = true;
-    cached.inFlightPromise = request;
-    historyListCacheRef.current.set(cacheKey, cached);
-    return request;
-  }, [activeCanvasId, historyMediaType, historySort]);
-
   const openCanvasAssetCreationDialog = useCallback(async (targetNodeIds?: string[]) => {
     const snapshot = getCurrentCanvasSnapshot();
     const selectedNodes = getCanvasAssetCandidateNodes(snapshot.nodes, targetNodeIds ?? snapshot.selection.selectedNodeIds);
@@ -4035,7 +3817,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           createCanvasSnapshotRef.current(before.nodes, before.edges, before.selection, before.canvasGroups, result.refs),
           before
         );
-        assetListCacheRef.current.clear();
+        clearAssetListCache();
         if (activeModal === "assets") {
           void refreshAssets({ force: true });
         }
@@ -4057,6 +3839,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     applyCanvasStateChange,
     assetCreationDialog,
     assetCreationGroup,
+    clearAssetListCache,
     getCurrentCanvasSnapshot,
     projectId,
     refreshAssets,
@@ -5196,7 +4979,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         })
         .catch(() => undefined)
         .finally(() => {
-          historyListCacheRef.current.clear();
+          clearHistoryListCache();
           if (activeModal === "history") void refreshHistory({ force: true });
         });
       const historyBefore =
@@ -5242,6 +5025,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       activeCanvasId,
       activeModal,
       applyCanvasStateChange,
+      clearHistoryListCache,
       getCurrentCanvasSnapshot,
       projectId,
       reactFlow,
@@ -5521,7 +5305,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           })
         )
       ).catch(() => undefined);
-      historyListCacheRef.current.clear();
+      clearHistoryListCache();
       if (activeModal === "history") void refreshHistory({ force: true });
       const canvasReadyAt = Date.now();
       logCodexDiagnosticDuration(request.diagnosticTraceId, "canvas.api_image.canvas_ready", runStartedAt, {
@@ -5610,6 +5394,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       activeCanvasId,
       activeModal,
       applyCanvasStateChange,
+      clearHistoryListCache,
       getCurrentCanvasSnapshot,
       reactFlow,
       refreshHistory,
@@ -5693,7 +5478,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         );
         if (inserted) {
           void assetService.recordUse(assetPayload.assetId, activeCanvasId, "drag_to_canvas").then(() => {
-            assetListCacheRef.current.clear();
+            clearAssetListCache();
             return refreshAssets({ force: true });
           });
           showNotice("资产已添加到画布，并已自动选中。");
@@ -5708,7 +5493,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       event.stopPropagation();
       void loadImageFile(file, { x: event.clientX, y: event.clientY }, getNodeIdFromEventTarget(event.target));
     },
-    [activeCanvasId, insertMediaNodeToCanvas, loadImageFile, refreshAssets, showNotice]
+    [activeCanvasId, clearAssetListCache, insertMediaNodeToCanvas, loadImageFile, refreshAssets, showNotice]
   );
 
   const onCanvasPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
@@ -5774,19 +5559,19 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       });
       if (!inserted) return;
       void assetService.recordUse(asset.id, activeCanvasId, "click_use").then(() => {
-        assetListCacheRef.current.clear();
+        clearAssetListCache();
         return refreshAssets({ force: true });
       });
       setActiveModal(null);
       showNotice("资产已添加到画布，并已自动选中。");
     },
-    [activeCanvasId, insertMediaNodeToCanvas, refreshAssets, showNotice]
+    [activeCanvasId, clearAssetListCache, insertMediaNodeToCanvas, refreshAssets, showNotice]
   );
 
   const deleteAsset = useCallback(
     (asset: Asset) => {
       void assetService.deleteAsset(asset.id).then(() => {
-        assetListCacheRef.current.clear();
+        clearAssetListCache();
         setCanvasAssetRefs((current) => {
           const nextRefs = current.filter((ref) => ref.assetId !== asset.id);
           canvasAssetRefsRef.current = nextRefs;
@@ -5796,21 +5581,21 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         showNotice("资产已删除。");
       });
     },
-    [refreshAssets, showNotice]
+    [clearAssetListCache, refreshAssets, showNotice]
   );
 
   const uploadAsset = useCallback(
     async (file: File) => {
       try {
         await assetService.uploadAsset(file, assetCategory);
-        assetListCacheRef.current.clear();
+        clearAssetListCache();
         await refreshAssets({ force: true });
         showNotice("素材已上传到我的资产。");
       } catch {
         showNotice("上传失败，请换一个文件再试。");
       }
     },
-    [assetCategory, refreshAssets, showNotice]
+    [assetCategory, clearAssetListCache, refreshAssets, showNotice]
   );
 
   const startAssetDrag = useCallback((asset: Asset, event: DragEvent<HTMLElement>) => {
@@ -5858,25 +5643,25 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const deleteHistoryItem = useCallback(
     (item: HistoryItem) => {
       void historyService.deleteHistoryItem(item.id).then(() => {
-        historyListCacheRef.current.clear();
+        clearHistoryListCache();
         void refreshHistory({ force: true });
         setSelectedHistoryIds((current) => current.filter((id) => id !== item.id));
         showNotice("历史记录已删除。");
       });
     },
-    [refreshHistory, showNotice]
+    [clearHistoryListCache, refreshHistory, setSelectedHistoryIds, showNotice]
   );
 
   const saveHistoryItemToAsset = useCallback(
     async (item: HistoryItem) => {
       await historyService.saveToAsset(item.id);
-      historyListCacheRef.current.clear();
-      assetListCacheRef.current.clear();
+      clearHistoryListCache();
+      clearAssetListCache();
       await refreshHistory({ force: true });
       await refreshAssets({ force: true });
       showNotice("历史结果已保存到我的资产。");
     },
-    [refreshAssets, refreshHistory, showNotice]
+    [clearAssetListCache, clearHistoryListCache, refreshAssets, refreshHistory, showNotice]
   );
 
   const batchDeleteHistory = useCallback(() => {
@@ -5884,22 +5669,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     void historyService.batchDelete(selectedHistoryIds).then(() => {
       setSelectedHistoryIds([]);
       setHistoryBatchMode(false);
-      historyListCacheRef.current.clear();
+      clearHistoryListCache();
       void refreshHistory({ force: true });
       showNotice("已批量删除历史记录。");
     });
-  }, [refreshHistory, selectedHistoryIds, showNotice]);
-
-  const selectAllVisibleHistory = useCallback(() => {
-    setSelectedHistoryIds(historyItems.map((item) => item.id));
-  }, [historyItems]);
-
-  const invertVisibleHistorySelection = useCallback(() => {
-    setSelectedHistoryIds((current) => {
-      const selected = new Set(current);
-      return historyItems.flatMap((item) => (selected.has(item.id) ? [] : [item.id]));
-    });
-  }, [historyItems]);
+  }, [clearHistoryListCache, refreshHistory, selectedHistoryIds, setHistoryBatchMode, setSelectedHistoryIds, showNotice]);
 
   const batchDownloadHistory = useCallback(() => {
     const selected = new Set(selectedHistoryIds);
@@ -5932,18 +5706,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     }
 
     const assets = await historyService.batchSaveToAssets(saveableIds);
-    historyListCacheRef.current.clear();
-    assetListCacheRef.current.clear();
+    clearHistoryListCache();
+    clearAssetListCache();
     await refreshHistory({ force: true });
     await refreshAssets({ force: true });
     setSelectedHistoryIds([]);
     showNotice(`已保存 ${assets.length} 个历史结果到资产库。`);
-  }, [historyItems, refreshAssets, refreshHistory, selectedHistoryIds, showNotice]);
-
-  const setHistoryZoomLevel = useCallback((zoom: number) => {
-    setHistoryZoom(zoom);
-    localStorage.setItem("minai.workflow.history.zoom", String(zoom));
-  }, []);
+  }, [clearAssetListCache, clearHistoryListCache, historyItems, refreshAssets, refreshHistory, selectedHistoryIds, setSelectedHistoryIds, showNotice]);
 
   const connectExistingNodes = useCallback(
     (sourceNodeId: string, targetNodeId: string) => {
@@ -7507,7 +7276,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         const runningHistory = await historyService.createHistoryItem(runningOperation.runningHistoryItemPayload);
         primaryHistoryId = runningHistory.id;
         historyStartedAt = runningHistory.createdAt;
-        historyListCacheRef.current.clear();
+        clearHistoryListCache();
         if (activeModal === "history") void refreshHistory({ force: true });
       } catch {
         primaryHistoryId = null;
@@ -7580,7 +7349,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             return historyService.createHistoryItem(request.payload);
           })
         );
-        historyListCacheRef.current.clear();
+        clearHistoryListCache();
         if (activeModal === "history") void refreshHistory({ force: true });
 
         applyCanvasStateChange(successOperation.historyLabel, successOperation.afterSnapshot, generationBeforeSnapshot);
@@ -7597,7 +7366,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           void historyService
             .updateHistoryItem(primaryHistoryId, failureHistoryPatch)
             .finally(() => {
-              historyListCacheRef.current.clear();
+              clearHistoryListCache();
               if (activeModal === "history") void refreshHistory({ force: true });
             });
         }
@@ -7655,6 +7424,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       activeModal,
       activeRedrawNodeId,
       applyCanvasStateChange,
+      clearHistoryListCache,
       getCurrentCanvasSnapshot,
       refreshHistory,
       setEdges,
@@ -7805,7 +7575,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             showNotice(createHistoryWriteFailureNotice("crop"));
           })
           .finally(() => {
-            historyListCacheRef.current.clear();
+            clearHistoryListCache();
             if (activeModal === "history") void refreshHistory({ force: true });
           });
       } catch (error) {
@@ -7818,6 +7588,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       activeCanvasId,
       activeModal,
       applyCanvasStateChange,
+      clearHistoryListCache,
       getCurrentCanvasSnapshot,
       refreshHistory,
       showNotice,
@@ -7972,7 +7743,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
               }
             })
             .finally(() => {
-              historyListCacheRef.current.clear();
+              clearHistoryListCache();
               if (activeModal === "history") void refreshHistory({ force: true });
             });
         });
@@ -7989,6 +7760,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       activeCanvasId,
       activeModal,
       applyCanvasStateChange,
+      clearHistoryListCache,
       getCurrentCanvasSnapshot,
       refreshHistory,
       showNotice,
@@ -8106,7 +7878,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         const runningHistory = await historyService.createHistoryItem(runningHistoryItemPayload);
         primaryHistoryId = runningHistory.id;
         historyStartedAt = runningHistory.createdAt;
-        historyListCacheRef.current.clear();
+        clearHistoryListCache();
         if (activeModal === "history") void refreshHistory({ force: true });
       } catch {
         primaryHistoryId = null;
@@ -8199,7 +7971,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             return historyService.createHistoryItem(request.payload);
           })
         );
-        historyListCacheRef.current.clear();
+        clearHistoryListCache();
         if (activeModal === "history") void refreshHistory({ force: true });
 
         const currentSnapshot = getCurrentCanvasSnapshot();
@@ -8264,7 +8036,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           void historyService
             .updateHistoryItem(primaryHistoryId, failureHistoryPatch)
             .then(() => {
-              historyListCacheRef.current.clear();
+              clearHistoryListCache();
               if (activeModal === "history") void refreshHistory({ force: true });
             });
         }
@@ -8300,6 +8072,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       activeCanvasId,
       activeModal,
       applyCanvasStateChange,
+      clearHistoryListCache,
       edges,
       getCurrentCanvasSnapshot,
       nodes,
@@ -9018,15 +8791,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       <WorkflowModals
         activeModal={activeModal}
         onClose={() => setActiveModal(null)}
-        assetState={{
-          items: assetItems,
-          category: assetCategory,
-          query: assetQuery,
-          isLoading: assetLoading,
-          isLoadingMore: assetLoadingMore,
-          hasMore: assetHasMore,
-          error: assetError,
-        }}
+        assetState={assetState}
         assetActions={{
           onCategoryChange: setAssetCategory,
           onQueryChange: setAssetQuery,
@@ -9038,38 +8803,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             void refreshAssets({ append: true });
           },
         }}
-        historyState={{
-          items: historyItems,
-          counts: historyCounts,
-          activeMediaType: historyMediaType,
-          zoom: historyZoom,
-          sort: historySort,
-          batchMode: historyBatchMode,
-          selectedIds: selectedHistoryIds,
-          isLoading: historyLoading,
-          isLoadingMore: historyLoadingMore,
-          hasMore: historyHasMore,
-          error: historyError,
-        }}
+        historyState={historyState}
         historyActions={{
-          onMediaTypeChange: (mediaType) => {
-            setHistoryMediaType(mediaType);
-            setSelectedHistoryIds([]);
-          },
+          onMediaTypeChange: setHistoryMediaType,
           onZoomChange: setHistoryZoomLevel,
           onSortChange: setHistorySort,
-          onToggleBatchMode: () => {
-            setHistoryBatchMode((current) => {
-              if (current) setSelectedHistoryIds([]);
-              return !current;
-            });
-          },
+          onToggleBatchMode: toggleHistoryBatchMode,
           onSelectAll: selectAllVisibleHistory,
           onInvertSelected: invertVisibleHistorySelection,
-          onToggleSelected: (id) => {
-            setSelectedHistoryIds((current) => (current.includes(id) ? current.filter((itemId) => itemId !== id) : [...current, id]));
-          },
-          onClearSelected: () => setSelectedHistoryIds([]),
+          onToggleSelected: toggleHistorySelected,
+          onClearSelected: clearSelectedHistory,
           onUse: useHistoryItemOnCanvas,
           onDelete: deleteHistoryItem,
           onBatchDelete: batchDeleteHistory,
