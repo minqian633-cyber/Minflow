@@ -56,6 +56,7 @@ import {
 } from "./canvas-operations/use-codex-image-placeholder-actions";
 import { useNodeImageActions, type NodeImagePreviewState } from "./canvas-operations/use-node-image-actions";
 import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated-image-result-commit";
+import { collectVisualReverseImageInputs } from "./canvas-operations/visual-reverse-helpers";
 import { CanvasStage } from "./canvas-shell/CanvasStage";
 import { TopBar } from "./canvas-shell/CanvasTopBar";
 import { CanvasControls } from "./canvas-shell/CanvasToolbarComponents";
@@ -87,7 +88,7 @@ import type { CodexApiImageGenerationRequest } from "./agent/use-codex-sidecar-a
 import type { AgentComposerImageReference } from "./agent/agent-composer";
 import type { AgentMessageAttachment, AgentToolExecutionResult } from "./agent/agent-types";
 import type { GenerationContext } from "@/lib/workflow-agent/generation-context-collector";
-import { isAgentUsableImageUrl, resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapters";
+import { resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapters";
 import { classifyImageUrl } from "@/lib/image-url-diagnostics";
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsTab } from "@/lib/api-settings-defaults";
 import type { CodexSidecarGeneratedImageEvent } from "@/lib/codex-sidecar/codex-events";
@@ -146,7 +147,6 @@ import type {
   WorkflowImageParams,
   WorkflowModal,
   WorkflowNodeParams,
-  WorkflowNodeReference,
   WorkflowNodeRunHistoryEntry,
   WorkflowTextParams,
 } from "./workflow-types";
@@ -3171,53 +3171,20 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       const contextNodes = options?.nodes ?? nodes;
       const contextEdges = options?.edges ?? edges;
-      const nodesById = new globalThis.Map(contextNodes.map((currentNode) => [currentNode.id, currentNode]));
-      const runTargetNode = nodesById.get(node.id) ?? node;
-      if (runTargetNode.data.kind !== "text") return;
+      const visualReverseInputs = collectVisualReverseImageInputs({
+        targetNode: node,
+        nodes: contextNodes,
+        edges: contextEdges,
+      });
+      if (!visualReverseInputs) return;
 
+      const { runTargetNode, resolvedImageUrls, inputArtifactIds } = visualReverseInputs;
       const textParams = runTargetNode.data.params as WorkflowTextParams;
       const rawPrompt = textParams.prompt.trim();
       const originalPrompt = rawPrompt === DEFAULT_VISUAL_REVERSE_PROMPT ? "" : rawPrompt;
       const instruction = originalPrompt || DEFAULT_VISUAL_REVERSE_PROMPT;
       const runId = `run-${runTargetNode.id}-${Date.now()}`;
       const startedAt = new Date().toISOString();
-      const imageReferenceBySourceId = new globalThis.Map<string, WorkflowNodeReference>();
-
-      for (const reference of runTargetNode.data.references ?? []) {
-        const sourceNode = nodesById.get(reference.sourceNodeId);
-        if (reference.sourceNodeKind !== "image" && sourceNode?.data.kind !== "image") continue;
-        imageReferenceBySourceId.set(reference.sourceNodeId, reference);
-      }
-
-      for (const edge of contextEdges) {
-        if (edge.target !== runTargetNode.id) continue;
-        const sourceNode = nodesById.get(edge.source);
-        if (sourceNode?.data.kind !== "image" || imageReferenceBySourceId.has(sourceNode.id)) continue;
-        imageReferenceBySourceId.set(sourceNode.id, {
-          id: `edge-ref-${sourceNode.id}-${runTargetNode.id}`,
-          sourceNodeId: sourceNode.id,
-          sourceNodeKind: "image",
-          title: sourceNode.data.title,
-          label: sourceNode.data.eyebrow || sourceNode.data.title,
-          createdAt: new Date().toISOString(),
-        });
-      }
-
-      const resolvedImageUrls: string[] = [];
-      const inputArtifactIds: string[] = [];
-      for (const reference of imageReferenceBySourceId.values()) {
-        const sourceNode = nodesById.get(reference.sourceNodeId);
-        const usableImage = sourceNode ? resolveAgentUsableImage(sourceNode) : undefined;
-        const imageUrl = usableImage?.imageUrl || (isAgentUsableImageUrl(reference.imageUrl) ? reference.imageUrl : undefined);
-        const artifactId = usableImage?.artifactId || reference.imageArtifactId;
-
-        if (imageUrl && !resolvedImageUrls.includes(imageUrl)) {
-          resolvedImageUrls.push(imageUrl);
-        }
-        if (artifactId && !inputArtifactIds.includes(artifactId)) {
-          inputArtifactIds.push(artifactId);
-        }
-      }
 
       if (resolvedImageUrls.length === 0) {
         const message = "视觉反推需要先接入带图片的上游节点。";
