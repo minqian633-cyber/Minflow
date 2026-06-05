@@ -41,6 +41,7 @@ import { useImageRedrawRunner, type ImageRedrawProcessMode } from "./canvas-oper
 import { useImageCropRunner } from "./canvas-operations/use-image-crop-runner";
 import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-runner";
 import { useImageGenerationRunner } from "./canvas-operations/use-image-generation-runner";
+import { useDetailPageWorkflowActions } from "./canvas-operations/use-detail-page-workflow-actions";
 import { CanvasStage } from "./canvas-shell/CanvasStage";
 import { TopBar } from "./canvas-shell/CanvasTopBar";
 import { CanvasControls } from "./canvas-shell/CanvasToolbarComponents";
@@ -59,7 +60,6 @@ import {
 import {
   createCanvasSelectionSnapshot,
   getActiveEditPaneSelection,
-  getPrimarySelectedImageNode,
   shouldClearAgentImageReferencesOnPaneClick,
   shouldClearRedrawModeOnPaneClick,
   shouldOpenAddMenuForPaneClick,
@@ -120,7 +120,6 @@ import {
 } from "./canvas-assets";
 import type { NodeSnapInput } from "./node-snapping";
 import {
-  createOneClickDetailPageWorkflowTemplate,
   DETAIL_PAGE_MAX_SCREEN_COUNT,
   DETAIL_PAGE_SCREEN_WORKFLOW_ROLE,
   DETAIL_PAGE_STITCH_WORKFLOW_ROLE,
@@ -128,7 +127,6 @@ import {
 import {
   createWorkflowNodeReference,
   ensureReferenceForEdge,
-  syncNodeReferencesWithEdges,
   upsertWorkflowNodeReference,
   validateEdgeReferenceConsistency,
 } from "./workflow-reference-sync";
@@ -4597,57 +4595,18 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice(issues[0].message);
   }, [edges, nodes, runImageGeneration, runVisualReverse, selectedNodeId, setNodes, showNotice]);
 
-  const selectedImageNodeForWorkflow = useMemo(() => {
-    return getPrimarySelectedImageNode(nodes, selectedNodeId, selectedNodeIds);
-  }, [nodes, selectedNodeId, selectedNodeIds]);
-
-  const insertOneClickDetailPageWorkflow = useCallback(() => {
-    const before = getCurrentCanvasSnapshot();
-    const productNode = selectedImageNodeForWorkflow;
-    const basePosition = productNode
-      ? { x: productNode.position.x, y: productNode.position.y - 180 }
-      : reactFlow.screenToFlowPosition({
-          x: Math.max(180, window.innerWidth * 0.14),
-          y: Math.max(220, window.innerHeight * 0.34),
-        });
-    const template = createOneClickDetailPageWorkflowTemplate({
-      basePosition,
-      existingNodeCount: before.nodes.length,
-      productNode,
-    });
-    const createdNodeIdSet = new Set(template.createdNodeIds);
-    const nextEdges = [...before.edges.map((edge) => ({ ...edge, selected: false })), ...template.edges];
-    const nextNodes = syncNodeReferencesWithEdges(
-      [
-        ...before.nodes.map((node) => ({ ...node, selected: false })),
-        ...template.nodes.map((node) => ({ ...node, selected: true })),
-      ],
-      nextEdges
-    ).map((node) => ({ ...node, selected: createdNodeIdSet.has(node.id) }));
-
-    applyCanvasStateChange(
-      "插入一键详情页工作流",
-      createCanvasSnapshotRef.current(nextNodes, nextEdges, {
-        selectedNodeId: template.createdNodeIds[0] ?? template.productNodeId,
-        selectedNodeIds: template.createdNodeIds,
-        selectedEdgeIds: [],
-      }),
-      before
-    );
-    setWorkflowName((currentName) => {
-      const trimmedName = currentName.trim();
-      return trimmedName && trimmedName !== "Untitled" ? currentName : template.name;
-    });
-    setActiveModal(null);
-    showNotice(productNode ? "已基于选中的产品图插入一键详情页工作流。" : "已插入一键详情页工作流，请先把产品白底图放到占位节点。");
-  }, [
-    applyCanvasStateChange,
+  const { selectedImageNodeForWorkflow, insertOneClickDetailPageWorkflow } = useDetailPageWorkflowActions({
+    nodes,
+    selectedNodeId,
+    selectedNodeIds,
+    createCanvasSnapshotRef,
     getCurrentCanvasSnapshot,
-    reactFlow,
-    selectedImageNodeForWorkflow,
+    applyCanvasStateChange,
+    screenToFlowPosition: (position) => reactFlow.screenToFlowPosition(position),
     setWorkflowName,
+    setActiveModal,
     showNotice,
-  ]);
+  });
 
   const agent = useWorkflowAgent({
     projectId,

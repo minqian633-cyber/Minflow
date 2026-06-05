@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 9D - Extract Canvas Import / Project Entry Actions
+当前 Phase：Phase 9E - Extract One-Click Detail Workflow Actions
 
 当前状态：
 
@@ -40,9 +40,11 @@
 - 已抽离画布图片输入 helper 到 `canvas-interactions/canvas-image-input-helpers.ts`，包括图片文件判断、图片尺寸读取、稳定图片源上传、粘贴 URL 读取和 image artifact 构建。
 - 已抽离画布图片输入 action hook 到 `canvas-interactions/use-canvas-image-input-actions.ts`，包括图片上传到节点、粘贴多图、图片文件拖放、隐藏图片 input ref、paste 指针位置和 paste 监听。
 - 已抽离导入 JSON / 项目入口动作到 `canvas-persistence/use-canvas-project-actions.ts`，包括项目列表入口、新建项目、删除当前项目、JSON 导入、隐藏 JSON input ref 和导入 input change handler。
+- 已抽离一键详情页工作流插入入口到 `canvas-operations/use-detail-page-workflow-actions.ts`，包括选中产品图判定、模板插入、引用同步、history commit、工作流命名和 notice。
 - `WorkflowCanvas.tsx` 仍保留当前 document 创建入口和画布业务动作。
 - `WorkflowCanvas.tsx` 仍保留资产拖放 wrapper，用于区分资产 payload 和图片文件 drop；资产 / 历史 modal 动作仍归 `useCanvasAssetHistoryActions`。
 - `WorkflowCanvas.tsx` 不再直接持有 `useRouter`、项目 create/delete/read/save、导入 JSON normalization 或节点 asset hydration 的实现细节。
+- `WorkflowCanvas.tsx` 不再直接持有 `createOneClickDetailPageWorkflowTemplate`、`getPrimarySelectedImageNode` 或 `syncNodeReferencesWithEdges` 的一键详情页插入实现细节。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 crop executor / crop dry-run，只保留 `useImageCropRunner` hook 接线和裁剪 submit 事件调用。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 outpaint executor / outpaint dry-run，只保留 `useImageOutpaintRunner` hook 接线和扩图 submit 事件调用。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 redraw executor，只保留 `useImageRedrawRunner` hook 接线和重绘 submit 事件调用。
@@ -56,7 +58,7 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 5049 行（以 Node 换行统计为准）。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 5008 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-shell/CanvasTopBar.tsx` 当前约 997 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
 - `src/components/workflow/canvas-core/canvas-snapshot-controller.ts` 当前约 73 行。
@@ -78,19 +80,19 @@
 - `src/components/workflow/canvas-operations/use-image-outpaint-runner.ts` 当前约 238 行。
 - `src/components/workflow/canvas-operations/use-image-redraw-runner.ts` 当前约 405 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-operations/use-image-generation-runner.ts` 当前约 476 行（以 Node 换行统计为准）。
+- `src/components/workflow/canvas-operations/use-detail-page-workflow-actions.ts` 当前约 106 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
-- `WorkflowCanvas.tsx` 仍承担 shell 和部分画布业务动作入口；TopBar / API settings UI 状态、assets / history 具体动作、assets / history 列表面板状态、hydration helpers、persistence 主链路、project/import actions、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路、节点拖拽链路、图片上传 / 粘贴 / 图片文件拖放链路、Crop runner、Outpaint runner、Redraw runner 和 Image Generation runner 已不再堆在壳子内。
+- `WorkflowCanvas.tsx` 仍承担 shell 和部分画布业务动作入口；TopBar / API settings UI 状态、assets / history 具体动作、assets / history 列表面板状态、hydration helpers、persistence 主链路、project/import actions、一键详情页插入入口、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路、节点拖拽链路、图片上传 / 粘贴 / 图片文件拖放链路、Crop runner、Outpaint runner、Redraw runner 和 Image Generation runner 已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 9D 允许修改：
+Phase 9E 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-persistence/use-canvas-project-actions.ts`
-- `scripts/verify-canvas-project-persistence.mjs`
+- `src/components/workflow/canvas-operations/use-detail-page-workflow-actions.ts`
 
-Phase 9D 禁止修改：
+Phase 9E 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
@@ -109,36 +111,37 @@ Phase 9D 禁止修改：
 - history / undo / redo 语义
 - selection / overlay / notice 行为
 - project document schema
-- 导出、Codex sidecar、Visual Reverse / 详情页业务流程
+- Codex sidecar、Visual Reverse、详情页生成 / 拼接 API 业务流程
 
 ## Current Phase Acceptance
 
-Phase 9D 完成标准：
+Phase 9E 完成标准：
 
-- `use-canvas-project-actions.ts` 承载项目列表入口、新建项目、删除当前项目、导入 JSON、隐藏 JSON input ref 和导入 input change handler。
-- `WorkflowCanvas.tsx` 只保留 project actions hook 接线和 JSX handler 传递。
-- 导入 JSON 时 nodes / edges / canvasGroups / canvasAssetRefs / viewport / history reset / server-local persistence 行为等价。
-- 项目列表入口、新建项目、删除当前项目行为等价。
-- 不迁移资产 / 历史 modal 动作、图片上传 / 粘贴 / 拖放、Codex sidecar 或 Visual Reverse / 详情页业务流程。
+- `use-detail-page-workflow-actions.ts` 承载一键详情页工作流插入入口。
+- `WorkflowCanvas.tsx` 只保留 detail workflow hook 接线和 `WorkflowModals.workflowActions` handler 传递。
+- 未选中图片时创建产品图占位节点，选中图片时基于产品图插入详情页工作流，行为等价。
+- 一键详情页模板插入仍通过 `applyCanvasStateChange` 写入 history。
+- 不迁移 Codex sidecar、Visual Reverse、详情页生成 / 拼接 API 业务流程。
 - 不触碰 Agent / provider / API。
-- Phase 9D 验证通过。
+- Phase 9E 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 9E - Extract Remaining Canvas Business Entry Actions（待 Min 确认）
+下一 Phase：Phase 9F - Extract Remaining Canvas Business Entry Actions（待 Min 确认）
 
 目标：
 
 - 继续从 closeout 记录的剩余大块中按小 Phase 拆分。
-- 建议下一步只选择一个剩余职责：Codex sidecar 图像占位 / 导入链路，或 Visual Reverse / 详情页辅助流程，二选一小步执行。
+- 建议下一步只选择一个剩余职责：Codex sidecar 的纯前端 helper / placeholder 小块，或节点图片预览 / 下载 / 主图设置这类小入口。
 - 不触碰 Agent / provider / API。
 
 下一轮候选方向：
 
-- Codex sidecar 图像占位 / 导入链路拆分。
-- Visual Reverse / 详情页辅助流程拆分。
+- Codex sidecar 纯前端 helper / placeholder 小块拆分。
+- 节点图片预览 / 下载 / 主图设置入口拆分。
+- Visual Reverse / 详情页生成辅助流程继续按纯前端小块拆分。
 
-Phase 9D 已运行验证：
+Phase 9E 已运行验证：
 
 ```bash
 git diff --check
@@ -150,7 +153,7 @@ node scripts/verify-canvas-project-persistence.mjs
 node scripts/verify-canvas-image-source-stability.mjs
 node scripts/verify-workflow-canvas-executor-boundaries.mjs
 node scripts/verify-workflow-canvas-closeout-audit.mjs
-Playwright CLI browser smoke: open `/canvas/project/codex-phase7d-smoke`, confirm `.react-flow`, `.react-flow__pane`, hidden JSON input, console error = 0
+Playwright CLI browser smoke: open `/canvas/project/codex-phase7d-smoke`, open workflow modal, click one-click detail workflow, confirm detail nodes/edges render, console error = 0
 ```
 
 ## Phase Log
@@ -1082,3 +1085,44 @@ Phase 8 验证结果：
 
 - 等 Min 确认后进入 Phase 9E。
 - Phase 9E 建议继续只选一个剩余职责，优先拆 Codex sidecar 图像占位 / 导入链路；如果该链路牵到 API 或 provider，就停止并改选 Visual Reverse / 详情页辅助流程中的纯前端小块。
+
+### Phase 9E - Extract One-Click Detail Workflow Actions
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-operations/use-detail-page-workflow-actions.ts`。
+- 将 `selectedImageNodeForWorkflow` 和 `insertOneClickDetailPageWorkflow` 从 `WorkflowCanvas.tsx` 移入 `useDetailPageWorkflowActions`。
+- 一键详情页插入仍按原逻辑执行产品图判定、fallback 画布坐标、模板创建、边引用同步、selection 设置、history commit、工作流命名和 notice。
+- `WorkflowCanvas.tsx` 只保留 detail workflow hook 参数、返回 handler 和 `WorkflowModals.workflowActions` 接线。
+- 本轮没有继续拆 Codex sidecar，因为完整 sidecar 图像导入 / API 出图链路会牵到现有 API 调用；因此按 9E 规则改选详情页纯前端小块。
+- `WorkflowCanvas.tsx` 从约 5049 行降到约 5008 行。
+- `use-detail-page-workflow-actions.ts` 当前约 106 行。
+- 未修改 API route、provider / model mapping / request payload semantics。
+- 未修改详情页生成 / 拼接 API 业务流程。
+- 未修改 crop / expand / redraw / generation executor 语义。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API。
+
+验证结果：
+
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright CLI 浏览器冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，打开“工作流”面板，点击“一键详情页”，详情页节点和连线渲染成功；console error 为 0。
+
+项目保存：
+
+- 已创建 `.codex-runlogs/project-saves/20260605-225359`，保留最近两个保存点。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 9F。
+- Phase 9F 建议继续只选一个剩余职责；优先拆 Codex sidecar 的纯 helper / placeholder 小块，若牵到 API/provider 则改拆节点图片预览 / 下载 / 主图设置入口。
