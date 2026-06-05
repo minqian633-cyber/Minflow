@@ -223,6 +223,34 @@ export type RedrawApiRequestBody = {
   modelConfigId?: string;
 };
 
+export type RedrawCommandImageMultiplier = "1x" | "2x" | "4x" | "8x";
+
+export type RedrawCommandRunOptions = {
+  prompt: string;
+  redrawProcessMode: RedrawProcessMode;
+  lockUnmaskedPixels: boolean;
+  redrawMultiplier: RedrawCommandImageMultiplier;
+};
+
+export type RedrawCommandRunOptionsInput = {
+  prompt: string;
+  processMode?: RedrawProcessMode;
+  multiplier?: string;
+  fallbackMultiplier?: string;
+};
+
+export type RedrawCommandRunOptionsDiagnostic = {
+  promptPresent: boolean;
+  processMode: RedrawProcessMode;
+  lockUnmaskedPixels: boolean;
+  redrawMultiplier: RedrawCommandImageMultiplier;
+};
+
+export type RedrawCommandRunOptionsResult = {
+  runOptions: RedrawCommandRunOptions;
+  diagnostic: RedrawCommandRunOptionsDiagnostic;
+};
+
 export type RedrawCommandRequestParams = Pick<
   RedrawApiRequestBody,
   "ratio" | "resolution" | "quality" | "count" | "model" | "modelConfigId"
@@ -408,6 +436,25 @@ function getRedrawCommandCountForRequest(redrawMultiplier: string): number {
   if (!Number.isFinite(count)) return 1;
 
   return Math.min(Math.max(count, 1), 8);
+}
+
+const DEFAULT_REDRAW_COMMAND_PROMPT =
+  "\u6839\u636e\u5468\u56f4\u5185\u5bb9\u81ea\u7136\u4fee\u590d/\u8865\u5168\u9009\u4e2d\u533a\u57df";
+
+function normalizeRedrawCommandProcessMode(processMode: RedrawCommandRunOptionsInput["processMode"]): RedrawProcessMode {
+  return processMode === "manual" ? "manual" : "auto";
+}
+
+function normalizeRedrawCommandMultiplier(multiplier: string | undefined): RedrawCommandImageMultiplier {
+  switch (multiplier) {
+    case "2x":
+    case "4x":
+    case "8x":
+      return multiplier;
+    case "1x":
+    default:
+      return "1x";
+  }
 }
 
 function createEmptyPlannedSideEffects(): RedrawCommandPlannedSideEffects {
@@ -741,6 +788,29 @@ function requireSuccessOperationBuilderAdapter(adapter: RedrawSuccessOperationBu
     upsertNodeArtifact: adapter.upsertNodeArtifact,
     upsertNodeHistoryEntry: adapter.upsertNodeHistoryEntry,
     updateNodeOutputArtifacts: adapter.updateNodeOutputArtifacts,
+  };
+}
+
+export function buildRedrawCommandRunOptions(input: RedrawCommandRunOptionsInput): RedrawCommandRunOptionsResult {
+  const prompt = input.prompt.trim() || DEFAULT_REDRAW_COMMAND_PROMPT;
+  const redrawProcessMode = normalizeRedrawCommandProcessMode(input.processMode);
+  const lockUnmaskedPixels = redrawProcessMode === "auto";
+  const redrawMultiplier = normalizeRedrawCommandMultiplier(input.multiplier ?? input.fallbackMultiplier);
+  const runOptions: RedrawCommandRunOptions = {
+    prompt,
+    redrawProcessMode,
+    lockUnmaskedPixels,
+    redrawMultiplier,
+  };
+
+  return {
+    runOptions,
+    diagnostic: {
+      promptPresent: prompt.length > 0,
+      processMode: redrawProcessMode,
+      lockUnmaskedPixels,
+      redrawMultiplier,
+    },
   };
 }
 

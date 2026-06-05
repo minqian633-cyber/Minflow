@@ -69,6 +69,7 @@ import {
   buildRedrawCommandFailurePatch,
   buildRedrawCommandFailureHistoryPatch,
   buildRedrawCommandRequestParams,
+  buildRedrawCommandRunOptions,
   buildRedrawCommandRunningOperation,
   buildRedrawCommandSuccessHistoryWriteRequests,
   executeRedrawCommand,
@@ -340,7 +341,6 @@ type NodeImagePreviewState = {
   height?: number;
 };
 type RedrawProcessMode = "auto" | "manual";
-type RedrawImageMultiplier = "1x" | "2x" | "4x" | "8x";
 type RedrawSubmitEventDetail = {
   nodeId?: string;
   prompt?: string;
@@ -3204,10 +3204,6 @@ function getImageCountForRequest(multiplier: string) {
   if (!Number.isFinite(count)) return 1;
 
   return Math.min(Math.max(count, 1), 8);
-}
-
-function normalizeRedrawImageMultiplier(multiplier: string | undefined): RedrawImageMultiplier {
-  return multiplier === "2x" || multiplier === "4x" || multiplier === "8x" ? multiplier : "1x";
 }
 
 function buildCancelledGenerationError() {
@@ -8217,14 +8213,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       const runId = `run-${generationTargetNode.id}-redraw-${Date.now()}`;
       const startedAt = new Date().toISOString();
-      const prompt = input.prompt.trim() || "根据周围内容自然修复/补全选中区域";
-      const redrawProcessMode: RedrawProcessMode = input.processMode === "manual" ? "manual" : "auto";
-      const redrawPixelLockMetadata =
-        redrawProcessMode === "auto"
-          ? { composeMode: "pixel_locked" as const, lockUnmaskedPixels: true }
-          : { lockUnmaskedPixels: false };
-      const lockUnmaskedPixels = redrawPixelLockMetadata.lockUnmaskedPixels;
-      const redrawMultiplier = normalizeRedrawImageMultiplier(input.multiplier ?? imageParams.multiplier);
+      const { runOptions } = buildRedrawCommandRunOptions({
+        prompt: input.prompt,
+        processMode: input.processMode,
+        multiplier: input.multiplier,
+        fallbackMultiplier: imageParams.multiplier,
+      });
+      const { redrawMultiplier } = runOptions;
       const { operation: runningOperation } = buildRedrawCommandRunningOperation({
         activeCanvasId,
         beforeSnapshot: generationBeforeSnapshot,
@@ -8233,10 +8228,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         sourceImageUrl,
         maskWidth: input.maskWidth,
         maskHeight: input.maskHeight,
-        prompt,
-        redrawProcessMode,
-        lockUnmaskedPixels,
-        redrawMultiplier,
+        ...runOptions,
         runId,
         startedAt,
         resultNodePosition: getRedrawResultNodePosition(generationTargetNode, imageParams),
@@ -8315,10 +8307,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           inputArtifactIds,
           runId,
           historyStartedAt,
-          prompt,
-          redrawProcessMode,
-          lockUnmaskedPixels,
-          redrawMultiplier,
+          ...runOptions,
           maskDataUrl: input.maskDataUrl,
           ...requestParams,
           adapters: {

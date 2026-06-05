@@ -66,6 +66,7 @@ const runImageRedrawSource = getBetween(
 );
 
 for (const delegatedNeedle of [
+  "buildRedrawCommandRunOptions({",
   "buildRedrawCommandRunningOperation({",
   "buildRedrawCommandRequestParams({",
   "await executeRedrawCommand({",
@@ -79,6 +80,7 @@ for (const delegatedNeedle of [
 assertInOrder(
   runImageRedrawSource,
   [
+    "const { runOptions } = buildRedrawCommandRunOptions({",
     "const { operation: runningOperation } = buildRedrawCommandRunningOperation({",
     "setNodes(runningNodes)",
     "historyService.createHistoryItem(runningOperation.runningHistoryItemPayload)",
@@ -122,10 +124,6 @@ for (const callerBoundaryNeedle of [
 }
 
 for (const remainingConstructionNeedle of [
-  'const redrawProcessMode: RedrawProcessMode = input.processMode === "manual" ? "manual" : "auto";',
-  "const redrawPixelLockMetadata =",
-  "const lockUnmaskedPixels = redrawPixelLockMetadata.lockUnmaskedPixels;",
-  "const redrawMultiplier = normalizeRedrawImageMultiplier(input.multiplier ?? imageParams.multiplier);",
   "resultNodePosition: getRedrawResultNodePosition(generationTargetNode, imageParams)",
   'createImageNode: (position, index) => createWorkflowNode("image", position, index)',
   "addRedrawEdge: (redrawEdge, currentEdges) => addEdge(redrawEdge, currentEdges)",
@@ -151,6 +149,11 @@ for (const movedOutNeedle of [
   ".updateHistoryItem(primaryHistoryId, {",
   "ratio: getImageRatioForRequest(imageParams)",
   "count: getImageCountForRequest(redrawMultiplier)",
+  "input.prompt.trim()",
+  "input.processMode === \"manual\"",
+  "redrawProcessMode === \"auto\"",
+  "redrawPixelLockMetadata",
+  "normalizeRedrawImageMultiplier(",
   "quality: imageParams.quality",
   "resolution: imageParams.resolution",
   "RedrawOperationImageInput",
@@ -159,6 +162,9 @@ for (const movedOutNeedle of [
 }
 
 for (const executorOwnedNeedle of [
+  "buildRedrawCommandRunOptions",
+  "normalizeRedrawCommandProcessMode",
+  "normalizeRedrawCommandMultiplier",
   "buildRedrawCommandRequestParams",
   "getRedrawCommandRatioForRequest",
   "getRedrawCommandCountForRequest",
