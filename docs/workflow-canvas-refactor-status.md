@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 8 - Closeout
+当前 Phase：Phase 9A - Extract Canvas Top Bar
 
 当前状态：
 
@@ -35,6 +35,7 @@
 - 已抽离扩图图片外层 runner 到 `canvas-operations/use-image-outpaint-runner.ts`，包括源图稳定化、outpaint dry-run、executor 调用、canvas commit、notice 和媒体历史写入。
 - 已抽离局部重绘图片外层 runner 到 `canvas-operations/use-image-redraw-runner.ts`，包括源图稳定化、redraw executor 调用、running/success/failure canvas patch、history、notice、selection 和 overlay 失败恢复。
 - 已抽离图片生成外层 runner 到 `canvas-operations/use-image-generation-runner.ts`，包括空 prompt 诊断、abort controller、running/success/failure patch、history、notice 和 canvas commit。
+- 已抽离 TopBar / ApiSettingsModal / API settings 本地草稿、读取、保存、测试连接状态到 `canvas-shell/CanvasTopBar.tsx`。
 - `WorkflowCanvas.tsx` 仍保留使用资产、删除资产、历史项使用、保存到资产等画布业务动作入口，未在本阶段迁移执行语义。
 - `WorkflowCanvas.tsx` 仍保留当前 document 创建入口、导入 JSON 的显式保存动作、项目入口动作和画布业务动作。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 crop executor / crop dry-run，只保留 `useImageCropRunner` hook 接线和裁剪 submit 事件调用。
@@ -50,7 +51,8 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 6750 行（以 Node 换行统计为准）。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 5764 行（以 Node 换行统计为准）。
+- `src/components/workflow/canvas-shell/CanvasTopBar.tsx` 当前约 997 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
 - `src/components/workflow/canvas-core/canvas-snapshot-controller.ts` 当前约 73 行。
 - `src/components/workflow/canvas-panels/use-assets-panel.ts` 当前约 164 行。
@@ -68,21 +70,21 @@
 - `src/components/workflow/canvas-operations/use-image-redraw-runner.ts` 当前约 405 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-operations/use-image-generation-runner.ts` 当前约 476 行（以 Node 换行统计为准）。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
-- `WorkflowCanvas.tsx` 仍承担 shell 和部分画布业务动作入口；assets / history 列表面板状态、hydration helpers、persistence 主链路、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路、节点拖拽链路、Crop runner、Outpaint runner、Redraw runner 和 Image Generation runner 已不再堆在壳子内。
+- `WorkflowCanvas.tsx` 仍承担 shell 和部分画布业务动作入口；TopBar / API settings UI 状态、assets / history 列表面板状态、hydration helpers、persistence 主链路、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路、节点拖拽链路、Crop runner、Outpaint runner、Redraw runner 和 Image Generation runner 已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 8 允许修改：
+Phase 9A 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
-- 不修改运行时代码。
-- 不修改验证脚本，除非 closeout audit 本身发现脚本错误。
+- `src/components/workflow/WorkflowCanvas.tsx`
+- `src/components/workflow/canvas-shell/CanvasTopBar.tsx`
 
-Phase 8 禁止修改：
+Phase 9A 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
-- `src/components/workflow/**` 运行时代码
+- `src/components/workflow/**` 除白名单外运行时代码
 - project document schema
 - `.minflow-data`
 - `.env*`
@@ -94,61 +96,46 @@ Phase 8 禁止修改：
 - history / undo / redo 语义
 - selection / overlay / notice 行为
 - project document schema
-- 任何新的拆分或重构
+- 资产 / 历史动作、导入 / 导出 / 上传 / 粘贴、Codex sidecar、Visual Reverse / 详情页业务流程
 
 ## Current Phase Acceptance
 
-Phase 8 完成标准：
+Phase 9A 完成标准：
 
-- 记录 `WorkflowCanvas.tsx` 最终行数。
-- 记录每个拆分目录的职责。
-- 记录本轮 Phase commit。
-- 记录 Phase 8 完整验证结果。
-- 记录仍需人工或下一轮拆分检查的地方。
+- `TopBar` 和 `ApiSettingsModal` 迁入 `canvas-shell/CanvasTopBar.tsx`。
+- API settings 读取、保存、旧 localStorage 草稿迁移、连接测试路径保持等价。
+- `WorkflowCanvas.tsx` 只保留 `TopBar` import 和 JSX 调用。
+- `getReasoningModelId` / `getImageModelId` 等运行时模型解析 helper 暂留 `WorkflowCanvas.tsx`，不扩大本 Phase 范围。
 - 不触碰 Agent / provider / API。
-- Phase 8 验证通过。
+- Phase 9A 验证通过。
 
 ## Next Phase
 
-下一 Phase：待 Min 决定下一轮 Backlog
+下一 Phase：Phase 9B - Extract Canvas Asset / History Actions（待 Min 确认）
 
 目标：
 
-- 本轮 WorkflowCanvas 瘦身主计划已完成 closeout。
-- 后续不自动继续新拆分；如果继续，建议先从 closeout 记录的剩余大块中重新选一个 Phase。
+- 继续从 closeout 记录的剩余大块中按小 Phase 拆分。
+- 建议优先拆资产 / 历史具体动作，因为面板列表状态已在 Phase 4 抽离，动作入口仍留在 `WorkflowCanvas.tsx`。
 - 不触碰 Agent / provider / API。
 
 下一轮候选方向：
 
-- TopBar / API Settings UI 和状态拆分。
 - Canvas asset / history 具体动作拆分。
 - 导入 / 导出 / 上传 / 粘贴图片链路拆分。
 - Codex sidecar 图像占位 / 导入链路拆分。
 - Visual Reverse / 详情页辅助流程拆分。
 
-Phase 8 已运行验证：
+Phase 9A 已运行验证：
 
 ```bash
 git diff --check
 npx.cmd tsc --noEmit
 npm.cmd run lint
-npm.cmd run verify:canvas-history
-node scripts/verify-crop-command-executor.mjs
-node scripts/verify-crop-command-dry-run.mjs
-node scripts/verify-canvas-crop.mjs
-node scripts/verify-outpaint-command-executor.mjs
-node scripts/verify-outpaint-command-dry-run.mjs
-node scripts/verify-canvas-outpaint.mjs
-node scripts/verify-redraw-command-executor.mjs
-node scripts/verify-redraw-command-dry-run.mjs
-node scripts/verify-redraw-closeout-audit.mjs
-node scripts/verify-image-redraw.mjs
-node scripts/verify-image-redraw-composite.mjs
-node scripts/verify-image-generation-command-executor.mjs
-node scripts/verify-image-generation-command-dry-run.mjs
-node scripts/verify-canvas-image-source-stability.mjs
+npm.cmd run build
 node scripts/verify-workflow-canvas-executor-boundaries.mjs
 node scripts/verify-workflow-canvas-closeout-audit.mjs
+Playwright CLI browser smoke: open canvas project, confirm `.react-flow`, open API settings dialog, console error = 0
 ```
 
 ## Phase Log
@@ -911,3 +898,41 @@ Phase 8 验证结果：
 - Codex sidecar 图像占位、导入生成图、运行 sidecar API image generation 的链路仍在 `WorkflowCanvas.tsx` 内。
 - Visual Reverse、详情页单屏生成、长图拼接等辅助业务流程仍在 `WorkflowCanvas.tsx` 内。
 - `WorkflowCanvas.tsx` 仍承担大量状态入口和 UI 生命周期接线；下一轮如果继续，需要重新按小 Phase 选择一个职责拆，不要一次性大拆。
+
+### Phase 9A - Extract Canvas Top Bar
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-shell/CanvasTopBar.tsx`。
+- 将 `TopBar`、`ApiSettingsModal`、API settings 默认状态、本地草稿读写、服务端读取 / 保存、旧 localStorage 草稿迁移和连接测试状态从 `WorkflowCanvas.tsx` 移入 `CanvasTopBar.tsx`。
+- `WorkflowCanvas.tsx` 只保留 `TopBar` import 和 JSX 调用。
+- 图片上传 helper 仍保留在 `WorkflowCanvas.tsx`，没有混入 TopBar 模块。
+- `getReasoningModelId` / `getImageModelId` / `getReasoningModelConfigId` / `getImageModelConfigId` 暂留 `WorkflowCanvas.tsx`，避免本 Phase 扩大到运行时模型解析链路。
+- `WorkflowCanvas.tsx` 从约 6750 行降到约 5764 行。
+- `CanvasTopBar.tsx` 当前约 997 行。
+- 未修改 API route。
+- 未修改 provider / model mapping / request payload semantics。
+- 未修改 crop / expand / redraw / generation executor 语义。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent。
+
+验证结果：
+
+- `git diff --check` 通过。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright CLI 浏览器冒烟通过：打开已有项目，`.react-flow` 和顶部 `API 设置` 按钮存在；点击后 `模型接口配置` dialog 渲染；console error 为 0。
+
+项目保存：
+
+- 已创建 `.codex-runlogs/project-saves/20260605-211444`，保留最近两个保存点。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 9B。
+- Phase 9B 建议开始拆 Canvas asset / history 具体动作；面板列表状态已抽离，下一刀只处理资产 / 历史动作入口，不同时迁移导入 / 导出 / 上传 / 粘贴链路。
