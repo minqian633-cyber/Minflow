@@ -281,6 +281,7 @@ assert.equal(storedOriginals.length, 1, "stable source upload route should save 
 
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
 const cropRunnerSource = read("src/components/workflow/canvas-operations/use-image-crop-runner.ts");
+const outpaintRunnerSource = read("src/components/workflow/canvas-operations/use-image-outpaint-runner.ts");
 const workflowDataSource = read("src/components/workflow/workflow-data.ts");
 const helperSource = read("src/components/workflow/workflow-image-source.ts");
 const routeSource = read("src/app/api/workflow/stable-image-source/route.ts");
@@ -289,10 +290,15 @@ const outpaintScriptSource = read("scripts/verify-canvas-outpaint.mjs");
 const cropExecutorSource = read("src/components/workflow/crop/crop-command-executor.ts");
 const outpaintExecutorSource = read("src/components/workflow/expand/outpaint-command-executor.ts");
 
-const expandStart = workflowCanvasSource.indexOf("const runImageExpand = useCallback(");
-const expandEnd = workflowCanvasSource.indexOf("const runImageGeneration = useCallback(", expandStart);
+assertIncludes(
+  workflowCanvasSource,
+  'const { runImageExpand } = useImageOutpaintRunner({',
+  "WorkflowCanvas should wire the outpaint runner hook"
+);
+const expandStart = outpaintRunnerSource.indexOf("const runImageExpand = useCallback(");
+const expandEnd = outpaintRunnerSource.indexOf("return { runImageExpand };", expandStart);
 assert(expandStart > 0 && expandEnd > expandStart, "runImageExpand block should be present");
-const expandSource = workflowCanvasSource.slice(expandStart, expandEnd);
+const expandSource = outpaintRunnerSource.slice(expandStart, expandEnd);
 assertIncludes(expandSource, "await stabilizeWorkflowImageNodeSource(generationTargetNode)", "outpaint should stabilize the source before request");
 assertIncludes(expandSource, "executeOutpaintCommand({", "outpaint should run through the command executor");
 assert(expandSource.indexOf("await stabilizeWorkflowImageNodeSource(generationTargetNode)") < expandSource.indexOf("executeOutpaintCommand({"));

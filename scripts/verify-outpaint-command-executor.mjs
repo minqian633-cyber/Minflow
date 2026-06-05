@@ -33,6 +33,7 @@ const executorSource = read("src/components/workflow/expand/outpaint-command-exe
 const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
 const dryRunSource = read("src/components/workflow/expand/outpaint-command-dry-run.ts");
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const outpaintRunnerSource = read("src/components/workflow/canvas-operations/use-image-outpaint-runner.ts");
 
 for (const typeName of ["CanvasCommand", "OutpaintImageCanvasCommand", "CanvasCommandDiagnosticUrlKind"]) {
   assertIncludes(commandTypesSource, typeName, `command type dependency ${typeName}`);
@@ -181,18 +182,29 @@ for (const allowedDiagnosticField of [
 assertIncludes(dryRunSource, "planOutpaintCommandDryRun", "Phase 5-1 dry-run should remain in place");
 assert(!workflowCanvasSource.includes("executeOutpaintCommandPilot"), "WorkflowCanvas must not call outpaint executor pilot");
 assert(!workflowCanvasSource.includes("executeOutpaintCommandDryRunIntegration"), "WorkflowCanvas must not call outpaint dry-run integration");
-assertIncludes(workflowCanvasSource, "import { executeOutpaintCommand }", "WorkflowCanvas should import real outpaint executor");
+assertIncludes(
+  workflowCanvasSource,
+  'import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-runner";',
+  "WorkflowCanvas should import outpaint runner hook"
+);
+assertNotIncludes(workflowCanvasSource, "import { executeOutpaintCommand }", "WorkflowCanvas should not import real outpaint executor");
+assertNotIncludes(workflowCanvasSource, "planOutpaintCommandDryRun", "WorkflowCanvas should not call outpaint dry-run directly");
+assertIncludes(
+  outpaintRunnerSource,
+  'import { executeOutpaintCommand } from "../expand/outpaint-command-executor";',
+  "outpaint runner real executor import"
+);
 
-const expandStart = workflowCanvasSource.indexOf("const runImageExpand = useCallback(");
-const expandEnd = workflowCanvasSource.indexOf("const runImageGeneration = useCallback(", expandStart);
-assert(expandStart > 0 && expandEnd > expandStart, "workflow canvas should have an isolated runImageExpand implementation");
-const runImageExpandSource = workflowCanvasSource.slice(expandStart, expandEnd);
+const expandStart = outpaintRunnerSource.indexOf("const runImageExpand = useCallback(");
+const expandEnd = outpaintRunnerSource.indexOf("return { runImageExpand };", expandStart);
+assert(expandStart > 0 && expandEnd > expandStart, "outpaint runner should have an isolated runImageExpand implementation");
+const runImageExpandSource = outpaintRunnerSource.slice(expandStart, expandEnd);
 
-assertIncludes(runImageExpandSource, "await executeOutpaintCommand({", "WorkflowCanvas should delegate outpaint execution");
-assertIncludes(runImageExpandSource, "showNotice(\"扩图生成中", "WorkflowCanvas should keep running notice");
-assertIncludes(runImageExpandSource, "historyService", "WorkflowCanvas should keep history writes");
-assertIncludes(runImageExpandSource, "applyCanvasStateChange(operation.historyLabel", "WorkflowCanvas should keep canvas commit");
-assertIncludes(runImageExpandSource, "showNotice(operation.noticeMessage)", "WorkflowCanvas should keep success notice");
+assertIncludes(runImageExpandSource, "await executeOutpaintCommand({", "outpaint runner should delegate outpaint execution");
+assertIncludes(runImageExpandSource, "showNotice(\"扩图生成中", "outpaint runner should keep running notice");
+assertIncludes(runImageExpandSource, "historyService", "outpaint runner should keep history writes");
+assertIncludes(runImageExpandSource, "applyCanvasStateChange(operation.historyLabel", "outpaint runner should keep canvas commit");
+assertIncludes(runImageExpandSource, "showNotice(operation.noticeMessage)", "outpaint runner should keep success notice");
 
 for (const movedNeedle of [
   'fetch("/api/ai/outpaint"',
@@ -201,7 +213,7 @@ for (const movedNeedle of [
   "const payload =",
   "const preparedResults",
 ]) {
-  assertNotIncludes(runImageExpandSource, movedNeedle, `WorkflowCanvas should move outpaint executor work ${movedNeedle}`);
+  assertNotIncludes(runImageExpandSource, movedNeedle, `outpaint runner should keep executor work out ${movedNeedle}`);
 }
 
 console.log("outpaint command executor pilot: ok");

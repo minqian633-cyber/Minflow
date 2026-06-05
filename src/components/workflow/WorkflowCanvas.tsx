@@ -33,6 +33,7 @@ import { useCanvasShortcuts } from "./canvas-interactions/use-canvas-shortcuts";
 import { useEdgeConnections } from "./canvas-interactions/use-edge-connections";
 import { useSelectionDrag } from "./canvas-interactions/use-selection-drag";
 import { useImageCropRunner } from "./canvas-operations/use-image-crop-runner";
+import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-runner";
 import { CanvasStage } from "./canvas-shell/CanvasStage";
 import { CanvasControls } from "./canvas-shell/CanvasToolbarComponents";
 import { EmptyState } from "./canvas-shell/EmptyState";
@@ -51,8 +52,6 @@ import {
   buildRedrawCommandSuccessHistoryWriteRequests,
   executeRedrawCommand,
 } from "./redraw/redraw-command-executor";
-import { executeOutpaintCommand } from "./expand/outpaint-command-executor";
-import { planOutpaintCommandDryRun } from "./expand/outpaint-command-dry-run";
 import {
   buildImageGenerationCommandEmptyPromptWarningStatePatch,
   buildImageGenerationCommandFailureHistoryPatch,
@@ -125,7 +124,6 @@ import {
   createCanvasSnapshotFromState,
   prepareCanvasSnapshotForApply,
 } from "./canvas-core/canvas-snapshot-controller";
-import { createHistoryWriteFailureNotice, createSafeErrorDiagnostic } from "./canvas-operation-notices";
 import {
   createCanvasGroup,
   findWorkflowCanvasGroupForNode,
@@ -2214,22 +2212,6 @@ const REDRAW_RESULT_NODE_GAP = 96;
 
 function getRedrawResultNodePosition(sourceNode: WorkflowCanvasNode, sourceParams: WorkflowImageParams) {
   return buildRedrawCommandResultNodePosition({ sourceNode, sourceImageParams: sourceParams }).resultNodePosition;
-}
-
-function getOutpaintAspectRatioLabel(targetFrameRect: ExpandRect, aspectRatioPreset: ExpandAspectPreset, fallback: string) {
-  if (aspectRatioPreset !== "custom" && aspectRatioPreset !== "original") return aspectRatioPreset;
-  if (targetFrameRect.width <= 0 || targetFrameRect.height <= 0) return fallback;
-
-  const gcd = (left: number, right: number): number => (right === 0 ? left : gcd(right, left % right));
-  const roundedWidth = Math.max(1, Math.round(targetFrameRect.width));
-  const roundedHeight = Math.max(1, Math.round(targetFrameRect.height));
-  const divisor = gcd(roundedWidth, roundedHeight);
-  return `${Math.round(roundedWidth / divisor)}:${Math.round(roundedHeight / divisor)}`;
-}
-
-function getSafeMetadataImageUrl(url: string | undefined) {
-  if (!url || url.startsWith("blob:") || url.startsWith("data:")) return undefined;
-  return url;
 }
 
 function clearInterruptedImageGeneration(node: WorkflowCanvasNode, message: string): WorkflowCanvasNode {
@@ -6259,177 +6241,21 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     normalizeWorkflowRunErrorMessage,
   });
 
-  const runImageExpand = useCallback(
-    async (input: {
-      nodeId: string;
-      prompt: string;
-      sourceFrameSize: ExpandSize;
-      sourceNaturalSize?: ExpandSize;
-      targetFrameRect: ExpandRect;
-      marginsCanvas: ExpandMargins;
-      aspectRatioPreset: ExpandAspectPreset;
-      model: string;
-      resolution: WorkflowImageParams["resolution"];
-      count: number;
-    }) => {
-      let generationBeforeSnapshot = getCurrentCanvasSnapshot();
-      let generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
-      if (!generationTargetNode || generationTargetNode.data.kind !== "image") {
-        throw new Error("没有找到可扩图的图片节点。");
-      }
-
-      await stabilizeWorkflowImageNodeSource(generationTargetNode);
-      generationBeforeSnapshot = getCurrentCanvasSnapshot();
-      generationTargetNode = generationBeforeSnapshot.nodes.find((node) => node.id === input.nodeId);
-      if (!generationTargetNode || generationTargetNode.data.kind !== "image") {
-        throw new Error("没有找到可扩图的图片节点。");
-      }
-
-      const imageParams = generationTargetNode.data.params as WorkflowImageParams;
-      const sourceImageUrl = imageParams.sourceImageUrl;
-      if (!sourceImageUrl) {
-        throw new Error("这个图片节点没有可扩图的原图。");
-      }
-
-      const sourceNaturalWidth = Math.round(input.sourceNaturalSize?.width || imageParams.sourceImageWidth || 0);
-      const sourceNaturalHeight = Math.round(input.sourceNaturalSize?.height || imageParams.sourceImageHeight || 0);
-      if (sourceNaturalWidth <= 0 || sourceNaturalHeight <= 0) {
-        throw new Error("无法读取原图尺寸，请重新生成或保存为画布资产后再扩图。");
-      }
-
-      const expandTotal =
-        input.marginsCanvas.left + input.marginsCanvas.top + input.marginsCanvas.right + input.marginsCanvas.bottom;
-      if (expandTotal <= 0) {
-        throw new Error("请先向外扩展画布范围后再生成。");
-      }
-
-      const count = Math.min(Math.max(Math.floor(input.count || 1), 1), 4);
-      const runId = `run-${generationTargetNode.id}-outpaint-${Date.now()}`;
-      const startedAt = new Date().toISOString();
-      const prompt = input.prompt.trim();
-      const displayPrompt = prompt || "根据原图自然扩展画面";
-      const aspectRatio = getOutpaintAspectRatioLabel(input.targetFrameRect, input.aspectRatioPreset, imageParams.aspectRatio);
-
-      try {
-        const outpaintCommandDryRun = planOutpaintCommandDryRun({
-          activeCanvasId,
-          sourceNode: generationTargetNode,
-          sourceImageParams: imageParams,
-          sourceFrameSize: input.sourceFrameSize,
-          sourceNaturalSize: { width: sourceNaturalWidth, height: sourceNaturalHeight },
-          targetFrameRect: input.targetFrameRect,
-          marginsCanvas: input.marginsCanvas,
-          aspectRatioPreset: input.aspectRatioPreset,
-          model: input.model,
-          resolution: input.resolution,
-          count,
-          prompt,
-          generatedAt: Date.now(),
-        });
-        if (process.env.NODE_ENV === "development") {
-          console.info("[workflow-canvas] outpaint command dry-run", {
-            commandId: outpaintCommandDryRun.command.commandId,
-            commandType: outpaintCommandDryRun.command.type,
-            sourceNodeId: outpaintCommandDryRun.command.sourceNodeId,
-            diagnostic: outpaintCommandDryRun.diagnostic,
-          });
-        }
-      } catch (error) {
-        if (process.env.NODE_ENV === "development") {
-          console.warn("[workflow-canvas] outpaint command dry-run failed", {
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
-
-      showNotice("扩图生成中，正在创建统一目标画布和合并 mask。");
-
-      try {
-        const { operation } = await executeOutpaintCommand({
-          activeCanvasId,
-          beforeSnapshot: generationBeforeSnapshot,
-          sourceNode: generationTargetNode,
-          sourceImageParams: imageParams,
-          sourceImageUrl,
-          safeSourceImageUrl: getSafeMetadataImageUrl(sourceImageUrl),
-          sourceFrameSize: input.sourceFrameSize,
-          sourceNaturalSize: { width: sourceNaturalWidth, height: sourceNaturalHeight },
-          targetFrameRect: input.targetFrameRect,
-          marginsCanvas: input.marginsCanvas,
-          aspectRatioPreset: input.aspectRatioPreset,
-          model: input.model,
-          resolution: input.resolution,
-          count,
-          prompt,
-          displayPrompt,
-          aspectRatio,
-          runId,
-          startedAt,
-          resultNodeGap: REDRAW_RESULT_NODE_GAP,
-          adapters: {
-            apiAdapter: {
-              kind: "outpaint-api",
-              canRequestOutpaint: true,
-            },
-            resultAssetAdapter: {
-              kind: "result-asset",
-              canPrepareRemoteResultAsset: true,
-              readImageDimensions,
-              trackAssetObjectUrl,
-            },
-            operationBuilderAdapter: {
-              kind: "operation-builder",
-              canBuildOperation: true,
-              createImageNode: (position, index) => createWorkflowNode("image", position, index),
-              addOutpaintEdge: (outpaintEdge, currentEdges) => addEdge(outpaintEdge, currentEdges),
-              ensureReferenceForOutpaintEdge: ensureReferenceForEdge,
-              createSnapshot: (snapshotNodes, snapshotEdges, selection) =>
-                createCanvasSnapshotRef.current(snapshotNodes, snapshotEdges, selection),
-            },
-          },
-        });
-        let historyFailureNoticeShown = false;
-        operation.historyItemPayloads.forEach((historyItem) => {
-          void historyService
-            .createHistoryItem(historyItem.payload)
-            .catch((error) => {
-              console.warn("[workflow-canvas] failed to create outpaint history item", {
-                nodeId: historyItem.nodeId,
-                runId,
-                batchIndex: historyItem.batchIndex,
-                ...createSafeErrorDiagnostic(error),
-              });
-              if (!historyFailureNoticeShown) {
-                historyFailureNoticeShown = true;
-                showNotice(createHistoryWriteFailureNotice("outpaint"));
-              }
-            })
-            .finally(() => {
-              clearHistoryListCache();
-              if (activeModal === "history") void refreshHistory({ force: true });
-            });
-        });
-
-        applyCanvasStateChange(operation.historyLabel, operation.afterSnapshot, generationBeforeSnapshot);
-        showNotice(operation.noticeMessage);
-      } catch (error) {
-        const message = normalizeWorkflowRunErrorMessage(error, "扩图生成失败，请稍后重试。");
-        showNotice(message);
-        throw error instanceof Error ? error : new Error(message);
-      }
-    },
-    [
-      activeCanvasId,
-      activeModal,
-      applyCanvasStateChange,
-      clearHistoryListCache,
-      getCurrentCanvasSnapshot,
-      refreshHistory,
-      showNotice,
-      stabilizeWorkflowImageNodeSource,
-      trackAssetObjectUrl,
-    ]
-  );
+  const { runImageExpand } = useImageOutpaintRunner({
+    activeCanvasId,
+    activeModal,
+    createCanvasSnapshotRef,
+    getCurrentCanvasSnapshot,
+    applyCanvasStateChange,
+    clearHistoryListCache,
+    refreshHistory,
+    showNotice,
+    stabilizeWorkflowImageNodeSource,
+    trackAssetObjectUrl,
+    readImageDimensions,
+    resultNodeGap: REDRAW_RESULT_NODE_GAP,
+    normalizeWorkflowRunErrorMessage,
+  });
   const runImageGeneration = useCallback(
     async (node: WorkflowCanvasNode, options?: { nodes?: WorkflowCanvasNode[] }) => {
       if (node.data.kind !== "image") return;

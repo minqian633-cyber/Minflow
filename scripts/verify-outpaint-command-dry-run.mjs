@@ -28,6 +28,7 @@ function assertMatches(source, pattern, label) {
 const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
 const outpaintDryRunSource = read("src/components/workflow/expand/outpaint-command-dry-run.ts");
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const outpaintRunnerSource = read("src/components/workflow/canvas-operations/use-image-outpaint-runner.ts");
 
 for (const exportName of [
   "CanvasCommand",
@@ -154,10 +155,16 @@ assertMatches(
   "safe diagnostic should expose only URL length"
 );
 
-const expandStart = workflowCanvasSource.indexOf("const runImageExpand = useCallback(");
-const expandEnd = workflowCanvasSource.indexOf("const runImageGeneration = useCallback(", expandStart);
-assert(expandStart > 0 && expandEnd > expandStart, "workflow canvas should still have an isolated runImageExpand implementation");
-const runImageExpandSource = workflowCanvasSource.slice(expandStart, expandEnd);
+assertIncludes(
+  workflowCanvasSource,
+  'const { runImageExpand } = useImageOutpaintRunner({',
+  "WorkflowCanvas should wire the outpaint runner hook"
+);
+
+const expandStart = outpaintRunnerSource.indexOf("const runImageExpand = useCallback(");
+const expandEnd = outpaintRunnerSource.indexOf("return { runImageExpand };", expandStart);
+assert(expandStart > 0 && expandEnd > expandStart, "outpaint runner should have an isolated runImageExpand implementation");
+const runImageExpandSource = outpaintRunnerSource.slice(expandStart, expandEnd);
 
 const dryRunCallIndex = runImageExpandSource.indexOf("planOutpaintCommandDryRun({");
 const executorCallIndex = runImageExpandSource.indexOf("executeOutpaintCommand({", dryRunCallIndex);
