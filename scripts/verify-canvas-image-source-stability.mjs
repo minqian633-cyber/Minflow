@@ -285,16 +285,20 @@ const helperSource = read("src/components/workflow/workflow-image-source.ts");
 const routeSource = read("src/app/api/workflow/stable-image-source/route.ts");
 const cropScriptSource = read("scripts/verify-canvas-crop.mjs");
 const outpaintScriptSource = read("scripts/verify-canvas-outpaint.mjs");
+const cropExecutorSource = read("src/components/workflow/crop/crop-command-executor.ts");
+const outpaintExecutorSource = read("src/components/workflow/expand/outpaint-command-executor.ts");
 
 const expandStart = workflowCanvasSource.indexOf("const runImageExpand = useCallback(");
 const expandEnd = workflowCanvasSource.indexOf("const runImageGeneration = useCallback(", expandStart);
 assert(expandStart > 0 && expandEnd > expandStart, "runImageExpand block should be present");
 const expandSource = workflowCanvasSource.slice(expandStart, expandEnd);
 assertIncludes(expandSource, "await stabilizeWorkflowImageNodeSource(generationTargetNode)", "outpaint should stabilize the source before request");
-assert(expandSource.indexOf("await stabilizeWorkflowImageNodeSource(generationTargetNode)") < expandSource.indexOf('fetch("/api/ai/outpaint"'));
+assertIncludes(expandSource, "executeOutpaintCommand({", "outpaint should run through the command executor");
+assert(expandSource.indexOf("await stabilizeWorkflowImageNodeSource(generationTargetNode)") < expandSource.indexOf("executeOutpaintCommand({"));
 assertIncludes(expandSource, "sourceImageUrl,", "outpaint body should use the stabilized sourceImageUrl variable");
 assertNotIncludes(expandSource, "resolveOutpaintSourceImageUrl", "outpaint should not inline blob/data URLs anymore");
 assertNotIncludes(expandSource, "outpaintSourceImageUrl", "outpaint should not use a transient conversion variable");
+assertIncludes(outpaintExecutorSource, 'fetch("/api/ai/outpaint"', "outpaint executor should own the outpaint API request");
 
 const sendStart = workflowCanvasSource.indexOf("const sendImageNodeToCanvas = useCallback(");
 const sendEnd = workflowCanvasSource.indexOf("useEffect(", sendStart);
@@ -308,7 +312,9 @@ const cropEnd = workflowCanvasSource.indexOf("const runImageExpand = useCallback
 assert(cropStart > 0 && cropEnd > cropStart, "runImageCrop block should be present");
 const cropSource = workflowCanvasSource.slice(cropStart, cropEnd);
 assertIncludes(cropSource, "await stabilizeWorkflowImageNodeSource(generationTargetNode)", "crop should normalize source URL before local export");
-assertIncludes(cropSource, "exportImageCropToBlob", "crop should still use local pixel crop export");
+assertIncludes(cropSource, "executeCropCommand({", "crop should run through the command executor");
+assert(cropSource.indexOf("await stabilizeWorkflowImageNodeSource(generationTargetNode)") < cropSource.indexOf("executeCropCommand({"));
+assertIncludes(cropExecutorSource, "exportImageCropToBlob", "crop executor should keep local pixel crop export");
 assertNotIncludes(cropSource, 'fetch("/api/ai/outpaint"', "crop should not call outpaint");
 assertNotIncludes(cropSource, 'fetch("/api/ai/image"', "crop should not call image generation");
 assertIncludes(cropScriptSource, "crop workflow must not call the image AI API", "existing crop verification should still guard local crop");
