@@ -1,0 +1,364 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+const repoRoot = process.cwd();
+
+function read(relativePath) {
+  const filePath = path.join(repoRoot, relativePath);
+  if (!existsSync(filePath)) {
+    throw new Error(`Missing required file: ${relativePath}`);
+  }
+
+  return readFileSync(filePath, "utf8");
+}
+
+function assertIncludes(source, needle, label) {
+  assert(source.includes(needle), `${label} is missing: ${needle}`);
+}
+
+function assertNotIncludes(source, needle, label) {
+  assert(!source.includes(needle), `${label} should not include: ${needle}`);
+}
+
+function assertOccurrenceCount(source, needle, expectedCount, label) {
+  let count = 0;
+  let cursor = -1;
+
+  while (true) {
+    const index = source.indexOf(needle, cursor + 1);
+    if (index < 0) break;
+    count += 1;
+    cursor = index;
+  }
+
+  assert.equal(count, expectedCount, `${label} expected ${expectedCount} occurrence(s) of ${needle}, found ${count}`);
+}
+
+function assertInOrder(source, needles, label) {
+  let cursor = -1;
+
+  for (const needle of needles) {
+    const index = source.indexOf(needle, cursor + 1);
+    assert(index > cursor, `${label} order is invalid or missing: ${needle}`);
+    cursor = index;
+  }
+}
+
+function getBetween(source, startNeedle, endNeedle, label) {
+  const start = source.indexOf(startNeedle);
+  assert(start >= 0, `${label} start is missing: ${startNeedle}`);
+  const end = source.indexOf(endNeedle, start + startNeedle.length);
+  assert(end > start, `${label} end is missing: ${endNeedle}`);
+  return source.slice(start, end);
+}
+
+function assertRequiredFiles(relativePaths) {
+  for (const relativePath of relativePaths) {
+    assert(existsSync(path.join(repoRoot, relativePath)), `required verification file is missing: ${relativePath}`);
+  }
+}
+
+const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const executorSources = {
+  redraw: read("src/components/workflow/redraw/redraw-command-executor.ts"),
+  crop: read("src/components/workflow/crop/crop-command-executor.ts"),
+  outpaint: read("src/components/workflow/expand/outpaint-command-executor.ts"),
+  imageGeneration: read("src/components/workflow/generation/image-generation-command-executor.ts"),
+};
+
+assertRequiredFiles([
+  "scripts/verify-redraw-command-executor.mjs",
+  "scripts/verify-crop-command-executor.mjs",
+  "scripts/verify-outpaint-command-executor.mjs",
+  "scripts/verify-image-generation-command-executor.mjs",
+]);
+
+assertInOrder(
+  workflowCanvasSource,
+  [
+    "const runImageRedraw = useCallback(",
+    "const runImageCrop = useCallback(",
+    "const runImageExpand = useCallback(",
+    "const runImageGeneration = useCallback(",
+    "const handleNodeImageRedrawExit = (event: Event) => {",
+    "const handleNodeImageExpandExit = (event: Event) => {",
+    "const handleNodeImageCropExit = (event: Event) => {",
+  ],
+  "WorkflowCanvas image command section order"
+);
+
+for (const pilotNeedle of [
+  "executeRedrawCommandPilot",
+  "executeCropCommandPilot",
+  "executeOutpaintCommandPilot",
+  "executeImageGenerationCommandPilot",
+  "executeRedrawCommandDryRunIntegration",
+  "executeCropCommandDryRunIntegration",
+  "executeOutpaintCommandDryRunIntegration",
+  "executeImageGenerationCommandDryRunIntegration",
+]) {
+  assertNotIncludes(workflowCanvasSource, pilotNeedle, "WorkflowCanvas production command boundary");
+}
+
+for (const importNeedle of [
+  'import { executeCropCommand } from "./crop/crop-command-executor";',
+  'import { executeRedrawCommand } from "./redraw/redraw-command-executor";',
+  'import { executeOutpaintCommand } from "./expand/outpaint-command-executor";',
+  'executeImageGenerationCommand,\n} from "./generation/image-generation-command-executor";',
+]) {
+  assertIncludes(workflowCanvasSource, importNeedle, `WorkflowCanvas real executor import ${importNeedle}`);
+}
+
+const redrawSection = getBetween(
+  workflowCanvasSource,
+  "const runImageRedraw = useCallback(",
+  "const runImageCrop = useCallback(",
+  "WorkflowCanvas redraw section"
+);
+const cropSection = getBetween(
+  workflowCanvasSource,
+  "const runImageCrop = useCallback(",
+  "const runImageExpand = useCallback(",
+  "WorkflowCanvas crop section"
+);
+const outpaintSection = getBetween(
+  workflowCanvasSource,
+  "const runImageExpand = useCallback(",
+  "const runImageGeneration = useCallback(",
+  "WorkflowCanvas outpaint section"
+);
+const imageGenerationSection = getBetween(
+  workflowCanvasSource,
+  "const runImageGeneration = useCallback(",
+  "const handleNodeImageRedrawExit = (event: Event) => {",
+  "WorkflowCanvas image generation section"
+);
+const editEventSection = getBetween(
+  workflowCanvasSource,
+  "const handleNodeImageRedrawExit = (event: Event) => {",
+  "const runWorkflowCheck = useCallback(",
+  "WorkflowCanvas image edit event section"
+);
+
+const commandSections = [
+  {
+    label: "redraw",
+    section: redrawSection,
+    executorSource: executorSources.redraw,
+    executorCall: "await executeRedrawCommand({",
+    executorExports: ["executeRedrawCommandPilot", "executeRedrawCommand", "executeRedrawCommandDryRunIntegration"],
+    executorOwnedNeedles: [
+      'fetch("/api/ai/image"',
+      "resolveModelImageUrl",
+      "resolvePixelLockSourceImageUrl",
+      "prepareRemoteImageResultAsset",
+      "buildImageRedrawSuccessOperation",
+    ],
+    callerBoundaryNeedles: [
+      "buildImageRedrawRunningOperation({",
+      "buildImageRedrawFailurePatch({",
+      "historyService.createHistoryItem",
+      "historyService.updateHistoryItem",
+      "applyCanvasStateChange(successOperation.historyLabel",
+      "showNotice(successOperation.noticeMessage",
+      "setActiveRedrawNodeId",
+    ],
+    movedOutOfWorkflowNeedles: [
+      'fetch("/api/ai/image"',
+      "buildImageRedrawSuccessOperation({",
+      "prepareRemoteImageResultAsset",
+      "RedrawOperationImageInput",
+    ],
+  },
+  {
+    label: "crop",
+    section: cropSection,
+    executorSource: executorSources.crop,
+    executorCall: "await executeCropCommand({",
+    executorExports: ["executeCropCommandPilot", "executeCropCommand", "executeCropCommandDryRunIntegration"],
+    executorOwnedNeedles: [
+      "exportImageCropToBlob",
+      "storeWorkflowImageBlob",
+      "createWorkflowAssetObjectUrl",
+      "buildImageCropOperation",
+    ],
+    callerBoundaryNeedles: [
+      "applyCanvasStateChange(",
+      "showNotice(operation.noticeMessage)",
+      "historyService",
+      ".createHistoryItem(operation.historyItemPayload)",
+      "showNotice(createHistoryWriteFailureNotice(\"crop\"))",
+    ],
+    movedOutOfWorkflowNeedles: [
+      "const cropBlob = await exportImageCropToBlob",
+      "const cropAsset = await storeWorkflowImageBlob",
+      "const operation = buildImageCropOperation",
+      "exportCrop: exportImageCropToBlob",
+      "storeGeneratedImage: storeWorkflowImageBlob",
+      "buildOperation: buildImageCropOperation",
+    ],
+  },
+  {
+    label: "outpaint",
+    section: outpaintSection,
+    executorSource: executorSources.outpaint,
+    executorCall: "await executeOutpaintCommand({",
+    executorExports: ["executeOutpaintCommandPilot", "executeOutpaintCommand", "executeOutpaintCommandDryRunIntegration"],
+    executorOwnedNeedles: [
+      'fetch("/api/ai/outpaint"',
+      "prepareRemoteImageResultAsset",
+      "buildImageOutpaintOperation",
+      "requestOutpaintWithFetch",
+    ],
+    callerBoundaryNeedles: [
+      "showNotice(",
+      "historyService",
+      ".createHistoryItem(historyItem.payload)",
+      "showNotice(createHistoryWriteFailureNotice(\"outpaint\"))",
+      "applyCanvasStateChange(operation.historyLabel",
+      "showNotice(operation.noticeMessage)",
+    ],
+    movedOutOfWorkflowNeedles: [
+      'fetch("/api/ai/outpaint"',
+      "prepareRemoteImageResultAsset",
+      "buildImageOutpaintOperation({",
+      "const preparedResults",
+    ],
+  },
+  {
+    label: "image generation",
+    section: imageGenerationSection,
+    executorSource: executorSources.imageGeneration,
+    executorCall: "await executeImageGenerationCommand({",
+    executorExports: [
+      "executeImageGenerationCommandPilot",
+      "executeImageGenerationCommand",
+      "executeImageGenerationCommandDryRunIntegration",
+    ],
+    executorOwnedNeedles: [
+      'fetch("/api/ai/image"',
+      "resolveModelImageUrl",
+      "prepareRemoteImageResultAsset",
+      "buildImageGenerationSuccessPayload",
+      "buildImageGenerationCommandRunningStatePatch",
+      "buildImageGenerationCommandFailureStatePatch",
+      "buildImageGenerationCommandSuccessOperation",
+    ],
+    callerBoundaryNeedles: [
+      "new AbortController()",
+      "imageGenerationControllersRef.current.set",
+      "imageGenerationControllersRef.current.delete",
+      "setNodes(patchEmptyPromptWarningNodes)",
+      "setNodes(patchRunningNodes)",
+      "setNodes(patchFailureNodes)",
+      "historyService.createHistoryItem",
+      "historyService.updateHistoryItem",
+      "historyListCacheRef.current.clear();",
+      "const currentSnapshot = getCurrentCanvasSnapshot();",
+      "buildImageGenerationCommandSuccessOperation({",
+      "applyCanvasStateChange(operation.historyLabel",
+      "showNotice(operation.noticeMessage)",
+      "showNotice(finalMessageSafe)",
+      "getImageModelId(imageParams.model)",
+      "getImageModelConfigId(imageParams.model)",
+    ],
+    movedOutOfWorkflowNeedles: [
+      'fetch("/api/ai/image"',
+      "prepareRemoteImageResultAsset",
+      "buildImageGenerationSuccessPayload({",
+      "buildImageGenerationSuccessOperation({",
+      "ratio: getImageRatioForRequest(imageParams)",
+      "count: getImageCountForRequest(imageParams.multiplier)",
+    ],
+  },
+];
+
+for (const command of commandSections) {
+  assertOccurrenceCount(command.section, command.executorCall, 1, `WorkflowCanvas ${command.label} real executor call`);
+
+  for (const exportNeedle of command.executorExports) {
+    assertIncludes(command.executorSource, exportNeedle, `${command.label} executor export ${exportNeedle}`);
+  }
+
+  for (const ownedNeedle of command.executorOwnedNeedles) {
+    assertIncludes(command.executorSource, ownedNeedle, `${command.label} executor-owned detail ${ownedNeedle}`);
+  }
+
+  for (const callerNeedle of command.callerBoundaryNeedles) {
+    assertIncludes(command.section, callerNeedle, `WorkflowCanvas ${command.label} caller boundary ${callerNeedle}`);
+  }
+
+  for (const movedNeedle of command.movedOutOfWorkflowNeedles) {
+    assertNotIncludes(command.section, movedNeedle, `WorkflowCanvas ${command.label} moved executor work ${movedNeedle}`);
+  }
+}
+
+for (const [label, executorSource] of Object.entries(executorSources)) {
+  for (const callerBoundaryNeedle of [
+    "applyCanvasStateChange",
+    "historyService",
+    "historyListCacheRef",
+    "refreshHistory",
+    "showNotice",
+    "setNodes",
+    "setEdges",
+    "document.",
+    "window.",
+    "localStorage",
+    "indexedDB",
+    "useWorkflowAgent",
+    "workflow-agent",
+    "toolCall",
+  ]) {
+    assertNotIncludes(executorSource, callerBoundaryNeedle, `${label} executor caller-boundary purity`);
+  }
+}
+
+for (const cropOnlyForbiddenNeedle of ["fetch(", "/api/", "provider", "outpaint", "redraw", "image-generation"]) {
+  assertNotIncludes(executorSources.crop, cropOnlyForbiddenNeedle, "crop executor should stay local-only");
+}
+
+for (const editEventNeedle of [
+  "handleNodeImageRedrawExit",
+  "handleNodeImageRedrawSubmit",
+  "handleNodeImageExpandExit",
+  "handleNodeImageExpandSubmit",
+  "handleNodeImageCropExit",
+  "handleNodeImageCropSubmit",
+  "setActiveRedrawNodeId",
+  "setActiveExpandNodeId",
+  "setActiveCropNodeId",
+  "void runImageRedraw({",
+  "void runImageExpand({",
+  "void runImageCrop({",
+]) {
+  assertIncludes(editEventSection, editEventNeedle, `WorkflowCanvas edit overlay event boundary ${editEventNeedle}`);
+}
+
+assertInOrder(
+  imageGenerationSection,
+  [
+    "buildImageGenerationCommandRunningStatePatch({",
+    "setNodes(patchRunningNodes)",
+    "buildImageGenerationCommandRunningHistoryItem({",
+    "historyService.createHistoryItem(runningHistoryItemPayload)",
+    "buildImageGenerationCommandRequestParams({",
+    "await executeImageGenerationCommand({",
+    "buildImageGenerationCommandSuccessHistoryWriteRequests({",
+    "const currentSnapshot = getCurrentCanvasSnapshot();",
+    "buildImageGenerationCommandSuccessOperation({",
+    "applyCanvasStateChange(operation.historyLabel",
+    "showNotice(operation.noticeMessage)",
+    "buildImageGenerationCommandFailureHistoryPatch({",
+    "buildImageGenerationCommandFailureStatePatch({",
+    "setNodes(patchFailureNodes)",
+  ],
+  "WorkflowCanvas image generation caller/executor order"
+);
+
+console.log("WorkflowCanvas executor boundary audit: ok");
+console.log("real executor imports: ok");
+console.log("pilot integrations excluded from WorkflowCanvas: ok");
+console.log("executor caller-boundary purity: ok");
+console.log("WorkflowCanvas caller-owned history/notice/commit/overlay boundaries: ok");
