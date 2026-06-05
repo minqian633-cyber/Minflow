@@ -1,0 +1,205 @@
+"use client";
+
+import {
+  Background,
+  BackgroundVariant,
+  MiniMap,
+  ReactFlow,
+  SelectionMode,
+  ViewportPortal,
+  type EdgeTypes,
+  type NodeTypes,
+  type ReactFlowProps,
+  type Viewport,
+} from "@xyflow/react";
+import type { PointerEvent as ReactPointerEvent } from "react";
+import type { CanvasGroupBounds, CanvasLayoutMode } from "../canvas-groups";
+import type { NodeSnapGuide } from "../node-snapping";
+import type { WorkflowCanvasEdge, WorkflowCanvasGroup, WorkflowCanvasNode } from "../workflow-types";
+import { CanvasGroupFrame, CanvasGroupToolbar, CanvasMultiSelectToolbar, CanvasSnapGuides } from "./CanvasToolbarComponents";
+import { CANVAS_MAX_ZOOM, CANVAS_MIN_ZOOM, type WorkflowTheme } from "./canvas-view-constants";
+
+type WorkflowReactFlowHandler<Key extends keyof ReactFlowProps<WorkflowCanvasNode, WorkflowCanvasEdge>> = NonNullable<
+  ReactFlowProps<WorkflowCanvasNode, WorkflowCanvasEdge>[Key]
+>;
+
+type CanvasGroupView = {
+  group: WorkflowCanvasGroup;
+  bounds: CanvasGroupBounds;
+};
+
+type CanvasStageProps = {
+  nodes: WorkflowCanvasNode[];
+  edges: WorkflowCanvasEdge[];
+  nodeTypes: NodeTypes;
+  edgeTypes: EdgeTypes;
+  onNodesChange: WorkflowReactFlowHandler<"onNodesChange">;
+  onEdgesChange: WorkflowReactFlowHandler<"onEdgesChange">;
+  onConnect: WorkflowReactFlowHandler<"onConnect">;
+  onConnectStart: WorkflowReactFlowHandler<"onConnectStart">;
+  onConnectEnd: WorkflowReactFlowHandler<"onConnectEnd">;
+  onSelectionChange: WorkflowReactFlowHandler<"onSelectionChange">;
+  onSelectionEnd: WorkflowReactFlowHandler<"onSelectionEnd">;
+  onNodeClick: WorkflowReactFlowHandler<"onNodeClick">;
+  onEdgeDoubleClick: WorkflowReactFlowHandler<"onEdgeDoubleClick">;
+  onNodeDragStart: WorkflowReactFlowHandler<"onNodeDragStart">;
+  onNodeDrag: WorkflowReactFlowHandler<"onNodeDrag">;
+  onNodeDragStop: WorkflowReactFlowHandler<"onNodeDragStop">;
+  onDragOver: WorkflowReactFlowHandler<"onDragOver">;
+  onDrop: WorkflowReactFlowHandler<"onDrop">;
+  onPaneClick: WorkflowReactFlowHandler<"onPaneClick">;
+  defaultViewport: Viewport;
+  groupViews: CanvasGroupView[];
+  selectedGroupId: string | null;
+  selectedGroup: WorkflowCanvasGroup | null;
+  selectedGroupBounds: CanvasGroupBounds | null;
+  selectedNodesBounds: CanvasGroupBounds | null;
+  selectionDragActive: boolean;
+  snapGuides: NodeSnapGuide[];
+  viewportZoom: number;
+  minimapVisible: boolean;
+  minimapNodeColor: (node: WorkflowCanvasNode) => string;
+  theme: WorkflowTheme;
+  gridDotColor: string;
+  onSelectGroup: (groupId: string) => void;
+  onStartGroupDrag: (groupId: string, pointerId: number, clientX: number, clientY: number) => void;
+  onLayoutGroup: (groupId: string, mode: CanvasLayoutMode) => void;
+  onRunGroup: () => void;
+  onRenameGroup: (groupId: string, name: string) => void;
+  onUngroup: (groupId: string) => void;
+  onCreateSelectionAsset: () => void | Promise<void>;
+  onCreateSelectionGroup: () => void;
+  onBatchDownloadSelection: () => void;
+  onLayoutSelection: (mode: CanvasLayoutMode) => void;
+};
+
+export function CanvasStage({
+  nodes,
+  edges,
+  nodeTypes,
+  edgeTypes,
+  onNodesChange,
+  onEdgesChange,
+  onConnect,
+  onConnectStart,
+  onConnectEnd,
+  onSelectionChange,
+  onSelectionEnd,
+  onNodeClick,
+  onEdgeDoubleClick,
+  onNodeDragStart,
+  onNodeDrag,
+  onNodeDragStop,
+  onDragOver,
+  onDrop,
+  onPaneClick,
+  defaultViewport,
+  groupViews,
+  selectedGroupId,
+  selectedGroup,
+  selectedGroupBounds,
+  selectedNodesBounds,
+  selectionDragActive,
+  snapGuides,
+  viewportZoom,
+  minimapVisible,
+  minimapNodeColor,
+  theme,
+  gridDotColor,
+  onSelectGroup,
+  onStartGroupDrag,
+  onLayoutGroup,
+  onRunGroup,
+  onRenameGroup,
+  onUngroup,
+  onCreateSelectionAsset,
+  onCreateSelectionGroup,
+  onBatchDownloadSelection,
+  onLayoutSelection,
+}: CanvasStageProps) {
+  return (
+    <ReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>
+      nodes={nodes}
+      edges={edges}
+      nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
+      onNodesChange={onNodesChange}
+      onEdgesChange={onEdgesChange}
+      onConnect={onConnect}
+      onConnectStart={onConnectStart}
+      onConnectEnd={onConnectEnd}
+      onSelectionChange={onSelectionChange}
+      onSelectionEnd={onSelectionEnd}
+      onNodeClick={onNodeClick}
+      onEdgeDoubleClick={onEdgeDoubleClick}
+      onNodeDragStart={onNodeDragStart}
+      onNodeDrag={onNodeDrag}
+      onNodeDragStop={onNodeDragStop}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onPaneClick={onPaneClick}
+      defaultViewport={defaultViewport}
+      fitViewOptions={{ padding: 0.25 }}
+      minZoom={CANVAS_MIN_ZOOM}
+      maxZoom={CANVAS_MAX_ZOOM}
+      onlyRenderVisibleElements
+      zoomOnDoubleClick={false}
+      panOnScroll
+      selectionKeyCode="Control"
+      selectionMode={SelectionMode.Partial}
+      proOptions={{ hideAttribution: true }}
+      className="workflow-canvas"
+    >
+      <ViewportPortal>
+        <div className="pointer-events-none absolute left-0 top-0 z-[390]">
+          {groupViews.map(({ group, bounds }) => (
+            <CanvasGroupFrame
+              key={group.id}
+              group={group}
+              bounds={bounds}
+              selected={selectedGroupId === group.id}
+              onSelect={() => onSelectGroup(group.id)}
+              onMovePointerDown={(event: ReactPointerEvent<HTMLElement>) => {
+                if (event.button !== 0 || !event.isPrimary) return;
+                event.preventDefault();
+                event.stopPropagation();
+                onStartGroupDrag(group.id, event.pointerId, event.clientX, event.clientY);
+              }}
+            />
+          ))}
+          {!selectionDragActive && selectedGroup && selectedGroupBounds ? (
+            <CanvasGroupToolbar
+              key={`${selectedGroup.id}-${selectedGroup.name}`}
+              group={selectedGroup}
+              bounds={selectedGroupBounds}
+              onLayout={(mode) => onLayoutGroup(selectedGroup.id, mode)}
+              onRunGroup={onRunGroup}
+              onRename={(name) => onRenameGroup(selectedGroup.id, name)}
+              onUngroup={() => onUngroup(selectedGroup.id)}
+            />
+          ) : null}
+          {!selectionDragActive && selectedNodesBounds ? (
+            <CanvasMultiSelectToolbar
+              bounds={selectedNodesBounds}
+              onCreateAsset={() => void onCreateSelectionAsset()}
+              onCreateGroup={onCreateSelectionGroup}
+              onBatchDownload={onBatchDownloadSelection}
+              onLayout={onLayoutSelection}
+            />
+          ) : null}
+        </div>
+      </ViewportPortal>
+      <Background variant={BackgroundVariant.Dots} gap={24} size={1.35} color={gridDotColor} />
+      <CanvasSnapGuides guides={snapGuides} zoom={viewportZoom} />
+      {minimapVisible ? (
+        <MiniMap<WorkflowCanvasNode>
+          pannable
+          zoomable
+          nodeColor={minimapNodeColor}
+          maskColor={theme === "light" ? "rgba(248,250,252,0.5)" : "rgba(0,0,0,0.35)"}
+          className="mf-panel mf-canvas-minimap !bottom-[42px] !left-5 !h-[80px] !w-[142px] !overflow-hidden !rounded-md !border !border-white/15 !bg-[#17181b]/88"
+        />
+      ) : null}
+    </ReactFlow>
+  );
+}

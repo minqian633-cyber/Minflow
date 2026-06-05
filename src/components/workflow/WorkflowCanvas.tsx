@@ -5,19 +5,13 @@ import { useRouter } from "next/navigation";
 import {
   addEdge,
   applyEdgeChanges,
-  Background,
-  BackgroundVariant,
   BaseEdge,
   getBezierPath,
-  MiniMap,
-  ReactFlow,
   ReactFlowProvider,
-  SelectionMode,
   useEdgesState,
   useNodesState,
   useReactFlow,
   useViewport,
-  ViewportPortal,
   type Connection,
   type EdgeChange,
   type EdgeProps,
@@ -35,11 +29,12 @@ import WorkflowNode from "./WorkflowNode";
 import LeftDock from "./LeftDock";
 import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
 import { AddCanvasAssetsDialog, type AddCanvasAssetsDialogCandidate, type AddCanvasAssetsDialogState, type AddCanvasAssetsDialogStats } from "./canvas-panels/AddCanvasAssetsDialog";
-import { CanvasControls, CanvasGroupFrame, CanvasGroupToolbar, CanvasMultiSelectToolbar, CanvasSnapGuides } from "./canvas-shell/CanvasToolbarComponents";
+import { CanvasStage } from "./canvas-shell/CanvasStage";
+import { CanvasControls } from "./canvas-shell/CanvasToolbarComponents";
 import { EmptyState } from "./canvas-shell/EmptyState";
 import { ImageNodeContextMenu } from "./canvas-shell/ImageNodeContextMenu";
 import { PromptPanelAnchor } from "./canvas-shell/PromptPanelAnchor";
-import { CANVAS_IMAGE_FOCUS_DURATION_MS, CANVAS_IMAGE_FOCUS_ZOOM, CANVAS_MAX_ZOOM, CANVAS_MIN_ZOOM, clampCanvasZoom, type WorkflowTheme } from "./canvas-shell/canvas-view-constants";
+import { CANVAS_IMAGE_FOCUS_DURATION_MS, CANVAS_IMAGE_FOCUS_ZOOM, clampCanvasZoom, type WorkflowTheme } from "./canvas-shell/canvas-view-constants";
 import { executeCropCommand } from "./crop/crop-command-executor";
 import { planCropCommandDryRun } from "./crop/crop-command-dry-run";
 import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "./crop/crop-geometry";
@@ -8804,6 +8799,54 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     };
   }, [assetCreationDialog, assetCreationGroup, canvasAssetRefs]);
 
+  const handlePaneClick = useCallback(
+    (event: ReactMouseEvent) => {
+      if (skipNextPaneClickRef.current) {
+        skipNextPaneClickRef.current = false;
+        return;
+      }
+
+      const activeImageEditNodeId = activeImageEditModeState.activeNodeId;
+      if (shouldPreserveActiveEditSelectionOnPaneClick(activeImageEditNodeId)) {
+        const activeEditSelection = getActiveEditPaneSelection(activeImageEditNodeId);
+        applyCanvasSelectionState(activeEditSelection.nodeIds, activeEditSelection.edgeIds);
+        setSelectedGroupId(null);
+        setAddMenuPosition(null);
+        setReferenceMenu(null);
+        setImageContextMenu(null);
+        setActiveModal(null);
+        return;
+      }
+
+      const shouldClearAgentReferences = shouldClearAgentImageReferencesOnPaneClick(agentImageReferencesPinned);
+      const shouldOpenAddMenu = shouldOpenAddMenuForPaneClick(event.detail);
+      const shouldClearRedrawMode = shouldClearRedrawModeOnPaneClick(activeImageEditNodeId);
+      setSelectedGroupId(null);
+      if (shouldOpenAddMenu) {
+        if (shouldClearAgentReferences) setAgentImageReferenceNodeIds([]);
+        if (shouldClearRedrawMode) setActiveRedrawNodeId(null);
+        setAddMenuPosition({ x: event.clientX, y: event.clientY });
+        setReferenceMenu(null);
+        setImageContextMenu(null);
+        return;
+      }
+      if (shouldClearAgentReferences) setAgentImageReferenceNodeIds([]);
+      if (shouldClearRedrawMode) setActiveRedrawNodeId(null);
+      setAddMenuPosition(null);
+      setReferenceMenu(null);
+      setImageContextMenu(null);
+      setActiveModal(null);
+    },
+    [activeImageEditModeState.activeNodeId, agentImageReferencesPinned, applyCanvasSelectionState]
+  );
+
+  const handleSelectCanvasGroup = useCallback((groupId: string) => {
+    setSelectedGroupId(groupId);
+    setAddMenuPosition(null);
+    setReferenceMenu(null);
+    setImageContextMenu(null);
+  }, []);
+
   return (
     <WorkflowRedrawProvider value={redrawContextValue}>
     <div
@@ -8822,7 +8865,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       onPointerCancelCapture={handleSelectionPointerCancelCapture}
       onContextMenuCapture={handleCanvasContextMenu}
     >
-      <ReactFlow
+      <CanvasStage
         nodes={nodes}
         edges={styledEdges}
         nodeTypes={nodeTypes}
@@ -8841,111 +8884,31 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         onNodeDragStop={onNodeDragStop}
         onDragOver={onCanvasDragOver}
         onDrop={onCanvasDrop}
-        onPaneClick={(event) => {
-          if (skipNextPaneClickRef.current) {
-            skipNextPaneClickRef.current = false;
-            return;
-          }
-
-          const activeImageEditNodeId = activeImageEditModeState.activeNodeId;
-          if (shouldPreserveActiveEditSelectionOnPaneClick(activeImageEditNodeId)) {
-            const activeEditSelection = getActiveEditPaneSelection(activeImageEditNodeId);
-            applyCanvasSelectionState(activeEditSelection.nodeIds, activeEditSelection.edgeIds);
-            setSelectedGroupId(null);
-            setAddMenuPosition(null);
-            setReferenceMenu(null);
-            setImageContextMenu(null);
-            setActiveModal(null);
-            return;
-          }
-
-          const shouldClearAgentReferences = shouldClearAgentImageReferencesOnPaneClick(agentImageReferencesPinned);
-          const shouldOpenAddMenu = shouldOpenAddMenuForPaneClick(event.detail);
-          const shouldClearRedrawMode = shouldClearRedrawModeOnPaneClick(activeImageEditNodeId);
-          setSelectedGroupId(null);
-          if (shouldOpenAddMenu) {
-            if (shouldClearAgentReferences) setAgentImageReferenceNodeIds([]);
-            if (shouldClearRedrawMode) setActiveRedrawNodeId(null);
-            setAddMenuPosition({ x: event.clientX, y: event.clientY });
-            setReferenceMenu(null);
-            setImageContextMenu(null);
-            return;
-          }
-          if (shouldClearAgentReferences) setAgentImageReferenceNodeIds([]);
-          if (shouldClearRedrawMode) setActiveRedrawNodeId(null);
-          setAddMenuPosition(null);
-          setReferenceMenu(null);
-          setImageContextMenu(null);
-          setActiveModal(null);
-        }}
+        onPaneClick={handlePaneClick}
         defaultViewport={defaultViewport}
-        fitViewOptions={{ padding: 0.25 }}
-        minZoom={CANVAS_MIN_ZOOM}
-        maxZoom={CANVAS_MAX_ZOOM}
-        onlyRenderVisibleElements
-        zoomOnDoubleClick={false}
-        panOnScroll
-        selectionKeyCode="Control"
-        selectionMode={SelectionMode.Partial}
-        proOptions={{ hideAttribution: true }}
-        className="workflow-canvas"
-      >
-        <ViewportPortal>
-          <div className="pointer-events-none absolute left-0 top-0 z-[390]">
-            {groupViews.map(({ group, bounds }) => (
-              <CanvasGroupFrame
-                key={group.id}
-                group={group}
-                bounds={bounds}
-                selected={selectedGroupId === group.id}
-                onSelect={() => {
-                  setSelectedGroupId(group.id);
-                  setAddMenuPosition(null);
-                  setReferenceMenu(null);
-                  setImageContextMenu(null);
-                }}
-                onMovePointerDown={(event) => {
-                  if (event.button !== 0 || !event.isPrimary) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  startCanvasGroupDrag(group.id, event.pointerId, event.clientX, event.clientY);
-                }}
-              />
-            ))}
-            {!selectionDragActive && selectedGroup && selectedGroupBounds ? (
-              <CanvasGroupToolbar
-                key={`${selectedGroup.id}-${selectedGroup.name}`}
-                group={selectedGroup}
-                bounds={selectedGroupBounds}
-                onLayout={(mode) => layoutGroupNodes(selectedGroup.id, mode)}
-                onRunGroup={() => showNotice("整组执行入口已预留，本阶段不会执行 AI 逻辑。")}
-                onRename={(name) => renameCanvasGroup(selectedGroup.id, name)}
-                onUngroup={() => ungroupCanvasGroup(selectedGroup.id)}
-              />
-            ) : null}
-            {!selectionDragActive && selectedNodesBounds ? (
-              <CanvasMultiSelectToolbar
-                bounds={selectedNodesBounds}
-                onCreateAsset={() => void openCanvasAssetCreationDialog()}
-                onCreateGroup={createGroupFromSelection}
-                onBatchDownload={() => showNotice("批量下载入口已预留，本阶段不会写入文件。")}
-                onLayout={layoutSelectedNodes}
-              />
-            ) : null}
-          </div>
-        </ViewportPortal>
-        <Background variant={BackgroundVariant.Dots} gap={24} size={1.35} color={gridDotColor} />
-        <CanvasSnapGuides guides={snapGuides} zoom={viewport.zoom} />
-        {minimapVisible ? (
-          <MiniMap
-            pannable
-            zoomable
-            nodeColor={minimapNodeColor}
-            maskColor={theme === "light" ? "rgba(248,250,252,0.5)" : "rgba(0,0,0,0.35)"}
-            className="mf-panel mf-canvas-minimap !bottom-[42px] !left-5 !h-[80px] !w-[142px] !overflow-hidden !rounded-md !border !border-white/15 !bg-[#17181b]/88"
-          />
-        ) : null}
-      </ReactFlow>
+        groupViews={groupViews}
+        selectedGroupId={selectedGroupId}
+        selectedGroup={selectedGroup}
+        selectedGroupBounds={selectedGroupBounds}
+        selectedNodesBounds={selectedNodesBounds}
+        selectionDragActive={selectionDragActive}
+        snapGuides={snapGuides}
+        viewportZoom={viewport.zoom}
+        minimapVisible={minimapVisible}
+        minimapNodeColor={minimapNodeColor}
+        theme={theme}
+        gridDotColor={gridDotColor}
+        onSelectGroup={handleSelectCanvasGroup}
+        onStartGroupDrag={startCanvasGroupDrag}
+        onLayoutGroup={layoutGroupNodes}
+        onRunGroup={() => showNotice("整组执行入口已预留，本阶段不会执行 AI 逻辑。")}
+        onRenameGroup={renameCanvasGroup}
+        onUngroup={ungroupCanvasGroup}
+        onCreateSelectionAsset={openCanvasAssetCreationDialog}
+        onCreateSelectionGroup={createGroupFromSelection}
+        onBatchDownloadSelection={() => showNotice("批量下载入口已预留，本阶段不会写入文件。")}
+        onLayoutSelection={layoutSelectedNodes}
+      />
 
       {imageContextMenu && imageContextMenuNode ? (
         <ImageNodeContextMenu
