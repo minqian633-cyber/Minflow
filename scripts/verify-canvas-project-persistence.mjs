@@ -236,8 +236,10 @@ const itemRouteSource = readSource("src/app/api/canvas-projects/[projectId]/rout
 const dataRootSource = readSource("src/lib/minflow-data-root.ts");
 const projectStorageSource = readSource("src/components/workflow/project-storage.ts");
 const workflowCanvasSource = readSource("src/components/workflow/WorkflowCanvas.tsx");
+const canvasPersistenceSource = readSource("src/components/workflow/canvas-persistence/use-canvas-persistence.ts");
 const workflowTypesSource = readSource("src/components/workflow/workflow-types.ts");
 const workflowDataSource = readSource("src/components/workflow/workflow-data.ts");
+const workflowRuntimePersistenceSource = `${workflowCanvasSource}\n${canvasPersistenceSource}`;
 
 assertIncludes(storeSource, "assertSafeCanvasProjectId", "project id safety guard");
 assertIncludes(storeSource, "writeFile(tempFilePath", "atomic temp write");
@@ -259,8 +261,8 @@ assertIncludes(projectStorageSource, "history: { undoStack: [], redoStack: [] }"
 assertIncludes(projectStorageSource, "buildServerWorkflowDocument(document)", "server save request trims persisted history");
 assertIncludes(projectStorageSource, "stripProjectCoverForLocalBackup", "localStorage project cover stripping");
 assertIncludes(projectStorageSource, "updateProjectMetaOnServer", "metadata updates preserve server document");
-assertIncludes(workflowCanvasSource, "readProjectDocumentFromServer", "server project load");
-assertIncludes(workflowCanvasSource, "saveProjectDocumentToServer", "server project save");
+assertIncludes(canvasPersistenceSource, "readProjectDocumentFromServer", "server project load");
+assertIncludes(canvasPersistenceSource, "saveProjectDocumentToServer", "server project save");
 assertIncludes(workflowTypesSource, "canvasGroups: WorkflowCanvasGroup[]", "canvas group document field");
 assertIncludes(workflowTypesSource, "canvasAssetRefs: WorkflowCanvasAssetRef[]", "canvas asset ref document field");
 assertIncludes(workflowDataSource, "normalizeWorkflowCanvasGroups(candidate.canvasGroups)", "canvas group document normalization");
@@ -270,17 +272,17 @@ assertIncludes(workflowDataSource, "SERVER_WORKFLOW_DOCUMENT_HISTORY_REDO_LIMIT 
 assertIncludes(workflowDataSource, "SERVER_WORKFLOW_DOCUMENT_HISTORY_BYTE_LIMIT = 3 * 1024 * 1024", "server persisted history byte limit");
 assertIncludes(workflowDataSource, "trimWorkflowDocumentHistoryByByteLimit", "server persisted history byte-budget helper");
 assertIncludes(workflowDataSource, "export function buildServerWorkflowDocument", "server workflow document builder");
-assertIncludes(workflowCanvasSource, "const serverDocument = buildServerWorkflowDocument(document)", "project persistence signature uses server document");
-assertIncludes(workflowCanvasSource, "canvasGroups: document.canvasGroups", "canvas group import persistence");
-assertIncludes(workflowCanvasSource, "canvasAssetRefs: document.canvasAssetRefs", "canvas asset ref import persistence");
-assertIncludes(workflowCanvasSource, "浏览器兼容备份空间不足", "localStorage quota notice");
-assertIncludes(workflowCanvasSource, "localFallbackDocumentForServerBackfill", "local fallback server backfill marker");
-assertIncludes(workflowCanvasSource, "nodes: restoredNodes", "local fallback backfill uses cleaned restored nodes");
+assertIncludes(canvasPersistenceSource, "const serverDocument = buildServerWorkflowDocument(document)", "project persistence signature uses server document");
+assertIncludes(workflowRuntimePersistenceSource, "canvasGroups: document.canvasGroups", "canvas group import persistence");
+assertIncludes(workflowRuntimePersistenceSource, "canvasAssetRefs: document.canvasAssetRefs", "canvas asset ref import persistence");
+assertIncludes(canvasPersistenceSource, "浏览器兼容备份空间不足", "localStorage quota notice");
+assertIncludes(canvasPersistenceSource, "localFallbackDocumentForServerBackfill", "local fallback server backfill marker");
+assertIncludes(canvasPersistenceSource, "nodes: restoredNodes", "local fallback backfill uses cleaned restored nodes");
 
-const fallbackMarkerIndex = workflowCanvasSource.indexOf("localFallbackDocumentForServerBackfill = document");
-const clearInterruptedIndex = workflowCanvasSource.indexOf("const restoredNodes = hydratedNodes.map");
-const fallbackBackfillBuildIndex = workflowCanvasSource.indexOf("const localFallbackBackfillDocument = buildWorkflowDocument");
-const fallbackBackfillPersistIndex = workflowCanvasSource.indexOf("persistProjectDocumentToServer(", fallbackBackfillBuildIndex);
+const fallbackMarkerIndex = canvasPersistenceSource.indexOf("localFallbackDocumentForServerBackfill = document");
+const clearInterruptedIndex = canvasPersistenceSource.indexOf("const restoredNodes = hydratedNodes.map");
+const fallbackBackfillBuildIndex = canvasPersistenceSource.indexOf("const localFallbackBackfillDocument = buildWorkflowDocument");
+const fallbackBackfillPersistIndex = canvasPersistenceSource.indexOf("persistProjectDocumentToServer(", fallbackBackfillBuildIndex);
 assert.ok(fallbackMarkerIndex > 0, "local fallback document should be captured before restore");
 assert.ok(clearInterruptedIndex > fallbackMarkerIndex, "interrupted generation cleanup should happen after local fallback capture");
 assert.ok(fallbackBackfillBuildIndex > clearInterruptedIndex, "local fallback server backfill should be built after interrupted generation cleanup");

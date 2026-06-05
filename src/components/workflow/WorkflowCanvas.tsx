@@ -29,11 +29,8 @@ import WorkflowNode from "./WorkflowNode";
 import LeftDock from "./LeftDock";
 import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
 import { AddCanvasAssetsDialog, type AddCanvasAssetsDialogCandidate, type AddCanvasAssetsDialogState, type AddCanvasAssetsDialogStats } from "./canvas-panels/AddCanvasAssetsDialog";
-import {
-  hydrateWorkflowNodeAssets,
-  isWorkflowStorageQuotaError,
-  readLegacyWorkflowDocument,
-} from "./canvas-persistence/workflow-document-hydration";
+import { useCanvasPersistence } from "./canvas-persistence/use-canvas-persistence";
+import { hydrateWorkflowNodeAssets } from "./canvas-persistence/workflow-document-hydration";
 import { ASSET_HISTORY_PAGE_LIMIT } from "./canvas-panels/asset-history-panel-constants";
 import { useAssetsPanel } from "./canvas-panels/use-assets-panel";
 import { useHistoryPanel } from "./canvas-panels/use-history-panel";
@@ -104,7 +101,6 @@ import type { CodexSidecarGeneratedImageEvent, CodexSidecarGenerationStartedEven
 import { codexDiagnosticNow, createCodexDiagnosticTraceId, logCodexDiagnostic, logCodexDiagnosticDuration } from "@/lib/codex-sidecar/codex-diagnostics";
 import { assetService, historyService } from "./asset-history-service";
 import {
-  buildServerWorkflowDocument,
   buildWorkflowDocument,
   createWorkflowNode,
   normalizeWorkflowDocument,
@@ -115,10 +111,7 @@ import {
   createCanvasProject,
   deleteCanvasProjectFromServer,
   deleteCanvasProject,
-  readCanvasProjectMeta,
-  readProjectDocumentFromServer,
   readProjectDocument,
-  saveProjectDocumentToServer,
   saveProjectDocument,
   stripVolatileHistoryForLocalStorage,
 } from "./project-storage";
@@ -1266,28 +1259,6 @@ function buildCopiedWorkflowNodes(params: {
 function getNodeSnapGuideSignature(guides: NodeSnapGuide[]) {
   if (guides.length === 0) return "";
   return guides.map((guide) => `${guide.orientation}:${guide.position}:${guide.start}:${guide.end}`).join("|");
-}
-
-function createWorkflowDocumentPersistenceSnapshot(document: WorkflowDocument) {
-  const serverDocument = buildServerWorkflowDocument(document);
-  const signature = JSON.stringify({
-    version: serverDocument.version,
-    id: serverDocument.id,
-    name: serverDocument.name,
-    nodes: serverDocument.nodes,
-    edges: serverDocument.edges,
-    canvasGroups: serverDocument.canvasGroups,
-    canvasAssetRefs: serverDocument.canvasAssetRefs,
-    assets: serverDocument.assets,
-    viewport: serverDocument.viewport,
-    history: serverDocument.history,
-  });
-
-  return { serverDocument, signature };
-}
-
-function getWorkflowDocumentPersistenceSignature(document: WorkflowDocument) {
-  return createWorkflowDocumentPersistenceSnapshot(document).signature;
 }
 
 type TopBarProps = {
@@ -2602,14 +2573,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [imageContextMenu, setImageContextMenu] = useState<ImageContextMenuState | null>(null);
   const [nodeImagePreview, setNodeImagePreview] = useState<NodeImagePreviewState | null>(null);
   const [workflowName, setWorkflowName] = useState("Untitled");
-  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const canvasRootRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const workflowIdRef = useRef("local-workflow");
-  const restoredRef = useRef(false);
-  const lastPersistedWorkflowDocumentSignatureRef = useRef<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const connectionStartRef = useRef<OnConnectStartParams | null>(null);
   const successfulConnectionPairRef = useRef<string | null>(null);
@@ -2637,8 +2605,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const altDragDuplicateRef = useRef<AltDragDuplicateSnapshot | null>(null);
   const assetObjectUrlsRef = useRef<Set<string>>(new Set());
   const edgeReferenceValidationSignatureRef = useRef<string | null>(null);
-  const workflowStorageQuotaNoticeShownRef = useRef(false);
-  const projectFileSaveNoticeShownRef = useRef(false);
   const imageGenerationControllersRef = useRef<globalThis.Map<string, AbortController>>(new globalThis.Map());
 
   useEffect(() => {
@@ -4054,188 +4020,37 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     void refreshHistory();
   }, [activeModal, refreshHistory]);
 
-  const persistProjectDocumentToServer = useCallback(
-    (
-      targetProjectId: string,
-      document: ReturnType<typeof createDocument>,
-      manual: boolean,
-      documentSignature = getWorkflowDocumentPersistenceSignature(document),
-      serverDocument?: WorkflowDocument
-    ) => {
-      void saveProjectDocumentToServer(targetProjectId, document, undefined, { serverDocument }).then(
-        () => {
-          lastPersistedWorkflowDocumentSignatureRef.current = documentSignature;
-          projectFileSaveNoticeShownRef.current = false;
-        },
-        (error) => {
-          console.warn("[workflow-canvas] failed to save project file", error);
-          if (manual || !projectFileSaveNoticeShownRef.current) {
-            showNotice("项目文件保存失败，已保留浏览器备份。");
-          }
-          projectFileSaveNoticeShownRef.current = true;
-        }
-      );
-    },
-    [showNotice]
+  const setCanvasViewport = useCallback(
+    (viewport: WorkflowDocument["viewport"], options: { duration: number }) => reactFlow.setViewport(viewport, options),
+    [reactFlow]
   );
 
-  const saveWorkflow = useCallback(
-    (manual = false) => {
-      const document = createDocument();
-      const persistenceSnapshot = createWorkflowDocumentPersistenceSnapshot(document);
-      const documentSignature = persistenceSnapshot.signature;
-      if (!manual && lastPersistedWorkflowDocumentSignatureRef.current === documentSignature) {
-        return document;
-      }
-
-      if (projectId) {
-        persistProjectDocumentToServer(projectId, document, manual, documentSignature, persistenceSnapshot.serverDocument);
-      }
-      try {
-        if (projectId) {
-          saveProjectDocument(projectId, document);
-        } else {
-          localStorage.setItem(WORKFLOW_STORAGE_KEY, JSON.stringify(stripVolatileHistoryForLocalStorage(document)));
-        }
-        workflowStorageQuotaNoticeShownRef.current = false;
-      } catch (error) {
-        if (!isWorkflowStorageQuotaError(error)) {
-          if (manual) showNotice("工作流浏览器备份保存失败，请稍后再试。");
-          return document;
-        }
-
-        if (manual || !workflowStorageQuotaNoticeShownRef.current) {
-          showNotice(
-            projectId
-              ? "浏览器兼容备份空间不足，但本地项目文件仍会优先保存到 .minflow-data/projects。"
-              : "浏览器本地空间不足，旧版单画布暂时无法自动保存。请导出 JSON 备份。"
-          );
-        }
-        workflowStorageQuotaNoticeShownRef.current = true;
-        return document;
-      }
-      if (!projectId) {
-        lastPersistedWorkflowDocumentSignatureRef.current = documentSignature;
-      }
-      setLastSavedAt(new Date(document.updatedAt).toLocaleTimeString("zh-CN", { hour12: false }));
-      if (manual) showNotice("工作流已保存到本地浏览器。");
-      return document;
-    },
-    [createDocument, persistProjectDocumentToServer, projectId, showNotice]
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    restoredRef.current = false;
-    lastPersistedWorkflowDocumentSignatureRef.current = null;
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          let document: ReturnType<typeof readLegacyWorkflowDocument> = null;
-          let documentLoadedFromServer = false;
-          let localFallbackDocumentForServerBackfill: WorkflowDocument | null = null;
-          if (projectId) {
-            try {
-              document = await readProjectDocumentFromServer(projectId);
-              documentLoadedFromServer = Boolean(document);
-            } catch (error) {
-              console.warn("[workflow-canvas] failed to load project file; using localStorage fallback", error);
-              showNotice("项目文件读取失败，正在尝试使用浏览器备份。");
-            }
-
-            if (!document) {
-              document = readProjectDocument(projectId);
-              if (document) {
-                localFallbackDocumentForServerBackfill = document;
-              }
-            }
-          } else {
-            document = readLegacyWorkflowDocument();
-          }
-          if (document && !cancelled) {
-            const persistedDocumentSignature = getWorkflowDocumentPersistenceSignature(document);
-            if (documentLoadedFromServer || !projectId) {
-              lastPersistedWorkflowDocumentSignatureRef.current = persistedDocumentSignature;
-            }
-            const hydratedNodes = await hydrateWorkflowNodeAssets(document.nodes, trackAssetObjectUrl);
-            if (cancelled) return;
-            const restoredNodes = hydratedNodes.map((node) =>
-              clearInterruptedImageGeneration(node, "上次图片生成在页面关闭或刷新时中断，请重新生成。")
-            );
-            if (projectId && localFallbackDocumentForServerBackfill) {
-              const localFallbackBackfillDocument = buildWorkflowDocument({
-                id: projectId,
-                name: localFallbackDocumentForServerBackfill.name,
-                nodes: restoredNodes,
-                edges: localFallbackDocumentForServerBackfill.edges,
-                canvasGroups: localFallbackDocumentForServerBackfill.canvasGroups,
-                canvasAssetRefs: localFallbackDocumentForServerBackfill.canvasAssetRefs,
-                assets: localFallbackDocumentForServerBackfill.assets,
-                viewport: localFallbackDocumentForServerBackfill.viewport,
-                history: localFallbackDocumentForServerBackfill.history,
-              });
-              const persistenceSnapshot = createWorkflowDocumentPersistenceSnapshot(localFallbackBackfillDocument);
-              persistProjectDocumentToServer(
-                projectId,
-                localFallbackBackfillDocument,
-                false,
-                persistenceSnapshot.signature,
-                persistenceSnapshot.serverDocument
-              );
-            }
-
-            workflowIdRef.current = projectId ?? document.id;
-            setWorkflowName(document.name);
-            applyCanvasSnapshot(
-              createCanvasSnapshotRef.current(restoredNodes, document.edges, {
-                selectedNodeId: null,
-                selectedNodeIds: [],
-                selectedEdgeIds: [],
-              }, document.canvasGroups, document.canvasAssetRefs)
-            );
-            setCanvasHistory(document.history ?? createCanvasHistoryState());
-            setLastSavedAt(new Date(document.updatedAt).toLocaleTimeString("zh-CN", { hour12: false }));
-            requestAnimationFrame(() => reactFlow.setViewport(document.viewport, { duration: 0 }));
-          } else if (projectId && !cancelled) {
-            const project = readCanvasProjectMeta(projectId);
-            workflowIdRef.current = projectId;
-            setWorkflowName(project?.name ?? "未命名项目");
-            applyCanvasSnapshot(
-              createCanvasSnapshotRef.current([], [], {
-                selectedNodeId: null,
-                selectedNodeIds: [],
-                selectedEdgeIds: [],
-              }, [], [])
-            );
-            setCanvasHistory(createCanvasHistoryState());
-          }
-        } finally {
-          if (!cancelled) {
-            restoredRef.current = true;
-          }
-        }
-      })();
-    }, 0);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [
-    applyCanvasSnapshot,
+  const {
+    lastSavedAt,
+    setLastSavedAt,
+    saveWorkflow,
     persistProjectDocumentToServer,
+  } = useCanvasPersistence({
     projectId,
-    reactFlow,
+    workflowIdRef,
+    createDocument,
+    createCanvasSnapshotRef,
+    applyCanvasSnapshot,
+    clearInterruptedImageGeneration,
+    setCanvasHistory,
     setWorkflowName,
+    setViewport: setCanvasViewport,
     showNotice,
     trackAssetObjectUrl,
-  ]);
-
-  useEffect(() => {
-    if (!restoredRef.current) return;
-    const timer = window.setTimeout(() => saveWorkflow(false), 420);
-    return () => window.clearTimeout(timer);
-  }, [canvasAssetRefs, canvasGroups, canvasHistory, edges, nodes, saveWorkflow, workflowName]);
+    autoSaveState: {
+      nodes,
+      edges,
+      canvasGroups,
+      canvasAssetRefs,
+      canvasHistory,
+      workflowName,
+    },
+  });
 
   useEffect(() => {
     if (process.env.NODE_ENV !== "development") return;
@@ -8381,6 +8196,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       projectId,
       reactFlow,
       setWorkflowName,
+      setLastSavedAt,
       showNotice,
       trackAssetObjectUrl,
     ]

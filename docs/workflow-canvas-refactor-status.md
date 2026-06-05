@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 5A - Extract Workflow Document Hydration
+当前 Phase：Phase 5B - Extract Persistence Save/Load Hook
 
 当前状态：
 
@@ -24,8 +24,9 @@
 - 已抽离 assets 面板列表状态、缓存、分页刷新到 `use-assets-panel.ts`。
 - 已抽离 history 面板列表状态、缓存、分页刷新、zoom 和批量选择状态到 `use-history-panel.ts`。
 - 已抽离 workflow document legacy 读取、storage quota 判断、节点 asset hydration 到 `workflow-document-hydration.ts`。
+- 已抽离保存 / 加载 / server-local fallback / auto-save 到 `use-canvas-persistence.ts`。
 - `WorkflowCanvas.tsx` 仍保留使用资产、删除资产、历史项使用、保存到资产等画布业务动作入口，未在本阶段迁移执行语义。
-- `WorkflowCanvas.tsx` 仍保留保存 / 加载主流程、server/local fallback 顺序、auto-save effect 和 persistence signature，本阶段不提前迁移 save/load hook。
+- `WorkflowCanvas.tsx` 仍保留当前 document 创建入口、导入 JSON 的显式保存动作、项目入口动作和画布业务动作。
 - 未修改画布行为。
 - 未修改 operation / executor。
 - 未修改 history / undo / redo。
@@ -34,24 +35,26 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 8738 行。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 8554 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
 - `src/components/workflow/canvas-core/canvas-snapshot-controller.ts` 当前约 73 行。
 - `src/components/workflow/canvas-panels/use-assets-panel.ts` 当前约 164 行。
 - `src/components/workflow/canvas-panels/use-history-panel.ts` 当前约 237 行。
 - `src/components/workflow/canvas-persistence/workflow-document-hydration.ts` 当前约 136 行。
+- `src/components/workflow/canvas-persistence/use-canvas-persistence.ts` 当前约 327 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
-- `WorkflowCanvas.tsx` 仍承担 shell、保存主流程、交互和图片操作调度等大量职责；assets / history 列表面板状态和 hydration helpers 已不再堆在壳子内。
+- `WorkflowCanvas.tsx` 仍承担 shell、交互和图片操作调度等大量职责；assets / history 列表面板状态、hydration helpers 和 persistence 主链路已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 5A 允许修改：
+Phase 5B 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
 - `src/components/workflow/canvas-persistence/*`
+- `scripts/verify-canvas-project-persistence.mjs`
 
-Phase 5A 禁止修改：
+Phase 5B 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
@@ -63,48 +66,48 @@ Phase 5A 禁止修改：
 - operation / executor 文件
 - history / undo / redo 语义
 - selection / drag / overlay / notice 行为
-- 保存 / 加载 / auto-save 主流程迁移
+- project document schema
 
 ## Current Phase Acceptance
 
-Phase 5A 完成标准：
+Phase 5B 完成标准：
 
-- `readLegacyWorkflowDocument`、`isWorkflowStorageQuotaError`、`hydrateWorkflowNodeAssets` 在 `workflow-document-hydration.ts` 中维护。
-- `WorkflowCanvas.tsx` 只导入 hydration helpers，不再直接维护该段资产恢复细节。
-- 保存 / 加载 / 自动保存主流程仍在 `WorkflowCanvas.tsx`，避免本小步越界。
-- `scripts/verify-canvas-project-persistence.mjs` 所依赖的保存 / 加载主流程标记仍保持稳定。
+- `use-canvas-persistence.ts` 维护 `saveWorkflow`、`persistProjectDocumentToServer`、恢复 effect、server/local fallback、local fallback backfill 和 auto-save effect。
+- `WorkflowCanvas.tsx` 只消费 `lastSavedAt`、`setLastSavedAt`、`saveWorkflow`、`persistProjectDocumentToServer`。
+- `scripts/verify-canvas-project-persistence.mjs` 改为检查 persistence hook 中的保存 / 加载主流程标记和 fallback 顺序。
+- 保存 / 加载 / 自动保存行为等价。
 - stable image source hydration 不倒退。
 - 不触碰 Agent / provider / API。
-- Phase 5A 验证通过。
+- Phase 5B 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 5B - Extract Persistence Save/Load Hook
+下一 Phase：Phase 6 - Extract Canvas Interactions
 
 目标：
 
-- 在 Phase 5A 已抽离 hydration helper 的基础上，继续把保存 / 加载 / server-local fallback / auto-save 从 shell 中拆出去。
-- 保持保存 / 加载 / 自动保存行为等价。
+- 把选区、框选、节点拖拽、连线、分组拖拽、快捷键逐步拆成独立 hooks。
+- 保持 selection、drag、edge reference、group movement 和 undo / redo 行为等价。
 - 不触碰 Agent / provider / API。
-- 如果需要同步更新 `scripts/verify-canvas-project-persistence.mjs` 的扫描边界，必须作为明确的验证脚本维护改动处理。
 
-Phase 5B 预计白名单：
+Phase 6 预计白名单：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-persistence/*`
-- 必要时经确认后更新 `scripts/verify-canvas-project-persistence.mjs`
-- 必要时只读复核 `project-storage.ts` / `workflow-storage.ts`
+- `src/components/workflow/canvas-interactions/*`
+- `src/components/workflow/canvas-state/*`
+- 必要时更新 interaction / canvas history 相关验证脚本
 
-Phase 5B 验证：
+Phase 6 验证：
 
 ```bash
 git diff --check
 npx.cmd tsc --noEmit
 npm.cmd run lint
-npm.cmd run build
-node scripts/verify-canvas-project-persistence.mjs
-node scripts/verify-canvas-image-source-stability.mjs
+npm.cmd run verify:canvas-history
+node scripts/verify-canvas-groups.mjs
+node scripts/verify-node-snapping.mjs
+node scripts/verify-workflow-canvas-closeout-audit.mjs
 ```
 
 ## Phase Log
@@ -308,3 +311,40 @@ node scripts/verify-canvas-image-source-stability.mjs
 
 - 等 Min 确认后进入 Phase 5B - Extract Persistence Save/Load Hook。
 - Phase 5B 可以继续抽离保存 / 加载 / fallback / auto-save；如果验证脚本仍扫描 `WorkflowCanvas.tsx` 内部实现标记，需要先明确同步更新 `scripts/verify-canvas-project-persistence.mjs` 的 guardrail。
+
+### Phase 5B - Extract Persistence Save/Load Hook
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-persistence/use-canvas-persistence.ts`。
+- 将 `createWorkflowDocumentPersistenceSnapshot` / `getWorkflowDocumentPersistenceSignature` 从 `WorkflowCanvas.tsx` 移入 persistence hook。
+- 将 `persistProjectDocumentToServer` 从 `WorkflowCanvas.tsx` 移入 persistence hook。
+- 将 `saveWorkflow` 从 `WorkflowCanvas.tsx` 移入 persistence hook。
+- 将项目恢复 effect、server/local fallback、local fallback server backfill 和 auto-save effect 移入 persistence hook。
+- `WorkflowCanvas.tsx` 改为消费 `lastSavedAt`、`setLastSavedAt`、`saveWorkflow`、`persistProjectDocumentToServer`。
+- `WorkflowCanvas.tsx` 仍保留 `createDocument`，因为它依赖当前 React Flow viewport、nodes、edges、groups、asset refs 和 canvas history。
+- `WorkflowCanvas.tsx` 仍保留导入 JSON 的显式保存动作，避免把导入语义和 persistence 主链路混在同一步里继续扩大范围。
+- 更新 `scripts/verify-canvas-project-persistence.mjs`，让 guardrail 同时检查 `WorkflowCanvas.tsx` 和 `use-canvas-persistence.ts`。
+- `WorkflowCanvas.tsx` 从约 8738 行降到约 8554 行。
+- `use-canvas-persistence.ts` 当前约 327 行。
+- 未修改 project document schema。
+- 未修改 API route。
+- 未修改 operation / executor。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API。
+
+验证结果：
+
+- `git diff --check` 通过。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 6 - Extract Canvas Interactions。
+- Phase 6 风险高于 Phase 5，需要优先保护 selection、drag、edge reference、group movement 和 undo / redo 行为。
