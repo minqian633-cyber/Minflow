@@ -69,6 +69,7 @@ const executorSources = {
 
 assertRequiredFiles([
   "scripts/verify-redraw-command-executor.mjs",
+  "scripts/verify-redraw-closeout-audit.mjs",
   "scripts/verify-crop-command-executor.mjs",
   "scripts/verify-outpaint-command-executor.mjs",
   "scripts/verify-image-generation-command-executor.mjs",
