@@ -199,6 +199,29 @@ export type ImageGenerationApiRequestBody = {
   modelConfigId?: string;
 };
 
+export type ImageGenerationCommandRequestParams = Pick<
+  ImageGenerationApiRequestBody,
+  "ratio" | "resolution" | "quality" | "count" | "model" | "modelConfigId"
+>;
+
+export type ImageGenerationCommandRequestParamsInput = {
+  imageParams: Pick<WorkflowImageParams, "aspectRatio" | "resolution" | "quality" | "multiplier">;
+  model: string;
+  modelConfigId?: string;
+};
+
+export type ImageGenerationCommandRequestParamsDiagnostic = {
+  ratio: string;
+  count: number;
+  modelPresent: boolean;
+  hasModelConfigId: boolean;
+};
+
+export type ImageGenerationCommandRequestParamsResult = {
+  requestParams: ImageGenerationCommandRequestParams;
+  diagnostic: ImageGenerationCommandRequestParamsDiagnostic;
+};
+
 export type ImageGenerationApiResponseDiagnostic = {
   ok: boolean;
   imagesCount: number;
@@ -839,6 +862,42 @@ function getImageGenerationCommandDiagnosticUrlType(url: string): "data_url" | "
   if (url.startsWith("data:")) return "data_url";
   if (url.startsWith("blob:")) return "blob_url";
   return "http_url";
+}
+
+function getImageGenerationCommandRatioForRequest(
+  imageParams: Pick<WorkflowImageParams, "aspectRatio">
+): string {
+  return imageParams.aspectRatio.includes(":") ? imageParams.aspectRatio : "1:1";
+}
+
+function getImageGenerationCommandCountForRequest(multiplier: WorkflowImageParams["multiplier"]): number {
+  const count = Number.parseInt(multiplier, 10);
+  if (!Number.isFinite(count)) return 1;
+
+  return Math.min(Math.max(count, 1), 8);
+}
+
+export function buildImageGenerationCommandRequestParams(
+  input: ImageGenerationCommandRequestParamsInput
+): ImageGenerationCommandRequestParamsResult {
+  const requestParams: ImageGenerationCommandRequestParams = {
+    ratio: getImageGenerationCommandRatioForRequest(input.imageParams),
+    resolution: input.imageParams.resolution,
+    quality: input.imageParams.quality,
+    count: getImageGenerationCommandCountForRequest(input.imageParams.multiplier),
+    model: input.model,
+    modelConfigId: input.modelConfigId,
+  };
+
+  return {
+    requestParams,
+    diagnostic: {
+      ratio: requestParams.ratio,
+      count: requestParams.count,
+      modelPresent: Boolean(requestParams.model.trim()),
+      hasModelConfigId: Boolean(requestParams.modelConfigId),
+    },
+  };
 }
 
 export function buildImageGenerationCommandResolvedModelImagesDiagnostics<

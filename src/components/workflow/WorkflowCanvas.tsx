@@ -78,6 +78,7 @@ import {
   buildImageGenerationCommandFailureStatePatch,
   buildImageGenerationCommandHistoryParams,
   buildImageGenerationCommandResolvedModelImagesDiagnostics,
+  buildImageGenerationCommandRequestParams,
   buildImageGenerationCommandRunningHistoryItem,
   buildImageGenerationCommandRunningStatePatch,
   buildImageGenerationCommandSuccessHistoryWriteRequests,
@@ -8884,6 +8885,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       }
 
       try {
+        const { requestParams } = buildImageGenerationCommandRequestParams({
+          imageParams,
+          model: getImageModelId(imageParams.model),
+          modelConfigId: getImageModelConfigId(imageParams.model),
+        });
         const { successPayload } = await executeImageGenerationCommand({
           activeCanvasId,
           targetNode: generationTargetNode,
@@ -8894,12 +8900,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           runId,
           historySource,
           historyParams,
-          ratio: getImageRatioForRequest(imageParams),
-          resolution: imageParams.resolution,
-          quality: imageParams.quality,
-          count: getImageCountForRequest(imageParams.multiplier),
-          model: getImageModelId(imageParams.model),
-          modelConfigId: getImageModelConfigId(imageParams.model),
+          ...requestParams,
           abortSignal: abortController.signal,
           throwIfCancelled: throwIfGenerationCancelled,
           onModelImagesResolved: (modelImageUrls) => {
@@ -8919,11 +8920,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
                 optionsTargetNode?.data.references.map((reference) => reference.sourceNodeId) ?? [],
               stateTargetReferenceSourceNodeIds:
                 stateTargetNode?.data.references.map((reference) => reference.sourceNodeId) ?? [],
-              model: getImageModelId(imageParams.model),
-              ratio: getImageRatioForRequest(imageParams),
-              resolution: imageParams.resolution,
-              quality: imageParams.quality,
-              count: getImageCountForRequest(imageParams.multiplier),
+              ...requestParams,
             });
             logWorkflowImageGenerationDiagnostics({
               ...resolvedModelImagesDiagnostics.workflowDiagnosticInput,
