@@ -39,6 +39,10 @@ const assets = await import(pathToFileURL(path.join(outputDir, "canvas-assets.mj
 const workflowData = await import(pathToFileURL(path.join(outputDir, "workflow-data.mjs")).href);
 const history = await import(pathToFileURL(path.join(outputDir, "canvas-history.mjs")).href);
 const workflowCanvasSource = await readFile(path.join(repoRoot, "src", "components", "workflow", "WorkflowCanvas.tsx"), "utf8");
+const assetHistoryActionsSource = await readFile(
+  path.join(repoRoot, "src", "components", "workflow", "canvas-panels", "use-asset-history-actions.ts"),
+  "utf8"
+);
 const assetMediaStoreSource = await readFile(path.join(repoRoot, "src", "lib", "asset-media-store.ts"), "utf8");
 
 function makeImageNode(id, params = {}) {
@@ -303,8 +307,12 @@ const changedSnapshot = history.createCanvasSnapshot(
 );
 assert.equal(history.areCanvasSnapshotsEqual(snapshot, changedSnapshot), false, "canvasAssetRefs should participate in history signatures");
 assert.ok(
-  workflowCanvasSource.includes("current.filter((ref) => ref.assetId !== asset.id)"),
+  assetHistoryActionsSource.includes("current.filter((ref) => ref.assetId !== asset.id)"),
   "deleting an asset from the asset library should remove matching canvasAssetRefs"
+);
+assert.ok(
+  workflowCanvasSource.includes("useCanvasAssetHistoryActions"),
+  "WorkflowCanvas should delegate asset and history modal actions to the extracted hook"
 );
 assert.ok(
   assetMediaStoreSource.includes("assets/deleted/"),
