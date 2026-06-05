@@ -31,6 +31,7 @@ import { hydrateWorkflowNodeAssets } from "./canvas-persistence/workflow-documen
 import { ASSET_HISTORY_PAGE_LIMIT } from "./canvas-panels/asset-history-panel-constants";
 import { useAssetsPanel } from "./canvas-panels/use-assets-panel";
 import { useHistoryPanel } from "./canvas-panels/use-history-panel";
+import { useCanvasGroupDragging } from "./canvas-interactions/use-canvas-group-dragging";
 import { useCanvasShortcuts } from "./canvas-interactions/use-canvas-shortcuts";
 import { useEdgeConnections } from "./canvas-interactions/use-edge-connections";
 import { CanvasStage } from "./canvas-shell/CanvasStage";
@@ -382,15 +383,6 @@ type SelectionDragSnapshot = {
   nodeIds: string[];
   edgeIds: string[];
   changed: boolean;
-};
-
-type GroupDragContext = {
-  pointerId: number;
-  groupId: string;
-  start: { x: number; y: number };
-  beforeSnapshot: CanvasSnapshot;
-  nodeIds: string[];
-  moved: boolean;
 };
 
 function isEditableEventTarget(target: EventTarget | null) {
@@ -2569,7 +2561,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const selectionDragRef = useRef<SelectionDragContext | null>(null);
   const skipSelectionChangeAfterDragRef = useRef(false);
   const skipSelectionChangeAfterDragTimerRef = useRef<number | null>(null);
-  const groupDragRef = useRef<GroupDragContext | null>(null);
   const lastCanvasPointerRef = useRef<{ x: number; y: number } | null>(null);
   const pasteSerialRef = useRef(0);
   const skipNextPaneClickRef = useRef(false);
@@ -3142,91 +3133,22 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [reactFlow]
   );
 
-  const startCanvasGroupDrag = useCallback(
-    (groupId: string, pointerId: number, clientX: number, clientY: number) => {
-      const before = getCurrentCanvasSnapshot();
-      const group = before.canvasGroups.find((currentGroup) => currentGroup.id === groupId);
-      if (!group) return;
+  const clearGroupDragMenus = useCallback(() => {
+    setAddMenuPosition(null);
+    setReferenceMenu(null);
+    setImageContextMenu(null);
+  }, []);
 
-      const nodeIds = group.nodeIds.filter((nodeId) => before.nodes.some((node) => node.id === nodeId));
-      if (nodeIds.length === 0) return;
-
-      setSelectedGroupId(groupId);
-      skipNextPaneClickRef.current = true;
-      setAddMenuPosition(null);
-      setReferenceMenu(null);
-      setImageContextMenu(null);
-
-      const dragContext: GroupDragContext = {
-        pointerId,
-        groupId,
-        start: { x: clientX, y: clientY },
-        beforeSnapshot: before,
-        nodeIds,
-        moved: false,
-      };
-      groupDragRef.current = dragContext;
-
-      const nodeIdSet = new Set(nodeIds);
-      const zoom = Math.max(0.001, viewport.zoom);
-
-      const handlePointerMove = (moveEvent: PointerEvent) => {
-        const drag = groupDragRef.current;
-        if (!drag || drag.pointerId !== moveEvent.pointerId || drag.groupId !== groupId) return;
-
-        moveEvent.preventDefault();
-        moveEvent.stopPropagation();
-
-        const screenDelta = {
-          x: moveEvent.clientX - drag.start.x,
-          y: moveEvent.clientY - drag.start.y,
-        };
-        const flowDelta = {
-          x: screenDelta.x / zoom,
-          y: screenDelta.y / zoom,
-        };
-        drag.moved = drag.moved || Math.hypot(screenDelta.x, screenDelta.y) > 2;
-
-        const nextNodes = drag.beforeSnapshot.nodes.map((node) =>
-          nodeIdSet.has(node.id)
-            ? {
-                ...node,
-                position: {
-                  x: node.position.x + flowDelta.x,
-                  y: node.position.y + flowDelta.y,
-                },
-              }
-            : node
-        );
-        nodesRef.current = nextNodes;
-        setNodes(nextNodes);
-      };
-
-      const stopGroupDrag = (stopEvent: PointerEvent) => {
-        const drag = groupDragRef.current;
-        if (!drag || drag.pointerId !== stopEvent.pointerId || drag.groupId !== groupId) return;
-
-        stopEvent.preventDefault();
-        stopEvent.stopPropagation();
-        groupDragRef.current = null;
-        window.removeEventListener("pointermove", handlePointerMove);
-        window.removeEventListener("pointerup", stopGroupDrag);
-        window.removeEventListener("pointercancel", stopGroupDrag);
-
-        if (!drag.moved) {
-          nodesRef.current = drag.beforeSnapshot.nodes;
-          setNodes(drag.beforeSnapshot.nodes);
-          return;
-        }
-        commitCanvasHistory("移动分组", drag.beforeSnapshot, getCurrentCanvasSnapshot());
-      };
-
-      window.addEventListener("pointermove", handlePointerMove, { passive: false });
-      window.addEventListener("pointerup", stopGroupDrag);
-      window.addEventListener("pointercancel", stopGroupDrag);
-    },
-    [commitCanvasHistory, getCurrentCanvasSnapshot, setNodes, viewport.zoom]
-  );
+  const { startCanvasGroupDrag } = useCanvasGroupDragging({
+    getCurrentCanvasSnapshot,
+    commitCanvasHistory,
+    setNodes,
+    nodesRef,
+    skipNextPaneClickRef,
+    viewportZoom: viewport.zoom,
+    setSelectedGroupId,
+    clearGroupDragMenus,
+  });
 
   const createGroupFromSelection = useCallback(() => {
     const before = getCurrentCanvasSnapshot();

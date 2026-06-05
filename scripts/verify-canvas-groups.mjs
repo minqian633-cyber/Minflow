@@ -7,6 +7,7 @@ import ts from "typescript";
 const repoRoot = process.cwd();
 const sourcePath = path.join(repoRoot, "src", "components", "workflow", "canvas-groups.ts");
 const workflowCanvasPath = path.join(repoRoot, "src", "components", "workflow", "WorkflowCanvas.tsx");
+const canvasGroupDraggingPath = path.join(repoRoot, "src", "components", "workflow", "canvas-interactions", "use-canvas-group-dragging.ts");
 const canvasStagePath = path.join(repoRoot, "src", "components", "workflow", "canvas-shell", "CanvasStage.tsx");
 const canvasToolbarComponentsPath = path.join(repoRoot, "src", "components", "workflow", "canvas-shell", "CanvasToolbarComponents.tsx");
 const outputDir = path.join(repoRoot, ".codex-runlogs", "canvas-groups");
@@ -14,6 +15,7 @@ const outputPath = path.join(outputDir, "canvas-groups.mjs");
 
 const source = await readFile(sourcePath, "utf8");
 const workflowCanvasSource = await readFile(workflowCanvasPath, "utf8");
+const canvasGroupDraggingSource = await readFile(canvasGroupDraggingPath, "utf8");
 const canvasStageSource = await readFile(canvasStagePath, "utf8");
 const canvasToolbarComponentsSource = await readFile(canvasToolbarComponentsPath, "utf8");
 const transpiled = ts.transpileModule(source, {
@@ -123,11 +125,11 @@ assert.deepEqual(
 
 assert.match(workflowCanvasSource, /startCanvasGroupDrag/, "group frame should expose a drag handler");
 assert.match(canvasStageSource, /onMovePointerDown/, "group frame should wire drag pointer down");
-assert.match(workflowCanvasSource, /commitCanvasHistory\("移动分组"/, "group drag should commit to canvas history");
+assert.match(canvasGroupDraggingSource, /commitCanvasHistory\("移动分组"/, "group drag should commit to canvas history");
 assert.match(canvasToolbarComponentsSource, /cursor-move/, "group drag handles should communicate move affordance");
 assert.match(workflowCanvasSource, /getBlankCanvasGroupIdAtClientPoint/, "group blank area should be detected from canvas pointer events");
 assert.match(workflowCanvasSource, /\.react-flow__node/, "group blank dragging should not intercept node hits");
-assert.match(workflowCanvasSource, /skipNextPaneClickRef\.current = true/, "group clicks should not be cleared by pane click");
+assert.match(canvasGroupDraggingSource, /skipNextPaneClickRef\.current = true/, "group clicks should not be cleared by pane click");
 assert.match(canvasToolbarComponentsSource, /size="large"/, "selected group toolbar should use the larger toolbar size");
 assert.match(canvasToolbarComponentsSource, /CANVAS_FLOATING_TOOLBAR_MIN_VISUAL_ZOOM/, "floating canvas toolbars should keep a readable minimum screen size");
 assert.match(canvasToolbarComponentsSource, /scale\(\$\{counterScale\}\)/, "floating canvas toolbars should counter-scale at low zoom");
