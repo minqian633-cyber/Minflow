@@ -55,7 +55,7 @@ import {
 } from "./canvas-operations/use-codex-image-placeholder-actions";
 import { useNodeImageActions, type NodeImagePreviewState } from "./canvas-operations/use-node-image-actions";
 import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated-image-result-commit";
-import { collectVisualReverseImageInputs } from "./canvas-operations/visual-reverse-helpers";
+import { DEFAULT_VISUAL_REVERSE_PROMPT, collectVisualReverseImageInputs } from "./canvas-operations/visual-reverse-helpers";
 import { getImageCountForRequest } from "./canvas-operations/image-generation-request-helpers";
 import {
   IMAGE_GENERATION_CANCEL_EVENT,
@@ -204,9 +204,6 @@ const initialEdges: WorkflowCanvasEdge[] = [];
 const DEFAULT_CANVAS_ID = "canvas_001";
 const CANVAS_LAYOUT_GAP = 72;
 const CODEX_RESULT_NODE_GAP = 76;
-const DEFAULT_VISUAL_REVERSE_PROMPT =
-  "请基于引用图片反推出适合后续生成图片的详细中文提示词。请描述主体、材质、颜色、构图、光影、背景、风格和关键细节。";
-
 async function resolveCanvasAssetSourceForWrite(node: WorkflowCanvasNode, source: CanvasAssetSource): Promise<CanvasAssetSource> {
   if (!source.url.startsWith("blob:")) return source;
 
