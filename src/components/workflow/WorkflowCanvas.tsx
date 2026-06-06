@@ -37,6 +37,7 @@ import { useNodeDragging } from "./canvas-interactions/use-node-dragging";
 import { useCanvasShortcuts } from "./canvas-interactions/use-canvas-shortcuts";
 import { useEdgeConnections } from "./canvas-interactions/use-edge-connections";
 import { useSelectionDrag } from "./canvas-interactions/use-selection-drag";
+import { useImageContextMenuActions, type ImageContextMenuState } from "./canvas-interactions/use-image-context-menu-actions";
 import { useCanvasImageInputActions } from "./canvas-interactions/use-canvas-image-input-actions";
 import {
   readImageDimensions,
@@ -240,10 +241,6 @@ const CANVAS_LAYOUT_GAP = 72;
 const CODEX_RESULT_NODE_GAP = 76;
 const IMAGE_PROMPT_BOX_MIN_HEIGHT = 48;
 const IMAGE_PROMPT_BOX_MAX_HEIGHT = 280;
-type ImageContextMenuState = {
-  nodeId: string;
-  position: { x: number; y: number };
-};
 type RedrawSubmitEventDetail = {
   nodeId?: string;
   prompt?: string;
@@ -293,17 +290,6 @@ function clampImagePromptBoxHeight(height: number) {
   return Math.min(IMAGE_PROMPT_BOX_MAX_HEIGHT, Math.max(IMAGE_PROMPT_BOX_MIN_HEIGHT, Math.round(height)));
 }
 
-function getFloatingMenuPosition(point: { x: number; y: number }, size: { width: number; height: number }) {
-  const padding = 12;
-  const maxX = Math.max(padding, window.innerWidth - size.width - padding);
-  const maxY = Math.max(padding, window.innerHeight - size.height - padding);
-
-  return {
-    x: Math.min(Math.max(point.x, padding), maxX),
-    y: Math.min(Math.max(point.y, padding), maxY),
-  };
-}
-
 function hasAssetDragTransfer(dataTransfer: DataTransfer) {
   return Array.from(dataTransfer.types).includes(ASSET_DRAG_MIME);
 }
@@ -319,11 +305,6 @@ function readAssetDragPayload(dataTransfer: DataTransfer): AssetDragPayload | nu
   } catch {
     return null;
   }
-}
-
-function getNodeIdFromEventTarget(target: EventTarget | null): string | null {
-  if (!(target instanceof HTMLElement)) return null;
-  return target.closest(".react-flow__node")?.getAttribute("data-id") ?? null;
 }
 
 async function resolveCanvasAssetSourceForWrite(node: WorkflowCanvasNode, source: CanvasAssetSource): Promise<CanvasAssetSource> {
@@ -1163,9 +1144,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [nodes, selectedGroup]
   );
 
-  const closeImageContextMenu = useCallback(() => {
-    setImageContextMenu(null);
-  }, []);
+  const { closeImageContextMenu, handleCanvasContextMenu } = useImageContextMenuActions({
+    nodesRef,
+    setAddMenuPosition,
+    setReferenceMenu,
+    setImageContextMenu,
+  });
 
   const {
     getBlankCanvasGroupIdAtClientPoint,
@@ -1206,35 +1190,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setSelectedGroupId,
     clearGroupDragMenus,
   });
-
-  const handleCanvasContextMenu = useCallback(
-    (event: ReactMouseEvent<HTMLDivElement>) => {
-      if (event.target instanceof HTMLElement && event.target.closest(".mf-image-context-menu")) {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
-      if (isEditableEventTarget(event.target)) return;
-
-      event.preventDefault();
-      event.stopPropagation();
-      setAddMenuPosition(null);
-      setReferenceMenu(null);
-
-      const nodeId = getNodeIdFromEventTarget(event.target);
-      const node = nodeId ? nodesRef.current.find((currentNode) => currentNode.id === nodeId) : null;
-      if (!node || node.data.kind !== "image") {
-        setImageContextMenu(null);
-        return;
-      }
-
-      setImageContextMenu({
-        nodeId: node.id,
-        position: getFloatingMenuPosition({ x: event.clientX, y: event.clientY }, { width: 224, height: 140 }),
-      });
-    },
-    []
-  );
 
   const applyCanvasHistoryResult = useCallback(
     (kind: "undo" | "redo") => {
