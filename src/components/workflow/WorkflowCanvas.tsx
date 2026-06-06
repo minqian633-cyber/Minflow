@@ -48,6 +48,10 @@ import { useDetailPageWorkflowActions } from "./canvas-operations/use-detail-pag
 import { buildInsertMediaImageNodeData } from "./canvas-operations/insert-media-node-helpers";
 import { buildCodexGeneratedImageCanvasPayload } from "./canvas-operations/codex-generated-image-payload-helpers";
 import {
+  buildCodexApiImageCanvasPayload,
+  buildCodexApiImageGeneratedResult,
+} from "./canvas-operations/codex-api-image-payload-helpers";
+import {
   findCodexPlaceholderNode,
   getCodexPlaceholderIdFromNode,
   getCodexResultNodePosition,
@@ -82,7 +86,6 @@ import {
   resolvePixelLockSourceImageUrl,
 } from "./canvas-operations/model-reference-image-helpers";
 import {
-  getStableWorkflowImageDimension,
   updateNodeOutputArtifacts,
   upsertNodeArtifact,
   upsertNodeHistoryEntry,
@@ -1872,46 +1875,19 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             }
           }
 
-          const imageWidth = getStableWorkflowImageDimension(stableImage, dimensions, "width");
-          const imageHeight = getStableWorkflowImageDimension(stableImage, dimensions, "height");
-          const imageArtifactId = artifactId || `artifact-${request.placeholderId}-api-image-${index + 1}`;
-          const artifact: WorkflowArtifact = {
-            id: imageArtifactId,
-            kind: "image",
-            label: imageName,
-            createdAt: new Date().toISOString(),
-            sourceNodeId: request.placeholderId,
-            sourceOutputId: "image",
-            url: displayUrl,
-            width: imageWidth,
-            height: imageHeight,
-            metadata: {
-              storage: stableImage?.mediaRef ? "asset-media" : artifactId ? "indexeddb" : "url",
-              ...(stableImage?.mediaRef ? { mediaRef: stableImage.mediaRef } : {}),
-              ...(stableImage?.thumbnailUrl ? { thumbnailUrl: stableImage.thumbnailUrl } : {}),
-              ...(stableImage?.thumbnailRef ? { thumbnailRef: stableImage.thumbnailRef } : {}),
-              ...(stableImage?.previewUrl ? { previewUrl: stableImage.previewUrl } : {}),
-              ...(stableImage?.mimeType ? { mimeType: stableImage.mimeType } : {}),
-              ...(stableImage?.sizeBytes ? { sizeBytes: stableImage.sizeBytes } : {}),
-              sourceKind: "generated",
-              sourcePrompt: prompt,
-              sourceModelName: modelName,
-              codexPlaceholderId: request.placeholderId,
-              apiImageMode: true,
-              batchIndex: index + 1,
-              batchCount: generatedImageUrls.length,
-            },
-          };
-
-            return {
-              sourceUrl: url,
+            return buildCodexApiImageGeneratedResult({
+              dimensions,
               displayUrl,
               imageName,
-              imageArtifactId,
-              dimensions: { width: imageWidth, height: imageHeight },
-              artifact,
+              index,
+              modelName,
+              placeholderId: request.placeholderId,
+              prompt,
+              sourceUrl: url,
               stableImage,
-            };
+              storedArtifactId: artifactId,
+              totalCount: generatedImageUrls.length,
+            });
           })
         );
         const assetsReadyAt = Date.now();
@@ -1929,60 +1905,18 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         throw new Error("API 出图占位节点已不存在。");
       }
 
-      const now = new Date().toISOString();
-      const outputArtifactIds = generatedResults.map((result) => result.artifact.id);
-      const nextNode: WorkflowCanvasNode = {
-        ...placeholderNode,
-        selected: true,
-        data: {
-          ...placeholderNode.data,
-          title: "Codex Image",
-          eyebrow: "API Image",
-          status: "success",
-          runningStartedAt: undefined,
-          canCancelGeneration: false,
-          thumbnailUrl: firstGeneratedResult.stableImage?.thumbnailUrl ?? placeholderNode.data.thumbnailUrl,
-          params: {
-            ...(placeholderNode.data.params as WorkflowImageParams),
-            sourceKind: "generated",
-            sourceId: request.placeholderId,
-            sourceLabel: firstGeneratedResult.imageName,
-            sourcePrompt: prompt,
-            sourceModelName: modelName,
-            sourceImageUrl: firstGeneratedResult.displayUrl,
-            sourceImageName: firstGeneratedResult.imageName,
-            sourceImageArtifactId: firstGeneratedResult.imageArtifactId,
-            sourceImageWidth: firstGeneratedResult.dimensions.width,
-            sourceImageHeight: firstGeneratedResult.dimensions.height,
-            model: modelName,
-            aspectRatio,
-            quality,
-            resolution,
-            multiplier: settings.multiplier ?? "1x",
-            displayImageWidth: undefined,
-            displayImageHeight: undefined,
-          },
-          artifacts: generatedResults.reduce(
-            (artifacts, result) => upsertNodeArtifact(artifacts, result.artifact),
-            placeholderNode.data.artifacts ?? []
-          ),
-          history: upsertNodeHistoryEntry(placeholderNode.data.history ?? [], {
-            id: runId,
-            status: "success",
-            startedAt:
-              typeof placeholderNode.data.runningStartedAt === "string" && placeholderNode.data.runningStartedAt
-                ? placeholderNode.data.runningStartedAt
-                : now,
-            completedAt: now,
-            inputArtifactIds: [],
-            outputArtifactIds,
-            message: generatedResults.length > 1 ? `API 出图完成，共 ${generatedResults.length} 张` : "API 出图完成",
-          }),
-          outputs: updateNodeOutputArtifacts(placeholderNode.data.outputs, "image", outputArtifactIds),
-          codexPlaceholderId: request.placeholderId,
-          error: undefined,
-        },
-      };
+      const { nextNode } = buildCodexApiImageCanvasPayload({
+        aspectRatio,
+        generatedResults,
+        modelName,
+        multiplier: settings.multiplier ?? "1x",
+        placeholderId: request.placeholderId,
+        placeholderNode,
+        prompt,
+        quality,
+        resolution,
+        runId,
+      });
       const nextNodes = before.nodes.map((currentNode): WorkflowCanvasNode =>
         currentNode.id === nextNode.id ? nextNode : { ...currentNode, selected: false }
       );

@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 10K - Extract Codex Generated Image Payload Helper
+当前 Phase：Phase 10L - Extract Codex API Image Result Payload Helper
 
 当前状态：
 
@@ -72,6 +72,7 @@
 - 已抽离发送图片到画布 payload helper 到 `canvas-operations/send-image-to-canvas-helpers.ts`，包括可发送图片源读取和 image artifact / image params 构建。
 - 已抽离插入媒体图片节点 payload helper 到 `canvas-operations/insert-media-node-helpers.ts`，包括 MediaInsertPayload 到 image node data / params 的纯映射。
 - 已抽离 Codex sidecar 生成图落画布 payload helper 到 `canvas-operations/codex-generated-image-payload-helpers.ts`，包括 image artifact、node data、image params 和 run history payload 构建。
+- 已抽离 Codex API 出图结果落画布 payload helper 到 `canvas-operations/codex-api-image-payload-helpers.ts`，包括单张 generated result / artifact 和 placeholder success node payload 构建。
 - `WorkflowCanvas.tsx` 仍保留当前 document 创建入口和画布业务动作。
 - `WorkflowCanvas.tsx` 仍保留资产拖放 wrapper，用于区分资产 payload 和图片文件 drop；资产 / 历史 modal 动作仍归 `useCanvasAssetHistoryActions`。
 - `WorkflowCanvas.tsx` 不再直接持有 `useRouter`、项目 create/delete/read/save、导入 JSON normalization 或节点 asset hydration 的实现细节。
@@ -108,6 +109,7 @@
 - `WorkflowCanvas.tsx` 不再直接持有发送图片到画布时的 image artifact ID / label / metadata 和 image params 组装细节，只保留图片稳定化、节点创建、history commit、selection 和 notice。
 - `WorkflowCanvas.tsx` 不再直接持有插入媒体图片节点时的 node data / image params 组装细节，只保留媒体类型判断、节点创建、object URL tracking、history commit、selection、notice 和视口居中。
 - `WorkflowCanvas.tsx` 不再直接持有 Codex sidecar 生成图落画布时的 artifact / node data / image params / run history payload 构建，只保留图片加载、稳定化、asset fallback、historyService 写入、edge、history commit、selection、notice 和视口居中。
+- `WorkflowCanvas.tsx` 不再直接持有 Codex API 出图结果的 generated result / artifact 和 placeholder success node payload 构建，只保留 `/api/ai/image` 请求、参考图解析、图片稳定化、asset fallback、historyService 写入、history commit、selection、notice 和视口居中。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 crop executor / crop dry-run，只保留 `useImageCropRunner` hook 接线和裁剪 submit 事件调用。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 outpaint executor / outpaint dry-run，只保留 `useImageOutpaintRunner` hook 接线和扩图 submit 事件调用。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 redraw executor，只保留 `useImageRedrawRunner` hook 接线和重绘 submit 事件调用。
@@ -121,7 +123,7 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 3554 行（以 Node 换行统计为准）。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 3488 行（以 Node 换行统计为准）。
 - `src/components/workflow/WorkflowNode.tsx` 当前约 1059 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-shell/CanvasTopBar.tsx` 当前约 997 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
@@ -172,18 +174,19 @@
 - `src/components/workflow/canvas-operations/send-image-to-canvas-helpers.ts` 当前约 84 行。
 - `src/components/workflow/canvas-operations/insert-media-node-helpers.ts` 当前约 31 行。
 - `src/components/workflow/canvas-operations/codex-generated-image-payload-helpers.ts` 当前约 124 行。
+- `src/components/workflow/canvas-operations/codex-api-image-payload-helpers.ts` 当前约 151 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
 - `WorkflowCanvas.tsx` 仍承担 shell 和部分画布业务动作入口；TopBar / API settings UI 状态、assets / history 具体动作、assets / history 列表面板状态、asset creation stats、hydration helpers、persistence 主链路、project/import actions、一键详情页插入入口、Codex sidecar 生成中占位节点入口、节点图片预览 / 下载 / 设主图入口、生成图片结果落画布提交入口、canvas group / layout / highlight 入口、canvas group view state、Visual Reverse 上游图片输入 helper / 默认提示词、详情页生成辅助 helper、模型参考图解析 helper、节点吸附尺寸 helper、节点参数 helper、画布默认值、画布视图样式 helper、图片节点右键菜单入口、节点运行结果 helper、Codex reference image helper、Codex canvas image event helper、workflow run state helper、canvas asset drag helper、canvas editable target helper、image generation request helper、workflow node event contracts、workflow connection edge renderer、workflow node types、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路、节点拖拽链路、图片上传 / 粘贴 / 图片文件拖放链路、Crop runner、Outpaint runner、Redraw runner 和 Image Generation runner 已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 10K 允许修改：
+Phase 10L 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-operations/codex-generated-image-payload-helpers.ts`
+- `src/components/workflow/canvas-operations/codex-api-image-payload-helpers.ts`
 
-Phase 10K 禁止修改：
+Phase 10L 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
@@ -210,33 +213,34 @@ Phase 10K 禁止修改：
 
 ## Current Phase Acceptance
 
-Phase 10K 完成标准：
+Phase 10L 完成标准：
 
-- `codex-generated-image-payload-helpers.ts` 承载 Codex sidecar 生成图落画布的 artifact / node data / image params / run history payload 构建。
-- `WorkflowCanvas.tsx` 只保留 helper 导入和 Codex 生成图落画布的副作用接线。
-- Codex sidecar 生成图的 artifact ID、storage、metadata、node status、params、history entry 和 output artifact 语义保持不变。
+- `codex-api-image-payload-helpers.ts` 承载 Codex API 出图结果的 generated result / artifact 和 placeholder success node payload 构建。
+- `WorkflowCanvas.tsx` 只保留 helper 导入和 Codex API 出图落画布的副作用接线。
+- Codex API 出图的 artifact ID、storage、metadata、batchIndex / batchCount、node status、params、history entry 和 output artifact 语义保持不变。
 - 不移动任何 fetch，不新增或修改 `/api/*` 请求主流程。
+- 不移动参考图解析、图片稳定化、asset fallback、historyService 写入、history commit、selection、notice 或视口居中。
 - 不修改 history / undo / redo、selection、overlay、notice 行为。
 - 不触碰 Agent / provider / API route。
-- Phase 10K 验证通过。
+- Phase 10L 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 10L - Extract Codex API Image Result Payload Helper（待 Min 确认）
+下一 Phase：Phase 10M - Batch Remaining Pure Canvas Helpers（待 Min 确认）
 
 目标：
 
 - 继续从 closeout 记录的剩余大块中按小 Phase 拆分。
-- 建议下一步继续同一区域：优先看 `runCodexApiImageGeneration` 中 API 出图结果的纯 artifact / result / next node payload 构建是否可拆。
+- 建议下一步重新审计 `WorkflowCanvas.tsx` 剩余可拆点，优先批量拆不含 fetch / API / provider / Agent / history commit / selection / overlay / notice 的纯前端 helper。
 - 不触碰 Agent / provider / API。
 
 下一轮候选方向：
 
-- 继续清理 `WorkflowCanvas.tsx` 中仍可独立的小型前端 helper，但不碰请求主流程。
+- 继续清理 `WorkflowCanvas.tsx` 中仍可独立的小型前端 helper，并按 Min 的偏好把多个低风险小块合并到同一 phase。
 - 若候选链路牵到 fetch / API、asset upload/storage、history commit、selection 或 notice，则只拆纯对象构建，其他行为留在 `WorkflowCanvas.tsx`。
 - 若候选 helper 牵到 API/provider/fetch、history 语义或 selection / overlay / notice 行为，立即停止并缩小范围。
 
-Phase 10K 已运行验证：
+Phase 10L 已运行验证：
 
 ```bash
 git diff --check
@@ -2580,3 +2584,47 @@ Phase 8 验证结果：
 
 - 等 Min 确认后进入 Phase 10L。
 - Phase 10L 建议候选：继续同一区域，评估 `runCodexApiImageGeneration` 中 API 出图结果的纯 artifact / result / next node payload 构建；若牵到 fetch / API、asset upload/storage、history commit、selection 或 notice，则只拆纯对象构建，其他行为留在 `WorkflowCanvas.tsx`。
+
+### Phase 10L - Extract Codex API Image Result Payload Helper
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-operations/codex-api-image-payload-helpers.ts`。
+- 将 `runCodexApiImageGeneration` 中 Codex API 出图的单张 generated result / artifact 构建移入 `buildCodexApiImageGeneratedResult`。
+- 将 Codex API 出图 placeholder success node、image params、node history 和 output artifacts payload 构建移入 `buildCodexApiImageCanvasPayload`。
+- `WorkflowCanvas.tsx` 仍保留 `/api/ai/image` 请求、参考图解析、图片尺寸读取、图片稳定化上传、asset fallback、historyService 写入、history commit、selection、notice、诊断日志和视口居中。
+- Codex API 出图 artifact ID、storage、metadata、apiImageMode、batchIndex / batchCount、node status、params、history entry 和 output artifacts 语义保持不变。
+- `WorkflowCanvas.tsx` 从约 3554 行降到约 3488 行。
+- `codex-api-image-payload-helpers.ts` 当前约 151 行。
+- 未移动任何 fetch 或 `/api/*` 请求主流程。
+- 未移动 reference image resolve、asset upload/storage、historyService 写入、history commit、selection、notice、诊断日志或视口居中。
+- 未修改 API route、provider / model mapping / request payload semantics。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API route。
+
+验证结果：
+
+- `rg -n "fetch\(|/api/|provider|workflow-agent|useWorkflowAgent|modelConfigId|NEXT_PUBLIC|historyService|assetService|set[A-Z]|applyCanvasStateChange|commitCanvasHistory|trackAssetObjectUrl|showNotice|createHistoryItem" src\components\workflow\canvas-operations\codex-api-image-payload-helpers.ts` 无匹配。
+- `rg -n "/api/ai/image" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-operations\codex-api-image-payload-helpers.ts` 确认 `/api/ai/image` fetch 仍在 `WorkflowCanvas.tsx`。
+- `rg -n "buildCodexApiImageGeneratedResult|buildCodexApiImageCanvasPayload|uploadWorkflowStableImageSource|storeWorkflowImageUrl|historyService\.createHistoryItem|applyCanvasStateChange|showNotice|setCenter" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-operations\codex-api-image-payload-helpers.ts` 确认 payload helper 位于新文件，副作用接线仍在 `WorkflowCanvas.tsx`。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，`.react-flow` 和 `.react-flow__pane` 渲染成功；console error 为 0。
+
+项目保存：
+
+- 已创建 `.codex-runlogs/project-saves/20260606-183625`，保留最近两个保存点。
+
+下一步：
+
+- 等 Min 确认或继续授权后进入 Phase 10M。
+- Phase 10M 建议候选：重新审计 `WorkflowCanvas.tsx` 剩余可拆点，按 Min 的偏好把多个低风险小 helper 合并处理；优先只拆不含 fetch / API / provider / Agent / history commit / selection / overlay / notice 的纯前端 helper。
