@@ -54,6 +54,7 @@ import {
 import { useNodeImageActions, type NodeImagePreviewState } from "./canvas-operations/use-node-image-actions";
 import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated-image-result-commit";
 import { REDRAW_RESULT_NODE_GAP, getRedrawResultNodePosition } from "./canvas-operations/redraw-result-position-helpers";
+import { applyWorkflowValidationIssuesToNodes } from "./canvas-operations/workflow-check-helpers";
 import { DEFAULT_VISUAL_REVERSE_PROMPT, collectVisualReverseImageInputs } from "./canvas-operations/visual-reverse-helpers";
 import { getImageCountForRequest } from "./canvas-operations/image-generation-request-helpers";
 import {
@@ -3273,17 +3274,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     }
 
     const issues = validateWorkflow(nodes, edges);
-    const issueNodeIds = new Set(issues.map((issue) => issue.nodeId).filter(Boolean));
 
-    setNodes((current) =>
-      current.map((node) => ({
-        ...node,
-        data: {
-          ...node.data,
-          status: issueNodeIds.has(node.id) ? "warning" : "ready",
-        },
-      }))
-    );
+    setNodes((current) => applyWorkflowValidationIssuesToNodes(current, issues));
 
     if (issues.length === 0) {
       showNotice("运行前检查通过，后续可以接真实生成接口。");

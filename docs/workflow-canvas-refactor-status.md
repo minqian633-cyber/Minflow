@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 10F - Extract Redraw Result Position Helper
+当前 Phase：Phase 10G - Extract Workflow Check Issue Mapping Helper
 
 当前状态：
 
@@ -68,6 +68,7 @@
 - 已抽离画布默认节点 / 连线数组和布局默认常量到 `canvas-core/workflow-canvas-defaults.ts`，包括 `initialNodes`、`initialEdges`、`DEFAULT_CANVAS_ID`、`CANVAS_LAYOUT_GAP` 和 `CODEX_RESULT_NODE_GAP`。
 - 已抽离画布视图样式 helper 到 `canvas-shell/canvas-view-constants.ts`，包括 minimap 节点颜色、grid dot 颜色、默认 viewport 和 styled edges 构建。
 - 已抽离 redraw 结果节点定位 helper 到 `canvas-operations/redraw-result-position-helpers.ts`，包括 redraw 结果节点 gap 和发送图片到画布时的结果节点定位包装。
+- 已抽离 workflow check issue 映射 helper 到 `canvas-operations/workflow-check-helpers.ts`，包括 validation issues 到节点 warning / ready 状态的纯数组映射。
 - `WorkflowCanvas.tsx` 仍保留当前 document 创建入口和画布业务动作。
 - `WorkflowCanvas.tsx` 仍保留资产拖放 wrapper，用于区分资产 payload 和图片文件 drop；资产 / 历史 modal 动作仍归 `useCanvasAssetHistoryActions`。
 - `WorkflowCanvas.tsx` 不再直接持有 `useRouter`、项目 create/delete/read/save、导入 JSON normalization 或节点 asset hydration 的实现细节。
@@ -100,6 +101,7 @@
 - `WorkflowCanvas.tsx` 不再直接持有画布默认节点 / 连线数组和布局默认常量，只保留 defaults 导入和既有使用点。
 - `WorkflowCanvas.tsx` 不再直接持有 minimap 节点颜色、grid dot 颜色、默认 viewport 或 styled edges 构建细节，只保留 view helper 导入和 React Flow prop 接线。
 - `WorkflowCanvas.tsx` 不再直接导入 `redraw-command-executor` 或持有 redraw 结果节点定位包装，只保留 redraw result position helper 导入和调用点。
+- `WorkflowCanvas.tsx` 不再直接持有 workflow validation issues 到节点状态高亮的数组映射，只保留 `validateWorkflow`、`setNodes`、notice 和 helper 调用。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 crop executor / crop dry-run，只保留 `useImageCropRunner` hook 接线和裁剪 submit 事件调用。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 outpaint executor / outpaint dry-run，只保留 `useImageOutpaintRunner` hook 接线和扩图 submit 事件调用。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 redraw executor，只保留 `useImageRedrawRunner` hook 接线和重绘 submit 事件调用。
@@ -113,7 +115,7 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 3667 行（以 Node 换行统计为准）。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 3659 行（以 Node 换行统计为准）。
 - `src/components/workflow/WorkflowNode.tsx` 当前约 1059 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-shell/CanvasTopBar.tsx` 当前约 997 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
@@ -2354,3 +2356,46 @@ Phase 8 验证结果：
 
 - 等 Min 确认后进入 Phase 10G。
 - Phase 10G 建议候选：抽离 `runWorkflowCheck` 里的 workflow validation issue 到节点高亮映射 helper，只移动纯数组映射，不移动 `validateWorkflow` 调用、`setNodes`、notice 或任何 history 行为。
+
+### Phase 10G - Extract Workflow Check Issue Mapping Helper
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-operations/workflow-check-helpers.ts`。
+- 将 `runWorkflowCheck` 中 validation issues 到节点 `warning` / `ready` 状态的纯数组映射移入 `applyWorkflowValidationIssuesToNodes`。
+- `WorkflowCanvas.tsx` 仍保留 `validateWorkflow(nodes, edges)` 调用。
+- `WorkflowCanvas.tsx` 仍保留 `setNodes` 调度、通过提示和首个问题提示。
+- issue 映射语义保持不变：带 `nodeId` 的 issue 标记对应节点为 `warning`，其他节点为 `ready`；无 `nodeId` 的全局 issue 不额外标记节点。
+- `WorkflowCanvas.tsx` 从约 3667 行降到约 3659 行。
+- `workflow-check-helpers.ts` 当前约 16 行。
+- 未移动任何 fetch 或 `/api/*` 请求主流程。
+- 未移动 `validateWorkflow` 调用、`setNodes`、notice 或 history 行为。
+- 未修改 API route、provider / model mapping / request payload semantics。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API route。
+
+验证结果：
+
+- `rg -n "applyWorkflowValidationIssuesToNodes|validateWorkflow|setNodes|showNotice" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-operations\workflow-check-helpers.ts` 确认 issue 映射实现位于新 helper，`WorkflowCanvas.tsx` 仍保留验证调用、状态调度和 notice。
+- `rg -n "validateWorkflow|setNodes|showNotice|history|fetch\(|/api/|provider|workflow-agent|useWorkflowAgent|modelConfigId|NEXT_PUBLIC|assetService|historyService|applyCanvasStateChange|commitCanvasHistory" src\components\workflow\canvas-operations\workflow-check-helpers.ts` 无匹配。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- 浏览器 DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，`.react-flow` 和 `.react-flow__pane` 渲染成功；console error 为 0。
+
+项目保存：
+
+- 已创建 `.codex-runlogs/project-saves/20260606-164929`，保留最近两个保存点。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 10H。
+- Phase 10H 建议候选：抽离 `runWorkflowCheck` 开头的运行目标判定 helper，只移动“选中 image 节点走 image generation / 选中带图片引用 text 节点走 Visual Reverse / 否则做 workflow check”的纯判断，不移动 `runImageGeneration`、`runVisualReverse`、`validateWorkflow`、`setNodes` 或 notice。
