@@ -280,6 +280,7 @@ assert.equal(routeResponse.body.imageUrl, "/api/asset-media/assets/originals/upl
 assert.equal(storedOriginals.length, 1, "stable source upload route should save through asset media store");
 
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const imageInsertActionsSource = read("src/components/workflow/canvas-operations/use-canvas-image-insert-actions.ts");
 const cropRunnerSource = read("src/components/workflow/canvas-operations/use-image-crop-runner.ts");
 const outpaintRunnerSource = read("src/components/workflow/canvas-operations/use-image-outpaint-runner.ts");
 const redrawRunnerSource = read("src/components/workflow/canvas-operations/use-image-redraw-runner.ts");
@@ -308,10 +309,15 @@ assertNotIncludes(expandSource, "resolveOutpaintSourceImageUrl", "outpaint shoul
 assertNotIncludes(expandSource, "outpaintSourceImageUrl", "outpaint should not use a transient conversion variable");
 assertIncludes(outpaintExecutorSource, 'fetch("/api/ai/outpaint"', "outpaint executor should own the outpaint API request");
 
-const sendStart = workflowCanvasSource.indexOf("const sendImageNodeToCanvas = useCallback(");
-const sendEnd = workflowCanvasSource.indexOf("useEffect(", sendStart);
+assertIncludes(
+  workflowCanvasSource,
+  "const { insertMediaNodeToCanvas, sendImageNodeToCanvas } = useCanvasImageInsertActions({",
+  "WorkflowCanvas should wire the image insert actions hook"
+);
+const sendStart = imageInsertActionsSource.indexOf("const sendImageNodeToCanvas = useCallback(");
+const sendEnd = imageInsertActionsSource.indexOf("const insertMediaNodeToCanvas = useCallback(", sendStart);
 assert(sendStart > 0 && sendEnd > sendStart, "sendImageNodeToCanvas block should be present");
-const sendSource = workflowCanvasSource.slice(sendStart, sendEnd);
+const sendSource = imageInsertActionsSource.slice(sendStart, sendEnd);
 assertIncludes(sendSource, "await stabilizeWorkflowImageNodeSource(sourceNode)", "send to canvas should stabilize source node first");
 assertIncludes(sendSource, "stableSource.imageUrl", "send to canvas should copy stable URLs");
 

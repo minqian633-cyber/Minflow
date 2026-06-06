@@ -44,9 +44,9 @@ import { useImageRedrawRunner, type ImageRedrawProcessMode } from "./canvas-oper
 import { useImageCropRunner } from "./canvas-operations/use-image-crop-runner";
 import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-runner";
 import { useImageGenerationRunner } from "./canvas-operations/use-image-generation-runner";
+import { useCanvasImageInsertActions } from "./canvas-operations/use-canvas-image-insert-actions";
 import { useDetailPageGenerationRunner } from "./canvas-operations/use-detail-page-generation-runner";
 import { useDetailPageWorkflowActions } from "./canvas-operations/use-detail-page-workflow-actions";
-import { buildInsertMediaImageNodeData } from "./canvas-operations/insert-media-node-helpers";
 import { buildCodexGeneratedImageCanvasPayload } from "./canvas-operations/codex-generated-image-payload-helpers";
 import {
   buildCodexApiImageCanvasPayload,
@@ -60,8 +60,7 @@ import {
 } from "./canvas-operations/use-codex-image-placeholder-actions";
 import { useNodeImageActions, type NodeImagePreviewState } from "./canvas-operations/use-node-image-actions";
 import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated-image-result-commit";
-import { REDRAW_RESULT_NODE_GAP, getRedrawResultNodePosition } from "./canvas-operations/redraw-result-position-helpers";
-import { buildSendImageToCanvasImagePayload, getSendImageToCanvasSource } from "./canvas-operations/send-image-to-canvas-helpers";
+import { REDRAW_RESULT_NODE_GAP } from "./canvas-operations/redraw-result-position-helpers";
 import { applyWorkflowValidationIssuesToNodes, getWorkflowCheckRunTarget } from "./canvas-operations/workflow-check-helpers";
 import { useVisualReverseRunner } from "./canvas-operations/use-visual-reverse-runner";
 import { getImageCountForRequest } from "./canvas-operations/image-generation-request-helpers";
@@ -205,10 +204,7 @@ import type {
   WorkflowModal,
   WorkflowNodeParams,
 } from "./workflow-types";
-import type {
-  HistoryItem,
-  MediaInsertPayload,
-} from "./asset-history-types";
+import type { HistoryItem } from "./asset-history-types";
 
 async function resolveCanvasAssetSourceForWrite(node: WorkflowCanvasNode, source: CanvasAssetSource): Promise<CanvasAssetSource> {
   if (!source.url.startsWith("blob:")) return source;
@@ -1217,80 +1213,26 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [setNodes]
   );
 
-  const sendImageNodeToCanvas = useCallback(
-    async (nodeId: string) => {
-      setImageContextMenu(null);
-
-      const sourceNode = nodesRef.current.find((currentNode) => currentNode.id === nodeId);
-      if (!sourceNode || sourceNode.data.kind !== "image") return;
-
-      let stableSource: Awaited<ReturnType<typeof ensureWorkflowImageStableSourceUrl>>;
-      try {
-        stableSource = await stabilizeWorkflowImageNodeSource(sourceNode);
-      } catch (error) {
-        showNotice(normalizeWorkflowRunErrorMessage(error, "这个图片节点还没有可发送到画布的图片。"));
-        return;
-      }
-
-      const before = getCurrentCanvasSnapshot();
-      const currentSourceNode = before.nodes.find((currentNode) => currentNode.id === nodeId);
-      if (!currentSourceNode || currentSourceNode.data.kind !== "image") return;
-
-      const currentSourceParams = currentSourceNode.data.params as WorkflowImageParams;
-      const sendImageSource = getSendImageToCanvasSource(currentSourceNode, currentSourceParams, {
-        ...stableSource,
-        imageUrl: stableSource.imageUrl,
-      });
-      if (!sendImageSource.imageUrl) {
-        showNotice("这个图片节点还没有可发送到画布的图片。");
-        return;
-      }
-      trackAssetObjectUrl(sendImageSource.imageUrl);
-
-      const node = createWorkflowNode(
-        "image",
-        getRedrawResultNodePosition(currentSourceNode, currentSourceParams),
-        before.nodes.length
-      );
-      const { artifact, imageParams } = buildSendImageToCanvasImagePayload({
-        targetNode: node,
-        sourceNode: currentSourceNode,
-        sourceParams: currentSourceParams,
-        stableSource,
-        sourceArtifact: sendImageSource.artifact,
-        imageUrl: sendImageSource.imageUrl,
-        imageWidth: sendImageSource.imageWidth,
-        imageHeight: sendImageSource.imageHeight,
-      });
-      const nextNode: WorkflowCanvasNode = {
-        ...node,
-        selected: true,
-        data: {
-          ...node.data,
-          status: "success",
-          params: imageParams,
-          artifacts: [artifact],
-          outputs: updateNodeOutputArtifacts(node.data.outputs, "image", [artifact.id]),
-        },
-      };
-
-      applyCanvasStateChange(
-        "发送图片到画布",
-        createCanvasSnapshotRef.current(
-          [...before.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })), nextNode],
-          before.edges,
-          {
-            selectedNodeId: nextNode.id,
-            selectedNodeIds: [nextNode.id],
-            selectedEdgeIds: [],
-          }
-        ),
-        before
-      );
-      showNotice("已发送到画布。");
+  const { insertMediaNodeToCanvas, sendImageNodeToCanvas } = useCanvasImageInsertActions({
+    nodesRef,
+    createCanvasSnapshotRef,
+    getCurrentCanvasSnapshot,
+    applyCanvasStateChange,
+    closeImageContextMenu: () => setImageContextMenu(null),
+    clearInsertMenus: () => {
+      setAddMenuPosition(null);
+      setReferenceMenu(null);
     },
-    [applyCanvasStateChange, getCurrentCanvasSnapshot, showNotice, stabilizeWorkflowImageNodeSource, trackAssetObjectUrl]
-  );
+    getZoom: () => reactFlow.getZoom(),
+    normalizeWorkflowRunErrorMessage,
+    screenToFlowPosition: (point) => reactFlow.screenToFlowPosition(point),
+    setCenter: (x, y, options) => {
+      void reactFlow.setCenter(x, y, options);
+    },
+    showNotice,
+    stabilizeWorkflowImageNodeSource,
+    trackAssetObjectUrl,
+  });
 
   useEffect(
     () => () => {
@@ -1449,53 +1391,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       setReferenceMenu(null);
     },
     [applyCanvasStateChange, getCurrentCanvasSnapshot, reactFlow]
-  );
-
-  const insertMediaNodeToCanvas = useCallback(
-    (payload: MediaInsertPayload, screenPoint?: { x: number; y: number }) => {
-      if (payload.mediaType !== "image") {
-        showNotice("当前画布第一版先支持图片素材插入，视频和音频节点后续接入。");
-        return false;
-      }
-
-      const point = screenPoint ?? {
-        x: window.innerWidth / 2,
-        y: Math.max(160, window.innerHeight / 2 - 80),
-      };
-      const position = reactFlow.screenToFlowPosition(point);
-      trackAssetObjectUrl(payload.url);
-      const before = getCurrentCanvasSnapshot();
-      const node = createWorkflowNode("image", position, before.nodes.length);
-      const nextNode: WorkflowCanvasNode = {
-        ...node,
-        selected: true,
-        data: buildInsertMediaImageNodeData(node, payload),
-      };
-
-      applyCanvasStateChange(
-        "插入素材节点",
-        createCanvasSnapshotRef.current(
-          [...before.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })), nextNode],
-          before.edges,
-          {
-            selectedNodeId: nextNode.id,
-            selectedNodeIds: [nextNode.id],
-            selectedEdgeIds: [],
-          }
-        ),
-        before
-      );
-      setAddMenuPosition(null);
-      setReferenceMenu(null);
-      window.requestAnimationFrame(() => {
-        reactFlow.setCenter(position.x + 180, position.y + 120, {
-          zoom: Math.min(Math.max(reactFlow.getZoom(), 0.75), 1.15),
-          duration: 320,
-        });
-      });
-      return true;
-    },
-    [applyCanvasStateChange, getCurrentCanvasSnapshot, reactFlow, showNotice, trackAssetObjectUrl]
   );
 
   const {
