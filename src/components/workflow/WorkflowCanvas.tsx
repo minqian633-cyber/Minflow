@@ -40,6 +40,7 @@ import { useSelectionDrag } from "./canvas-interactions/use-selection-drag";
 import { useImageContextMenuActions, type ImageContextMenuState } from "./canvas-interactions/use-image-context-menu-actions";
 import { useCanvasImageInputActions } from "./canvas-interactions/use-canvas-image-input-actions";
 import { ASSET_DRAG_MIME, hasAssetDragTransfer, readAssetDragPayload } from "./canvas-interactions/canvas-asset-drag-helpers";
+import { isEditableEventTarget } from "./canvas-interactions/canvas-editable-target-helpers";
 import {
   readImageDimensions,
   uploadWorkflowStableImageSource,
@@ -133,7 +134,6 @@ import { createWorkflowAssetObjectUrl, getWorkflowAsset, storeWorkflowImageUrl }
 import { applyWorkflowImageStableSourceToNode, ensureWorkflowImageStableSourceUrl } from "./workflow-image-source";
 import {
   createCanvasHistoryState,
-  isCanvasEditableEventTarget,
   redoCanvasHistory,
   undoCanvasHistory,
   type CanvasSelectionSnapshot,
@@ -294,10 +294,6 @@ type CropSubmitEventDetail = {
 };
 const DEFAULT_VISUAL_REVERSE_PROMPT =
   "请基于引用图片反推出适合后续生成图片的详细中文提示词。请描述主体、材质、颜色、构图、光影、背景、风格和关键细节。";
-
-function isEditableEventTarget(target: EventTarget | null) {
-  return isCanvasEditableEventTarget(target);
-}
 
 async function resolveCanvasAssetSourceForWrite(node: WorkflowCanvasNode, source: CanvasAssetSource): Promise<CanvasAssetSource> {
   if (!source.url.startsWith("blob:")) return source;
