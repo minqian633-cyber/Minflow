@@ -55,6 +55,7 @@ import { useCodexImagePlaceholderActions } from "./canvas-operations/use-codex-i
 import { useNodeImageActions, type NodeImagePreviewState } from "./canvas-operations/use-node-image-actions";
 import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated-image-result-commit";
 import { useWorkflowCheckActions } from "./canvas-operations/use-workflow-check-actions";
+import { useWorkflowImageSourceStabilizer } from "./canvas-operations/use-workflow-image-source-stabilizer";
 import { REDRAW_RESULT_NODE_GAP } from "./canvas-operations/redraw-result-position-helpers";
 import { useVisualReverseRunner } from "./canvas-operations/use-visual-reverse-runner";
 import {
@@ -515,20 +516,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice,
   });
 
-  const stabilizeWorkflowImageNodeSource = useCallback(
-    async (node: WorkflowCanvasNode) => {
-      const stableSource = await ensureWorkflowImageStableSourceUrl(node);
-      if (!stableSource.changed) return stableSource;
-
-      const nextNodes = nodesRef.current.map((currentNode) =>
-        currentNode.id === node.id ? applyWorkflowImageStableSourceToNode(currentNode, stableSource) : currentNode
-      );
-      nodesRef.current = nextNodes;
-      setNodes(nextNodes);
-      return stableSource;
-    },
-    [nodesRef, setNodes]
-  );
+  const stabilizeWorkflowImageNodeSource = useWorkflowImageSourceStabilizer({ nodesRef, setNodes });
 
   const { insertMediaNodeToCanvas, sendImageNodeToCanvas } = useCanvasImageInsertActions({
     nodesRef,
