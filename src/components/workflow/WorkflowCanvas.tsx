@@ -91,6 +91,7 @@ import { PromptPanelAnchor } from "./canvas-shell/PromptPanelAnchor";
 import { workflowCanvasEdgeTypes } from "./canvas-shell/WorkflowConnectionEdge";
 import { workflowCanvasNodeTypes } from "./canvas-shell/WorkflowNodeTypes";
 import { DEFAULT_CANVAS_VIEWPORT } from "./canvas-shell/canvas-view-constants";
+import { useCanvasNotice } from "./canvas-shell/use-canvas-notice";
 import { useCanvasViewPreferences } from "./canvas-shell/use-canvas-view-preferences";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
@@ -222,10 +223,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [imageContextMenu, setImageContextMenu] = useState<ImageContextMenuState | null>(null);
   const [nodeImagePreview, setNodeImagePreview] = useState<NodeImagePreviewState | null>(null);
   const [workflowName, setWorkflowName] = useState("Untitled");
-  const [notice, setNotice] = useState<string | null>(null);
+  const { notice, showNotice } = useCanvasNotice();
   const canvasRootRef = useRef<HTMLDivElement | null>(null);
   const workflowIdRef = useRef("local-workflow");
-  const noticeTimerRef = useRef<number | null>(null);
   const pendingCodexReferenceNodeIdsRef = useRef<string[]>([]);
   const codexGenerationBeforeSnapshotByPlaceholderRef = useRef(new globalThis.Map<string, CanvasSnapshot>());
   const nodesRef = useRef<WorkflowCanvasNode[]>(initialNodes);
@@ -521,18 +521,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     getViewport: getWorkflowDocumentViewport,
   });
 
-  const showNotice = useCallback((message: string) => {
-    if (noticeTimerRef.current) {
-      window.clearTimeout(noticeTimerRef.current);
-    }
-
-    setNotice(message);
-    noticeTimerRef.current = window.setTimeout(() => {
-      setNotice(null);
-      noticeTimerRef.current = null;
-    }, 2600);
-  }, []);
-
   const clearImageEditContextMenu = useCallback(() => {
     setImageContextMenu(null);
   }, []);
@@ -688,16 +676,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     stabilizeWorkflowImageNodeSource,
     trackAssetObjectUrl,
   });
-
-  useEffect(
-    () => () => {
-      if (noticeTimerRef.current !== null) {
-        window.clearTimeout(noticeTimerRef.current);
-        noticeTimerRef.current = null;
-      }
-    },
-    []
-  );
 
   useNodeImageActions({
     nodesRef,

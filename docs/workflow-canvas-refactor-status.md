@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 11G - Extract Canvas Shell Maintenance Hooks
+当前 Phase：Phase 11H - Extract Canvas Notice Hook
 
 当前状态：
 
@@ -76,6 +76,7 @@
 - 已抽离画布默认节点 / 连线数组和布局默认常量到 `canvas-core/workflow-canvas-defaults.ts`，包括 `initialNodes`、`initialEdges`、`DEFAULT_CANVAS_ID`、`CANVAS_LAYOUT_GAP` 和 `CODEX_RESULT_NODE_GAP`。
 - 已抽离画布视图样式 helper 到 `canvas-shell/canvas-view-constants.ts`，包括 minimap 节点颜色、grid dot 颜色、默认 viewport 和 styled edges 构建。
 - 已抽离画布视图偏好 hook 到 `canvas-shell/use-canvas-view-preferences.ts`，包括 Ctrl/⌘ 滚轮缩放监听、edge flow / minimap / theme 本地存储、撤销快捷键标签和 styled edges 计算。
+- 已抽离画布 Notice 状态和计时器 cleanup 到 `canvas-shell/use-canvas-notice.ts`，包括 `showNotice`、2600ms 自动隐藏和 unmount 清理。
 - 已抽离 redraw 结果节点定位 helper 到 `canvas-operations/redraw-result-position-helpers.ts`，包括 redraw 结果节点 gap 和发送图片到画布时的结果节点定位包装。
 - 已抽离 workflow check helper 到 `canvas-operations/workflow-check-helpers.ts`，包括运行目标判定和 validation issues 到节点 warning / ready 状态的纯数组映射。
 - 已抽离发送图片到画布 payload helper 到 `canvas-operations/send-image-to-canvas-helpers.ts`，包括可发送图片源读取和 image artifact / image params 构建。
@@ -3564,3 +3565,42 @@ Phase 8 验证结果：
 
 - 已获 Min 继续授权；下一轮进入 Phase 11H，继续审计剩余 `WorkflowCanvas.tsx` 约 1520 行。
 - Phase 11H 建议候选：优先评估菜单打开/关闭小动作、Agent 图片引用 UI 状态动作或 notice timer hook；如果牵到 Agent/provider/API、history commit、selection、overlay 或 notice 语义，继续单独 Phase 并跑完整验证。
+
+### Phase 11H - Extract Canvas Notice Hook
+
+状态：complete
+
+完成结果：
+- 新增 `src/components/workflow/canvas-shell/use-canvas-notice.ts`。
+- 将 `notice` state、`showNotice` 和 notice timer cleanup 从 `WorkflowCanvas.tsx` 迁入 `useCanvasNotice`。
+- `WorkflowCanvas.tsx` 只保留 `const { notice, showNotice } = useCanvasNotice();` 接线。
+- `showNotice` 的行为保持不变：清理上一个 timer、设置提示文案、2600ms 后隐藏、unmount 时清理未完成 timer。
+- JSX 中的 notice 渲染位置和样式保持不变。
+- `WorkflowCanvas.tsx` 不再直接持有 `noticeTimerRef` 或 `setNotice`。
+- `WorkflowCanvas.tsx` 从约 1520 行降到约 1499 行（以 Node 换行统计为准）。
+- `use-canvas-notice.ts` 当前约 33 行。
+- 未修改任何 API route。
+- 未修改 provider / model mapping / request payload semantics。
+- 未修改 Agent 文件。
+- 未修改 history / undo / redo、selection、overlay、notice 行为语义。
+
+验证结果：
+- `rg -n "noticeTimerRef|setNotice|useCanvasNotice|showNotice" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-shell\use-canvas-notice.ts` 确认 notice timer 实现位于新 hook，`WorkflowCanvas.tsx` 只保留 hook 接线和调用点。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，HTTP 200，`.react-flow` 和 `.react-flow__pane` 渲染成功，console error 为 0，`data-theme="dark"` 仍存在。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-001009`，保留最近两个保存点。
+
+下一步：
+
+- 已获 Min 继续授权；下一轮进入 Phase 11I，继续审计剩余 `WorkflowCanvas.tsx` 约 1499 行。
+- Phase 11I 建议候选：优先评估剩余菜单打开/关闭小动作或 Agent 图片引用 UI 状态动作；如果候选牵到 Agent/provider/API、history commit、selection、overlay 或 notice 语义，继续单独 Phase 并跑完整验证。
