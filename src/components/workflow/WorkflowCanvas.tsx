@@ -154,6 +154,7 @@ import {
   createCanvasSnapshotFromState,
   prepareCanvasSnapshotForApply,
 } from "./canvas-core/canvas-snapshot-controller";
+import { CANVAS_LAYOUT_GAP, CODEX_RESULT_NODE_GAP, DEFAULT_CANVAS_ID, initialEdges, initialNodes } from "./canvas-core/workflow-canvas-defaults";
 import { getWorkflowNodeSnapInput } from "./canvas-core/canvas-node-snap-input";
 import {
   IMAGE_PROMPT_BOX_MIN_HEIGHT,
@@ -194,11 +195,6 @@ import type {
   MediaInsertPayload,
 } from "./asset-history-types";
 
-const initialNodes: WorkflowCanvasNode[] = [];
-const initialEdges: WorkflowCanvasEdge[] = [];
-const DEFAULT_CANVAS_ID = "canvas_001";
-const CANVAS_LAYOUT_GAP = 72;
-const CODEX_RESULT_NODE_GAP = 76;
 async function resolveCanvasAssetSourceForWrite(node: WorkflowCanvasNode, source: CanvasAssetSource): Promise<CanvasAssetSource> {
   if (!source.url.startsWith("blob:")) return source;
 
