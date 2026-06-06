@@ -60,6 +60,7 @@ import {
 import { useNodeImageActions, type NodeImagePreviewState } from "./canvas-operations/use-node-image-actions";
 import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated-image-result-commit";
 import { collectVisualReverseImageInputs } from "./canvas-operations/visual-reverse-helpers";
+import { getImageCountForRequest } from "./canvas-operations/image-generation-request-helpers";
 import {
   blobToDataUrl,
   logWorkflowImageGenerationDiagnostics,
@@ -400,13 +401,6 @@ function getImageModelId(model: string) {
 
 function getImageModelConfigId(model: string) {
   return findApiSettingsDefaultModel("image", getImageModelId(model))?.id ?? findApiSettingsDefaultModel("image", model)?.id;
-}
-
-function getImageCountForRequest(multiplier: string) {
-  const count = Number.parseInt(multiplier, 10);
-  if (!Number.isFinite(count)) return 1;
-
-  return Math.min(Math.max(count, 1), 8);
 }
 
 const REDRAW_RESULT_NODE_GAP = 96;
