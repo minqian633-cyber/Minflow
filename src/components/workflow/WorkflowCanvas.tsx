@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   ReactFlowProvider,
   useEdgesState,
@@ -21,6 +21,7 @@ import { useAssetsPanel } from "./canvas-panels/use-assets-panel";
 import { useHistoryPanel } from "./canvas-panels/use-history-panel";
 import { useCanvasAssetHistoryActions } from "./canvas-panels/use-asset-history-actions";
 import { useCanvasSelectionActions } from "./canvas-state/use-canvas-selection-actions";
+import { useCanvasSnapshotAccessors } from "./canvas-state/use-canvas-snapshot-accessors";
 import { useCanvasGroupDragging } from "./canvas-interactions/use-canvas-group-dragging";
 import { useEdgeReferenceConsistencyWarning } from "./canvas-interactions/use-edge-reference-consistency-warning";
 import { useCanvasGroupActions } from "./canvas-interactions/use-canvas-group-actions";
@@ -112,14 +113,9 @@ import {
   createCanvasHistoryState,
   redoCanvasHistory,
   undoCanvasHistory,
-  type CanvasSelectionSnapshot,
   type CanvasSnapshot,
 } from "./canvas-history";
-import {
-  commitCanvasSnapshotHistory,
-  createCanvasSnapshotFromState,
-  prepareCanvasSnapshotForApply,
-} from "./canvas-core/canvas-snapshot-controller";
+import { commitCanvasSnapshotHistory } from "./canvas-core/canvas-snapshot-controller";
 import { CANVAS_LAYOUT_GAP, CODEX_RESULT_NODE_GAP, DEFAULT_CANVAS_ID, initialEdges, initialNodes } from "./canvas-core/workflow-canvas-defaults";
 import { getWorkflowNodeSnapInput } from "./canvas-core/canvas-node-snap-input";
 import { useCanvasObjectUrlRegistry } from "./canvas-core/use-canvas-object-url-registry";
@@ -289,64 +285,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     nodesRef, edgesRef, canvasGroupsRef, canvasAssetRefsRef, selectionRef,
   });
 
-  const createCanvasSnapshotRef = useRef(
-    (
-      snapshotNodes: WorkflowCanvasNode[],
-      snapshotEdges: WorkflowCanvasEdge[],
-      selection: CanvasSelectionSnapshot,
-      snapshotGroups?: WorkflowCanvasGroup[],
-      snapshotAssetRefs?: WorkflowCanvasAssetRef[]
-    ) =>
-      createCanvasSnapshotFromState(
-        {
-          nodes: snapshotNodes,
-          edges: snapshotEdges,
-          selection,
-          canvasGroups: canvasGroupsRef.current,
-          canvasAssetRefs: canvasAssetRefsRef.current,
-        },
-        {
-          canvasGroups: snapshotGroups,
-          canvasAssetRefs: snapshotAssetRefs,
-        }
-      )
-  );
-
-  const getCurrentCanvasSnapshot = useCallback(
-    () =>
-      createCanvasSnapshotRef.current(
-        nodesRef.current,
-        edgesRef.current,
-        selectionRef.current,
-        canvasGroupsRef.current,
-        canvasAssetRefsRef.current
-      ),
-    [canvasAssetRefsRef, canvasGroupsRef, edgesRef, nodesRef, selectionRef]
-  );
-
-  const applyCanvasSnapshot = useCallback(
-    (snapshot: CanvasSnapshot) => {
-      const {
-        snapshot: nextSnapshot,
-        canvasGroups: nextGroups,
-        canvasAssetRefs: nextAssetRefs,
-      } = prepareCanvasSnapshotForApply(snapshot);
-      nodesRef.current = nextSnapshot.nodes;
-      edgesRef.current = nextSnapshot.edges;
-      canvasGroupsRef.current = nextGroups;
-      canvasAssetRefsRef.current = nextAssetRefs;
-      selectionRef.current = nextSnapshot.selection;
-      setNodes(nextSnapshot.nodes);
-      setEdges(nextSnapshot.edges);
-      setCanvasGroups(nextGroups);
-      setCanvasAssetRefs(nextAssetRefs);
-      setSelectedGroupId((current) => (current && nextGroups.some((group) => group.id === current) ? current : null));
-      setSelectedNodeId(nextSnapshot.selection.selectedNodeId);
-      setSelectedNodeIds(nextSnapshot.selection.selectedNodeIds);
-      setSelectedEdgeIds(nextSnapshot.selection.selectedEdgeIds);
-    },
-    [canvasAssetRefsRef, canvasGroupsRef, edgesRef, nodesRef, selectionRef, setEdges, setNodes]
-  );
+  const { createCanvasSnapshotRef, getCurrentCanvasSnapshot, applyCanvasSnapshot } = useCanvasSnapshotAccessors({
+    nodesRef, edgesRef, canvasGroupsRef, canvasAssetRefsRef, selectionRef,
+    setNodes, setEdges, setCanvasGroups, setCanvasAssetRefs,
+    setSelectedGroupId, setSelectedNodeId, setSelectedNodeIds, setSelectedEdgeIds,
+  });
 
   const commitCanvasHistory = useCallback((label: string, before: CanvasSnapshot, after: CanvasSnapshot) => {
     setCanvasHistory((current) => commitCanvasSnapshotHistory(current, label, before, after));
