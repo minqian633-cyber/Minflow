@@ -63,14 +63,7 @@ import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated
 import { REDRAW_RESULT_NODE_GAP, getRedrawResultNodePosition } from "./canvas-operations/redraw-result-position-helpers";
 import { buildSendImageToCanvasImagePayload, getSendImageToCanvasSource } from "./canvas-operations/send-image-to-canvas-helpers";
 import { applyWorkflowValidationIssuesToNodes, getWorkflowCheckRunTarget } from "./canvas-operations/workflow-check-helpers";
-import { DEFAULT_VISUAL_REVERSE_PROMPT, collectVisualReverseImageInputs } from "./canvas-operations/visual-reverse-helpers";
-import {
-  buildVisualReverseFailureNode,
-  buildVisualReverseRunningNode,
-  buildVisualReverseSuccessNode,
-  buildVisualReverseTextArtifact,
-  buildVisualReverseWarningNode,
-} from "./canvas-operations/visual-reverse-payload-helpers";
+import { useVisualReverseRunner } from "./canvas-operations/use-visual-reverse-runner";
 import { getImageCountForRequest } from "./canvas-operations/image-generation-request-helpers";
 import {
   IMAGE_GENERATION_CANCEL_EVENT,
@@ -211,7 +204,6 @@ import type {
   WorkflowImageParams,
   WorkflowModal,
   WorkflowNodeParams,
-  WorkflowTextParams,
 } from "./workflow-types";
 import type {
   HistoryItem,
@@ -2356,132 +2348,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [applyCanvasSnapshot, getCurrentCanvasSnapshot, selectedNodeId]
   );
 
-  const runVisualReverse = useCallback(
-    async (node: WorkflowCanvasNode, options?: { nodes?: WorkflowCanvasNode[]; edges?: WorkflowCanvasEdge[] }) => {
-      if (node.data.kind !== "text") return;
-
-      const contextNodes = options?.nodes ?? nodes;
-      const contextEdges = options?.edges ?? edges;
-      const visualReverseInputs = collectVisualReverseImageInputs({
-        targetNode: node,
-        nodes: contextNodes,
-        edges: contextEdges,
-      });
-      if (!visualReverseInputs) return;
-
-      const { runTargetNode, resolvedImageUrls, inputArtifactIds } = visualReverseInputs;
-      const textParams = runTargetNode.data.params as WorkflowTextParams;
-      const rawPrompt = textParams.prompt.trim();
-      const originalPrompt = rawPrompt === DEFAULT_VISUAL_REVERSE_PROMPT ? "" : rawPrompt;
-      const instruction = originalPrompt || DEFAULT_VISUAL_REVERSE_PROMPT;
-      const runId = `run-${runTargetNode.id}-${Date.now()}`;
-      const startedAt = new Date().toISOString();
-
-      if (resolvedImageUrls.length === 0) {
-        const message = "视觉反推需要先接入带图片的上游节点。";
-        setNodes((current) =>
-          current.map((currentNode) =>
-            currentNode.id === runTargetNode.id ? buildVisualReverseWarningNode(currentNode) : currentNode
-          )
-        );
-        showNotice(message);
-        throw new Error(message);
-      }
-
-      setNodes((current) =>
-        current.map((currentNode) =>
-          currentNode.id === runTargetNode.id && currentNode.data.kind === "text"
-            ? buildVisualReverseRunningNode(currentNode, { inputArtifactIds, runId, startedAt })
-            : currentNode
-        )
-      );
-      showNotice("视觉反推中，正在调用推理模型。");
-
-      try {
-        const modelImageUrls = await Promise.all(resolvedImageUrls.map((url) => resolveModelImageUrl(url)));
-        const response = await fetch("/api/ai/reason", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            prompt: instruction,
-            imageUrls: modelImageUrls,
-            model: getReasoningModelId(textParams.model),
-            modelConfigId: getReasoningModelConfigId(textParams.model),
-            agentToolCall: true,
-            mock: process.env.NEXT_PUBLIC_MINFLOW_WORKFLOW_AGENT_MOCK_AI === "true",
-          }),
-        });
-        const payload = (await response.json()) as {
-          content?: unknown;
-          text?: unknown;
-          error?: unknown;
-          errorMessage?: unknown;
-        };
-        if (typeof payload.errorMessage === "string") {
-          payload.error = `[run_visual_reverse] ${payload.errorMessage}`;
-        }
-        if (typeof payload.text === "string" && typeof payload.content !== "string") {
-          payload.content = payload.text;
-        }
-
-        if (!response.ok) {
-          throw new Error(typeof payload.error === "string" ? payload.error : "视觉反推失败");
-        }
-
-        const content = typeof payload.content === "string" ? payload.content.trim() : "";
-        if (!content) {
-          throw new Error("视觉反推没有返回可用内容。");
-        }
-
-        const completedAt = new Date().toISOString();
-        const textArtifact = buildVisualReverseTextArtifact({ completedAt, node: runTargetNode });
-
-        setNodes((current) =>
-          current.map((currentNode) =>
-            currentNode.id === runTargetNode.id && currentNode.data.kind === "text"
-              ? buildVisualReverseSuccessNode(currentNode, {
-                  completedAt,
-                  content,
-                  inputArtifactIds,
-                  runId,
-                  startedAt,
-                  textArtifact,
-                })
-              : currentNode
-          )
-        );
-        showNotice("视觉反推完成。");
-        return {
-          nodeId: runTargetNode.id,
-          status: "success" as const,
-          prompt: content,
-          artifactIds: [textArtifact.id],
-        };
-      } catch (error) {
-        const message = normalizeWorkflowRunErrorMessage(error, "视觉反推失败，请稍后再试。");
-        const completedAt = new Date().toISOString();
-        setNodes((current) =>
-          current.map((currentNode) =>
-            currentNode.id === runTargetNode.id && currentNode.data.kind === "text"
-              ? buildVisualReverseFailureNode(currentNode, {
-                  completedAt,
-                  inputArtifactIds,
-                  message,
-                  originalPrompt,
-                  runId,
-                  startedAt,
-                })
-              : currentNode
-          )
-        );
-        showNotice(message);
-        throw error instanceof Error ? error : new Error(message);
-      }
-    },
-    [edges, nodes, setNodes, showNotice]
-  );
+  const { runVisualReverse } = useVisualReverseRunner({
+    nodes,
+    edges,
+    setNodes,
+    showNotice,
+    getReasoningModelId,
+    getReasoningModelConfigId,
+    normalizeWorkflowRunErrorMessage,
+    resolveModelImageUrl,
+  });
 
   const { commitGeneratedImageResult } = useGeneratedImageResultCommit({
     setNodes,
