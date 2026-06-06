@@ -21,9 +21,8 @@ import { useAssetsPanel } from "./canvas-panels/use-assets-panel";
 import { useHistoryPanel } from "./canvas-panels/use-history-panel";
 import { useCanvasAssetHistoryActions } from "./canvas-panels/use-asset-history-actions";
 import { useCanvasGroupDragging } from "./canvas-interactions/use-canvas-group-dragging";
+import { getCanvasGroupViewState } from "./canvas-interactions/canvas-group-view-helpers";
 import {
-  getGroupBounds,
-  getSelectedNodesBounds,
   getWorkflowNodeCenter,
   useCanvasGroupActions,
 } from "./canvas-interactions/use-canvas-group-actions";
@@ -908,25 +907,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     return () => window.clearTimeout(timer);
   }, [activeCropNodeId, nodes, selectedEdgeIds.length, selectedNodeIds]);
 
-  const selectedNodesBounds = useMemo(
-    () => (selectedNodeIds.length >= 2 && !selectedGroupId ? getSelectedNodesBounds(nodes, selectedNodeIds, getWorkflowNodeSnapInput) : null),
-    [nodes, selectedGroupId, selectedNodeIds]
-  );
-  const groupViews = useMemo(
-    () =>
-      canvasGroups.flatMap((group) => {
-        const bounds = getGroupBounds(group, nodes, getWorkflowNodeSnapInput);
-        return bounds ? [{ group, bounds }] : [];
-      }),
-    [canvasGroups, nodes]
-  );
-  const selectedGroup = useMemo(
-    () => canvasGroups.find((group) => group.id === selectedGroupId) ?? null,
-    [canvasGroups, selectedGroupId]
-  );
-  const selectedGroupBounds = useMemo(
-    () => (selectedGroup ? getGroupBounds(selectedGroup, nodes, getWorkflowNodeSnapInput) : null),
-    [nodes, selectedGroup]
+  const { selectedNodesBounds, groupViews, selectedGroup, selectedGroupBounds } = useMemo(
+    () => getCanvasGroupViewState({ canvasGroups, nodes, selectedNodeIds, selectedGroupId, getNodeSnapInput: getWorkflowNodeSnapInput }),
+    [canvasGroups, nodes, selectedGroupId, selectedNodeIds]
   );
 
   const { closeImageContextMenu, handleCanvasContextMenu } = useImageContextMenuActions({
