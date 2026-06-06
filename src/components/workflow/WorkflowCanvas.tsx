@@ -94,6 +94,7 @@ import { workflowCanvasNodeTypes } from "./canvas-shell/WorkflowNodeTypes";
 import { DEFAULT_CANVAS_VIEWPORT } from "./canvas-shell/canvas-view-constants";
 import { useCanvasNotice } from "./canvas-shell/use-canvas-notice";
 import { useCanvasNodeViewState } from "./canvas-shell/use-canvas-node-view-state";
+import { useCanvasRuntimeRefs } from "./canvas-shell/use-canvas-runtime-refs";
 import { useCanvasShellUiActions } from "./canvas-shell/use-canvas-shell-ui-actions";
 import { useCanvasViewPreferences } from "./canvas-shell/use-canvas-view-preferences";
 import { useCanvasViewportActions } from "./canvas-shell/use-canvas-viewport-actions";
@@ -222,21 +223,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [nodeImagePreview, setNodeImagePreview] = useState<NodeImagePreviewState | null>(null);
   const [workflowName, setWorkflowName] = useState("Untitled");
   const { notice, showNotice } = useCanvasNotice();
-  const canvasRootRef = useRef<HTMLDivElement | null>(null);
-  const workflowIdRef = useRef("local-workflow");
-  const pendingCodexReferenceNodeIdsRef = useRef<string[]>([]);
-  const codexGenerationBeforeSnapshotByPlaceholderRef = useRef(new globalThis.Map<string, CanvasSnapshot>());
-  const nodesRef = useRef<WorkflowCanvasNode[]>(initialNodes);
-  const edgesRef = useRef<WorkflowCanvasEdge[]>(initialEdges);
-  const canvasGroupsRef = useRef<WorkflowCanvasGroup[]>([]);
-  const canvasAssetRefsRef = useRef<WorkflowCanvasAssetRef[]>([]);
-  const selectionRef = useRef<CanvasSelectionSnapshot>({
-    selectedNodeId: null,
-    selectedNodeIds: [],
-    selectedEdgeIds: [],
-  });
-  const skipNextPaneClickRef = useRef(false);
-  const imageGenerationControllersRef = useRef<globalThis.Map<string, AbortController>>(new globalThis.Map());
+  const {
+    canvasRootRef, workflowIdRef, pendingCodexReferenceNodeIdsRef, codexGenerationBeforeSnapshotByPlaceholderRef,
+    nodesRef, edgesRef, canvasGroupsRef, canvasAssetRefsRef,
+    selectionRef, skipNextPaneClickRef, imageGenerationControllersRef,
+  } = useCanvasRuntimeRefs();
   const { trackObjectUrl: trackAssetObjectUrl } = useCanvasObjectUrlRegistry();
 
   const {
@@ -294,19 +285,19 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
   useEffect(() => {
     nodesRef.current = nodes;
-  }, [nodes]);
+  }, [nodes, nodesRef]);
 
   useEffect(() => {
     edgesRef.current = edges;
-  }, [edges]);
+  }, [edges, edgesRef]);
 
   useEffect(() => {
     canvasGroupsRef.current = canvasGroups;
-  }, [canvasGroups]);
+  }, [canvasGroups, canvasGroupsRef]);
 
   useEffect(() => {
     canvasAssetRefsRef.current = canvasAssetRefs;
-  }, [canvasAssetRefs]);
+  }, [canvasAssetRefs, canvasAssetRefsRef]);
 
   useEffect(() => {
     selectionRef.current = {
@@ -314,7 +305,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       selectedNodeIds,
       selectedEdgeIds,
     };
-  }, [selectedEdgeIds, selectedNodeId, selectedNodeIds]);
+  }, [selectedEdgeIds, selectedNodeId, selectedNodeIds, selectionRef]);
 
   const createCanvasSnapshotRef = useRef(
     (
@@ -348,7 +339,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         canvasGroupsRef.current,
         canvasAssetRefsRef.current
       ),
-    []
+    [canvasAssetRefsRef, canvasGroupsRef, edgesRef, nodesRef, selectionRef]
   );
 
   const applyCanvasSnapshot = useCallback(
@@ -372,7 +363,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       setSelectedNodeIds(nextSnapshot.selection.selectedNodeIds);
       setSelectedEdgeIds(nextSnapshot.selection.selectedEdgeIds);
     },
-    [setEdges, setNodes]
+    [canvasAssetRefsRef, canvasGroupsRef, edgesRef, nodesRef, selectionRef, setEdges, setNodes]
   );
 
   const commitCanvasHistory = useCallback((label: string, before: CanvasSnapshot, after: CanvasSnapshot) => {
@@ -512,7 +503,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
       return preparedAttachments;
     },
-    [setNodes]
+    [nodesRef, setNodes]
   );
 
   const { createDocument } = useWorkflowDocumentBuilder({
@@ -648,7 +639,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       setNodes(nextNodes);
       return stableSource;
     },
-    [setNodes]
+    [nodesRef, setNodes]
   );
 
   const { insertMediaNodeToCanvas, sendImageNodeToCanvas } = useCanvasImageInsertActions({

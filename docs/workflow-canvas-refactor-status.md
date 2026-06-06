@@ -3827,3 +3827,43 @@ Phase 8 验证结果：
 下一步：
 - 已获 Min 睡前继续授权；下一轮进入 Phase 11O 前先审计剩余 `WorkflowCanvas.tsx` 约 1432 行。
 - Phase 11O 建议候选：优先评估 Agent 图片引用相关块能否按“UI-only view/adaptor state”边界拆出；如果会改变 Agent 语义、provider/model mapping、history commit、selection 或 overlay 行为，则停止并只汇报风险，不硬拆。
+
+### Phase 11O - Extract Canvas Runtime Refs
+
+状态：complete
+
+本阶段白名单：
+- `src/components/workflow/WorkflowCanvas.tsx`
+- `src/components/workflow/canvas-shell/use-canvas-runtime-refs.ts`
+- `docs/workflow-canvas-refactor-status.md`
+
+完成结果：
+- 把 `WorkflowCanvas.tsx` 中的运行期 ref 初始化迁入 `useCanvasRuntimeRefs`。
+- 保持 `canvasRootRef`、`workflowIdRef`、节点/连线/分组/资产/selection refs、Codex placeholder snapshot refs 和 image generation controller refs 的初始值不变。
+- 不移动任何 `.current` 读写、不改 snapshot/history/selection/overlay/notice 行为。
+- `WorkflowCanvas.tsx` 继续保留 ref 同步 effect 和 snapshot/history 调度入口，本阶段只迁移 ref 容器初始化。
+- 因自定义 hook 返回的 ref 不会被 `react-hooks/exhaustive-deps` 自动识别为稳定 ref，已补齐相关依赖数组；ref 对象本身保持稳定，行为不变。
+- `WorkflowCanvas.tsx` 从约 1432 行降到约 1423 行（以 Node 换行统计为准）。
+- `use-canvas-runtime-refs.ts` 当前约 39 行。
+- 未修改 Agent/provider/API route/model mapping/request payload semantics。
+- 未修改 history / undo / redo、selection、overlay、notice 行为语义。
+
+验证结果：
+- `rg -n "useCanvasRuntimeRefs|const .*Ref = useRef|useRef<|canvasRootRef|workflowIdRef|pendingCodexReferenceNodeIdsRef|codexGenerationBeforeSnapshotByPlaceholderRef|imageGenerationControllersRef" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-shell\use-canvas-runtime-refs.ts` 确认运行期 ref 初始化位于新 hook，`WorkflowCanvas.tsx` 只保留 hook 接线和 `createCanvasSnapshotRef`。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，HTTP 200，`.react-flow` 和 `.react-flow__pane` 渲染成功，`data-theme="dark"` 存在，console error 为 0。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-013246`，保留最近两个保存点。
+
+下一步：
+- 已获 Min 睡前继续授权；下一轮进入 Phase 11P 前先检查工作区干净并创建保存点。
+- Phase 11P 建议候选：继续沿 runtime refs 方向，把节点/连线/分组/资产/selection 的 ref 同步 effects 收进 `useCanvasRuntimeRefs` 或同目录小 hook；仍然不动 Agent/provider/model mapping/history commit 语义。
