@@ -110,6 +110,8 @@ import {
   normalizeWorkflowRunErrorMessage,
 } from "./canvas-operations/workflow-run-state-helpers";
 import {
+  collectDetailPageScreenImageInputs,
+  collectDetailPageStitchImageInputs,
   createLongImageStitchCanvasNode,
   isDetailPageScreenNode,
   isDetailPageStitchNode,
@@ -2508,16 +2510,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       const runId = `run-${runTargetNode.id}-${Date.now()}`;
       const startedAt = new Date().toISOString();
       const nodeById = new globalThis.Map(contextNodes.map((currentNode) => [currentNode.id, currentNode]));
-      const productImageUrls = detailConfig.productNodeIds
-        .map((nodeId) => getImageUrlFromCanvasNode(nodeById.get(nodeId)))
-        .filter((url): url is string => Boolean(url));
-      const referenceImages = Array.from(new Set([...productImageUrls, ...detailConfig.productImageUrls]));
-      const posterImageUrl =
-        detailConfig.screenIndex > 1 && detailConfig.posterNodeId
-          ? getImageUrlFromCanvasNode(nodeById.get(detailConfig.posterNodeId))
-          : "";
-      if (posterImageUrl) referenceImages.push(posterImageUrl);
-      const inputArtifactIds = detailConfig.productNodeIds;
+      const { referenceImages, inputArtifactIds } = collectDetailPageScreenImageInputs({
+        config: detailConfig,
+        nodeById,
+        getImageUrl: getImageUrlFromCanvasNode,
+      });
 
       if (referenceImages.length === 0) {
         const message = "通用一键详情页需要先引用至少一张产品白底图。";
@@ -2639,25 +2636,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       const runId = `run-${runTargetNode.id}-${Date.now()}`;
       const startedAt = new Date().toISOString();
       const nodeById = new globalThis.Map(contextNodes.map((currentNode) => [currentNode.id, currentNode]));
-      const upstreamEdges = contextEdges
-        .map((edge, index) => ({ edge, index }))
-        .filter(({ edge }) => edge.target === runTargetNode.id)
-        .sort((left, right) => {
-          const leftNode = nodeById.get(left.edge.source);
-          const rightNode = nodeById.get(right.edge.source);
-          const topDelta = (leftNode?.position.y ?? 0) - (rightNode?.position.y ?? 0);
-          if (Math.abs(topDelta) > 1) return topDelta;
-
-          const leftDelta = (leftNode?.position.x ?? 0) - (rightNode?.position.x ?? 0);
-          if (Math.abs(leftDelta) > 1) return leftDelta;
-
-          return left.index - right.index;
-        })
-        .map(({ edge }) => edge);
-      const upstreamImageUrls = upstreamEdges
-        .map((edge) => getImageUrlFromCanvasNode(nodeById.get(edge.source)))
-        .filter((url): url is string => Boolean(url));
-      const inputArtifactIds = upstreamEdges.map((edge) => edge.source);
+      const { upstreamImageUrls, inputArtifactIds } = collectDetailPageStitchImageInputs({
+        edges: contextEdges,
+        nodeById,
+        targetNodeId: runTargetNode.id,
+        getImageUrl: getImageUrlFromCanvasNode,
+      });
 
       if (upstreamImageUrls.length === 0) {
         const message = "没有找到可拼接的上游详情页图片。请先生成上游图片节点。";

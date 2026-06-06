@@ -4,7 +4,7 @@ import {
   DETAIL_PAGE_SCREEN_WORKFLOW_ROLE,
   DETAIL_PAGE_STITCH_WORKFLOW_ROLE,
 } from "../workflow-detail-page-template";
-import type { WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
+import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 
 export type DetailPageScreenConfig = {
   screenIndex: number;
@@ -66,6 +66,67 @@ export function readDetailPageScreenConfig(node: WorkflowCanvasNode): DetailPage
     productNodeIds,
     productImageUrls,
     posterNodeId: typeof raw.posterNodeId === "string" && raw.posterNodeId.trim() ? raw.posterNodeId.trim() : undefined,
+  };
+}
+
+type DetailPageImageUrlResolver = (node: WorkflowCanvasNode | undefined) => string;
+
+export function collectDetailPageScreenImageInputs(input: {
+  config: DetailPageScreenConfig;
+  getImageUrl: DetailPageImageUrlResolver;
+  nodeById: ReadonlyMap<string, WorkflowCanvasNode>;
+}): {
+  inputArtifactIds: string[];
+  referenceImages: string[];
+} {
+  const productImageUrls = input.config.productNodeIds
+    .map((nodeId) => input.getImageUrl(input.nodeById.get(nodeId)))
+    .filter((url): url is string => Boolean(url));
+  const referenceImages = Array.from(new Set([...productImageUrls, ...input.config.productImageUrls]));
+  const posterImageUrl =
+    input.config.screenIndex > 1 && input.config.posterNodeId
+      ? input.getImageUrl(input.nodeById.get(input.config.posterNodeId))
+      : "";
+  if (posterImageUrl) referenceImages.push(posterImageUrl);
+
+  return {
+    inputArtifactIds: input.config.productNodeIds,
+    referenceImages,
+  };
+}
+
+export function collectDetailPageStitchImageInputs(input: {
+  edges: WorkflowCanvasEdge[];
+  getImageUrl: DetailPageImageUrlResolver;
+  nodeById: ReadonlyMap<string, WorkflowCanvasNode>;
+  targetNodeId: string;
+}): {
+  inputArtifactIds: string[];
+  upstreamImageUrls: string[];
+} {
+  const upstreamEdges = input.edges
+    .map((edge, index) => ({ edge, index }))
+    .filter(({ edge }) => edge.target === input.targetNodeId)
+    .sort((left, right) => {
+      const leftNode = input.nodeById.get(left.edge.source);
+      const rightNode = input.nodeById.get(right.edge.source);
+      const topDelta = (leftNode?.position.y ?? 0) - (rightNode?.position.y ?? 0);
+      if (Math.abs(topDelta) > 1) return topDelta;
+
+      const leftDelta = (leftNode?.position.x ?? 0) - (rightNode?.position.x ?? 0);
+      if (Math.abs(leftDelta) > 1) return leftDelta;
+
+      return left.index - right.index;
+    })
+    .map(({ edge }) => edge);
+  const upstreamImageUrls = upstreamEdges
+    .map((edge) => input.getImageUrl(input.nodeById.get(edge.source)))
+    .filter((url): url is string => Boolean(url));
+  const inputArtifactIds = upstreamEdges.map((edge) => edge.source);
+
+  return {
+    inputArtifactIds,
+    upstreamImageUrls,
   };
 }
 
