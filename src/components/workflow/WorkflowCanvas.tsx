@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
-  addEdge,
   ReactFlowProvider,
   useEdgesState,
   useNodesState,
@@ -11,7 +10,7 @@ import {
   type NodeMouseHandler,
 } from "@xyflow/react";
 import LeftDock from "./LeftDock";
-import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
+import AddNodeMenu from "./AddNodeMenu";
 import { AddCanvasAssetsDialog } from "./canvas-panels/AddCanvasAssetsDialog";
 import { useCanvasAssetCreationDialog } from "./canvas-panels/use-canvas-asset-creation-dialog";
 import { useCanvasPersistence } from "./canvas-persistence/use-canvas-persistence";
@@ -40,6 +39,7 @@ import { useImageEditModeActions } from "./canvas-operations/use-image-edit-mode
 import { useImageCropRunner } from "./canvas-operations/use-image-crop-runner";
 import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-runner";
 import { useImageGenerationRunner } from "./canvas-operations/use-image-generation-runner";
+import { useAddNodeActions } from "./canvas-operations/use-add-node-actions";
 import { useCanvasImageInsertActions } from "./canvas-operations/use-canvas-image-insert-actions";
 import { useCodexApiImageGenerationRunner } from "./canvas-operations/use-codex-api-image-generation-runner";
 import { useCodexGeneratedImageInsertActions } from "./canvas-operations/use-codex-generated-image-insert-actions";
@@ -88,7 +88,6 @@ import {
   normalizeWorkflowRunErrorMessage,
 } from "./canvas-operations/workflow-run-state-helpers";
 import {
-  createLongImageStitchCanvasNode,
   isDetailPageScreenNode,
   isDetailPageStitchNode,
 } from "./canvas-operations/detail-page-generation-helpers";
@@ -118,10 +117,7 @@ import { resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapter
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsTab } from "@/lib/api-settings-defaults";
 import { createCodexDiagnosticTraceId, logCodexDiagnostic } from "@/lib/codex-sidecar/codex-diagnostics";
 import { assetService } from "./asset-history-service";
-import {
-  buildWorkflowDocument,
-  createWorkflowNode,
-} from "./workflow-data";
+import { buildWorkflowDocument } from "./workflow-data";
 import { applyWorkflowImageStableSourceToNode, ensureWorkflowImageStableSourceUrl } from "./workflow-image-source";
 import {
   createCanvasHistoryState,
@@ -143,9 +139,6 @@ import {
   shouldTrackNodeParamsHistory,
 } from "./canvas-core/workflow-node-param-helpers";
 import {
-  createWorkflowNodeReference,
-  ensureReferenceForEdge,
-  upsertWorkflowNodeReference,
   validateEdgeReferenceConsistency,
 } from "./workflow-reference-sync";
 import type {
@@ -989,55 +982,14 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     }
   }, [edges, nodes]);
 
-  const addNodeAtScreenPoint = useCallback(
-    (kind: AddNodeMenuAction, screenPoint?: { x: number; y: number }, referenceSourceId?: string) => {
-      const point = screenPoint ?? {
-        x: window.innerWidth / 2,
-        y: Math.max(160, window.innerHeight / 2 - 190),
-      };
-      const position = reactFlow.screenToFlowPosition({ x: point.x, y: point.y });
-      const before = getCurrentCanvasSnapshot();
-      const currentNodes = before.nodes;
-      let nextEdges = before.edges;
-      const baseNode =
-        kind === "detail-page-stitch"
-          ? createLongImageStitchCanvasNode(position, currentNodes.length)
-          : createWorkflowNode(kind, position, currentNodes.length);
-      const sourceNode = referenceSourceId ? currentNodes.find((node) => node.id === referenceSourceId) : null;
-      const sourceReference = sourceNode ? createWorkflowNodeReference(sourceNode) : null;
-      const nodeWithReference = sourceReference ? upsertWorkflowNodeReference(baseNode, sourceReference) : baseNode;
-      const nextNode: WorkflowCanvasNode = { ...nodeWithReference, selected: true };
-      let nextNodes: WorkflowCanvasNode[] = [...currentNodes.map((node) => ({ ...node, selected: false })), nextNode];
-
-      if (referenceSourceId) {
-        const nextEdge: WorkflowCanvasEdge = {
-          id: `edge-${referenceSourceId}-${nextNode.id}-${Date.now()}`,
-          source: referenceSourceId,
-          sourceHandle: "right",
-          target: nextNode.id,
-          targetHandle: "left",
-          type: "workflow",
-          animated: false,
-        };
-        nextEdges = addEdge(nextEdge, nextEdges);
-        nextNodes = ensureReferenceForEdge(nextNodes, nextEdge);
-      }
-
-      applyCanvasStateChange(
-        "新增节点",
-        createCanvasSnapshotRef.current(nextNodes, nextEdges, {
-          selectedNodeId: nextNode.id,
-          selectedNodeIds: [nextNode.id],
-          selectedEdgeIds: [],
-        }),
-        before
-      );
-
-      setAddMenuPosition(null);
-      setReferenceMenu(null);
-    },
-    [applyCanvasStateChange, getCurrentCanvasSnapshot, reactFlow]
-  );
+  const { addNodeAtScreenPoint } = useAddNodeActions({
+    createCanvasSnapshotRef,
+    getCurrentCanvasSnapshot,
+    applyCanvasStateChange,
+    screenToFlowPosition: reactFlow.screenToFlowPosition,
+    setAddMenuPosition,
+    setReferenceMenu,
+  });
 
   const {
     imageInputRef,

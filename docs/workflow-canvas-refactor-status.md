@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 10Z - Extract Canvas Selection Actions
+当前 Phase：Phase 11A - Extract Add Node Actions
 
 当前状态：
 
@@ -85,6 +85,7 @@
 - 已抽离画布图片聚焦动作到 `canvas-interactions/use-canvas-image-focus-actions.ts`，包括图片节点居中聚焦和 Agent 图片附件到画布节点的匹配 / 选择 / 聚焦入口。
 - 已抽离画布空白点击动作到 `canvas-interactions/use-pane-click-actions.ts`，包括 skip pane click、编辑态选择保留、双击新增菜单、Agent 图片引用清理、redraw mode 清理和 modal/menu/context-menu 清理入口。
 - 已抽离画布 selection state action 到 `canvas-state/use-canvas-selection-actions.ts`，包括 selection ref、selected node/edge ids、focused node id、selected group 清理和 node/edge selected 标记同步。
+- 已抽离新增节点动作到 `canvas-operations/use-add-node-actions.ts`，包括默认落点、详情页长图拼接节点创建、普通节点创建、可选引用连线、上游引用同步、history commit 和新增菜单关闭。
 - 已抽离详情页单屏生成 / 长图拼接 running / failure node payload helper 到 `canvas-operations/detail-page-result-payload-helpers.ts`。
 - `WorkflowCanvas.tsx` 仍保留当前 document 创建入口和画布业务动作。
 - `WorkflowCanvas.tsx` 仍保留资产拖放 wrapper，用于区分资产 payload 和图片文件 drop；资产 / 历史 modal 动作仍归 `useCanvasAssetHistoryActions`。
@@ -121,6 +122,7 @@
 - `WorkflowCanvas.tsx` 不再直接导入 `redraw-command-executor` 或持有 redraw 结果节点定位包装，只保留 redraw result position helper 导入和调用点。
 - `WorkflowCanvas.tsx` 不再直接持有 workflow check 运行目标判定、`validateWorkflow`、validation issues 到节点状态高亮的数组映射、runner 调用 warning 包装或 notice 文案，只保留 `useWorkflowCheckActions` 接线和 `onRunCheck` 使用点。
 - `WorkflowCanvas.tsx` 不再直接持有图片节点聚焦居中、Agent 图片附件 nodeId / placeholderId / artifactId / imageUrl 匹配或找不到图片 notice 文案，只保留 `useCanvasImageFocusActions` 接线和调用点。
+- `WorkflowCanvas.tsx` 不再直接持有新增节点创建、引用节点创建、引用连线创建或 `"新增节点"` history commit 实现细节，只保留 `useAddNodeActions` 接线和菜单调用点。
 - `WorkflowCanvas.tsx` 不再直接持有发送图片到画布或插入媒体图片节点的 action 实现细节，只保留 `useCanvasImageInsertActions` 接线。
 - `WorkflowCanvas.tsx` 不再直接持有 Codex sidecar 生成图落画布时的图片加载、稳定化、asset fallback、artifact / node data / image params / run history payload 构建、historyService 写入、edge、history commit、selection、notice 和视口居中，只保留 `useCodexGeneratedImageInsertActions` 接线。
 - `WorkflowCanvas.tsx` 不再直接持有 Codex API 出图的 `/api/ai/image` 请求、参考图解析、图片稳定化、asset fallback、generated result / artifact、placeholder success node payload、historyService 写入、history commit、selection、notice、失败恢复或视口居中，只保留 `useCodexApiImageGenerationRunner` 接线。
@@ -137,7 +139,7 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 1993 行（以 Node 换行统计为准）。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 1945 行（以 Node 换行统计为准）。
 - `src/components/workflow/WorkflowNode.tsx` 当前约 1059 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-shell/CanvasTopBar.tsx` 当前约 997 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
@@ -176,6 +178,7 @@
 - `src/components/workflow/canvas-operations/use-image-outpaint-runner.ts` 当前约 238 行。
 - `src/components/workflow/canvas-operations/use-image-redraw-runner.ts` 当前约 405 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-operations/use-image-edit-mode-actions.ts` 当前约 157 行。
+- `src/components/workflow/canvas-operations/use-add-node-actions.ts` 当前约 106 行。
 - `src/components/workflow/canvas-operations/use-image-generation-runner.ts` 当前约 476 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-operations/image-generation-request-helpers.ts` 当前约 6 行。
 - `src/components/workflow/canvas-operations/workflow-node-event-contracts.ts` 当前约 73 行。
@@ -208,13 +211,13 @@
 
 ## Current Phase Whitelist
 
-Phase 10Z 允许修改：
+Phase 11A 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-state/use-canvas-selection-actions.ts`
+- `src/components/workflow/canvas-operations/use-add-node-actions.ts`
 
-Phase 10Z 禁止修改：
+Phase 11A 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
@@ -242,37 +245,37 @@ Phase 10Z 禁止修改：
 
 ## Current Phase Acceptance
 
-Phase 10Z 完成标准：
+Phase 11A 完成标准：
 
-- 新增 `canvas-state/use-canvas-selection-actions.ts`，承载 `applyCanvasSelectionState`。
-- `WorkflowCanvas.tsx` 只保留 `useCanvasSelectionActions` 接线和下游 hook 参数传递。
-- selection ref、selected node/edge ids、focused node id、selected group 清理和 node/edge selected 标记同步顺序保持不变。
-- 不修改 `canvas-selection.ts` helper 语义。
+- 新增 `canvas-operations/use-add-node-actions.ts`，承载 `addNodeAtScreenPoint`。
+- `WorkflowCanvas.tsx` 只保留 `useAddNodeActions` 接线和 `EmptyState` / `AddNodeMenu` 调用点。
+- 默认屏幕落点、`screenToFlowPosition`、详情页长图拼接节点创建、普通节点创建、可选引用来源查找、引用 upsert、引用连线创建、`ensureReferenceForEdge` 同步和 `"新增节点"` history label 保持不变。
+- 新增节点后的 selection snapshot、清空 add menu / reference menu 的顺序保持不变。
 - 不修改任何 API route，不改 provider / model mapping / request payload semantics。
 - 不改变 `setNodes`、history、selection、overlay、notice 行为语义。
 - 不修改 history / undo / redo、selection、overlay、notice 行为。
 - 不修改 Agent 文件 / provider / API route。
-- Phase 10Z 验证通过。
+- Phase 11A 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 11A - Reassess Remaining Canvas Shell Actions（已获继续授权，除非触发停止条件）
+下一 Phase：Phase 11B - Reassess Remaining Canvas Shell Actions（已获继续授权，除非触发停止条件）
 
 目标：
 
 - 继续从 closeout 记录的剩余大块中按小 Phase 拆分。
-- 继续审计 `WorkflowCanvas.tsx` 剩余约 1990 行，优先找仍然成块的非 Agent / 非 provider / 非 API route 的 canvas action 或纯 helper。
+- 继续审计 `WorkflowCanvas.tsx` 剩余约 1945 行，优先找仍然成块的非 Agent / 非 provider / 非 API route 的 canvas action 或纯 helper。
 - 不触碰 Agent / provider / API。
 
 下一轮候选方向：
 
 - 优先重新评估剩余 `WorkflowCanvas.tsx` 壳子动作，先区分“可打包的小纯 helper”和“必须单独 phase 的高耦合 action”。
-- pane click 和 selection state action 已单独抽离；下一轮继续从剩余 shell 动作中找可拆边界。
+- add node、pane click 和 selection state action 已单独抽离；下一轮继续从剩余 shell 动作中找可拆边界。
 - 如果下一块牵到 API payload、history commit、selection、notice 或 overlay，继续按高风险单独 phase 处理，并做浏览器烟测。
 - 若候选链路牵到 fetch / API、asset upload/storage、history commit、selection 或 notice，则只拆纯对象构建，其他行为留在 `WorkflowCanvas.tsx`。
 - 若候选 helper 牵到 API/provider/fetch、history 语义或 selection / overlay / notice 行为，立即停止并缩小范围。
 
-Phase 10Z 已运行验证：
+Phase 11A 已运行验证：
 
 ```bash
 git diff --check
@@ -3250,3 +3253,41 @@ Phase 8 验证结果：
 
 - 已获 Min 继续授权；下一轮进入 Phase 11A，继续审计剩余 `WorkflowCanvas.tsx` 约 1990 行。
 - Phase 11A 建议候选：继续找非 Agent / 非 provider / 非 API route 的剩余 shell 动作；优先评估 `addNodeAtScreenPoint`、节点参数更新 / prompt box 高度或菜单清理类小 helper 是否能按风险拆分。
+
+### Phase 11A - Extract Add Node Actions
+
+状态：complete
+
+完成结果：
+- 新增 `src/components/workflow/canvas-operations/use-add-node-actions.ts`。
+- 将 `addNodeAtScreenPoint` 从 `WorkflowCanvas.tsx` 迁入 `useAddNodeActions`。
+- 默认屏幕落点、`screenToFlowPosition`、详情页长图拼接节点创建、普通节点创建、可选引用来源查找、引用 upsert、引用连线创建和 `ensureReferenceForEdge` 同步保持不变。
+- `"新增节点"` history label、新节点 selection snapshot、关闭 add menu / reference menu 的顺序保持不变。
+- `WorkflowCanvas.tsx` 只保留 `useAddNodeActions` 接线和 `EmptyState` / `AddNodeMenu` 的调用点。
+- `WorkflowCanvas.tsx` 从约 1993 行降到约 1945 行（以 Node 换行统计为准）。
+- `use-add-node-actions.ts` 当前约 106 行。
+- 未修改任何 API route。
+- 未修改 provider / model mapping / request payload semantics。
+- 未修改 Agent 文件。
+- 未修改 history / undo / redo、selection、overlay、notice 行为语义。
+
+验证结果：
+- `rg -n "addEdge|AddNodeMenuAction|createWorkflowNode\(|createLongImageStitchCanvasNode|createWorkflowNodeReference|upsertWorkflowNodeReference|ensureReferenceForEdge|useAddNodeActions|addNodeAtScreenPoint" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-operations\use-add-node-actions.ts` 确认新增节点实现位于新 hook，`WorkflowCanvas.tsx` 只保留接线和调用点。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，`.react-flow` 和 `.react-flow__pane` 渲染成功，console error 为 0。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260606-224222`，保留最近两个保存点。
+
+下一步：
+
+- 已获 Min 继续授权；下一轮进入 Phase 11B，继续审计剩余 `WorkflowCanvas.tsx` 约 1945 行。
+- Phase 11B 建议候选：优先评估节点参数更新 / prompt box 高度更新、资产 drop wrapper 或菜单清理类小块；凡是牵到 history commit、selection、notice、overlay 或 fetch/API 的，继续单独 Phase。
