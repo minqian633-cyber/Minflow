@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 10O - Extract Detail Page Input Collection Helpers
+当前 Phase：Phase 10P - Extract Detail Page Generation Runner
 
 当前状态：
 
@@ -88,8 +88,8 @@
 - `WorkflowCanvas.tsx` 不再直接持有 active image edit context active state 映射细节，只保留 image edit helper 导入和 `WorkflowRedrawProvider` value 接线。
 - `WorkflowCanvas.tsx` 不再直接持有 Visual Reverse 上游图片引用收集细节；`/api/ai/reason` 请求主流程仍留在原处。
 - `WorkflowCanvas.tsx` 不再直接持有 Visual Reverse warning / running / success / failure node payload 构建，只保留输入收集、`/api/ai/reason` 请求、`setNodes`、notice 和错误抛出。
-- `WorkflowCanvas.tsx` 不再直接持有详情页屏幕配置读取、长图拼接节点创建、详情页单屏生成 / 长图拼接输入收集或 running / failure node payload 构建细节；详情页生成 / 拼接 fetch 主流程仍留在原处。
-- `WorkflowCanvas.tsx` 不再直接持有模型参考图压缩、blob/data URL 转换、像素锁定源图读取或图片生成诊断日志实现细节；API 出图、Visual Reverse、详情页生成 / 拼接请求主流程仍留在原处。
+- `WorkflowCanvas.tsx` 不再直接持有详情页屏幕配置读取、详情页单屏生成 / 长图拼接输入收集、running / failure node payload 构建或详情页生成 / 拼接 fetch 主流程；这些细节已迁入详情页 operation runner。
+- `WorkflowCanvas.tsx` 不再直接持有模型参考图压缩、blob/data URL 转换、像素锁定源图读取或图片生成诊断日志实现细节；API 出图和 Visual Reverse 请求主流程仍留在原处，详情页生成 / 拼接请求主流程已迁入专属 runner hook。
 - `WorkflowCanvas.tsx` 不再直接持有节点吸附尺寸计算细节，只保留 `getWorkflowNodeSnapInput` 调用点。
 - `WorkflowCanvas.tsx` 不再直接持有图片节点右键菜单打开 / 关闭动作实现细节，只保留 image context menu hook 接线和菜单 JSX。
 - `WorkflowCanvas.tsx` 不再直接持有节点运行结果 helper 实现细节，只保留 helper 导入、调用点和传给既有 runner 的参数。
@@ -173,6 +173,7 @@
 - `src/components/workflow/canvas-operations/codex-canvas-image-event-helpers.ts` 当前约 9 行。
 - `src/components/workflow/canvas-operations/detail-page-generation-helpers.ts` 当前约 157 行。
 - `src/components/workflow/canvas-operations/detail-page-result-payload-helpers.ts` 当前约 129 行。
+- `src/components/workflow/canvas-operations/use-detail-page-generation-runner.ts` 当前约 304 行。
 - `src/components/workflow/canvas-operations/model-reference-image-helpers.ts` 当前约 214 行。
 - `src/components/workflow/canvas-operations/workflow-node-result-helpers.ts` 当前约 31 行。
 - `src/components/workflow/canvas-operations/codex-reference-image-helpers.ts` 当前约 18 行。
@@ -186,13 +187,13 @@
 
 ## Current Phase Whitelist
 
-Phase 10O 允许修改：
+Phase 10P 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-operations/detail-page-generation-helpers.ts`
+- `src/components/workflow/canvas-operations/use-detail-page-generation-runner.ts`
 
-Phase 10O 禁止修改：
+Phase 10P 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
@@ -219,35 +220,35 @@ Phase 10O 禁止修改：
 
 ## Current Phase Acceptance
 
-Phase 10O 完成标准：
+Phase 10P 完成标准：
 
-- `detail-page-generation-helpers.ts` 承载详情页单屏生成引用图收集和长图拼接上游连线排序 / 图片 URL 收集。
-- `WorkflowCanvas.tsx` 只保留 helper 导入和详情页生成 / 拼接的 run 调度、fetch、`commitGeneratedImageResult`、`setNodes`、notice 和错误抛出。
-- 详情页单屏生成 reference image 去重 / poster 追加顺序、长图拼接上游排序、inputArtifactIds 和错误提示触发条件保持不变。
-- 不移动任何 fetch，不新增或修改 `/api/*` 请求主流程。
-- 不移动参考图解析、`commitGeneratedImageResult`、`setNodes`、notice、错误归一化或错误抛出。
+- 新增 `use-detail-page-generation-runner.ts`，承载详情页单屏生成和长图拼接 runner。
+- `WorkflowCanvas.tsx` 只保留 `useDetailPageGenerationRunner` 接线，不再直接持有 `/api/generate-screen` 或 `/api/workflow/long-image-stitch` fetch 主流程。
+- `/api/generate-screen` 和 `/api/workflow/long-image-stitch` 的请求路径、请求体字段、响应解析、错误文案、notice 和 result commit 语义保持不变。
+- 不修改任何 API route，不改 provider / model mapping / request payload semantics。
+- 不改变 `commitGeneratedImageResult`、`setNodes`、history、selection、overlay、notice 行为语义。
 - 不修改 history / undo / redo、selection、overlay、notice 行为。
 - 不触碰 Agent / provider / API route。
-- Phase 10O 验证通过。
+- Phase 10P 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 10P - Decide Remaining Detail Page Runner Boundary（待 Min 确认或继续授权）
+下一 Phase：Phase 10Q - Reassess Remaining WorkflowCanvas Operation Chains（待 Min 确认或继续授权）
 
 目标：
 
 - 继续从 closeout 记录的剩余大块中按小 Phase 拆分。
-- 继续审计 `WorkflowCanvas.tsx` 剩余 3000+ 行；如果低风险纯 helper 已经所剩不多，下一步改为规划一个明确 runner 边界。
+- 继续审计 `WorkflowCanvas.tsx` 剩余约 3100 行，优先找仍然成块的 operation / UI 状态链路。
 - 不触碰 Agent / provider / API。
 
 下一轮候选方向：
 
-- 优先判断是否该把详情页单屏生成 / 长图拼接运行链路规划成独立 runner phase。
-- 如果要移动 fetch、API payload、`commitGeneratedImageResult`、history commit、selection、notice 或 overlay，必须作为高风险单独 phase 处理，并做浏览器烟测。
+- 优先重新评估剩余 Codex sidecar / Visual Reverse / workflow run 相关链路，先区分“可打包的小纯 helper”和“必须单独 phase 的大 runner”。
+- 如果下一块牵到 API payload、history commit、selection、notice 或 overlay，继续按高风险单独 phase 处理，并做浏览器烟测。
 - 若候选链路牵到 fetch / API、asset upload/storage、history commit、selection 或 notice，则只拆纯对象构建，其他行为留在 `WorkflowCanvas.tsx`。
 - 若候选 helper 牵到 API/provider/fetch、history 语义或 selection / overlay / notice 行为，立即停止并缩小范围。
 
-Phase 10O 已运行验证：
+Phase 10P 已运行验证：
 
 ```bash
 git diff --check
@@ -2773,3 +2774,48 @@ Phase 8 验证结果：
 - 等 Min 确认或继续授权后进入 Phase 10P。
 - Phase 10P 建议候选：先判断是否继续挖小 helper；如果剩余小块主要牵到 Agent / API / provider / fetch / selection / notice，就停止小拆，转为规划详情页生成 / 拼接 runner 边界。
 - 如果要移动 fetch、API payload、`commitGeneratedImageResult`、history commit、selection、notice 或 overlay，必须作为高风险单独 phase 处理，并做浏览器烟测。
+
+### Phase 10P - Extract Detail Page Generation Runner
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-operations/use-detail-page-generation-runner.ts`。
+- 将 `runDetailPageScreenGeneration` 从 `WorkflowCanvas.tsx` 移入 `useDetailPageGenerationRunner`。
+- 将 `runLongImageStitch` 从 `WorkflowCanvas.tsx` 移入 `useDetailPageGenerationRunner`。
+- 详情页单屏生成和长图拼接的 `/api/generate-screen`、`/api/workflow/long-image-stitch` fetch 主流程已迁入专属 operation runner。
+- `WorkflowCanvas.tsx` 只保留 `useDetailPageGenerationRunner` 接线，继续传入 `nodes`、`edges`、`setNodes`、`showNotice`、`commitGeneratedImageResult`、`getImageUrlFromCanvasNode`、错误归一化和模型图片 URL 解析。
+- 请求路径、请求体字段、响应解析、错误文案、notice 文案、`commitGeneratedImageResult` 入参和返回给 Agent / image generation runner 的结果结构保持不变。
+- `getImageUrlFromCanvasNode` 暂时留在 `WorkflowCanvas.tsx`，作为回调传入新 hook，避免本阶段引入 Agent adapter 方向的额外耦合迁移。
+- `WorkflowCanvas.tsx` 从约 3352 行降到约 3127 行。
+- `use-detail-page-generation-runner.ts` 当前约 304 行。
+- 未修改任何 API route。
+- 未修改 provider / model mapping / request payload semantics。
+- 未修改 history / undo / redo、selection、overlay、notice 行为语义。
+- 未触碰 Agent / provider / API route。
+
+验证结果：
+
+- `rg -n "/api/generate-screen|/api/workflow/long-image-stitch" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-operations\use-detail-page-generation-runner.ts` 确认两个详情页 fetch 只在新 runner hook 中。
+- `rg -n "useDetailPageGenerationRunner|commitGeneratedImageResult|getImageUrlFromCanvasNode|runDetailPageScreenGeneration|runLongImageStitch" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-operations\use-detail-page-generation-runner.ts` 确认 `WorkflowCanvas.tsx` 只保留 hook 接线和回调传入。
+- `rg -n "collectDetailPageScreenImageInputs|collectDetailPageStitchImageInputs|readDetailPageScreenConfig|buildDetailPageScreenRunningNode|buildDetailPageScreenFailureNode|buildDetailPageStitchRunningNode|buildDetailPageStitchFailureNode" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-operations\use-detail-page-generation-runner.ts` 确认详情页输入收集、配置读取和 running / failure payload 构建只在新 runner hook 中使用。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，`.react-flow` 和 `.react-flow__pane` 渲染成功；console error 为 0。
+
+项目保存：
+
+- 已创建 `.codex-runlogs/project-saves/20260606-193727`，保留最近两个保存点。
+
+下一步：
+
+- 等 Min 确认或继续授权后进入 Phase 10Q。
+- Phase 10Q 建议候选：重新审计 `WorkflowCanvas.tsx` 剩余约 3100 行，优先找还成块的 operation / UI 状态链路；如果是小纯 helper 可以打包拆，如果牵到 API payload、history commit、selection、notice 或 overlay，就继续作为单独大功能 phase。
