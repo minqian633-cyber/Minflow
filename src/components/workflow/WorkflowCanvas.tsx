@@ -36,13 +36,14 @@ import { useCanvasDropActions } from "./canvas-interactions/use-canvas-drop-acti
 import { ASSET_DRAG_MIME } from "./canvas-interactions/canvas-asset-drag-helpers";
 import { isEditableEventTarget } from "./canvas-interactions/canvas-editable-target-helpers";
 import { readImageDimensions } from "./canvas-interactions/canvas-image-input-helpers";
-import { useImageRedrawRunner, type ImageRedrawProcessMode } from "./canvas-operations/use-image-redraw-runner";
+import { useImageRedrawRunner } from "./canvas-operations/use-image-redraw-runner";
 import { useImageEditModeActions } from "./canvas-operations/use-image-edit-mode-actions";
 import { useImageCropRunner } from "./canvas-operations/use-image-crop-runner";
 import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-runner";
 import { useImageGenerationRunner } from "./canvas-operations/use-image-generation-runner";
 import { useAddNodeActions } from "./canvas-operations/use-add-node-actions";
 import { useNodeParamActions } from "./canvas-operations/use-node-param-actions";
+import { useWorkflowNodeEventListeners } from "./canvas-operations/use-workflow-node-event-listeners";
 import { useCanvasImageInsertActions } from "./canvas-operations/use-canvas-image-insert-actions";
 import { useCodexApiImageGenerationRunner } from "./canvas-operations/use-codex-api-image-generation-runner";
 import { useCodexGeneratedImageInsertActions } from "./canvas-operations/use-codex-generated-image-insert-actions";
@@ -54,21 +55,6 @@ import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated
 import { useWorkflowCheckActions } from "./canvas-operations/use-workflow-check-actions";
 import { REDRAW_RESULT_NODE_GAP } from "./canvas-operations/redraw-result-position-helpers";
 import { useVisualReverseRunner } from "./canvas-operations/use-visual-reverse-runner";
-import {
-  IMAGE_GENERATION_CANCEL_EVENT,
-  NODE_IMAGE_CROP_EXIT_EVENT,
-  NODE_IMAGE_CROP_SUBMIT_EVENT,
-  NODE_IMAGE_EXPAND_EXIT_EVENT,
-  NODE_IMAGE_EXPAND_SUBMIT_EVENT,
-  NODE_IMAGE_REDRAW_EXIT_EVENT,
-  NODE_IMAGE_REDRAW_SUBMIT_EVENT,
-  NODE_RESIZE_HISTORY_EVENT,
-  type CropSubmitEventDetail,
-  type ExpandSubmitEventDetail,
-  type ImageGenerationCancelEventDetail,
-  type NodeResizeHistoryEventDetail,
-  type RedrawSubmitEventDetail,
-} from "./canvas-operations/workflow-node-event-contracts";
 import {
   logWorkflowImageGenerationDiagnostics,
   resolveModelImageUrl,
@@ -729,78 +715,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     applyCanvasHistoryResult("redo");
   }, [applyCanvasHistoryResult]);
 
-  useEffect(() => {
-    const handleCancelImageGeneration = (event: Event) => {
-      const detail = (event as CustomEvent<ImageGenerationCancelEventDetail>).detail;
-      if (!detail?.nodeId) return;
-
-      const controller = imageGenerationControllersRef.current.get(detail.nodeId);
-      if (controller && !controller.signal.aborted) {
-        controller.abort();
-        return;
-      }
-
-      imageGenerationControllersRef.current.delete(detail.nodeId);
-      setNodes((current) =>
-        current.map((node) =>
-          node.id === detail.nodeId
-            ? clearInterruptedImageGeneration(node, "上次图片生成已中断，请重新生成。")
-            : node
-        )
-      );
-      showNotice("已停止这个节点的生成中状态，请重新生成。");
-    };
-
-    window.addEventListener(IMAGE_GENERATION_CANCEL_EVENT, handleCancelImageGeneration as EventListener);
-    return () => {
-      window.removeEventListener(IMAGE_GENERATION_CANCEL_EVENT, handleCancelImageGeneration as EventListener);
-    };
-  }, [setNodes, showNotice]);
-
-  useEffect(() => {
-    const handleNodeResizeHistory = (event: Event) => {
-      const detail = (event as CustomEvent<NodeResizeHistoryEventDetail>).detail;
-      if (!detail?.nodeId || !detail.beforeParams) return;
-
-      window.setTimeout(() => {
-        const after = getCurrentCanvasSnapshot();
-        if (!after.nodes.some((node) => node.id === detail.nodeId)) return;
-
-        const beforeNodes = after.nodes.map((node) => {
-          if (node.id !== detail.nodeId) return node;
-          return {
-            ...node,
-            data: {
-              ...node.data,
-              params: {
-                ...node.data.params,
-                ...detail.beforeParams,
-              },
-            },
-          };
-        });
-
-        commitCanvasHistory(
-          "调整节点大小",
-          createCanvasSnapshotRef.current(beforeNodes, after.edges, after.selection),
-          after
-        );
-      }, 0);
-    };
-
-    window.addEventListener(NODE_RESIZE_HISTORY_EVENT, handleNodeResizeHistory as EventListener);
-    return () => window.removeEventListener(NODE_RESIZE_HISTORY_EVENT, handleNodeResizeHistory as EventListener);
-  }, [commitCanvasHistory, getCurrentCanvasSnapshot]);
-
-  useEffect(() => {
-    const imageGenerationControllers = imageGenerationControllersRef.current;
-
-    return () => {
-      imageGenerationControllers.forEach((controller) => controller.abort());
-      imageGenerationControllers.clear();
-    };
-  }, []);
-
   const {
     assetCreationDialog,
     assetCreationGroup,
@@ -1369,133 +1283,21 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     logWorkflowImageGenerationDiagnostics,
   });
 
-  useEffect(() => {
-    const handleNodeImageRedrawExit = (event: Event) => {
-      const detail = (event as CustomEvent<{ nodeId?: string }>).detail;
-      if (!detail?.nodeId) return;
-      setActiveRedrawNodeId((current) => (current === detail.nodeId ? null : current));
-    };
-
-    const handleNodeImageRedrawSubmit = (event: Event) => {
-      const detail = (event as CustomEvent<RedrawSubmitEventDetail<ImageRedrawProcessMode>>).detail;
-      if (!detail?.nodeId || !detail.maskDataUrl) {
-        detail?.onComplete?.({ ok: false, error: "缺少局部重绘遮罩。" });
-        return;
-      }
-
-      void runImageRedraw({
-        nodeId: detail.nodeId,
-        prompt: typeof detail.prompt === "string" ? detail.prompt : "",
-        maskDataUrl: detail.maskDataUrl,
-        maskWidth: Number(detail.maskWidth) || 0,
-        maskHeight: Number(detail.maskHeight) || 0,
-        multiplier: detail.multiplier,
-        processMode: detail.processMode,
-      }).then(
-        () => {
-          setActiveRedrawNodeId((current) => (current === detail.nodeId ? null : current));
-          detail.onComplete?.({ ok: true });
-        },
-        (error) => {
-          detail.onComplete?.({ ok: false, error: error instanceof Error ? error.message : "局部重绘失败" });
-        }
-      );
-    };
-
-    window.addEventListener(NODE_IMAGE_REDRAW_EXIT_EVENT, handleNodeImageRedrawExit as EventListener);
-    window.addEventListener(NODE_IMAGE_REDRAW_SUBMIT_EVENT, handleNodeImageRedrawSubmit as EventListener);
-    return () => {
-      window.removeEventListener(NODE_IMAGE_REDRAW_EXIT_EVENT, handleNodeImageRedrawExit as EventListener);
-      window.removeEventListener(NODE_IMAGE_REDRAW_SUBMIT_EVENT, handleNodeImageRedrawSubmit as EventListener);
-    };
-  }, [runImageRedraw, setActiveRedrawNodeId]);
-
-  useEffect(() => {
-    const handleNodeImageExpandExit = (event: Event) => {
-      const detail = (event as CustomEvent<{ nodeId?: string }>).detail;
-      if (!detail?.nodeId) return;
-      setActiveExpandNodeId((current) => (current === detail.nodeId ? null : current));
-    };
-
-    const handleNodeImageExpandSubmit = (event: Event) => {
-      const detail = (event as CustomEvent<ExpandSubmitEventDetail>).detail;
-      if (!detail?.nodeId || !detail.sourceFrameSize || !detail.targetFrameRect || !detail.marginsCanvas) {
-        detail?.onComplete?.({ ok: false, error: "缺少扩图范围。" });
-        return;
-      }
-
-      void runImageExpand({
-        nodeId: detail.nodeId,
-        prompt: typeof detail.prompt === "string" ? detail.prompt : "",
-        sourceFrameSize: detail.sourceFrameSize,
-        sourceNaturalSize: detail.sourceNaturalSize,
-        targetFrameRect: detail.targetFrameRect,
-        marginsCanvas: detail.marginsCanvas,
-        aspectRatioPreset: detail.aspectRatioPreset ?? "custom",
-        model: typeof detail.model === "string" && detail.model.trim() ? detail.model.trim() : "gpt-image-2",
-        resolution:
-          detail.resolution === "1k" || detail.resolution === "2k" || detail.resolution === "4k"
-            ? detail.resolution
-            : "2k",
-        count: Number(detail.count) || 1,
-      }).then(
-        () => {
-          setActiveExpandNodeId((current) => (current === detail.nodeId ? null : current));
-          detail.onComplete?.({ ok: true });
-        },
-        (error) => {
-          detail.onComplete?.({ ok: false, error: error instanceof Error ? error.message : "扩图失败" });
-        }
-      );
-    };
-
-    window.addEventListener(NODE_IMAGE_EXPAND_EXIT_EVENT, handleNodeImageExpandExit as EventListener);
-    window.addEventListener(NODE_IMAGE_EXPAND_SUBMIT_EVENT, handleNodeImageExpandSubmit as EventListener);
-    return () => {
-      window.removeEventListener(NODE_IMAGE_EXPAND_EXIT_EVENT, handleNodeImageExpandExit as EventListener);
-      window.removeEventListener(NODE_IMAGE_EXPAND_SUBMIT_EVENT, handleNodeImageExpandSubmit as EventListener);
-    };
-  }, [runImageExpand, setActiveExpandNodeId]);
-
-  useEffect(() => {
-    const handleNodeImageCropExit = (event: Event) => {
-      const detail = (event as CustomEvent<{ nodeId?: string }>).detail;
-      if (!detail?.nodeId) return;
-      setActiveCropNodeId((current) => (current === detail.nodeId ? null : current));
-    };
-
-    const handleNodeImageCropSubmit = (event: Event) => {
-      const detail = (event as CustomEvent<CropSubmitEventDetail>).detail;
-      if (!detail?.nodeId || !detail.sourceFrameSize || !detail.sourceNaturalSize || !detail.cropFrameRect || !detail.cropPixelRect) {
-        detail?.onComplete?.({ ok: false, error: "缺少裁剪范围。" });
-        return;
-      }
-
-      void runImageCrop({
-        nodeId: detail.nodeId,
-        sourceFrameSize: detail.sourceFrameSize,
-        sourceNaturalSize: detail.sourceNaturalSize,
-        cropFrameRect: detail.cropFrameRect,
-        cropPixelRect: detail.cropPixelRect,
-        aspectRatioPreset: detail.aspectRatioPreset ?? "custom",
-      }).then(
-        () => {
-          setActiveCropNodeId((current) => (current === detail.nodeId ? null : current));
-          detail.onComplete?.({ ok: true });
-        },
-        (error) => {
-          detail.onComplete?.({ ok: false, error: error instanceof Error ? error.message : "裁剪失败" });
-        }
-      );
-    };
-
-    window.addEventListener(NODE_IMAGE_CROP_EXIT_EVENT, handleNodeImageCropExit as EventListener);
-    window.addEventListener(NODE_IMAGE_CROP_SUBMIT_EVENT, handleNodeImageCropSubmit as EventListener);
-    return () => {
-      window.removeEventListener(NODE_IMAGE_CROP_EXIT_EVENT, handleNodeImageCropExit as EventListener);
-      window.removeEventListener(NODE_IMAGE_CROP_SUBMIT_EVENT, handleNodeImageCropSubmit as EventListener);
-    };
-  }, [runImageCrop, setActiveCropNodeId]);
+  useWorkflowNodeEventListeners({
+    imageGenerationControllersRef,
+    createCanvasSnapshotRef,
+    getCurrentCanvasSnapshot,
+    commitCanvasHistory,
+    setNodes,
+    clearInterruptedImageGeneration,
+    showNotice,
+    setActiveRedrawNodeId,
+    setActiveExpandNodeId,
+    setActiveCropNodeId,
+    runImageRedraw,
+    runImageExpand,
+    runImageCrop,
+  });
 
   const { runWorkflowCheck } = useWorkflowCheckActions({
     nodes,

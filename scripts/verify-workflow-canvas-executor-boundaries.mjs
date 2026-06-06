@@ -60,6 +60,7 @@ function assertRequiredFiles(relativePaths) {
 }
 
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const nodeEventListenersSource = read("src/components/workflow/canvas-operations/use-workflow-node-event-listeners.ts");
 const cropRunnerSource = read("src/components/workflow/canvas-operations/use-image-crop-runner.ts");
 const outpaintRunnerSource = read("src/components/workflow/canvas-operations/use-image-outpaint-runner.ts");
 const redrawRunnerSource = read("src/components/workflow/canvas-operations/use-image-redraw-runner.ts");
@@ -82,6 +83,7 @@ assertRequiredFiles([
   "src/components/workflow/canvas-operations/use-image-outpaint-runner.ts",
   "src/components/workflow/canvas-operations/use-image-redraw-runner.ts",
   "src/components/workflow/canvas-operations/use-image-generation-runner.ts",
+  "src/components/workflow/canvas-operations/use-workflow-node-event-listeners.ts",
 ]);
 
 assertInOrder(
@@ -91,11 +93,22 @@ assertInOrder(
     "const { runImageCrop } = useImageCropRunner({",
     "const { runImageExpand } = useImageOutpaintRunner({",
     "const { runImageGeneration } = useImageGenerationRunner({",
+    "useWorkflowNodeEventListeners({",
+    "const { runWorkflowCheck } = useWorkflowCheckActions({",
+  ],
+  "WorkflowCanvas image command section order"
+);
+
+assertInOrder(
+  nodeEventListenersSource,
+  [
+    "const handleCancelImageGeneration = (event: Event) => {",
+    "const handleNodeResizeHistory = (event: Event) => {",
     "const handleNodeImageRedrawExit = (event: Event) => {",
     "const handleNodeImageExpandExit = (event: Event) => {",
     "const handleNodeImageCropExit = (event: Event) => {",
   ],
-  "WorkflowCanvas image command section order"
+  "Workflow node event listeners order"
 );
 
 for (const pilotNeedle of [
@@ -128,10 +141,11 @@ for (const imageGenerationPilotNeedle of ["executeImageGenerationCommandPilot", 
 }
 
 for (const importNeedle of [
-  'import { useImageRedrawRunner, type ImageRedrawProcessMode } from "./canvas-operations/use-image-redraw-runner";',
+  'import { useImageRedrawRunner } from "./canvas-operations/use-image-redraw-runner";',
   'import { useImageCropRunner } from "./canvas-operations/use-image-crop-runner";',
   'import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-runner";',
   'import { useImageGenerationRunner } from "./canvas-operations/use-image-generation-runner";',
+  'import { useWorkflowNodeEventListeners } from "./canvas-operations/use-workflow-node-event-listeners";',
 ]) {
   assertIncludes(workflowCanvasSource, importNeedle, `WorkflowCanvas real executor import ${importNeedle}`);
 }
@@ -187,10 +201,10 @@ const imageGenerationSection = getBetween(
   "Image generation runner section"
 );
 const editEventSection = getBetween(
-  workflowCanvasSource,
+  nodeEventListenersSource,
   "const handleNodeImageRedrawExit = (event: Event) => {",
-  "const { runWorkflowCheck } = useWorkflowCheckActions({",
-  "WorkflowCanvas image edit event section"
+  "window.removeEventListener(NODE_IMAGE_CROP_SUBMIT_EVENT, handleNodeImageCropSubmit as EventListener);",
+  "workflow node image edit event section"
 );
 
 const commandSections = [
@@ -434,7 +448,17 @@ for (const editEventNeedle of [
   "void runImageExpand({",
   "void runImageCrop({",
 ]) {
-  assertIncludes(editEventSection, editEventNeedle, `WorkflowCanvas edit overlay event boundary ${editEventNeedle}`);
+  assertIncludes(editEventSection, editEventNeedle, `workflow node edit overlay event boundary ${editEventNeedle}`);
+}
+
+for (const movedListenerNeedle of [
+  "const handleCancelImageGeneration = (event: Event) => {",
+  "const handleNodeResizeHistory = (event: Event) => {",
+  "const handleNodeImageRedrawExit = (event: Event) => {",
+  "const handleNodeImageExpandExit = (event: Event) => {",
+  "const handleNodeImageCropExit = (event: Event) => {",
+]) {
+  assertNotIncludes(workflowCanvasSource, movedListenerNeedle, `WorkflowCanvas moved node listener ${movedListenerNeedle}`);
 }
 
 assertInOrder(

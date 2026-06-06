@@ -54,6 +54,7 @@ function getBetween(source, startNeedle, endNeedle, label) {
 }
 
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const nodeEventListenersSource = read("src/components/workflow/canvas-operations/use-workflow-node-event-listeners.ts");
 const cropRunnerSource = read("src/components/workflow/canvas-operations/use-image-crop-runner.ts");
 const outpaintRunnerSource = read("src/components/workflow/canvas-operations/use-image-outpaint-runner.ts");
 const redrawRunnerSource = read("src/components/workflow/canvas-operations/use-image-redraw-runner.ts");
@@ -75,6 +76,7 @@ for (const requiredFile of [
   "src/components/workflow/canvas-operations/use-image-outpaint-runner.ts",
   "src/components/workflow/canvas-operations/use-image-redraw-runner.ts",
   "src/components/workflow/canvas-operations/use-image-generation-runner.ts",
+  "src/components/workflow/canvas-operations/use-workflow-node-event-listeners.ts",
   "scripts/verify-redraw-closeout-audit.mjs",
   "scripts/verify-workflow-canvas-executor-boundaries.mjs",
 ]) {
@@ -110,6 +112,11 @@ assertIncludes(
   'from "./canvas-operations/use-image-generation-runner"',
   "WorkflowCanvas image generation runner hook import"
 );
+assertIncludes(
+  workflowCanvasSource,
+  'from "./canvas-operations/use-workflow-node-event-listeners"',
+  "WorkflowCanvas node event listeners hook import"
+);
 assertNotIncludes(workflowCanvasSource, 'from "./crop/crop-command-executor"', "WorkflowCanvas direct crop executor import");
 assertNotIncludes(workflowCanvasSource, 'from "./expand/outpaint-command-executor"', "WorkflowCanvas direct outpaint executor import");
 assertNotIncludes(workflowCanvasSource, 'from "./expand/outpaint-command-dry-run"', "WorkflowCanvas direct outpaint dry-run import");
@@ -129,12 +136,33 @@ assertInOrder(
     "const { runImageCrop } = useImageCropRunner({",
     "const { runImageExpand } = useImageOutpaintRunner({",
     "const { runImageGeneration } = useImageGenerationRunner({",
+    "useWorkflowNodeEventListeners({",
+    "const { runWorkflowCheck } = useWorkflowCheckActions({",
+  ],
+  "WorkflowCanvas operation shell order"
+);
+
+assertInOrder(
+  nodeEventListenersSource,
+  [
+    "const handleCancelImageGeneration = (event: Event) => {",
+    "const handleNodeResizeHistory = (event: Event) => {",
     "const handleNodeImageRedrawExit = (event: Event) => {",
     "const handleNodeImageExpandExit = (event: Event) => {",
     "const handleNodeImageCropExit = (event: Event) => {",
   ],
-  "WorkflowCanvas operation shell order"
+  "Workflow node event listeners order"
 );
+
+for (const movedListenerNeedle of [
+  "const handleCancelImageGeneration = (event: Event) => {",
+  "const handleNodeResizeHistory = (event: Event) => {",
+  "const handleNodeImageRedrawExit = (event: Event) => {",
+  "const handleNodeImageExpandExit = (event: Event) => {",
+  "const handleNodeImageCropExit = (event: Event) => {",
+]) {
+  assertNotIncludes(workflowCanvasSource, movedListenerNeedle, `WorkflowCanvas moved node listener ${movedListenerNeedle}`);
+}
 
 const redrawSection = getBetween(
   redrawRunnerSource,

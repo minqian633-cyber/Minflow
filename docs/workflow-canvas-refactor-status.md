@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 11D - Extract Workflow Document Builder
+当前 Phase：Phase 11E - Extract Workflow Node Event Listeners
 
 当前状态：
 
@@ -66,6 +66,7 @@
 - 已抽离 canvas editable target helper 到 `canvas-interactions/canvas-editable-target-helpers.ts`，包括画布输入 / 拖拽链路的可编辑目标判定入口。
 - 已抽离图片生成 request count helper 到 `canvas-operations/image-generation-request-helpers.ts`，包括 multiplier 字符串解析和 1-8 数量 clamp。
 - 已抽离画布节点事件契约到 `canvas-operations/workflow-node-event-contracts.ts`，包括生成取消、节点 resize history、图片预览 / 下载 / 设主图、Redraw / Outpaint / Crop submit / exit 事件名和 submit detail 类型。
+- 已抽离 Workflow 节点事件监听到 `canvas-operations/use-workflow-node-event-listeners.ts`，包括图片生成取消、节点 resize history、生成 controller cleanup、Redraw / Expand / Crop exit 和 submit 监听接线。
 - 已抽离 React Flow 自定义连线渲染组件到 `canvas-shell/WorkflowConnectionEdge.tsx`，包括 bezier path、base edge、active / flow edge 渲染和 `workflowCanvasEdgeTypes`。
 - 已抽离 Visual Reverse 默认提示词常量到 `canvas-operations/visual-reverse-helpers.ts`，提示词内容保持原样。
 - 已抽离 React Flow 节点类型注册到 `canvas-shell/WorkflowNodeTypes.ts`，包括 `workflowNode` 到 `WorkflowNode` 的映射和 `workflowCanvasNodeTypes`。
@@ -116,7 +117,7 @@
 - `WorkflowCanvas.tsx` 不再直接持有 Codex sidecar 画布图片最终事件判定实现细节；`/api/codex-sidecar/image` fetch 主流程已迁入 Codex 生成图插入 hook。
 - `WorkflowCanvas.tsx` 不再直接持有 editable event target wrapper，只保留 helper 导入和传给图片输入 action hook 的调用点。
 - `WorkflowCanvas.tsx` 不再直接持有图片生成请求数量计算 helper；Codex API 出图的 `/api/ai/image` 请求主流程已迁入专属 runner hook。
-- `WorkflowCanvas.tsx` 不再直接持有画布节点事件名或 Redraw / Outpaint / Crop submit detail 类型，只保留事件监听和处理逻辑。
+- `WorkflowCanvas.tsx` 不再直接持有画布节点事件名、Redraw / Outpaint / Crop submit detail 类型或节点图片编辑事件监听处理逻辑，只保留 `useWorkflowNodeEventListeners` 接线。
 - `WorkflowNode.tsx` 和 `use-node-image-actions.ts` 不再重复定义节点图片事件名，统一从共享事件契约导入。
 - `WorkflowCanvas.tsx` 不再直接持有 React Flow 自定义连线 SVG 渲染组件，只保留 `workflowCanvasEdgeTypes` 导入和 React Flow prop 接线。
 - `WorkflowCanvas.tsx` 不再直接持有 Visual Reverse 默认提示词常量或 `/api/ai/reason` 请求前使用点。
@@ -145,7 +146,7 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 1845 行（以 Node 换行统计为准）。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 1646 行（以 Node 换行统计为准）。
 - `src/components/workflow/WorkflowNode.tsx` 当前约 1059 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-shell/CanvasTopBar.tsx` 当前约 997 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
@@ -191,6 +192,7 @@
 - `src/components/workflow/canvas-operations/use-image-generation-runner.ts` 当前约 476 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-operations/image-generation-request-helpers.ts` 当前约 6 行。
 - `src/components/workflow/canvas-operations/workflow-node-event-contracts.ts` 当前约 73 行。
+- `src/components/workflow/canvas-operations/use-workflow-node-event-listeners.ts` 当前约 283 行。
 - `src/components/workflow/canvas-operations/use-detail-page-workflow-actions.ts` 当前约 106 行。
 - `src/components/workflow/canvas-operations/use-codex-image-placeholder-actions.ts` 当前约 247 行。
 - `src/components/workflow/canvas-operations/use-node-image-actions.ts` 当前约 240 行。
@@ -216,30 +218,30 @@
 - `src/components/workflow/canvas-operations/workflow-check-helpers.ts` 当前约 36 行。
 - `src/components/workflow/canvas-operations/use-workflow-check-actions.ts` 当前约 55 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
-- `WorkflowCanvas.tsx` 仍承担 shell 和部分画布业务动作入口；TopBar / API settings UI 状态、assets / history 具体动作、assets / history 列表面板状态、asset creation dialog actions / stats、image edit mode actions、workflow check actions、image focus actions、pane click actions、selection state action、hydration helpers、persistence 主链路、project/import actions、一键详情页插入入口、Codex sidecar 生成中占位节点入口、Codex sidecar 生成图结果导入 actions、Codex API 出图 runner、节点图片预览 / 下载 / 设为主图入口、生成图片结果落画布提交入口、canvas group / layout / highlight 入口、canvas group view state、详情页生成辅助 helper、模型参考图解析 helper、节点吸附尺寸 helper、节点参数 helper、画布默认值、画布视图样式 helper、图片节点右键菜单入口、节点运行结果 helper、Codex reference image helper、Codex canvas image event helper、workflow run state helper、canvas asset drag helper、canvas editable target helper、image generation request helper、workflow node event contracts、workflow connection edge renderer、workflow node types、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路、节点拖拽链路、图片上传 / 粘贴 / 图片文件拖放链路、Crop runner、Outpaint runner、Redraw runner、Image Generation runner、Detail Page runner 和 Visual Reverse runner 已不再堆在壳子内。
+- `WorkflowCanvas.tsx` 仍承担 shell 和部分画布业务动作入口；TopBar / API settings UI 状态、assets / history 具体动作、assets / history 列表面板状态、asset creation dialog actions / stats、image edit mode actions、workflow check actions、image focus actions、pane click actions、selection state action、hydration helpers、persistence 主链路、project/import actions、一键详情页插入入口、Codex sidecar 生成中占位节点入口、Codex sidecar 生成图结果导入 actions、Codex API 出图 runner、节点图片预览 / 下载 / 设为主图入口、生成图片结果落画布提交入口、canvas group / layout / highlight 入口、canvas group view state、详情页生成辅助 helper、模型参考图解析 helper、节点吸附尺寸 helper、节点参数 helper、画布默认值、画布视图样式 helper、图片节点右键菜单入口、节点运行结果 helper、Codex reference image helper、Codex canvas image event helper、workflow run state helper、canvas asset drag helper、canvas editable target helper、image generation request helper、workflow node event contracts、workflow node event listeners、workflow connection edge renderer、workflow node types、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路、节点拖拽链路、图片上传 / 粘贴 / 图片文件拖放链路、Crop runner、Outpaint runner、Redraw runner、Image Generation runner、Detail Page runner 和 Visual Reverse runner 已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 11D 允许修改：
+Phase 11E 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-persistence/use-workflow-document-builder.ts`
+- `src/components/workflow/canvas-operations/use-workflow-node-event-listeners.ts`
+- `scripts/verify-workflow-canvas-closeout-audit.mjs`
+- `scripts/verify-workflow-canvas-executor-boundaries.mjs`
+- `scripts/verify-image-redraw.mjs`
 
-Phase 11D 禁止修改：
+Phase 11E 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
 - `src/components/workflow/**` 除白名单外运行时代码
-- project document schema
 - `.minflow-data`
 - `.env*`
 - Agent 文件
 - API route
 - provider / model mapping / request payload semantics
 - `asset-history-service.ts` 默认行为
-- asset / history 返回结构
-- 资产 / 历史 modal 具体动作语义
 - crop / expand / redraw / generation executor 语义
 - Crop / Outpaint / Redraw / Image Generation runner 主逻辑
 - `/api/workflow/node-image-download` route / payload / 保存语义
@@ -254,32 +256,34 @@ Phase 11D 禁止修改：
 
 ## Current Phase Acceptance
 
-Phase 11D 完成标准：
+Phase 11E 完成标准：
 
-- 新增 `canvas-persistence/use-workflow-document-builder.ts`，承载 workflow document 创建入口。
-- `WorkflowCanvas.tsx` 不再直接导入或调用 `buildWorkflowDocument`，只保留 `useWorkflowDocumentBuilder` 接线。
-- document 的 id、name fallback、nodes、edges、canvasGroups、canvasAssetRefs、viewport 和 history 输入保持不变。
-- 不修改 project document schema、保存 API、导入/恢复语义或 auto-save 行为。
+- 新增 `canvas-operations/use-workflow-node-event-listeners.ts`，承载 Workflow 节点 window event listeners。
+- `WorkflowCanvas.tsx` 不再直接导入节点图片编辑 submit / exit 事件常量或 detail 类型，只保留 `useWorkflowNodeEventListeners` 接线。
+- 图片生成取消、节点 resize history、image generation controller cleanup、Redraw / Expand / Crop exit 和 submit 行为保持等价。
+- Redraw / Expand / Crop 的缺参数 onComplete 错误文案、成功关闭 active id、失败文案保持不变。
+- 不修改 crop / expand / redraw / generation executor 语义。
+- closeout / executor boundary / image redraw guardrail 脚本同步检查新 hook，不再要求旧监听留在 `WorkflowCanvas.tsx`。
 - 不修改任何 API route，不改 provider / model mapping / request payload semantics。
 - 不改变 `setNodes`、history、selection、overlay、notice 行为语义。
 - 不修改 history / undo / redo、selection、overlay、notice 行为。
 - 不修改 Agent 文件 / provider / API route。
-- Phase 11D 验证通过。
+- Phase 11E 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 11E - Reassess Remaining Canvas Shell Actions（已获继续授权，除非触发停止条件）
+下一 Phase：Phase 11F - Reassess Remaining Canvas Shell Actions（已获继续授权，除非触发停止条件）
 
 目标：
 
 - 继续从 closeout 记录的剩余大块中按小 Phase 拆分。
-- 继续审计 `WorkflowCanvas.tsx` 剩余约 1845 行，优先找仍然成块的非 Agent / 非 provider / 非 API route 的 canvas action 或纯 helper。
+- 继续审计 `WorkflowCanvas.tsx` 剩余约 1646 行，优先找仍然成块的非 Agent / 非 provider / 非 API route 的 canvas action 或纯 helper。
 - 不触碰 Agent / provider / API。
 
 下一轮候选方向：
 
 - 优先重新评估剩余 `WorkflowCanvas.tsx` 壳子动作，先区分“可打包的小纯 helper”和“必须单独 phase 的高耦合 action”。
-- workflow document builder、canvas drop、node param、add node、pane click 和 selection state action 已单独抽离；下一轮继续从剩余 shell 动作中找可拆边界。
+- workflow node event listeners、workflow document builder、canvas drop、node param、add node、pane click 和 selection state action 已单独抽离；下一轮继续从剩余 shell 动作中找可拆边界。
 - 如果下一块牵到 API payload、history commit、selection、notice 或 overlay，继续按高风险单独 phase 处理，并做浏览器烟测。
 - 若候选链路牵到 fetch / API、asset upload/storage、history commit、selection 或 notice，则只拆纯对象构建，其他行为留在 `WorkflowCanvas.tsx`。
 - 若候选 helper 牵到 API/provider/fetch、history 语义或 selection / overlay / notice 行为，立即停止并缩小范围。
@@ -3417,3 +3421,49 @@ Phase 8 验证结果：
 
 - 已获 Min 继续授权；下一轮进入 Phase 11E，继续审计剩余 `WorkflowCanvas.tsx` 约 1845 行。
 - Phase 11E 建议候选：优先评估菜单清理类小块、节点图片编辑事件监听或其他不碰 Agent / provider / API route 的剩余 shell 动作；如果牵到 history commit、selection、notice、overlay 或 fetch/API，继续单独 Phase。
+
+### Phase 11E - Extract Workflow Node Event Listeners
+
+状态：complete
+
+完成结果：
+- 新增 `src/components/workflow/canvas-operations/use-workflow-node-event-listeners.ts`。
+- 将图片生成取消事件监听从 `WorkflowCanvas.tsx` 迁入 `useWorkflowNodeEventListeners`。
+- 将节点 resize history 事件监听从 `WorkflowCanvas.tsx` 迁入 `useWorkflowNodeEventListeners`。
+- 将 image generation controller unmount cleanup 从 `WorkflowCanvas.tsx` 迁入 `useWorkflowNodeEventListeners`。
+- 将 Redraw / Expand / Crop 的 exit 和 submit window event listeners 从 `WorkflowCanvas.tsx` 迁入 `useWorkflowNodeEventListeners`。
+- Redraw / Expand / Crop 缺参数时的 onComplete 错误文案、成功后关闭 active id、失败回传文案保持不变。
+- 图片生成取消时的 abort controller 处理、中断状态清理和 notice 文案保持不变。
+- 节点 resize history 仍使用 `"调整节点大小"` label，并保持 setTimeout 后取 after snapshot / 回填 before params 的顺序。
+- `WorkflowCanvas.tsx` 不再直接导入节点图片编辑事件常量或 submit detail 类型，只保留 `useWorkflowNodeEventListeners` 接线。
+- 同步更新 `scripts/verify-workflow-canvas-closeout-audit.mjs`、`scripts/verify-workflow-canvas-executor-boundaries.mjs` 和 `scripts/verify-image-redraw.mjs`，让 guardrail 检查新 hook，而不是要求旧监听继续留在 `WorkflowCanvas.tsx`。
+- `WorkflowCanvas.tsx` 从约 1845 行降到约 1646 行（以 Node 换行统计为准）。
+- `use-workflow-node-event-listeners.ts` 当前约 283 行。
+- 未修改任何 API route。
+- 未修改 provider / model mapping / request payload semantics。
+- 未修改 Agent 文件。
+- 未修改 crop / expand / redraw / generation executor 语义。
+- 未修改 history / undo / redo、selection、overlay、notice 行为语义。
+
+验证结果：
+- `rg -n "IMAGE_GENERATION_CANCEL_EVENT|NODE_RESIZE_HISTORY_EVENT|NODE_IMAGE_REDRAW|NODE_IMAGE_EXPAND|NODE_IMAGE_CROP|workflow-node-event-contracts|ImageGenerationCancelEventDetail|NodeResizeHistoryEventDetail|RedrawSubmitEventDetail|ExpandSubmitEventDetail|CropSubmitEventDetail|ImageRedrawProcessMode" src\components\workflow\WorkflowCanvas.tsx` 无匹配，确认事件常量 / detail 类型已离开 `WorkflowCanvas.tsx`。
+- `rg -n "useWorkflowNodeEventListeners|handleCancelImageGeneration|handleNodeResizeHistory|handleNodeImageRedrawSubmit|handleNodeImageExpandSubmit|handleNodeImageCropSubmit" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-operations\use-workflow-node-event-listeners.ts` 确认监听实现位于新 hook，`WorkflowCanvas.tsx` 只保留 hook 接线。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- `node scripts\verify-image-redraw.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，HTTP 200，`.react-flow` 和 `.react-flow__pane` 渲染成功，console error 为 0。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260606-232717`，保留最近两个保存点。
+
+下一步：
+
+- 已获 Min 继续授权；下一轮进入 Phase 11F，继续审计剩余 `WorkflowCanvas.tsx` 约 1646 行。
+- Phase 11F 建议候选：优先找仍留在 `WorkflowCanvas.tsx` 的低风险 shell action 或菜单清理类逻辑；如果候选牵到 fetch / API、Agent/provider、history commit、selection、overlay 或 notice，继续单独 Phase 并跑完整验证。

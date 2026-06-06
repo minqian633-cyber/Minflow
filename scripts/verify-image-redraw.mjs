@@ -21,6 +21,7 @@ function assertIncludes(source, needle, label) {
 
 const workflowNode = read("src/components/workflow/WorkflowNode.tsx");
 const workflowCanvas = read("src/components/workflow/WorkflowCanvas.tsx");
+const nodeEventListeners = read("src/components/workflow/canvas-operations/use-workflow-node-event-listeners.ts");
 const redrawRunner = read("src/components/workflow/canvas-operations/use-image-redraw-runner.ts");
 const redrawExecutor = read("src/components/workflow/redraw/redraw-command-executor.ts");
 const redrawOperation = read("src/components/workflow/redraw/redraw-operation.ts");
@@ -34,8 +35,9 @@ assertIncludes(workflowNode, "startRedraw(nodeId)", "redraw toolbar entry");
 assertIncludes(workflowNode, "ImageRedrawOverlay", "redraw node overlay");
 assertIncludes(workflowNode, "!isRedrawActive", "normal image toolbar hiding");
 assertIncludes(workflowCanvas, "selectedNode.id !== activeRedrawNodeId", "normal prompt bar hiding");
-assertIncludes(workflowCanvas, "NODE_IMAGE_REDRAW_SUBMIT_EVENT", "redraw submit event");
-assertIncludes(workflowCanvas, "maskDataUrl", "redraw submit payload");
+assertIncludes(workflowCanvas, "useWorkflowNodeEventListeners({", "redraw event listener hook wiring");
+assertIncludes(nodeEventListeners, "NODE_IMAGE_REDRAW_SUBMIT_EVENT", "redraw submit event");
+assertIncludes(nodeEventListeners, "maskDataUrl", "redraw submit payload");
 assertIncludes(workflowCanvas, "const { runImageRedraw } = useImageRedrawRunner({", "redraw runner hook wiring");
 assertIncludes(redrawRunner, "buildRedrawCommandRunOptions({", "redraw run options delegate to executor");
 assertIncludes(redrawExecutor, "redrawProcessMode", "redraw process mode metadata");
@@ -59,10 +61,10 @@ assertIncludes(redrawRunner, "REDRAW_SUCCESS_NOTICE_MESSAGE", "redraw result nod
 assertIncludes(redrawRunner, "REDRAW_RUNNING_NOTICE_MESSAGE", "redraw running result node notice");
 assertIncludes(redrawRunner, "buildRedrawCommandFailureHistoryPatch({", "redraw failure history patch delegates to executor");
 assertIncludes(redrawExecutor, "nodeId: input.resultNodeId", "redraw failure history belongs to result node");
-const redrawSubmitStart = workflowCanvas.indexOf("const handleNodeImageRedrawSubmit = (event: Event) => {");
-const redrawSubmitEnd = workflowCanvas.indexOf("window.addEventListener(NODE_IMAGE_REDRAW_EXIT_EVENT", redrawSubmitStart);
-assert(redrawSubmitStart > 0 && redrawSubmitEnd > redrawSubmitStart, "workflow canvas should have an isolated redraw submit handler");
-const redrawSubmitSource = workflowCanvas.slice(redrawSubmitStart, redrawSubmitEnd);
+const redrawSubmitStart = nodeEventListeners.indexOf("const handleNodeImageRedrawSubmit = (event: Event) => {");
+const redrawSubmitEnd = nodeEventListeners.indexOf("window.addEventListener(NODE_IMAGE_REDRAW_EXIT_EVENT", redrawSubmitStart);
+assert(redrawSubmitStart > 0 && redrawSubmitEnd > redrawSubmitStart, "node event listener hook should have an isolated redraw submit handler");
+const redrawSubmitSource = nodeEventListeners.slice(redrawSubmitStart, redrawSubmitEnd);
 const redrawRunIndex = redrawSubmitSource.indexOf("void runImageRedraw({");
 assert(redrawRunIndex > 0, "redraw submit should call runImageRedraw");
 assert(
