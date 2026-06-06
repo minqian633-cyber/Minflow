@@ -93,6 +93,7 @@ import { workflowCanvasEdgeTypes } from "./canvas-shell/WorkflowConnectionEdge";
 import { workflowCanvasNodeTypes } from "./canvas-shell/WorkflowNodeTypes";
 import { DEFAULT_CANVAS_VIEWPORT } from "./canvas-shell/canvas-view-constants";
 import { useCanvasNotice } from "./canvas-shell/use-canvas-notice";
+import { useCanvasShellUiActions } from "./canvas-shell/use-canvas-shell-ui-actions";
 import { useCanvasViewPreferences } from "./canvas-shell/use-canvas-view-preferences";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
@@ -272,6 +273,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     clearDeletedSelectionUi,
   } = useCanvasMenuActions({
     imageContextMenu,
+    setAddMenuPosition,
+    setReferenceMenu,
+    setImageContextMenu,
+    setSelectedGroupId,
+  });
+  const { closeActiveModal, openAddNodeMenu, toggleWorkflowModal, selectCanvasGroup } = useCanvasShellUiActions({
+    setActiveModal,
     setAddMenuPosition,
     setReferenceMenu,
     setImageContextMenu,
@@ -650,11 +658,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     createCanvasSnapshotRef,
     getCurrentCanvasSnapshot,
     applyCanvasStateChange,
-    closeImageContextMenu: () => setImageContextMenu(null),
-    clearInsertMenus: () => {
-      setAddMenuPosition(null);
-      setReferenceMenu(null);
-    },
+    closeImageContextMenu: clearImageEditContextMenu,
+    clearInsertMenus: clearConnectStartMenus,
     getZoom: () => reactFlow.getZoom(),
     normalizeWorkflowRunErrorMessage,
     screenToFlowPosition: (point) => reactFlow.screenToFlowPosition(point),
@@ -844,8 +849,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     trackAssetObjectUrl,
   });
 
-  const closeAssetHistoryModal = useCallback(() => setActiveModal(null), []);
-
   const {
     useAssetOnCanvas,
     deleteAsset,
@@ -864,7 +867,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     historyItems,
     selectedHistoryIds,
     insertMediaNodeToCanvas,
-    closeActiveModal: closeAssetHistoryModal,
+    closeActiveModal,
     setCanvasAssetRefs,
     canvasAssetRefsRef,
     setSelectedHistoryIds,
@@ -1203,13 +1206,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setActiveRedrawNodeId,
   });
 
-  const handleSelectCanvasGroup = useCallback((groupId: string) => {
-    setSelectedGroupId(groupId);
-    setAddMenuPosition(null);
-    setReferenceMenu(null);
-    setImageContextMenu(null);
-  }, []);
-
   return (
     <WorkflowRedrawProvider value={redrawContextValue}>
     <div
@@ -1261,7 +1257,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         minimapNodeColor={minimapNodeColor}
         theme={theme}
         gridDotColor={gridDotColor}
-        onSelectGroup={handleSelectCanvasGroup}
+        onSelectGroup={selectCanvasGroup}
         onStartGroupDrag={startCanvasGroupDrag}
         onLayoutGroup={layoutGroupNodes}
         onRunGroup={() => showNotice("整组执行入口已预留，本阶段不会执行 AI 逻辑。")}
@@ -1319,15 +1315,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       />
       <LeftDock
         activeModal={activeModal}
-        onAddClick={() => {
-          setReferenceMenu(null);
-          setAddMenuPosition({ x: 78, y: Math.max(140, window.innerHeight / 2 - 250) });
-        }}
-        onOpenModal={(modal) => {
-          setAddMenuPosition(null);
-          setReferenceMenu(null);
-          setActiveModal((current) => (current === modal ? null : modal));
-        }}
+        onAddClick={openAddNodeMenu}
+        onOpenModal={toggleWorkflowModal}
       />
       <CanvasControls
         edgeFlowEnabled={edgeFlowEnabled}
@@ -1381,7 +1370,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       ) : null}
       <WorkflowModals
         activeModal={activeModal}
-        onClose={() => setActiveModal(null)}
+        onClose={closeActiveModal}
         assetState={assetState}
         assetActions={{
           onCategoryChange: setAssetCategory,

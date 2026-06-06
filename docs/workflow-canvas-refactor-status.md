@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 11I - Extract Canvas Menu Actions
+当前 Phase：Phase 11J - Extract Canvas Shell UI Actions
 
 当前状态：
 
@@ -77,6 +77,7 @@
 - 已抽离画布视图样式 helper 到 `canvas-shell/canvas-view-constants.ts`，包括 minimap 节点颜色、grid dot 颜色、默认 viewport 和 styled edges 构建。
 - 已抽离画布视图偏好 hook 到 `canvas-shell/use-canvas-view-preferences.ts`，包括 Ctrl/⌘ 滚轮缩放监听、edge flow / minimap / theme 本地存储、撤销快捷键标签和 styled edges 计算。
 - 已抽离画布 Notice 状态和计时器 cleanup 到 `canvas-shell/use-canvas-notice.ts`，包括 `showNotice`、2600ms 自动隐藏和 unmount 清理。
+- 已抽离画布 shell UI 动作 hook 到 `canvas-shell/use-canvas-shell-ui-actions.ts`，包括新增节点菜单打开、modal 切换/关闭和分组选择清理。
 - 已抽离画布菜单清理动作 hook 到 `canvas-interactions/use-canvas-menu-actions.ts`，包括图片右键菜单 dismiss effect、菜单清理回调和引用菜单打开入口。
 - 已抽离 redraw 结果节点定位 helper 到 `canvas-operations/redraw-result-position-helpers.ts`，包括 redraw 结果节点 gap 和发送图片到画布时的结果节点定位包装。
 - 已抽离 workflow check helper 到 `canvas-operations/workflow-check-helpers.ts`，包括运行目标判定和 validation issues 到节点 warning / ready 状态的纯数组映射。
@@ -3644,3 +3645,45 @@ Phase 8 验证结果：
 
 - 已获 Min 继续授权；下一轮进入 Phase 11J，继续审计剩余 `WorkflowCanvas.tsx` 约 1458 行。
 - Phase 11J 建议候选：优先评估 `onNodeClick` / Agent 图片引用 UI 状态是否能作为独立 UI hook 迁移；如果判断它会触碰 Agent 产品语义，则跳过，改拆 `handleSelectCanvasGroup` 或其他低风险 shell 接线。
+
+### Phase 11J - Extract Canvas Shell UI Actions
+
+状态：complete
+
+完成结果：
+- 新增 `src/components/workflow/canvas-shell/use-canvas-shell-ui-actions.ts`。
+- 将新增节点菜单打开入口从 `WorkflowCanvas.tsx` 迁入 `useCanvasShellUiActions`。
+- 将 workflow modal 切换 / 关闭入口从 `WorkflowCanvas.tsx` 迁入 `useCanvasShellUiActions`。
+- 将选择 canvas group 时的 selected group 设置和菜单清理入口迁入 `useCanvasShellUiActions`。
+- 将 `useCanvasImageInsertActions` 的图片右键菜单清理和插入菜单清理接线改用 Phase 11I 已抽出的 `clearImageEditContextMenu` / `clearConnectStartMenus`。
+- `WorkflowCanvas.tsx` 只保留 `useCanvasShellUiActions` 接线和既有组件 props 传递。
+- 新增节点菜单位置 `{ x: 78, y: Math.max(140, window.innerHeight / 2 - 250) }` 保持不变。
+- LeftDock modal 点击时关闭新增菜单 / 引用菜单并 toggle 当前 modal 的行为保持不变。
+- Workflow modal close、资产/历史动作关闭 modal、分组选择时关闭菜单的行为保持不变。
+- `WorkflowCanvas.tsx` 从约 1458 行降到约 1447 行（以 Node 换行统计为准）。
+- `use-canvas-shell-ui-actions.ts` 当前约 61 行。
+- 未修改任何 API route。
+- 未修改 provider / model mapping / request payload semantics。
+- 未修改 Agent 文件。
+- 未修改 history / undo / redo、selection、overlay、notice 行为语义。
+
+验证结果：
+- `rg -n "closeAssetHistoryModal|handleSelectCanvasGroup|openAddNodeMenu|toggleWorkflowModal|selectCanvasGroup|useCanvasShellUiActions|setActiveModal\(null\)|setActiveModal\(\(current\)|setAddMenuPosition\(\{ x: 78" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-shell\use-canvas-shell-ui-actions.ts` 确认 shell UI 动作实现位于新 hook，`WorkflowCanvas.tsx` 只保留 hook 接线和调用点。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，HTTP 200，`.react-flow` 和 `.react-flow__pane` 渲染成功，console error 为 0，`data-theme="dark"` 仍存在。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-003456`，保留最近两个保存点。
+
+下一步：
+
+- 已获 Min 继续授权；下一轮进入 Phase 11K，继续审计剩余 `WorkflowCanvas.tsx` 约 1447 行。
+- Phase 11K 建议候选：继续避开 Agent 图片引用语义，优先评估 viewport wrapper、lightbox close、或其他不碰 history / selection / overlay 的 shell 接线；如果候选太小，可以和同类 UI shell wrapper 打包。
