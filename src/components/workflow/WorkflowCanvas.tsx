@@ -93,6 +93,7 @@ import { workflowCanvasEdgeTypes } from "./canvas-shell/WorkflowConnectionEdge";
 import { workflowCanvasNodeTypes } from "./canvas-shell/WorkflowNodeTypes";
 import { DEFAULT_CANVAS_VIEWPORT } from "./canvas-shell/canvas-view-constants";
 import { useCanvasNotice } from "./canvas-shell/use-canvas-notice";
+import { useCanvasNodeViewState } from "./canvas-shell/use-canvas-node-view-state";
 import { useCanvasShellUiActions } from "./canvas-shell/use-canvas-shell-ui-actions";
 import { useCanvasViewPreferences } from "./canvas-shell/use-canvas-view-preferences";
 import { useCanvasViewportActions } from "./canvas-shell/use-canvas-viewport-actions";
@@ -387,12 +388,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [applyCanvasSnapshot, commitCanvasHistory, getCurrentCanvasSnapshot]
   );
 
-  const selectedNode = useMemo(
-    () => nodes.find((node) => node.id === selectedNodeId) ?? null,
-    [nodes, selectedNodeId]
-  );
-  const rawImageContextMenuNode = imageContextMenu ? nodes.find((node) => node.id === imageContextMenu.nodeId) : null;
-  const imageContextMenuNode = rawImageContextMenuNode?.data.kind === "image" ? rawImageContextMenuNode : null;
+  const { imageContextMenuNode, selectedNode } = useCanvasNodeViewState({ imageContextMenu, nodes, selectedNodeId });
   const validAgentImageReferenceNodeIds = useMemo(() => {
     const imageNodeIds = new Set(nodes.filter((node) => node.data.kind === "image").map((node) => node.id));
     return agentImageReferenceNodeIds.filter((nodeId) => imageNodeIds.has(nodeId));

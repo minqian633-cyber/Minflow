@@ -3754,3 +3754,37 @@ Phase 8 验证结果：
 
 - 已获 Min 继续授权；下一轮进入 Phase 11M，继续审计剩余 `WorkflowCanvas.tsx` 约 1437 行。
 - Phase 11M 建议候选：优先做纯 UI 派生状态 helper，例如 selected node / image context menu node view-state；继续避开 Agent 图片引用语义、provider/API、history commit、selection 和 overlay 行为。
+
+### Phase 11M - Extract Canvas Node View State
+
+状态：complete
+
+完成结果：
+- 新增 `src/components/workflow/canvas-shell/use-canvas-node-view-state.ts`。
+- 将 `selectedNode` 和 `imageContextMenuNode` 的纯派生逻辑从 `WorkflowCanvas.tsx` 迁入 `useCanvasNodeViewState`。
+- `WorkflowCanvas.tsx` 不再直接持有 `rawImageContextMenuNode` 临时变量和右键菜单节点类型筛选细节。
+- 图片右键菜单渲染、highlight toggle、send to canvas、add asset 入口保持原样。
+- 未修改 Agent/provider/API route/model mapping/request payload semantics。
+- 未修改 history / undo / redo、selection、overlay、notice 行为语义。
+- `WorkflowCanvas.tsx` 从约 1437 行降到约 1433 行（以 Node 换行统计为准）。
+- `use-canvas-node-view-state.ts` 当前约 31 行。
+
+验证结果：
+- `rg -n "rawImageContextMenuNode|useCanvasNodeViewState|imageContextMenuNode|selectedNode = useMemo|nodes\.find\(\(node\) => node\.id === selectedNodeId" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-shell\use-canvas-node-view-state.ts` 确认派生逻辑位于新 hook，`WorkflowCanvas.tsx` 只保留接线和使用点。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，HTTP 200，`.react-flow` 和 `.react-flow__pane` 渲染成功，`data-theme="dark"` 存在，console error 为 0。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-011257`，保留最近两个保存点。
+
+下一步：
+
+- 已获 Min 继续授权；下一轮进入 Phase 11N，继续审计剩余 `WorkflowCanvas.tsx` 约 1433 行。
+- Phase 11N 建议候选：继续优先找纯 UI state action 或 shell 接线；若下一个候选只能落到 Agent 图片引用语义、provider/model mapping、history commit、selection 或 overlay，则先单独评估风险再决定是否进入。
