@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 9J - Extract Visual Reverse Image Input Helpers
+当前 Phase：Phase 9K - Extract Detail Page Generation Helpers
 
 当前状态：
 
@@ -46,6 +46,7 @@
 - 已抽离生成图片结果落画布提交入口到 `canvas-operations/use-generated-image-result-commit.ts`，包括生成图尺寸读取、workflow asset 存储、image artifact 构建、节点 success patch、history / outputs 更新和下游 references 同步。
 - 已抽离画布分组 / 布局 / 图片高亮入口到 `canvas-interactions/use-canvas-group-actions.ts`，包括分组创建、重命名、解组、选区布局、组内布局、空白分组命中判断和图片节点高亮切换。
 - 已抽离 Visual Reverse 的上游图片输入收集 helper 到 `canvas-operations/visual-reverse-helpers.ts`，包括从 text node references 和上游 edges 收集图片 URL / artifactId。
+- 已抽离详情页生成辅助 helper 到 `canvas-operations/detail-page-generation-helpers.ts`，包括详情页屏幕节点判定、长图拼接节点判定、屏幕配置读取和长图拼接节点创建。
 - `WorkflowCanvas.tsx` 仍保留当前 document 创建入口和画布业务动作。
 - `WorkflowCanvas.tsx` 仍保留资产拖放 wrapper，用于区分资产 payload 和图片文件 drop；资产 / 历史 modal 动作仍归 `useCanvasAssetHistoryActions`。
 - `WorkflowCanvas.tsx` 不再直接持有 `useRouter`、项目 create/delete/read/save、导入 JSON normalization 或节点 asset hydration 的实现细节。
@@ -55,6 +56,7 @@
 - `WorkflowCanvas.tsx` 不再直接持有详情页单屏生成 / 长图拼接共用的生成图片结果 success commit 实现细节。
 - `WorkflowCanvas.tsx` 不再直接持有 canvas group / layout / highlight 的纯前端实现细节，只保留 group action hook 接线和 bounds helper 调用。
 - `WorkflowCanvas.tsx` 不再直接持有 Visual Reverse 上游图片引用收集细节；`/api/ai/reason` 请求主流程仍留在原处。
+- `WorkflowCanvas.tsx` 不再直接持有详情页屏幕配置读取或长图拼接节点创建细节；详情页生成 / 拼接 fetch 主流程仍留在原处。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 crop executor / crop dry-run，只保留 `useImageCropRunner` hook 接线和裁剪 submit 事件调用。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 outpaint executor / outpaint dry-run，只保留 `useImageOutpaintRunner` hook 接线和扩图 submit 事件调用。
 - `WorkflowCanvas.tsx` 不再直接导入或调用 redraw executor，只保留 `useImageRedrawRunner` hook 接线和重绘 submit 事件调用。
@@ -68,7 +70,7 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 4354 行（以 Node 换行统计为准）。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 4266 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-shell/CanvasTopBar.tsx` 当前约 997 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
 - `src/components/workflow/canvas-core/canvas-snapshot-controller.ts` 当前约 73 行。
@@ -96,18 +98,19 @@
 - `src/components/workflow/canvas-operations/use-node-image-actions.ts` 当前约 237 行。
 - `src/components/workflow/canvas-operations/use-generated-image-result-commit.ts` 当前约 158 行。
 - `src/components/workflow/canvas-operations/visual-reverse-helpers.ts` 当前约 69 行。
+- `src/components/workflow/canvas-operations/detail-page-generation-helpers.ts` 当前约 96 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
-- `WorkflowCanvas.tsx` 仍承担 shell 和部分画布业务动作入口；TopBar / API settings UI 状态、assets / history 具体动作、assets / history 列表面板状态、hydration helpers、persistence 主链路、project/import actions、一键详情页插入入口、Codex sidecar 生成中占位节点入口、节点图片预览 / 下载 / 设主图入口、生成图片结果落画布提交入口、canvas group / layout / highlight 入口、Visual Reverse 上游图片输入 helper、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路、节点拖拽链路、图片上传 / 粘贴 / 图片文件拖放链路、Crop runner、Outpaint runner、Redraw runner 和 Image Generation runner 已不再堆在壳子内。
+- `WorkflowCanvas.tsx` 仍承担 shell 和部分画布业务动作入口；TopBar / API settings UI 状态、assets / history 具体动作、assets / history 列表面板状态、hydration helpers、persistence 主链路、project/import actions、一键详情页插入入口、Codex sidecar 生成中占位节点入口、节点图片预览 / 下载 / 设主图入口、生成图片结果落画布提交入口、canvas group / layout / highlight 入口、Visual Reverse 上游图片输入 helper、详情页生成辅助 helper、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路、节点拖拽链路、图片上传 / 粘贴 / 图片文件拖放链路、Crop runner、Outpaint runner、Redraw runner 和 Image Generation runner 已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 9J 允许修改：
+Phase 9K 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-operations/visual-reverse-helpers.ts`
+- `src/components/workflow/canvas-operations/detail-page-generation-helpers.ts`
 
-Phase 9J 禁止修改：
+Phase 9K 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
@@ -133,32 +136,31 @@ Phase 9J 禁止修改：
 
 ## Current Phase Acceptance
 
-Phase 9J 完成标准：
+Phase 9K 完成标准：
 
-- `visual-reverse-helpers.ts` 承载 Visual Reverse 的上游图片输入收集 helper。
-- `WorkflowCanvas.tsx` 只保留 Visual Reverse helper 调用、`/api/ai/reason` 请求主流程和状态更新。
-- 从 text node references 和上游 edges 收集图片 URL / artifactId 的顺序、去重和空引用提示行为等价。
-- 不移动 `/api/ai/reason` fetch，不修改 model / modelConfigId / mock / request payload 语义。
+- `detail-page-generation-helpers.ts` 承载详情页屏幕节点判定、长图拼接节点判定、屏幕配置读取和长图拼接节点创建。
+- `WorkflowCanvas.tsx` 只保留 detail page helper 调用、`/api/generate-screen` 和 `/api/workflow/long-image-stitch` 请求主流程。
+- 详情页 screen config 解析、imageCount 限制、resolution fallback、长图拼接节点默认 params 行为等价。
+- 不移动 `/api/generate-screen` 或 `/api/workflow/long-image-stitch` fetch，不修改 route / payload / 错误语义。
 - 不触碰 Agent / provider / API route。
-- Phase 9J 验证通过。
+- Phase 9K 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 9K - Extract Remaining Canvas Business Entry Actions（待 Min 确认）
+下一 Phase：Phase 9L - Extract Remaining Canvas Business Entry Actions（待 Min 确认）
 
 目标：
 
 - 继续从 closeout 记录的剩余大块中按小 Phase 拆分。
-- 建议下一步只选择一个剩余职责：继续拆 Codex sidecar 剩余纯前端辅助小块，或拆详情页生成辅助流程里的非请求 helper。
+- 建议下一步只选择一个剩余职责：继续拆 Codex sidecar 剩余纯前端辅助小块，或继续清理 `WorkflowCanvas.tsx` 中独立的小型前端 helper。
 - 不触碰 Agent / provider / API。
 
 下一轮候选方向：
 
 - Codex sidecar 剩余纯前端辅助小块拆分；如果牵到 API/provider，立即停止。
-- 详情页生成辅助流程继续按纯前端小块拆分；不移动 fetch。
 - 继续清理 `WorkflowCanvas.tsx` 中仍可独立的小型前端 helper，但不碰请求主流程。
 
-Phase 9J 已运行验证：
+Phase 9K 已运行验证：
 
 ```bash
 git diff --check
@@ -1364,3 +1366,46 @@ Phase 8 验证结果：
 
 - 等 Min 确认后进入 Phase 9K。
 - Phase 9K 建议继续只选一个剩余职责，优先拆 Codex sidecar 剩余纯前端辅助小块，或拆详情页生成辅助流程里的非请求 helper；若牵到 API/provider/fetch 主流程，立即停止并缩小范围。
+
+### Phase 9K - Extract Detail Page Generation Helpers
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-operations/detail-page-generation-helpers.ts`。
+- 将详情页屏幕节点判定、长图拼接节点判定、屏幕配置读取和长图拼接节点创建从 `WorkflowCanvas.tsx` 移入 detail page helper。
+- `readDetailPageScreenConfig` 仍按原逻辑读取 `detailPageScreen`，保留 `imageCount` 上限、`aspectRatio` fallback、`resolution` fallback 和产品图输入过滤。
+- `createLongImageStitchCanvasNode` 仍按原逻辑创建本地长图拼接 image node，保留 title、eyebrow、workflowRole、prompt、model、aspectRatio、quality、resolution 和 display size。
+- `runDetailPageScreenGeneration` 和 `runLongImageStitch` 仍保留 `/api/generate-screen`、`/api/workflow/long-image-stitch` fetch 主流程。
+- `WorkflowCanvas.tsx` 从约 4354 行降到约 4266 行。
+- `detail-page-generation-helpers.ts` 当前约 96 行。
+- 未修改 API route、provider / model mapping / request payload semantics。
+- 未移动 `/api/generate-screen` 或 `/api/workflow/long-image-stitch` 请求主流程。
+- 未修改 crop / expand / redraw / generation executor 语义。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API route。
+
+验证结果：
+
+- `rg -n "function getWorkflowRole|type DetailPageScreenConfig|function isDetailPageScreenNode|function isDetailPageStitchNode|function readDetailPageScreenConfig|function createLongImageStitchCanvasNode|DETAIL_PAGE_MAX_SCREEN_COUNT|DETAIL_PAGE_SCREEN_WORKFLOW_ROLE|DETAIL_PAGE_STITCH_WORKFLOW_ROLE" src\components\workflow\WorkflowCanvas.tsx` 无匹配。
+- `rg -n "fetch\(|/api/|provider|useWorkflowAgent|modelConfigId|NEXT_PUBLIC|generate-screen|long-image-stitch" src\components\workflow\canvas-operations\detail-page-generation-helpers.ts` 无匹配。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- 浏览器 DOM 冒烟通过：启动 dev server 后打开 `/canvas/project/codex-phase7d-smoke`，`.react-flow` 和 `.react-flow__pane` 渲染成功；console error 为 0。
+
+项目保存：
+
+- 已创建 `.codex-runlogs/project-saves/20260606-084426`，保留最近两个保存点。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 9L。
+- Phase 9L 建议继续只选一个剩余职责，优先拆 Codex sidecar 剩余纯前端辅助小块，或继续清理 `WorkflowCanvas.tsx` 中可独立的小型前端 helper；若牵到 API/provider/fetch 主流程，立即停止并缩小范围。
