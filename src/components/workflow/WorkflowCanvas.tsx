@@ -145,6 +145,11 @@ import {
 } from "./canvas-core/canvas-snapshot-controller";
 import { getWorkflowNodeSnapInput } from "./canvas-core/canvas-node-snap-input";
 import {
+  IMAGE_PROMPT_BOX_MIN_HEIGHT,
+  clampImagePromptBoxHeight,
+  shouldTrackNodeParamsHistory,
+} from "./canvas-core/workflow-node-param-helpers";
+import {
   addCanvasAssetRefs,
   buildSavedFromCanvasAssetPayload,
   detectDuplicateCanvasAssetRefs,
@@ -253,8 +258,6 @@ const NODE_IMAGE_CROP_SUBMIT_EVENT = "minflow:workflow-node-image-crop-submit";
 const NODE_IMAGE_CROP_EXIT_EVENT = "minflow:workflow-node-crop-exit";
 const CANVAS_LAYOUT_GAP = 72;
 const CODEX_RESULT_NODE_GAP = 76;
-const IMAGE_PROMPT_BOX_MIN_HEIGHT = 48;
-const IMAGE_PROMPT_BOX_MAX_HEIGHT = 280;
 type RedrawSubmitEventDetail = {
   nodeId?: string;
   prompt?: string;
@@ -293,15 +296,6 @@ const DEFAULT_VISUAL_REVERSE_PROMPT =
 
 function isEditableEventTarget(target: EventTarget | null) {
   return isCanvasEditableEventTarget(target);
-}
-
-function shouldTrackNodeParamsHistory(params: Partial<WorkflowNodeParams>): boolean {
-  return Object.keys(params).some((key) => key !== "prompt" && key !== "promptBoxHeight");
-}
-
-function clampImagePromptBoxHeight(height: number) {
-  if (!Number.isFinite(height)) return IMAGE_PROMPT_BOX_MIN_HEIGHT;
-  return Math.min(IMAGE_PROMPT_BOX_MAX_HEIGHT, Math.max(IMAGE_PROMPT_BOX_MIN_HEIGHT, Math.round(height)));
 }
 
 async function resolveCanvasAssetSourceForWrite(node: WorkflowCanvasNode, source: CanvasAssetSource): Promise<CanvasAssetSource> {
