@@ -21,10 +21,7 @@ import { useHistoryPanel } from "./canvas-panels/use-history-panel";
 import { useCanvasAssetHistoryActions } from "./canvas-panels/use-asset-history-actions";
 import { useCanvasGroupDragging } from "./canvas-interactions/use-canvas-group-dragging";
 import { getCanvasGroupViewState } from "./canvas-interactions/canvas-group-view-helpers";
-import {
-  getWorkflowNodeCenter,
-  useCanvasGroupActions,
-} from "./canvas-interactions/use-canvas-group-actions";
+import { useCanvasGroupActions } from "./canvas-interactions/use-canvas-group-actions";
 import { useEdgeMutations } from "./canvas-interactions/use-edge-mutations";
 import { useNodeDragging } from "./canvas-interactions/use-node-dragging";
 import { useCanvasShortcuts } from "./canvas-interactions/use-canvas-shortcuts";
@@ -32,6 +29,7 @@ import { useEdgeConnections } from "./canvas-interactions/use-edge-connections";
 import { useSelectionDrag } from "./canvas-interactions/use-selection-drag";
 import { useImageContextMenuActions, type ImageContextMenuState } from "./canvas-interactions/use-image-context-menu-actions";
 import { useCanvasImageInputActions } from "./canvas-interactions/use-canvas-image-input-actions";
+import { useCanvasImageFocusActions } from "./canvas-interactions/use-canvas-image-focus-actions";
 import { ASSET_DRAG_MIME, hasAssetDragTransfer, readAssetDragPayload } from "./canvas-interactions/canvas-asset-drag-helpers";
 import { isEditableEventTarget } from "./canvas-interactions/canvas-editable-target-helpers";
 import { readImageDimensions } from "./canvas-interactions/canvas-image-input-helpers";
@@ -45,10 +43,7 @@ import { useCodexApiImageGenerationRunner } from "./canvas-operations/use-codex-
 import { useCodexGeneratedImageInsertActions } from "./canvas-operations/use-codex-generated-image-insert-actions";
 import { useDetailPageGenerationRunner } from "./canvas-operations/use-detail-page-generation-runner";
 import { useDetailPageWorkflowActions } from "./canvas-operations/use-detail-page-workflow-actions";
-import {
-  getCodexPlaceholderIdFromNode,
-  useCodexImagePlaceholderActions,
-} from "./canvas-operations/use-codex-image-placeholder-actions";
+import { useCodexImagePlaceholderActions } from "./canvas-operations/use-codex-image-placeholder-actions";
 import { useNodeImageActions, type NodeImagePreviewState } from "./canvas-operations/use-node-image-actions";
 import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated-image-result-commit";
 import { useWorkflowCheckActions } from "./canvas-operations/use-workflow-check-actions";
@@ -104,8 +99,6 @@ import { PromptPanelAnchor } from "./canvas-shell/PromptPanelAnchor";
 import { workflowCanvasEdgeTypes } from "./canvas-shell/WorkflowConnectionEdge";
 import { workflowCanvasNodeTypes } from "./canvas-shell/WorkflowNodeTypes";
 import {
-  CANVAS_IMAGE_FOCUS_DURATION_MS,
-  CANVAS_IMAGE_FOCUS_ZOOM,
   DEFAULT_CANVAS_VIEWPORT,
   buildWorkflowStyledEdges,
   clampCanvasZoom,
@@ -1319,54 +1312,17 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice,
   });
 
-  const focusImageNodeOnCanvas = useCallback(
-    (node: WorkflowCanvasNode) => {
-      if (node.data.kind !== "image") return;
-      const center = getWorkflowNodeCenter(node, getWorkflowNodeSnapInput);
-      window.requestAnimationFrame(() => {
-        reactFlow.setCenter(center.x, center.y, {
-          zoom: CANVAS_IMAGE_FOCUS_ZOOM,
-          duration: CANVAS_IMAGE_FOCUS_DURATION_MS,
-        });
-      });
-    },
+  const setCanvasCenter = useCallback(
+    (x: number, y: number, options: { zoom: number; duration: number }) => reactFlow.setCenter(x, y, options),
     [reactFlow]
   );
 
-  const focusAgentImageAttachmentOnCanvas = useCallback(
-    (attachment: AgentMessageAttachment) => {
-      if (attachment.type !== "image") return;
-      const imageUrl = attachment.imageUrl?.trim();
-      const artifactId = attachment.artifactId?.trim();
-      const nodeId = attachment.nodeId?.trim() || attachment.id?.trim();
-      const placeholderId = attachment.placeholderId?.trim();
-      const targetNode = nodesRef.current.find((node) => {
-        if (node.data.kind !== "image") return false;
-        if (nodeId && node.id === nodeId) return true;
-        if (placeholderId && getCodexPlaceholderIdFromNode(node) === placeholderId) return true;
-        const params = node.data.params as WorkflowImageParams;
-        if (artifactId) {
-          if (params.sourceImageArtifactId === artifactId) return true;
-          if ((node.data.artifacts ?? []).some((artifact) => artifact.id === artifactId)) return true;
-          if ((node.data.outputs ?? []).some((output) => output.artifactIds.includes(artifactId))) return true;
-        }
-        if (imageUrl) {
-          if (params.sourceImageUrl === imageUrl || node.data.thumbnailUrl === imageUrl) return true;
-          if ((node.data.artifacts ?? []).some((artifact) => artifact.url === imageUrl)) return true;
-        }
-        return false;
-      });
-
-      if (!targetNode) {
-        showNotice("画布中找不到这张图片节点，可能已经被删除。");
-        return;
-      }
-
-      applyCanvasSelectionState([targetNode.id], []);
-      focusImageNodeOnCanvas(targetNode);
-    },
-    [applyCanvasSelectionState, focusImageNodeOnCanvas, showNotice]
-  );
+  const { focusImageNodeOnCanvas, focusAgentImageAttachmentOnCanvas } = useCanvasImageFocusActions({
+    nodesRef,
+    setCenter: setCanvasCenter,
+    applyCanvasSelectionState,
+    showNotice,
+  });
 
   const onNodeClick = useCallback<NodeMouseHandler<WorkflowCanvasNode>>((event, node) => {
     setSelectedGroupId(null);
