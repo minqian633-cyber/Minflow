@@ -108,7 +108,16 @@ import { ImageNodeContextMenu } from "./canvas-shell/ImageNodeContextMenu";
 import { PromptPanelAnchor } from "./canvas-shell/PromptPanelAnchor";
 import { workflowCanvasEdgeTypes } from "./canvas-shell/WorkflowConnectionEdge";
 import { workflowCanvasNodeTypes } from "./canvas-shell/WorkflowNodeTypes";
-import { CANVAS_IMAGE_FOCUS_DURATION_MS, CANVAS_IMAGE_FOCUS_ZOOM, clampCanvasZoom, type WorkflowTheme } from "./canvas-shell/canvas-view-constants";
+import {
+  CANVAS_IMAGE_FOCUS_DURATION_MS,
+  CANVAS_IMAGE_FOCUS_ZOOM,
+  DEFAULT_CANVAS_VIEWPORT,
+  buildWorkflowStyledEdges,
+  clampCanvasZoom,
+  getCanvasGridDotColor,
+  getCanvasMinimapNodeColor,
+  type WorkflowTheme,
+} from "./canvas-shell/canvas-view-constants";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import { buildRedrawCommandResultNodePosition } from "./redraw/redraw-command-executor";
 import {
@@ -3374,40 +3383,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice,
   });
 
-  const minimapNodeColor = useCallback(
-    (node: WorkflowCanvasNode) =>
-      theme === "light"
-        ? node.data.kind === "image"
-          ? "#cbd5e1"
-          : "#e2e8f0"
-        : node.data.kind === "image"
-          ? "#45464d"
-          : "#34353b",
-    [theme]
+  const minimapNodeColor = useCallback((node: WorkflowCanvasNode) => getCanvasMinimapNodeColor(theme, node), [theme]);
+  const gridDotColor = getCanvasGridDotColor(theme);
+  const styledEdges = useMemo(
+    () => buildWorkflowStyledEdges(edges, selectedNodeIds, selectedEdgeIds, edgeFlowEnabled),
+    [edgeFlowEnabled, edges, selectedEdgeIds, selectedNodeIds]
   );
-  const gridDotColor = theme === "light" ? "rgba(71, 85, 105, 0.24)" : "rgba(148, 163, 184, 0.28)";
-  const defaultViewport = useMemo(() => ({ x: 0, y: 0, zoom: 1 }), []);
-  const styledEdges = useMemo(() => {
-    const activeNodeIds = new Set(selectedNodeIds);
-    const activeEdgeIds = new Set(selectedEdgeIds);
-
-    return edges.map((edge) => {
-      const isActive = activeEdgeIds.has(edge.id) || activeNodeIds.has(edge.source) || activeNodeIds.has(edge.target);
-
-      return {
-        ...edge,
-        type: "workflow",
-        animated: false,
-        className: isActive ? "workflow-edge workflow-edge-active" : "workflow-edge",
-        data: {
-          ...(edge.data ?? {}),
-          active: isActive,
-          flowEnabled: edgeFlowEnabled,
-        },
-        zIndex: isActive ? 12 : 1,
-      };
-    });
-  }, [edgeFlowEnabled, edges, selectedEdgeIds, selectedNodeIds]);
   const assetCreationStats = useMemo<AddCanvasAssetsDialogStats | null>(() => {
     if (!assetCreationDialog) return null;
     const duplicateCount =
@@ -3514,7 +3495,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         onDragOver={onCanvasDragOver}
         onDrop={onCanvasDrop}
         onPaneClick={handlePaneClick}
-        defaultViewport={defaultViewport}
+        defaultViewport={DEFAULT_CANVAS_VIEWPORT}
         groupViews={groupViews}
         selectedGroupId={selectedGroupId}
         selectedGroup={selectedGroup}
