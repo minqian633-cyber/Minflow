@@ -45,6 +45,7 @@ import { useImageCropRunner } from "./canvas-operations/use-image-crop-runner";
 import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-runner";
 import { useImageGenerationRunner } from "./canvas-operations/use-image-generation-runner";
 import { useDetailPageWorkflowActions } from "./canvas-operations/use-detail-page-workflow-actions";
+import { buildInsertMediaImageNodeData } from "./canvas-operations/insert-media-node-helpers";
 import {
   findCodexPlaceholderNode,
   getCodexPlaceholderIdFromNode,
@@ -1466,25 +1467,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       const nextNode: WorkflowCanvasNode = {
         ...node,
         selected: true,
-        data: {
-          ...node.data,
-          status: "ready",
-          sourceType: payload.sourceType,
-          sourceId: payload.sourceId,
-          thumbnailUrl: payload.thumbnailUrl,
-          params: {
-            ...(node.data.params as WorkflowImageParams),
-            sourceKind: payload.sourceType,
-            sourceId: payload.sourceId,
-            sourceLabel: payload.sourceLabel ?? payload.name,
-            sourcePrompt: payload.sourcePrompt,
-            sourceModelName: payload.sourceModelName,
-            sourceImageUrl: payload.url,
-            sourceImageName: payload.name,
-            sourceImageWidth: payload.width,
-            sourceImageHeight: payload.height,
-          },
-        },
+        data: buildInsertMediaImageNodeData(node, payload),
       };
 
       applyCanvasStateChange(
