@@ -75,6 +75,7 @@ import {
   getCodexReferenceImageUrlKind,
   hasReadableWorkflowImageAsset,
 } from "./canvas-operations/codex-reference-image-helpers";
+import { isFinalCodexCanvasImageEvent } from "./canvas-operations/codex-canvas-image-event-helpers";
 import {
   buildCancelledGenerationError,
   clearInterruptedImageGeneration,
@@ -360,13 +361,6 @@ async function loadCodexGeneratedImage(projectId: string, event: CodexSidecarGen
     dataUrl,
     fileName: typeof payload.fileName === "string" && payload.fileName.trim() ? payload.fileName.trim() : "codex-generated.png",
   };
-}
-
-function isFinalCodexCanvasImageEvent(event: CodexSidecarGeneratedImageEvent) {
-  const hasImagePayload =
-    (typeof event.savedPath === "string" && event.savedPath.trim().length > 0) ||
-    (typeof event.result === "string" && event.result.trim().length > 0);
-  return event.final === true && (event.source === "final-marker" || event.source === "native-image-generation") && hasImagePayload;
 }
 
 function findApiSettingsDefaultModel(tab: ApiSettingsTab, model: string) {
