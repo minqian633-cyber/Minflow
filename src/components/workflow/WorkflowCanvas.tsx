@@ -71,6 +71,10 @@ import {
   upsertNodeHistoryEntry,
 } from "./canvas-operations/workflow-node-result-helpers";
 import {
+  getCodexReferenceImageUrlKind,
+  hasReadableWorkflowImageAsset,
+} from "./canvas-operations/codex-reference-image-helpers";
+import {
   createLongImageStitchCanvasNode,
   isDetailPageScreenNode,
   isDetailPageStitchNode,
@@ -107,7 +111,6 @@ import type { CodexApiImageGenerationRequest } from "./agent/use-codex-sidecar-a
 import type { AgentComposerImageReference } from "./agent/agent-composer";
 import type { AgentMessageAttachment, AgentToolExecutionResult } from "./agent/agent-types";
 import { resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapters";
-import { classifyImageUrl } from "@/lib/image-url-diagnostics";
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsTab } from "@/lib/api-settings-defaults";
 import type { CodexSidecarGeneratedImageEvent } from "@/lib/codex-sidecar/codex-events";
 import { codexDiagnosticNow, createCodexDiagnosticTraceId, logCodexDiagnostic, logCodexDiagnosticDuration } from "@/lib/codex-sidecar/codex-diagnostics";
@@ -340,21 +343,6 @@ async function resolveCanvasAssetSourceForWrite(node: WorkflowCanvasNode, source
     mimeType: sourceBlob.type || source.mimeType,
     sizeBytes: sourceBlob.size || source.sizeBytes,
   };
-}
-
-function getCodexReferenceImageUrlKind(url?: string) {
-  const normalized = url?.trim() ?? "";
-  if (!normalized) return "none";
-  if (normalized.startsWith("/api/asset-media/")) return "asset-media";
-  if (normalized.startsWith("/api/history-media/")) return "history-media";
-  return classifyImageUrl(normalized);
-}
-
-async function hasReadableWorkflowImageAsset(artifactId?: string) {
-  const normalizedArtifactId = artifactId?.trim();
-  if (!normalizedArtifactId) return false;
-  const asset = await getWorkflowAsset(normalizedArtifactId).catch(() => null);
-  return Boolean(asset?.kind === "image" && asset.blob && asset.blob.size > 0);
 }
 
 function getImageUrlFromCanvasNode(node: WorkflowCanvasNode | undefined) {
