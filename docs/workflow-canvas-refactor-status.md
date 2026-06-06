@@ -3867,3 +3867,43 @@ Phase 8 验证结果：
 下一步：
 - 已获 Min 睡前继续授权；下一轮进入 Phase 11P 前先检查工作区干净并创建保存点。
 - Phase 11P 建议候选：继续沿 runtime refs 方向，把节点/连线/分组/资产/selection 的 ref 同步 effects 收进 `useCanvasRuntimeRefs` 或同目录小 hook；仍然不动 Agent/provider/model mapping/history commit 语义。
+
+### Phase 11P - Extract Canvas Runtime Ref Sync
+
+状态：complete
+
+本阶段白名单：
+- `src/components/workflow/WorkflowCanvas.tsx`
+- `src/components/workflow/canvas-shell/use-canvas-runtime-refs.ts`
+- `docs/workflow-canvas-refactor-status.md`
+
+完成结果：
+- 把 `WorkflowCanvas.tsx` 中同步 nodes / edges / groups / asset refs / selection ref 的 5 个 effects 迁入 `useCanvasRuntimeRefSync`。
+- 在 `WorkflowCanvas.tsx` 原位置调用 `useCanvasRuntimeRefSync`，保持 effect 注册顺序贴近原实现。
+- 不改 snapshot 创建、history commit、selection 行为、overlay 或 notice 语义。
+- `WorkflowCanvas.tsx` 不再直接持有 nodes/edges/groups/asset refs 和 selection ref 的同步 effect 细节。
+- `use-canvas-runtime-refs.ts` 同时承载 runtime ref 初始化和同步 helper，读写内容保持原样。
+- `WorkflowCanvas.tsx` 从约 1423 行降到约 1405 行（以 Node 换行统计为准）。
+- `use-canvas-runtime-refs.ts` 当前约 93 行。
+- 未修改 Agent/provider/API route/model mapping/request payload semantics。
+- 未修改 history / undo / redo、selection、overlay、notice 行为语义。
+
+验证结果：
+- `rg -n "useCanvasRuntimeRefSync|nodesRef\.current = nodes|edgesRef\.current = edges|canvasGroupsRef\.current = canvasGroups|canvasAssetRefsRef\.current = canvasAssetRefs|selectionRef\.current = \{" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-shell\use-canvas-runtime-refs.ts` 确认同步实现位于新 hook，`WorkflowCanvas.tsx` 只保留 hook 调用。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，HTTP 200，`.react-flow` 和 `.react-flow__pane` 渲染成功，`data-theme="dark"` 存在，console error 为 0。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-014219`，保留最近两个保存点。
+
+下一步：
+- 已获 Min 睡前继续授权；下一轮进入 Phase 11Q 前先检查工作区干净并创建保存点。
+- Phase 11Q 建议候选：进入受控 snapshot accessors 拆分，只迁移 `createCanvasSnapshotRef` / `getCurrentCanvasSnapshot` / `applyCanvasSnapshot` 这类快照读写桥接；暂不碰 Agent/provider/model mapping，也不改 history commit / undo / redo 语义。

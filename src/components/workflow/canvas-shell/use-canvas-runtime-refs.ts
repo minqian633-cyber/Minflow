@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef, type MutableRefObject } from "react";
 import type { CanvasSelectionSnapshot, CanvasSnapshot } from "../canvas-history";
 import { initialEdges, initialNodes } from "../canvas-core/workflow-canvas-defaults";
 import type { WorkflowCanvasAssetRef, WorkflowCanvasEdge, WorkflowCanvasGroup, WorkflowCanvasNode } from "../workflow-types";
@@ -35,4 +35,58 @@ export function useCanvasRuntimeRefs() {
     skipNextPaneClickRef,
     imageGenerationControllersRef,
   };
+}
+
+type UseCanvasRuntimeRefSyncParams = {
+  nodes: WorkflowCanvasNode[];
+  edges: WorkflowCanvasEdge[];
+  canvasGroups: WorkflowCanvasGroup[];
+  canvasAssetRefs: WorkflowCanvasAssetRef[];
+  selectedNodeId: string | null;
+  selectedNodeIds: string[];
+  selectedEdgeIds: string[];
+  nodesRef: MutableRefObject<WorkflowCanvasNode[]>;
+  edgesRef: MutableRefObject<WorkflowCanvasEdge[]>;
+  canvasGroupsRef: MutableRefObject<WorkflowCanvasGroup[]>;
+  canvasAssetRefsRef: MutableRefObject<WorkflowCanvasAssetRef[]>;
+  selectionRef: MutableRefObject<CanvasSelectionSnapshot>;
+};
+
+export function useCanvasRuntimeRefSync({
+  nodes,
+  edges,
+  canvasGroups,
+  canvasAssetRefs,
+  selectedNodeId,
+  selectedNodeIds,
+  selectedEdgeIds,
+  nodesRef,
+  edgesRef,
+  canvasGroupsRef,
+  canvasAssetRefsRef,
+  selectionRef,
+}: UseCanvasRuntimeRefSyncParams) {
+  useEffect(() => {
+    nodesRef.current = nodes;
+  }, [nodes, nodesRef]);
+
+  useEffect(() => {
+    edgesRef.current = edges;
+  }, [edges, edgesRef]);
+
+  useEffect(() => {
+    canvasGroupsRef.current = canvasGroups;
+  }, [canvasGroups, canvasGroupsRef]);
+
+  useEffect(() => {
+    canvasAssetRefsRef.current = canvasAssetRefs;
+  }, [canvasAssetRefs, canvasAssetRefsRef]);
+
+  useEffect(() => {
+    selectionRef.current = {
+      selectedNodeId,
+      selectedNodeIds,
+      selectedEdgeIds,
+    };
+  }, [selectedEdgeIds, selectedNodeId, selectedNodeIds, selectionRef]);
 }

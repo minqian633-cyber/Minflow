@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ReactFlowProvider,
   useEdgesState,
@@ -94,7 +94,7 @@ import { workflowCanvasNodeTypes } from "./canvas-shell/WorkflowNodeTypes";
 import { DEFAULT_CANVAS_VIEWPORT } from "./canvas-shell/canvas-view-constants";
 import { useCanvasNotice } from "./canvas-shell/use-canvas-notice";
 import { useCanvasNodeViewState } from "./canvas-shell/use-canvas-node-view-state";
-import { useCanvasRuntimeRefs } from "./canvas-shell/use-canvas-runtime-refs";
+import { useCanvasRuntimeRefs, useCanvasRuntimeRefSync } from "./canvas-shell/use-canvas-runtime-refs";
 import { useCanvasShellUiActions } from "./canvas-shell/use-canvas-shell-ui-actions";
 import { useCanvasViewPreferences } from "./canvas-shell/use-canvas-view-preferences";
 import { useCanvasViewportActions } from "./canvas-shell/use-canvas-viewport-actions";
@@ -283,29 +283,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setCanvasViewport,
   } = useCanvasViewportActions({ reactFlow, setNodeImagePreview });
 
-  useEffect(() => {
-    nodesRef.current = nodes;
-  }, [nodes, nodesRef]);
-
-  useEffect(() => {
-    edgesRef.current = edges;
-  }, [edges, edgesRef]);
-
-  useEffect(() => {
-    canvasGroupsRef.current = canvasGroups;
-  }, [canvasGroups, canvasGroupsRef]);
-
-  useEffect(() => {
-    canvasAssetRefsRef.current = canvasAssetRefs;
-  }, [canvasAssetRefs, canvasAssetRefsRef]);
-
-  useEffect(() => {
-    selectionRef.current = {
-      selectedNodeId,
-      selectedNodeIds,
-      selectedEdgeIds,
-    };
-  }, [selectedEdgeIds, selectedNodeId, selectedNodeIds, selectionRef]);
+  useCanvasRuntimeRefSync({
+    nodes, edges, canvasGroups, canvasAssetRefs,
+    selectedNodeId, selectedNodeIds, selectedEdgeIds,
+    nodesRef, edgesRef, canvasGroupsRef, canvasAssetRefsRef, selectionRef,
+  });
 
   const createCanvasSnapshotRef = useRef(
     (
