@@ -1,5 +1,25 @@
 import type { WorkflowCanvasNode, WorkflowValidationIssue } from "../workflow-types";
 
+export type WorkflowCheckRunTarget =
+  | { kind: "image-generation"; node: WorkflowCanvasNode }
+  | { kind: "visual-reverse"; node: WorkflowCanvasNode }
+  | { kind: "workflow-check" };
+
+export function getWorkflowCheckRunTarget(
+  nodes: WorkflowCanvasNode[],
+  selectedNodeId: string | null
+): WorkflowCheckRunTarget {
+  const selectedNode = selectedNodeId ? nodes.find((node) => node.id === selectedNodeId) : null;
+  if (selectedNode?.data.kind === "image") return { kind: "image-generation", node: selectedNode };
+
+  const hasImageReference =
+    selectedNode?.data.kind === "text" &&
+    (selectedNode.data.references ?? []).some((reference) => reference.sourceNodeKind === "image");
+
+  if (selectedNode && hasImageReference) return { kind: "visual-reverse", node: selectedNode };
+  return { kind: "workflow-check" };
+}
+
 export function applyWorkflowValidationIssuesToNodes(
   nodes: WorkflowCanvasNode[],
   issues: WorkflowValidationIssue[]

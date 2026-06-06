@@ -54,7 +54,7 @@ import {
 import { useNodeImageActions, type NodeImagePreviewState } from "./canvas-operations/use-node-image-actions";
 import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated-image-result-commit";
 import { REDRAW_RESULT_NODE_GAP, getRedrawResultNodePosition } from "./canvas-operations/redraw-result-position-helpers";
-import { applyWorkflowValidationIssuesToNodes } from "./canvas-operations/workflow-check-helpers";
+import { applyWorkflowValidationIssuesToNodes, getWorkflowCheckRunTarget } from "./canvas-operations/workflow-check-helpers";
 import { DEFAULT_VISUAL_REVERSE_PROMPT, collectVisualReverseImageInputs } from "./canvas-operations/visual-reverse-helpers";
 import { getImageCountForRequest } from "./canvas-operations/image-generation-request-helpers";
 import {
@@ -3253,21 +3253,17 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   }, [runImageCrop]);
 
   const runWorkflowCheck = useCallback(() => {
-    const selectedNodeSnapshot = selectedNodeId ? nodes.find((node) => node.id === selectedNodeId) : null;
-    const shouldRunImageGeneration = selectedNodeSnapshot?.data.kind === "image";
-    const shouldRunVisualReverse =
-      selectedNodeSnapshot?.data.kind === "text" &&
-      (selectedNodeSnapshot.data.references ?? []).some((reference) => reference.sourceNodeKind === "image");
+    const runTarget = getWorkflowCheckRunTarget(nodes, selectedNodeId);
 
-    if (selectedNodeSnapshot && shouldRunImageGeneration) {
-      void runImageGeneration(selectedNodeSnapshot).catch((error) => {
+    if (runTarget.kind === "image-generation") {
+      void runImageGeneration(runTarget.node).catch((error) => {
         console.warn("[workflow-canvas] image generation failed", error);
       });
       return;
     }
 
-    if (selectedNodeSnapshot && shouldRunVisualReverse) {
-      void runVisualReverse(selectedNodeSnapshot).catch((error) => {
+    if (runTarget.kind === "visual-reverse") {
+      void runVisualReverse(runTarget.node).catch((error) => {
         console.warn("[workflow-canvas] visual reverse failed", error);
       });
       return;
