@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ReactFlowProvider,
   useEdgesState,
@@ -31,7 +31,8 @@ import { useImageContextMenuActions, type ImageContextMenuState } from "./canvas
 import { useCanvasImageInputActions } from "./canvas-interactions/use-canvas-image-input-actions";
 import { useCanvasImageFocusActions } from "./canvas-interactions/use-canvas-image-focus-actions";
 import { usePaneClickActions } from "./canvas-interactions/use-pane-click-actions";
-import { ASSET_DRAG_MIME, hasAssetDragTransfer, readAssetDragPayload } from "./canvas-interactions/canvas-asset-drag-helpers";
+import { useCanvasDropActions } from "./canvas-interactions/use-canvas-drop-actions";
+import { ASSET_DRAG_MIME } from "./canvas-interactions/canvas-asset-drag-helpers";
 import { isEditableEventTarget } from "./canvas-interactions/canvas-editable-target-helpers";
 import { readImageDimensions } from "./canvas-interactions/canvas-image-input-helpers";
 import { useImageRedrawRunner, type ImageRedrawProcessMode } from "./canvas-operations/use-image-redraw-runner";
@@ -117,7 +118,6 @@ import type { AgentMessageAttachment } from "./agent/agent-types";
 import { resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapters";
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsTab } from "@/lib/api-settings-defaults";
 import { createCodexDiagnosticTraceId, logCodexDiagnostic } from "@/lib/codex-sidecar/codex-diagnostics";
-import { assetService } from "./asset-history-service";
 import { buildWorkflowDocument } from "./workflow-data";
 import { applyWorkflowImageStableSourceToNode, ensureWorkflowImageStableSourceUrl } from "./workflow-image-source";
 import {
@@ -1008,52 +1008,15 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     isEditableEventTarget,
   });
 
-  const onCanvasDragOver = useCallback(
-    (event: DragEvent<HTMLDivElement>) => {
-      if (hasAssetDragTransfer(event.dataTransfer)) {
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "copy";
-        return;
-      }
-
-      onCanvasImageDragOver(event);
-    },
-    [onCanvasImageDragOver]
-  );
-
-  const onCanvasDrop = useCallback(
-    (event: DragEvent<HTMLDivElement>) => {
-      const assetPayload = readAssetDragPayload(event.dataTransfer);
-      if (assetPayload) {
-        event.preventDefault();
-        event.stopPropagation();
-        const inserted = insertMediaNodeToCanvas(
-          {
-            sourceType: "asset",
-            sourceId: assetPayload.assetId,
-            mediaType: assetPayload.mediaType === "image" || assetPayload.mediaType === "video" || assetPayload.mediaType === "audio" ? assetPayload.mediaType : "image",
-            url: assetPayload.url,
-            thumbnailUrl: assetPayload.thumbnailUrl,
-            name: assetPayload.name,
-            width: assetPayload.width,
-            height: assetPayload.height,
-          },
-          { x: event.clientX, y: event.clientY }
-        );
-        if (inserted) {
-          void assetService.recordUse(assetPayload.assetId, activeCanvasId, "drag_to_canvas").then(() => {
-            clearAssetListCache();
-            return refreshAssets({ force: true });
-          });
-          showNotice("资产已添加到画布，并已自动选中。");
-        }
-        return;
-      }
-
-      onCanvasImageDrop(event);
-    },
-    [activeCanvasId, clearAssetListCache, insertMediaNodeToCanvas, onCanvasImageDrop, refreshAssets, showNotice]
-  );
+  const { onCanvasDragOver, onCanvasDrop } = useCanvasDropActions({
+    activeCanvasId,
+    clearAssetListCache,
+    insertMediaNodeToCanvas,
+    onCanvasImageDragOver,
+    onCanvasImageDrop,
+    refreshAssets,
+    showNotice,
+  });
 
   const { createCodexGeneratingImagePlaceholder } = useCodexImagePlaceholderActions({
     createCanvasSnapshotRef,
