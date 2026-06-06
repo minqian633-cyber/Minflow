@@ -1,6 +1,14 @@
 import { useCallback, useEffect, type MutableRefObject } from "react";
 import type { CanvasSelectionSnapshot, CanvasSnapshot } from "../canvas-history";
 import { getWorkflowAsset, loadWorkflowAssetObjectUrl } from "../workflow-storage";
+import {
+  NODE_IMAGE_DOWNLOAD_EVENT,
+  NODE_IMAGE_PREVIEW_EVENT,
+  NODE_IMAGE_SET_PRIMARY_EVENT,
+  type NodeImageDownloadEventDetail,
+  type NodeImagePreviewEventDetail,
+  type NodeImageSetPrimaryEventDetail,
+} from "./workflow-node-event-contracts";
 import type {
   WorkflowCanvasAssetRef,
   WorkflowCanvasEdge,
@@ -8,10 +16,6 @@ import type {
   WorkflowCanvasNode,
   WorkflowImageParams,
 } from "../workflow-types";
-
-const NODE_IMAGE_DOWNLOAD_EVENT = "minflow:workflow-node-image-download";
-const NODE_IMAGE_PREVIEW_EVENT = "minflow:workflow-node-image-preview";
-const NODE_IMAGE_SET_PRIMARY_EVENT = "minflow:workflow-node-image-set-primary";
 
 export type NodeImagePreviewState = {
   imageUrl: string;
@@ -207,19 +211,19 @@ export function useNodeImageActions({
 
   useEffect(() => {
     const handleNodeImageDownload = (event: Event) => {
-      const detail = (event as CustomEvent<{ nodeId?: string; artifactId?: string }>).detail;
+      const detail = (event as CustomEvent<NodeImageDownloadEventDetail>).detail;
       if (!detail?.nodeId) return;
       void downloadWorkflowNodeImage(detail.nodeId, detail.artifactId);
     };
 
     const handleNodeImagePreview = (event: Event) => {
-      const detail = (event as CustomEvent<{ nodeId?: string }>).detail;
+      const detail = (event as CustomEvent<NodeImagePreviewEventDetail>).detail;
       if (!detail?.nodeId) return;
       void openWorkflowNodeImagePreview(detail.nodeId);
     };
 
     const handleNodeImageSetPrimary = (event: Event) => {
-      const detail = (event as CustomEvent<{ nodeId?: string; artifactId?: string }>).detail;
+      const detail = (event as CustomEvent<NodeImageSetPrimaryEventDetail>).detail;
       if (!detail?.nodeId || !detail.artifactId) return;
       setWorkflowNodePrimaryImage(detail.nodeId, detail.artifactId);
     };

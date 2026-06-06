@@ -9,21 +9,23 @@ import ImageExpandOverlay from "./expand/ImageExpandOverlay";
 import ImageRedrawOverlay from "./redraw/ImageRedrawOverlay";
 import { useWorkflowRedrawContext } from "./redraw/redraw-context";
 import { DETAIL_PAGE_STITCH_WORKFLOW_ROLE } from "./workflow-detail-page-template";
+import {
+  IMAGE_GENERATION_CANCEL_EVENT,
+  NODE_IMAGE_CROP_EXIT_EVENT,
+  NODE_IMAGE_CROP_SUBMIT_EVENT,
+  NODE_IMAGE_DOWNLOAD_EVENT,
+  NODE_IMAGE_EXPAND_EXIT_EVENT,
+  NODE_IMAGE_EXPAND_SUBMIT_EVENT,
+  NODE_IMAGE_PREVIEW_EVENT,
+  NODE_IMAGE_REDRAW_EXIT_EVENT,
+  NODE_IMAGE_REDRAW_SUBMIT_EVENT,
+  NODE_IMAGE_SET_PRIMARY_EVENT,
+  NODE_RESIZE_HISTORY_EVENT,
+} from "./canvas-operations/workflow-node-event-contracts";
 import type { WorkflowArtifact, WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams, WorkflowTextParams } from "./workflow-types";
 
 const handleClassName =
   "mf-node-handle !z-[12] !flex !h-6 !w-6 !items-center !justify-center !rounded-full !border !border-[var(--mf-node-handle-border)] !bg-[var(--mf-node-handle-bg)] !text-[var(--mf-node-handle-text)] !transition hover:!border-[#52ffd5] hover:!text-[#52ffd5] shadow-[0_0_0_1px_rgba(255,255,255,0.05)]";
-const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
-const NODE_RESIZE_HISTORY_EVENT = "minflow:workflow-node-resize-history";
-const NODE_IMAGE_DOWNLOAD_EVENT = "minflow:workflow-node-image-download";
-const NODE_IMAGE_PREVIEW_EVENT = "minflow:workflow-node-image-preview";
-const NODE_IMAGE_SET_PRIMARY_EVENT = "minflow:workflow-node-image-set-primary";
-const NODE_IMAGE_REDRAW_SUBMIT_EVENT = "minflow:workflow-node-image-redraw-submit";
-const NODE_IMAGE_REDRAW_EXIT_EVENT = "minflow:workflow-node-redraw-exit";
-const NODE_IMAGE_EXPAND_SUBMIT_EVENT = "minflow:workflow-node-image-expand-submit";
-const NODE_IMAGE_EXPAND_EXIT_EVENT = "minflow:workflow-node-expand-exit";
-const NODE_IMAGE_CROP_SUBMIT_EVENT = "minflow:workflow-node-image-crop-submit";
-const NODE_IMAGE_CROP_EXIT_EVENT = "minflow:workflow-node-crop-exit";
 const IMAGE_FRAME_MIN_RATIO = 9 / 16;
 const IMAGE_FRAME_MAX_RATIO = 2.15;
 const RUNNING_PROGRESS_INITIAL_PERCENT = 8;

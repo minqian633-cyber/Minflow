@@ -62,6 +62,21 @@ import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated
 import { collectVisualReverseImageInputs } from "./canvas-operations/visual-reverse-helpers";
 import { getImageCountForRequest } from "./canvas-operations/image-generation-request-helpers";
 import {
+  IMAGE_GENERATION_CANCEL_EVENT,
+  NODE_IMAGE_CROP_EXIT_EVENT,
+  NODE_IMAGE_CROP_SUBMIT_EVENT,
+  NODE_IMAGE_EXPAND_EXIT_EVENT,
+  NODE_IMAGE_EXPAND_SUBMIT_EVENT,
+  NODE_IMAGE_REDRAW_EXIT_EVENT,
+  NODE_IMAGE_REDRAW_SUBMIT_EVENT,
+  NODE_RESIZE_HISTORY_EVENT,
+  type CropSubmitEventDetail,
+  type ExpandSubmitEventDetail,
+  type ImageGenerationCancelEventDetail,
+  type NodeResizeHistoryEventDetail,
+  type RedrawSubmitEventDetail,
+} from "./canvas-operations/workflow-node-event-contracts";
+import {
   blobToDataUrl,
   logWorkflowImageGenerationDiagnostics,
   resolveModelImageUrl,
@@ -98,7 +113,6 @@ import { EmptyState } from "./canvas-shell/EmptyState";
 import { ImageNodeContextMenu } from "./canvas-shell/ImageNodeContextMenu";
 import { PromptPanelAnchor } from "./canvas-shell/PromptPanelAnchor";
 import { CANVAS_IMAGE_FOCUS_DURATION_MS, CANVAS_IMAGE_FOCUS_ZOOM, clampCanvasZoom, type WorkflowTheme } from "./canvas-shell/canvas-view-constants";
-import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "./crop/crop-geometry";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import { buildRedrawCommandResultNodePosition } from "./redraw/redraw-command-executor";
 import {
@@ -114,7 +128,6 @@ import {
   shouldOpenAddMenuForPaneClick,
   shouldPreserveActiveEditSelectionOnPaneClick,
 } from "./canvas-selection";
-import type { ExpandAspectPreset, ExpandMargins, ExpandRect, ExpandSize } from "./expand/expand-geometry";
 import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
 import AssistantPanel from "./AssistantPanel";
 import { useWorkflowAgent } from "./agent/use-workflow-agent";
@@ -250,49 +263,8 @@ const edgeTypes = {
 const initialNodes: WorkflowCanvasNode[] = [];
 const initialEdges: WorkflowCanvasEdge[] = [];
 const DEFAULT_CANVAS_ID = "canvas_001";
-const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
-const NODE_RESIZE_HISTORY_EVENT = "minflow:workflow-node-resize-history";
-const NODE_IMAGE_REDRAW_SUBMIT_EVENT = "minflow:workflow-node-image-redraw-submit";
-const NODE_IMAGE_REDRAW_EXIT_EVENT = "minflow:workflow-node-redraw-exit";
-const NODE_IMAGE_EXPAND_SUBMIT_EVENT = "minflow:workflow-node-image-expand-submit";
-const NODE_IMAGE_EXPAND_EXIT_EVENT = "minflow:workflow-node-expand-exit";
-const NODE_IMAGE_CROP_SUBMIT_EVENT = "minflow:workflow-node-image-crop-submit";
-const NODE_IMAGE_CROP_EXIT_EVENT = "minflow:workflow-node-crop-exit";
 const CANVAS_LAYOUT_GAP = 72;
 const CODEX_RESULT_NODE_GAP = 76;
-type RedrawSubmitEventDetail = {
-  nodeId?: string;
-  prompt?: string;
-  maskDataUrl?: string;
-  maskWidth?: number;
-  maskHeight?: number;
-  multiplier?: string;
-  processMode?: ImageRedrawProcessMode;
-  onComplete?: (result: { ok: boolean; error?: string }) => void;
-};
-
-type ExpandSubmitEventDetail = {
-  nodeId?: string;
-  prompt?: string;
-  sourceFrameSize?: ExpandSize;
-  sourceNaturalSize?: ExpandSize;
-  targetFrameRect?: ExpandRect;
-  marginsCanvas?: ExpandMargins;
-  aspectRatioPreset?: ExpandAspectPreset;
-  model?: string;
-  resolution?: WorkflowImageParams["resolution"];
-  count?: number;
-  onComplete?: (result: { ok: boolean; error?: string }) => void;
-};
-type CropSubmitEventDetail = {
-  nodeId?: string;
-  sourceFrameSize?: CropSize;
-  sourceNaturalSize?: CropSize;
-  cropFrameRect?: CropRect;
-  cropPixelRect?: CropPixelRect;
-  aspectRatioPreset?: CropAspectPreset;
-  onComplete?: (result: { ok: boolean; error?: string }) => void;
-};
 const DEFAULT_VISUAL_REVERSE_PROMPT =
   "请基于引用图片反推出适合后续生成图片的详细中文提示词。请描述主体、材质、颜色、构图、光影、背景、风格和关键细节。";
 
@@ -1088,7 +1060,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
   useEffect(() => {
     const handleCancelImageGeneration = (event: Event) => {
-      const detail = (event as CustomEvent<{ nodeId?: string }>).detail;
+      const detail = (event as CustomEvent<ImageGenerationCancelEventDetail>).detail;
       if (!detail?.nodeId) return;
 
       const controller = imageGenerationControllersRef.current.get(detail.nodeId);
@@ -1116,7 +1088,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
   useEffect(() => {
     const handleNodeResizeHistory = (event: Event) => {
-      const detail = (event as CustomEvent<{ nodeId?: string; beforeParams?: Partial<WorkflowImageParams & WorkflowTextParams> }>).detail;
+      const detail = (event as CustomEvent<NodeResizeHistoryEventDetail>).detail;
       if (!detail?.nodeId || !detail.beforeParams) return;
 
       window.setTimeout(() => {
@@ -3250,7 +3222,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     };
 
     const handleNodeImageRedrawSubmit = (event: Event) => {
-      const detail = (event as CustomEvent<RedrawSubmitEventDetail>).detail;
+      const detail = (event as CustomEvent<RedrawSubmitEventDetail<ImageRedrawProcessMode>>).detail;
       if (!detail?.nodeId || !detail.maskDataUrl) {
         detail?.onComplete?.({ ok: false, error: "缺少局部重绘遮罩。" });
         return;
