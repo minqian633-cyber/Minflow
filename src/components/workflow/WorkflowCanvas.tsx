@@ -8,10 +8,8 @@ import {
   useNodesState,
   useReactFlow,
   useViewport,
-  type NodeTypes,
   type NodeMouseHandler,
 } from "@xyflow/react";
-import WorkflowNode from "./WorkflowNode";
 import LeftDock from "./LeftDock";
 import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
 import { AddCanvasAssetsDialog, type AddCanvasAssetsDialogCandidate, type AddCanvasAssetsDialogState, type AddCanvasAssetsDialogStats } from "./canvas-panels/AddCanvasAssetsDialog";
@@ -109,6 +107,7 @@ import { EmptyState } from "./canvas-shell/EmptyState";
 import { ImageNodeContextMenu } from "./canvas-shell/ImageNodeContextMenu";
 import { PromptPanelAnchor } from "./canvas-shell/PromptPanelAnchor";
 import { workflowCanvasEdgeTypes } from "./canvas-shell/WorkflowConnectionEdge";
+import { workflowCanvasNodeTypes } from "./canvas-shell/WorkflowNodeTypes";
 import { CANVAS_IMAGE_FOCUS_DURATION_MS, CANVAS_IMAGE_FOCUS_ZOOM, clampCanvasZoom, type WorkflowTheme } from "./canvas-shell/canvas-view-constants";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import { buildRedrawCommandResultNodePosition } from "./redraw/redraw-command-executor";
@@ -194,10 +193,6 @@ import type {
   HistoryItem,
   MediaInsertPayload,
 } from "./asset-history-types";
-
-const nodeTypes = {
-  workflowNode: WorkflowNode,
-} satisfies NodeTypes;
 
 const initialNodes: WorkflowCanvasNode[] = [];
 const initialEdges: WorkflowCanvasEdge[] = [];
@@ -3506,7 +3501,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       <CanvasStage
         nodes={nodes}
         edges={styledEdges}
-        nodeTypes={nodeTypes}
+        nodeTypes={workflowCanvasNodeTypes}
         edgeTypes={workflowCanvasEdgeTypes}
         onNodesChange={onWorkflowNodesChange}
         onEdgesChange={onEdgesChange}
