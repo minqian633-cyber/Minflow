@@ -20,6 +20,7 @@ import { useCanvasModalRefresh } from "./canvas-panels/use-canvas-modal-refresh"
 import { useAssetsPanel } from "./canvas-panels/use-assets-panel";
 import { useHistoryPanel } from "./canvas-panels/use-history-panel";
 import { useCanvasAssetHistoryActions } from "./canvas-panels/use-asset-history-actions";
+import { useCanvasHistoryActions } from "./canvas-state/use-canvas-history-actions";
 import { useCanvasSelectionActions } from "./canvas-state/use-canvas-selection-actions";
 import { useCanvasSnapshotAccessors } from "./canvas-state/use-canvas-snapshot-accessors";
 import { useCanvasGroupDragging } from "./canvas-interactions/use-canvas-group-dragging";
@@ -109,13 +110,7 @@ import { resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapter
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsTab } from "@/lib/api-settings-defaults";
 import { createCodexDiagnosticTraceId, logCodexDiagnostic } from "@/lib/codex-sidecar/codex-diagnostics";
 import { applyWorkflowImageStableSourceToNode, ensureWorkflowImageStableSourceUrl } from "./workflow-image-source";
-import {
-  createCanvasHistoryState,
-  redoCanvasHistory,
-  undoCanvasHistory,
-  type CanvasSnapshot,
-} from "./canvas-history";
-import { commitCanvasSnapshotHistory } from "./canvas-core/canvas-snapshot-controller";
+import { createCanvasHistoryState } from "./canvas-history";
 import { CANVAS_LAYOUT_GAP, CODEX_RESULT_NODE_GAP, DEFAULT_CANVAS_ID, initialEdges, initialNodes } from "./canvas-core/workflow-canvas-defaults";
 import { getWorkflowNodeSnapInput } from "./canvas-core/canvas-node-snap-input";
 import { useCanvasObjectUrlRegistry } from "./canvas-core/use-canvas-object-url-registry";
@@ -291,18 +286,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setSelectedGroupId, setSelectedNodeId, setSelectedNodeIds, setSelectedEdgeIds,
   });
 
-  const commitCanvasHistory = useCallback((label: string, before: CanvasSnapshot, after: CanvasSnapshot) => {
-    setCanvasHistory((current) => commitCanvasSnapshotHistory(current, label, before, after));
-  }, []);
-
-  const applyCanvasStateChange = useCallback(
-    (label: string, after: CanvasSnapshot, before?: CanvasSnapshot) => {
-      const previousSnapshot = before ?? getCurrentCanvasSnapshot();
-      applyCanvasSnapshot(after);
-      commitCanvasHistory(label, previousSnapshot, after);
-    },
-    [applyCanvasSnapshot, commitCanvasHistory, getCurrentCanvasSnapshot]
-  );
+  const { commitCanvasHistory, applyCanvasStateChange, undoCanvasAction, redoCanvasAction } = useCanvasHistoryActions({
+    canvasHistory,
+    setCanvasHistory,
+    getCurrentCanvasSnapshot,
+    applyCanvasSnapshot,
+    showNotice,
+  });
 
   const { imageContextMenuNode, selectedNode } = useCanvasNodeViewState({ imageContextMenu, nodes, selectedNodeId });
   const validAgentImageReferenceNodeIds = useMemo(() => {
@@ -509,25 +499,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setSelectedGroupId,
     clearGroupDragMenus,
   });
-
-  const applyCanvasHistoryResult = useCallback(
-    (kind: "undo" | "redo") => {
-      const result = kind === "undo" ? undoCanvasHistory(canvasHistory) : redoCanvasHistory(canvasHistory);
-      if (!result.snapshot) return;
-      setCanvasHistory(result.state);
-      applyCanvasSnapshot(result.snapshot);
-      showNotice(kind === "undo" ? `已撤销：${result.action?.label}` : `已重做：${result.action?.label}`);
-    },
-    [applyCanvasSnapshot, canvasHistory, showNotice]
-  );
-
-  const undoCanvasAction = useCallback(() => {
-    applyCanvasHistoryResult("undo");
-  }, [applyCanvasHistoryResult]);
-
-  const redoCanvasAction = useCallback(() => {
-    applyCanvasHistoryResult("redo");
-  }, [applyCanvasHistoryResult]);
 
   const {
     assetCreationDialog,

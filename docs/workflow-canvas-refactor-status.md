@@ -3947,3 +3947,43 @@ Phase 8 验证结果：
 下一步：
 - 已获 Min 睡前继续授权；下一轮进入 Phase 11R 前先检查工作区干净并创建保存点。
 - Phase 11R 建议候选：如果继续碰 history，只迁移 `commitCanvasHistory` / `applyCanvasStateChange` / undo / redo 这组调度到受控 hook，并完整跑 history 验证；如果审计发现会改变撤销/重做语义，则停止不拆。
+
+### Phase 11R - Extract Canvas History Actions
+
+状态：complete
+
+本阶段白名单：
+- `src/components/workflow/WorkflowCanvas.tsx`
+- `src/components/workflow/canvas-state/use-canvas-history-actions.ts`
+- `docs/workflow-canvas-refactor-status.md`
+
+完成结果：
+- 新增 `src/components/workflow/canvas-state/use-canvas-history-actions.ts`。
+- 把 `commitCanvasHistory`、`applyCanvasStateChange`、undo / redo 调度迁入 `useCanvasHistoryActions`。
+- 保持 `commitCanvasSnapshotHistory`、`undoCanvasHistory`、`redoCanvasHistory` 的调用顺序和 notice 文案不变。
+- `WorkflowCanvas.tsx` 不再直接导入 `commitCanvasSnapshotHistory`、`undoCanvasHistory`、`redoCanvasHistory` 或 `CanvasSnapshot` 类型，只保留 history action hook 接线和调用点。
+- 不改 snapshot 结构、不改 undo / redo 栈语义、不碰 Agent/provider/model mapping。
+- `WorkflowCanvas.tsx` 从约 1348 行降到约 1319 行（以 Node 换行统计为准）。
+- `use-canvas-history-actions.ts` 当前约 69 行。
+- 未修改 Agent/provider/API route/model mapping/request payload semantics。
+- 未修改 history / undo / redo、selection、overlay、notice 行为语义。
+
+验证结果：
+- `rg -n "useCanvasHistoryActions|commitCanvasSnapshotHistory|undoCanvasHistory|redoCanvasHistory|applyCanvasHistoryResult|commitCanvasHistory|applyCanvasStateChange|undoCanvasAction|redoCanvasAction|CanvasSnapshot" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-state\use-canvas-history-actions.ts` 确认 history action 实现在新 hook，`WorkflowCanvas.tsx` 只保留 hook 接线和使用点。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，HTTP 200，`.react-flow` 和 `.react-flow__pane` 渲染成功，`data-theme="dark"` 存在，console error 为 0。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-015900`，保留最近两个保存点。
+
+下一步：
+- 已获 Min 睡前继续授权；下一轮进入 Phase 11S 前先检查工作区干净并创建保存点。
+- Phase 11S 建议候选：继续审计 `WorkflowCanvas.tsx` 约 1319 行，优先拆低风险 shell/state 接线；如果要碰 Agent 图片引用语义、provider/model mapping、真实 API 请求、selection/overlay 或 history 语义，则停止并单独评估。
