@@ -65,6 +65,12 @@ import {
   resolvePixelLockSourceImageUrl,
 } from "./canvas-operations/model-reference-image-helpers";
 import {
+  getStableWorkflowImageDimension,
+  updateNodeOutputArtifacts,
+  upsertNodeArtifact,
+  upsertNodeHistoryEntry,
+} from "./canvas-operations/workflow-node-result-helpers";
+import {
   createLongImageStitchCanvasNode,
   isDetailPageScreenNode,
   isDetailPageStitchNode,
@@ -154,7 +160,6 @@ import type {
   WorkflowImageParams,
   WorkflowModal,
   WorkflowNodeParams,
-  WorkflowNodeRunHistoryEntry,
   WorkflowTextParams,
 } from "./workflow-types";
 import type {
@@ -352,33 +357,9 @@ async function hasReadableWorkflowImageAsset(artifactId?: string) {
   return Boolean(asset?.kind === "image" && asset.blob && asset.blob.size > 0);
 }
 
-function upsertNodeHistoryEntry(history: WorkflowNodeRunHistoryEntry[], entry: WorkflowNodeRunHistoryEntry) {
-  return [...history.filter((item) => item.id !== entry.id), entry].slice(-10);
-}
-
-function upsertNodeArtifact(artifacts: WorkflowArtifact[], artifact: WorkflowArtifact) {
-  return [artifact, ...artifacts.filter((item) => item.id !== artifact.id)];
-}
-
-function getStableWorkflowImageDimension(
-  stableImage: StableWorkflowImageUploadResult | null,
-  fallback: { width?: number; height?: number },
-  dimension: "width" | "height"
-) {
-  return stableImage?.[dimension] ?? fallback[dimension];
-}
-
 function getImageUrlFromCanvasNode(node: WorkflowCanvasNode | undefined) {
   if (!node || node.data.kind !== "image") return "";
   return resolveAgentUsableImage(node)?.imageUrl ?? "";
-}
-
-function updateNodeOutputArtifacts(
-  outputs: WorkflowCanvasNode["data"]["outputs"],
-  outputId: string,
-  artifactIds: string[]
-) {
-  return outputs.map((output) => (output.id === outputId ? { ...output, artifactIds } : output));
 }
 
 async function loadCodexGeneratedImage(projectId: string, event: CodexSidecarGeneratedImageEvent) {
