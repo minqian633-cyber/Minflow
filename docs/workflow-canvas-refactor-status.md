@@ -3687,3 +3687,37 @@ Phase 8 验证结果：
 
 - 已获 Min 继续授权；下一轮进入 Phase 11K，继续审计剩余 `WorkflowCanvas.tsx` 约 1447 行。
 - Phase 11K 建议候选：继续避开 Agent 图片引用语义，优先评估 viewport wrapper、lightbox close、或其他不碰 history / selection / overlay 的 shell 接线；如果候选太小，可以和同类 UI shell wrapper 打包。
+
+### Phase 11K - Extract Canvas Viewport Actions
+
+状态：complete
+
+完成结果：
+- 新增 `src/components/workflow/canvas-shell/use-canvas-viewport-actions.ts`。
+- 将 `getWorkflowDocumentViewport`、`setCanvasViewport`、`restoreCanvasViewport`、`setCanvasCenter`、`screenToFlowPosition`、`getCanvasZoom` 和节点图片 lightbox close 接线从 `WorkflowCanvas.tsx` 迁入 `useCanvasViewportActions`。
+- `WorkflowCanvas.tsx` 不再直接持有这些 React Flow viewport / zoom / center wrapper，只保留 hook 接线和传参。
+- `useCanvasImageInsertActions`、`useAddNodeActions`、`useCanvasImageInputActions`、Codex 图片落画布相关 hook、详情页 workflow action 和 Agent viewport restore 继续收到等价的函数入口。
+- 未修改 Agent/provider/API route/model mapping/request payload semantics。
+- 未修改 history / undo / redo、selection、overlay、notice 行为语义。
+- `WorkflowCanvas.tsx` 从约 1447 行降到约 1443 行（以 Node 换行统计为准）。
+- `use-canvas-viewport-actions.ts` 当前约 55 行。
+
+验证结果：
+- `rg -n "reactFlow\\.screenToFlowPosition|reactFlow\\.getZoom\\(\\)|reactFlow\\.setCenter|reactFlow\\.setViewport|setNodeImagePreview\\(null\\)|WorkflowDocument" src\components\workflow\WorkflowCanvas.tsx` 仅剩 `useWorkflowDocumentBuilder` 名称和新 hook 接线相关匹配，确认 viewport wrapper 已离开 `WorkflowCanvas.tsx`。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，HTTP 200，`.react-flow` 和 `.react-flow__pane` 渲染成功，`data-theme="dark"` 存在，console error 为 0。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-004649`，保留最近两个保存点。
+
+下一步：
+
+- 已获 Min 继续授权；下一轮进入 Phase 11L，继续审计剩余 `WorkflowCanvas.tsx` 约 1443 行。
+- Phase 11L 建议候选：优先找仍留在 `WorkflowCanvas.tsx` 的低风险 shell 接线或纯 UI state action；如果候选牵涉 Agent 图片引用语义、provider/API、history commit、selection 或 overlay，则跳过或单独作为高风险 Phase 处理。

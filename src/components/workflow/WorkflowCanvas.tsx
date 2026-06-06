@@ -95,6 +95,7 @@ import { DEFAULT_CANVAS_VIEWPORT } from "./canvas-shell/canvas-view-constants";
 import { useCanvasNotice } from "./canvas-shell/use-canvas-notice";
 import { useCanvasShellUiActions } from "./canvas-shell/use-canvas-shell-ui-actions";
 import { useCanvasViewPreferences } from "./canvas-shell/use-canvas-view-preferences";
+import { useCanvasViewportActions } from "./canvas-shell/use-canvas-viewport-actions";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
 import AssistantPanel from "./AssistantPanel";
@@ -125,7 +126,6 @@ import type {
   WorkflowCanvasEdge,
   WorkflowCanvasGroup,
   WorkflowCanvasNode,
-  WorkflowDocument,
   WorkflowImageParams,
   WorkflowModal,
 } from "./workflow-types";
@@ -285,6 +285,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setImageContextMenu,
     setSelectedGroupId,
   });
+
+  const {
+    closeNodeImagePreview,
+    getCanvasZoom,
+    getWorkflowDocumentViewport,
+    restoreCanvasViewport,
+    screenToFlowPosition,
+    setCanvasCenter,
+    setCanvasViewport,
+  } = useCanvasViewportActions({ reactFlow, setNodeImagePreview });
 
   useEffect(() => {
     nodesRef.current = nodes;
@@ -514,8 +524,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [setNodes]
   );
 
-  const getWorkflowDocumentViewport = useCallback(() => reactFlow.toObject().viewport, [reactFlow]);
-
   const { createDocument } = useWorkflowDocumentBuilder({
     projectId,
     workflowIdRef,
@@ -577,7 +585,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     createCanvasSnapshotRef,
     getCurrentCanvasSnapshot,
     applyCanvasStateChange,
-    screenToFlowPosition: reactFlow.screenToFlowPosition,
+    screenToFlowPosition,
     getNodeSnapInput: getWorkflowNodeSnapInput,
     layoutGap: CANVAS_LAYOUT_GAP,
     setSelectedGroupId,
@@ -660,12 +668,10 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     applyCanvasStateChange,
     closeImageContextMenu: clearImageEditContextMenu,
     clearInsertMenus: clearConnectStartMenus,
-    getZoom: () => reactFlow.getZoom(),
+    getZoom: getCanvasZoom,
     normalizeWorkflowRunErrorMessage,
-    screenToFlowPosition: (point) => reactFlow.screenToFlowPosition(point),
-    setCenter: (x, y, options) => {
-      void reactFlow.setCenter(x, y, options);
-    },
+    screenToFlowPosition,
+    setCenter: setCanvasCenter,
     showNotice,
     stabilizeWorkflowImageNodeSource,
     trackAssetObjectUrl,
@@ -686,11 +692,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     refreshAssets,
     refreshHistory,
   });
-
-  const setCanvasViewport = useCallback(
-    (viewport: WorkflowDocument["viewport"], options: { duration: number }) => reactFlow.setViewport(viewport, options),
-    [reactFlow]
-  );
 
   const {
     lastSavedAt,
@@ -747,7 +748,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     createCanvasSnapshotRef,
     getCurrentCanvasSnapshot,
     applyCanvasStateChange,
-    screenToFlowPosition: reactFlow.screenToFlowPosition,
+    screenToFlowPosition,
     setAddMenuPosition,
     setReferenceMenu,
   });
@@ -763,7 +764,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     activeModal,
     selectedNode,
     nodes,
-    screenToFlowPosition: reactFlow.screenToFlowPosition,
+    screenToFlowPosition,
     createCanvasSnapshotRef,
     getCurrentCanvasSnapshot,
     applyCanvasStateChange,
@@ -790,9 +791,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     generationBeforeSnapshotByPlaceholderRef: codexGenerationBeforeSnapshotByPlaceholderRef,
     getCurrentCanvasSnapshot,
     applyCanvasSnapshot,
-    screenToFlowPosition: (position) => reactFlow.screenToFlowPosition(position),
-    setCenter: (x, y, options) => reactFlow.setCenter(x, y, options),
-    getZoom: () => reactFlow.getZoom(),
+    screenToFlowPosition,
+    setCenter: setCanvasCenter,
+    getZoom: getCanvasZoom,
     getNodeSnapInput: getWorkflowNodeSnapInput,
     resultNodeGap: CODEX_RESULT_NODE_GAP,
     layoutGap: CANVAS_LAYOUT_GAP,
@@ -813,9 +814,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     applyCanvasStateChange,
     clearHistoryListCache,
     refreshHistory,
-    screenToFlowPosition: (point) => reactFlow.screenToFlowPosition(point),
-    setCenter: (x, y, options) => reactFlow.setCenter(x, y, options),
-    getZoom: () => reactFlow.getZoom(),
+    screenToFlowPosition,
+    setCenter: setCanvasCenter,
+    getZoom: getCanvasZoom,
     getNodeSnapInput: getWorkflowNodeSnapInput,
     resultNodeGap: CODEX_RESULT_NODE_GAP,
     layoutGap: CANVAS_LAYOUT_GAP,
@@ -843,8 +844,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     resolveModelImageUrl,
     setAddMenuPosition,
     setReferenceMenu,
-    setCenter: (x, y, options) => reactFlow.setCenter(x, y, options),
-    getZoom: () => reactFlow.getZoom(),
+    setCenter: setCanvasCenter,
+    getZoom: getCanvasZoom,
     showNotice,
     trackAssetObjectUrl,
   });
@@ -937,11 +938,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     skipNextPaneClickRef,
     showNotice,
   });
-
-  const setCanvasCenter = useCallback(
-    (x: number, y: number, options: { zoom: number; duration: number }) => reactFlow.setCenter(x, y, options),
-    [reactFlow]
-  );
 
   const { focusImageNodeOnCanvas, focusAgentImageAttachmentOnCanvas } = useCanvasImageFocusActions({
     nodesRef,
@@ -1148,7 +1144,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     createCanvasSnapshotRef,
     getCurrentCanvasSnapshot,
     applyCanvasStateChange,
-    screenToFlowPosition: (position) => reactFlow.screenToFlowPosition(position),
+    screenToFlowPosition,
     setWorkflowName,
     setActiveModal,
     showNotice,
@@ -1168,7 +1164,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setSelectedNodeIds,
     setSelectedEdgeIds,
     setFocusedNodeId: setSelectedNodeId,
-    restoreViewport: (nextViewport) => reactFlow.setViewport(nextViewport, { duration: 0 }),
+    restoreViewport: restoreCanvasViewport,
     runImageGeneration,
     runVisualReverse,
     runLongImageStitch,
@@ -1365,7 +1361,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           title={nodeImagePreview.title}
           width={nodeImagePreview.width}
           height={nodeImagePreview.height}
-          onClose={() => setNodeImagePreview(null)}
+          onClose={closeNodeImagePreview}
         />
       ) : null}
       <WorkflowModals
