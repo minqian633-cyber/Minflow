@@ -1,0 +1,150 @@
+"use client";
+
+import type { ChangeEventHandler, ComponentProps, RefObject } from "react";
+import AddNodeMenu, { type AddNodeMenuAction } from "../AddNodeMenu";
+import LeftDock from "../LeftDock";
+import { AddCanvasAssetsDialog } from "../canvas-panels/AddCanvasAssetsDialog";
+import type { ImageContextMenuState } from "../canvas-interactions/use-image-context-menu-actions";
+import type { NodeImagePreviewState } from "../canvas-operations/use-node-image-actions";
+import WorkflowModals, { WorkflowImageLightbox } from "../WorkflowModals";
+import type { WorkflowCanvasNode } from "../workflow-types";
+import { CanvasControls } from "./CanvasToolbarComponents";
+import { EmptyState } from "./EmptyState";
+import { ImageNodeContextMenu } from "./ImageNodeContextMenu";
+import { PromptPanelAnchor } from "./PromptPanelAnchor";
+import { TopBar } from "./CanvasTopBar";
+
+type CanvasPoint = { x: number; y: number };
+type ReferenceMenuState = {
+  position: CanvasPoint;
+  sourceNodeId: string;
+} | null;
+
+type CanvasOverlaysProps = {
+  imageContextMenu: ImageContextMenuState | null;
+  imageContextMenuNode: WorkflowCanvasNode | null;
+  onToggleImageNodeHighlight: (nodeId: string) => void;
+  onSendImageNodeToCanvas: (nodeId: string) => Promise<void> | void;
+  onAddImageNodeAsset: (nodeId: string) => Promise<void> | void;
+  assetCreationDialogOpen: boolean;
+  assetCreationDialogProps: ComponentProps<typeof AddCanvasAssetsDialog> | null;
+  fileInputRef: RefObject<HTMLInputElement | null>;
+  onWorkflowImportInputChange: ChangeEventHandler<HTMLInputElement>;
+  imageInputRef: RefObject<HTMLInputElement | null>;
+  onImageInputChange: ChangeEventHandler<HTMLInputElement>;
+  topBarProps: ComponentProps<typeof TopBar>;
+  leftDockProps: ComponentProps<typeof LeftDock>;
+  controlsProps: ComponentProps<typeof CanvasControls>;
+  nodesCount: number;
+  addMenuPosition: CanvasPoint | null;
+  referenceMenu: ReferenceMenuState;
+  onAddNodeAtScreenPoint: (kind: AddNodeMenuAction, screenPoint?: CanvasPoint, referenceSourceId?: string) => void;
+  selectionDragActive: boolean;
+  selectedNode: WorkflowCanvasNode | null;
+  activeRedrawNodeId: string | null;
+  activeExpandNodeId: string | null;
+  activeCropNodeId: string | null;
+  promptPanelProps: Omit<ComponentProps<typeof PromptPanelAnchor>, "selectedNode">;
+  notice: string | null;
+  nodeImagePreview: NodeImagePreviewState | null;
+  onCloseNodeImagePreview: () => void;
+  workflowModalsProps: ComponentProps<typeof WorkflowModals>;
+};
+
+export function CanvasOverlays({
+  imageContextMenu,
+  imageContextMenuNode,
+  onToggleImageNodeHighlight,
+  onSendImageNodeToCanvas,
+  onAddImageNodeAsset,
+  assetCreationDialogOpen,
+  assetCreationDialogProps,
+  fileInputRef,
+  onWorkflowImportInputChange,
+  imageInputRef,
+  onImageInputChange,
+  topBarProps,
+  leftDockProps,
+  controlsProps,
+  nodesCount,
+  addMenuPosition,
+  referenceMenu,
+  onAddNodeAtScreenPoint,
+  selectionDragActive,
+  selectedNode,
+  activeRedrawNodeId,
+  activeExpandNodeId,
+  activeCropNodeId,
+  promptPanelProps,
+  notice,
+  nodeImagePreview,
+  onCloseNodeImagePreview,
+  workflowModalsProps,
+}: CanvasOverlaysProps) {
+  const shouldShowPromptPanel = Boolean(
+    !selectionDragActive &&
+    selectedNode &&
+    selectedNode.id !== activeRedrawNodeId &&
+    selectedNode.id !== activeExpandNodeId &&
+    selectedNode.id !== activeCropNodeId
+  );
+
+  return (
+    <>
+      {imageContextMenu && imageContextMenuNode ? (
+        <ImageNodeContextMenu
+          position={imageContextMenu.position}
+          highlighted={Boolean(imageContextMenuNode.data.highlighted)}
+          onToggleHighlight={() => onToggleImageNodeHighlight(imageContextMenuNode.id)}
+          onSendToCanvas={() => void onSendImageNodeToCanvas(imageContextMenuNode.id)}
+          onAddAsset={() => void onAddImageNodeAsset(imageContextMenuNode.id)}
+        />
+      ) : null}
+      {assetCreationDialogOpen && assetCreationDialogProps ? (
+        <AddCanvasAssetsDialog {...assetCreationDialogProps} />
+      ) : null}
+
+      <div className="mf-canvas-glow pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_97%_93%,rgba(42,255,190,0.16),transparent_9%),radial-gradient(circle_at_44%_66%,rgba(34,211,180,0.06),transparent_18%)]" />
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/json,.json"
+        className="hidden"
+        onChange={onWorkflowImportInputChange}
+      />
+      <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={onImageInputChange} />
+      <TopBar {...topBarProps} />
+      <LeftDock {...leftDockProps} />
+      <CanvasControls {...controlsProps} />
+      {nodesCount === 0 ? <EmptyState onAddNode={(kind) => onAddNodeAtScreenPoint(kind)} /> : null}
+      {addMenuPosition ? (
+        <AddNodeMenu position={addMenuPosition} onAddNode={(kind) => onAddNodeAtScreenPoint(kind, addMenuPosition)} />
+      ) : null}
+      {referenceMenu ? (
+        <AddNodeMenu
+          position={referenceMenu.position}
+          variant="reference"
+          onAddNode={(kind) => onAddNodeAtScreenPoint(kind, referenceMenu.position, referenceMenu.sourceNodeId)}
+        />
+      ) : null}
+      {shouldShowPromptPanel && selectedNode ? <PromptPanelAnchor selectedNode={selectedNode} {...promptPanelProps} /> : null}
+      {notice ? (
+        <div className="absolute left-1/2 top-20 z-50 -translate-x-1/2 rounded-full border border-white/10 bg-[#202123]/95 px-5 py-2 text-sm text-zinc-100 shadow-[0_18px_50px_rgba(0,0,0,0.45)] backdrop-blur">
+          {notice}
+        </div>
+      ) : null}
+      {nodeImagePreview ? (
+        <WorkflowImageLightbox
+          testId="workflow-node-image-preview"
+          imageUrl={nodeImagePreview.imageUrl}
+          title={nodeImagePreview.title}
+          width={nodeImagePreview.width}
+          height={nodeImagePreview.height}
+          onClose={onCloseNodeImagePreview}
+        />
+      ) : null}
+      <WorkflowModals {...workflowModalsProps} />
+    </>
+  );
+}

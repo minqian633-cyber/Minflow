@@ -9,9 +9,6 @@ import {
   useViewport,
   type NodeMouseHandler,
 } from "@xyflow/react";
-import LeftDock from "./LeftDock";
-import AddNodeMenu from "./AddNodeMenu";
-import { AddCanvasAssetsDialog } from "./canvas-panels/AddCanvasAssetsDialog";
 import { useCanvasAssetCreationDialog } from "./canvas-panels/use-canvas-asset-creation-dialog";
 import { useCanvasPersistence } from "./canvas-persistence/use-canvas-persistence";
 import { useWorkflowDocumentBuilder } from "./canvas-persistence/use-workflow-document-builder";
@@ -86,11 +83,7 @@ import {
   isDetailPageStitchNode,
 } from "./canvas-operations/detail-page-generation-helpers";
 import { CanvasStage } from "./canvas-shell/CanvasStage";
-import { TopBar } from "./canvas-shell/CanvasTopBar";
-import { CanvasControls } from "./canvas-shell/CanvasToolbarComponents";
-import { EmptyState } from "./canvas-shell/EmptyState";
-import { ImageNodeContextMenu } from "./canvas-shell/ImageNodeContextMenu";
-import { PromptPanelAnchor } from "./canvas-shell/PromptPanelAnchor";
+import { CanvasOverlays } from "./canvas-shell/CanvasOverlays";
 import { workflowCanvasEdgeTypes } from "./canvas-shell/WorkflowConnectionEdge";
 import { workflowCanvasNodeTypes } from "./canvas-shell/WorkflowNodeTypes";
 import { DEFAULT_CANVAS_VIEWPORT } from "./canvas-shell/canvas-view-constants";
@@ -101,7 +94,6 @@ import { useCanvasShellUiActions } from "./canvas-shell/use-canvas-shell-ui-acti
 import { useCanvasViewPreferences } from "./canvas-shell/use-canvas-view-preferences";
 import { useCanvasViewportActions } from "./canvas-shell/use-canvas-viewport-actions";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
-import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
 import AssistantPanel from "./AssistantPanel";
 import { useWorkflowAgent } from "./agent/use-workflow-agent";
 import type { AgentComposerImageReference } from "./agent/agent-composer";
@@ -1141,143 +1133,119 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         onLayoutSelection={layoutSelectedNodes}
       />
 
-      {imageContextMenu && imageContextMenuNode ? (
-        <ImageNodeContextMenu
-          position={imageContextMenu.position}
-          highlighted={Boolean(imageContextMenuNode.data.highlighted)}
-          onToggleHighlight={() => toggleImageNodeHighlight(imageContextMenuNode.id)}
-          onSendToCanvas={() => void sendImageNodeToCanvas(imageContextMenuNode.id)}
-          onAddAsset={() => {
-            const nodeId = imageContextMenuNode.id;
-            setImageContextMenu(null);
-            void openCanvasAssetCreationDialog([nodeId]);
-          }}
-        />
-      ) : null}
-      {assetCreationDialog && assetCreationStats ? (
-        <AddCanvasAssetsDialog
-          group={assetCreationGroup}
-          stats={assetCreationStats}
-          saving={assetCreationSaving}
-          onGroupChange={setAssetCreationGroup}
-          onClose={closeCanvasAssetCreationDialog}
-          onConfirm={() => void confirmCanvasAssetCreation()}
-        />
-      ) : null}
-
-      <div className="mf-canvas-glow pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_97%_93%,rgba(42,255,190,0.16),transparent_9%),radial-gradient(circle_at_44%_66%,rgba(34,211,180,0.06),transparent_18%)]" />
-
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="application/json,.json"
-        className="hidden"
-        onChange={onWorkflowImportInputChange}
-      />
-      <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={onImageInputChange} />
-      <TopBar
-        workflowName={workflowName}
-        lastSavedAt={lastSavedAt}
-        onNameChange={setWorkflowName}
-        onToggleAssistant={() => setAssistantOpen((open) => !open)}
-        onOpenProjects={openProjectHome}
-        onCreateProject={createNewProjectFromCanvas}
-        onDeleteProject={deleteCurrentProject}
-        canDeleteProject={Boolean(projectId)}
-      />
-      <LeftDock
-        activeModal={activeModal}
-        onAddClick={openAddNodeMenu}
-        onOpenModal={toggleWorkflowModal}
-      />
-      <CanvasControls
-        edgeFlowEnabled={edgeFlowEnabled}
-        minimapVisible={minimapVisible}
-        theme={theme}
-        canUndo={canvasHistory.undoStack.length > 0}
-        canRedo={canvasHistory.redoStack.length > 0}
-        undoShortcutLabel={historyShortcutLabels.undo}
-        redoShortcutLabel={historyShortcutLabels.redo}
-        onToggleEdgeFlow={toggleEdgeFlow}
-        onToggleMinimap={toggleMinimap}
-        onToggleTheme={toggleTheme}
-        onUndo={undoCanvasAction}
-        onRedo={redoCanvasAction}
-      />
-      {nodes.length === 0 ? <EmptyState onAddNode={(kind) => addNodeAtScreenPoint(kind)} /> : null}
-      {addMenuPosition ? (
-        <AddNodeMenu position={addMenuPosition} onAddNode={(kind) => addNodeAtScreenPoint(kind, addMenuPosition)} />
-      ) : null}
-      {referenceMenu ? (
-        <AddNodeMenu
-          position={referenceMenu.position}
-          variant="reference"
-          onAddNode={(kind) => addNodeAtScreenPoint(kind, referenceMenu.position, referenceMenu.sourceNodeId)}
-        />
-      ) : null}
-      {!selectionDragActive && selectedNode && selectedNode.id !== activeRedrawNodeId && selectedNode.id !== activeExpandNodeId && selectedNode.id !== activeCropNodeId ? (
-        <PromptPanelAnchor
-          selectedNode={selectedNode}
-          onUpdateParams={updateSelectedNodeParams}
-          onRunCheck={runWorkflowCheck}
-          onPickImage={openSelectedImagePicker}
-          onRemoveReference={removeSelectedNodeReference}
-          onUpdatePromptHeight={updateSelectedImagePromptBoxHeight}
-        />
-      ) : null}
-      {notice ? (
-        <div className="absolute left-1/2 top-20 z-50 -translate-x-1/2 rounded-full border border-white/10 bg-[#202123]/95 px-5 py-2 text-sm text-zinc-100 shadow-[0_18px_50px_rgba(0,0,0,0.45)] backdrop-blur">
-          {notice}
-        </div>
-      ) : null}
-      {nodeImagePreview ? (
-        <WorkflowImageLightbox
-          testId="workflow-node-image-preview"
-          imageUrl={nodeImagePreview.imageUrl}
-          title={nodeImagePreview.title}
-          width={nodeImagePreview.width}
-          height={nodeImagePreview.height}
-          onClose={closeNodeImagePreview}
-        />
-      ) : null}
-      <WorkflowModals
-        activeModal={activeModal}
-        onClose={closeActiveModal}
-        assetState={assetState}
-        assetActions={{
-          onCategoryChange: setAssetCategory,
-          onQueryChange: setAssetQuery,
-          onUse: useAssetOnCanvas,
-          onDelete: deleteAsset,
-          onUpload: uploadAsset,
-          onDragStart: startAssetDrag,
-          onLoadMore: () => {
-            void refreshAssets({ append: true });
-          },
+      <CanvasOverlays
+        imageContextMenu={imageContextMenu}
+        imageContextMenuNode={imageContextMenuNode}
+        onToggleImageNodeHighlight={toggleImageNodeHighlight}
+        onSendImageNodeToCanvas={sendImageNodeToCanvas}
+        onAddImageNodeAsset={(nodeId) => {
+          setImageContextMenu(null);
+          void openCanvasAssetCreationDialog([nodeId]);
         }}
-        historyState={historyState}
-        historyActions={{
-          onMediaTypeChange: setHistoryMediaType,
-          onZoomChange: setHistoryZoomLevel,
-          onSortChange: setHistorySort,
-          onToggleBatchMode: toggleHistoryBatchMode,
-          onSelectAll: selectAllVisibleHistory,
-          onInvertSelected: invertVisibleHistorySelection,
-          onToggleSelected: toggleHistorySelected,
-          onClearSelected: clearSelectedHistory,
-          onUse: useHistoryItemOnCanvas,
-          onDelete: deleteHistoryItem,
-          onBatchDelete: batchDeleteHistory,
-          onBatchDownload: batchDownloadHistory,
-          onSaveToAsset: saveHistoryItemToAsset,
-          onBatchSaveToAssets: batchSaveHistoryToAssets,
-          onLoadMore: () => {
-            void refreshHistory({ append: true });
-          },
+        assetCreationDialogOpen={Boolean(assetCreationDialog)}
+        assetCreationDialogProps={
+          assetCreationStats
+            ? {
+                group: assetCreationGroup,
+                stats: assetCreationStats,
+                saving: assetCreationSaving,
+                onGroupChange: setAssetCreationGroup,
+                onClose: closeCanvasAssetCreationDialog,
+                onConfirm: () => void confirmCanvasAssetCreation(),
+              }
+            : null
+        }
+        fileInputRef={fileInputRef}
+        onWorkflowImportInputChange={onWorkflowImportInputChange}
+        imageInputRef={imageInputRef}
+        onImageInputChange={onImageInputChange}
+        topBarProps={{
+          workflowName,
+          lastSavedAt,
+          onNameChange: setWorkflowName,
+          onToggleAssistant: () => setAssistantOpen((open) => !open),
+          onOpenProjects: openProjectHome,
+          onCreateProject: createNewProjectFromCanvas,
+          onDeleteProject: deleteCurrentProject,
+          canDeleteProject: Boolean(projectId),
         }}
-        workflowActions={{
-          hasSelectedImage: Boolean(selectedImageNodeForWorkflow),
-          onInsertOneClickDetailPage: insertOneClickDetailPageWorkflow,
+        leftDockProps={{
+          activeModal,
+          onAddClick: openAddNodeMenu,
+          onOpenModal: toggleWorkflowModal,
+        }}
+        controlsProps={{
+          edgeFlowEnabled,
+          minimapVisible,
+          theme,
+          canUndo: canvasHistory.undoStack.length > 0,
+          canRedo: canvasHistory.redoStack.length > 0,
+          undoShortcutLabel: historyShortcutLabels.undo,
+          redoShortcutLabel: historyShortcutLabels.redo,
+          onToggleEdgeFlow: toggleEdgeFlow,
+          onToggleMinimap: toggleMinimap,
+          onToggleTheme: toggleTheme,
+          onUndo: undoCanvasAction,
+          onRedo: redoCanvasAction,
+        }}
+        nodesCount={nodes.length}
+        addMenuPosition={addMenuPosition}
+        referenceMenu={referenceMenu}
+        onAddNodeAtScreenPoint={addNodeAtScreenPoint}
+        selectionDragActive={selectionDragActive}
+        selectedNode={selectedNode}
+        activeRedrawNodeId={activeRedrawNodeId}
+        activeExpandNodeId={activeExpandNodeId}
+        activeCropNodeId={activeCropNodeId}
+        promptPanelProps={{
+          onUpdateParams: updateSelectedNodeParams,
+          onRunCheck: runWorkflowCheck,
+          onPickImage: openSelectedImagePicker,
+          onRemoveReference: removeSelectedNodeReference,
+          onUpdatePromptHeight: updateSelectedImagePromptBoxHeight,
+        }}
+        notice={notice}
+        nodeImagePreview={nodeImagePreview}
+        onCloseNodeImagePreview={closeNodeImagePreview}
+        workflowModalsProps={{
+          activeModal,
+          onClose: closeActiveModal,
+          assetState,
+          assetActions: {
+            onCategoryChange: setAssetCategory,
+            onQueryChange: setAssetQuery,
+            onUse: useAssetOnCanvas,
+            onDelete: deleteAsset,
+            onUpload: uploadAsset,
+            onDragStart: startAssetDrag,
+            onLoadMore: () => {
+              void refreshAssets({ append: true });
+            },
+          },
+          historyState,
+          historyActions: {
+            onMediaTypeChange: setHistoryMediaType,
+            onZoomChange: setHistoryZoomLevel,
+            onSortChange: setHistorySort,
+            onToggleBatchMode: toggleHistoryBatchMode,
+            onSelectAll: selectAllVisibleHistory,
+            onInvertSelected: invertVisibleHistorySelection,
+            onToggleSelected: toggleHistorySelected,
+            onClearSelected: clearSelectedHistory,
+            onUse: useHistoryItemOnCanvas,
+            onDelete: deleteHistoryItem,
+            onBatchDelete: batchDeleteHistory,
+            onBatchDownload: batchDownloadHistory,
+            onSaveToAsset: saveHistoryItemToAsset,
+            onBatchSaveToAssets: batchSaveHistoryToAssets,
+            onLoadMore: () => {
+              void refreshHistory({ append: true });
+            },
+          },
+          workflowActions: {
+            hasSelectedImage: Boolean(selectedImageNodeForWorkflow),
+            onInsertOneClickDetailPage: insertOneClickDetailPageWorkflow,
+          },
         }}
       />
       <AssistantPanel

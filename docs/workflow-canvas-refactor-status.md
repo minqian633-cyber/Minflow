@@ -3987,3 +3987,42 @@ Phase 8 验证结果：
 下一步：
 - 已获 Min 睡前继续授权；下一轮进入 Phase 11S 前先检查工作区干净并创建保存点。
 - Phase 11S 建议候选：继续审计 `WorkflowCanvas.tsx` 约 1319 行，优先拆低风险 shell/state 接线；如果要碰 Agent 图片引用语义、provider/model mapping、真实 API 请求、selection/overlay 或 history 语义，则停止并单独评估。
+
+### Phase 11S - Extract Canvas Overlays Layer
+
+状态：complete
+
+本阶段白名单：
+- `src/components/workflow/WorkflowCanvas.tsx`
+- `src/components/workflow/canvas-shell/CanvasOverlays.tsx`
+- `docs/workflow-canvas-refactor-status.md`
+
+完成结果：
+- 新增 `src/components/workflow/canvas-shell/CanvasOverlays.tsx`。
+- 将非 Agent 的 overlay / shell UI 组合层从 `WorkflowCanvas.tsx` 迁入 `CanvasOverlays`，包括图片右键菜单、资产创建弹窗、隐藏导入 input、TopBar、LeftDock、CanvasControls、EmptyState、AddNodeMenu、PromptPanel、notice、图片 lightbox 和 `WorkflowModals`。
+- `WorkflowCanvas.tsx` 不再直接导入 `AddNodeMenu`、`LeftDock`、`AddCanvasAssetsDialog`、`CanvasControls`、`EmptyState`、`ImageNodeContextMenu`、`PromptPanelAnchor`、`WorkflowModals` 或 `WorkflowImageLightbox`，只保留 `CanvasOverlays` 接线。
+- Agent Panel 暂未迁移，避免把 Agent 图片引用语义混入本阶段。
+- 未修改 UI 样式、组件行为、history / undo / redo、selection、overlay 或 notice 语义。
+- 未修改 Agent/provider/API route/model mapping/request payload semantics。
+- `WorkflowCanvas.tsx` 从约 1319 行降到约 1287 行（以 Node 换行统计为准）。
+- `CanvasOverlays.tsx` 当前约 151 行。
+
+验证结果：
+- `rg -n "CanvasOverlays|AddNodeMenu|LeftDock|AddCanvasAssetsDialog|ImageNodeContextMenu|PromptPanelAnchor|WorkflowModals|WorkflowImageLightbox|CanvasControls|EmptyState" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-shell\CanvasOverlays.tsx` 确认 `WorkflowCanvas.tsx` 只保留 `CanvasOverlays` 导入和接线，具体 UI 组合位于新组件。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，HTTP 200，`.react-flow` 和 `.react-flow__pane` 渲染成功，`data-theme="dark"` 存在，console error 为 0。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-020843`，保留最近两个保存点。
+
+下一步：
+- 已获 Min 睡前继续授权；下一轮进入 Phase 11T 前先检查工作区干净并创建保存点。
+- Phase 11T 建议候选：继续审计 `WorkflowCanvas.tsx` 约 1287 行，优先评估是否能拆出纯前端 image source stabilizer 或继续收拢 shell prop builder；继续避开 Agent 图片引用语义、provider/model mapping、真实 API 请求和 history/selection/overlay 语义变化。
