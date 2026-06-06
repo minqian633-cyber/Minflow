@@ -23,8 +23,8 @@ import { useCanvasAssetHistoryActions } from "./canvas-panels/use-asset-history-
 import { useCanvasSelectionActions } from "./canvas-state/use-canvas-selection-actions";
 import { useCanvasGroupDragging } from "./canvas-interactions/use-canvas-group-dragging";
 import { useEdgeReferenceConsistencyWarning } from "./canvas-interactions/use-edge-reference-consistency-warning";
-import { getCanvasGroupViewState } from "./canvas-interactions/canvas-group-view-helpers";
 import { useCanvasGroupActions } from "./canvas-interactions/use-canvas-group-actions";
+import { useCanvasGroupViewState } from "./canvas-interactions/use-canvas-group-view-state";
 import { useEdgeMutations } from "./canvas-interactions/use-edge-mutations";
 import { useNodeDragging } from "./canvas-interactions/use-node-dragging";
 import { useCanvasShortcuts } from "./canvas-interactions/use-canvas-shortcuts";
@@ -549,10 +549,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice,
   });
 
-  const { selectedNodesBounds, groupViews, selectedGroup, selectedGroupBounds } = useMemo(
-    () => getCanvasGroupViewState({ canvasGroups, nodes, selectedNodeIds, selectedGroupId, getNodeSnapInput: getWorkflowNodeSnapInput }),
-    [canvasGroups, nodes, selectedGroupId, selectedNodeIds]
-  );
+  const { selectedNodesBounds, groupViews, selectedGroup, selectedGroupBounds } = useCanvasGroupViewState({
+    canvasGroups, nodes, selectedNodeIds, selectedGroupId, getNodeSnapInput: getWorkflowNodeSnapInput,
+  });
 
   const { closeImageContextMenu, handleCanvasContextMenu } = useImageContextMenuActions({
     nodesRef,

@@ -3788,3 +3788,42 @@ Phase 8 验证结果：
 
 - 已获 Min 继续授权；下一轮进入 Phase 11N，继续审计剩余 `WorkflowCanvas.tsx` 约 1433 行。
 - Phase 11N 建议候选：继续优先找纯 UI state action 或 shell 接线；若下一个候选只能落到 Agent 图片引用语义、provider/model mapping、history commit、selection 或 overlay，则先单独评估风险再决定是否进入。
+
+### Phase 11N - Extract Canvas Group View State
+
+状态：complete
+
+本阶段白名单：
+- `src/components/workflow/WorkflowCanvas.tsx`
+- `src/components/workflow/canvas-interactions/use-canvas-group-view-state.ts`
+- `docs/workflow-canvas-refactor-status.md`
+
+完成结果：
+- 把 `WorkflowCanvas.tsx` 中直接调用 `getCanvasGroupViewState` 的 `useMemo` 迁入 `useCanvasGroupViewState`。
+- 保持 `canvasGroups`、`nodes`、`selectedNodeIds`、`selectedGroupId` 和 `getWorkflowNodeSnapInput` 输入不变。
+- 不改 group view 渲染、不改分组拖拽、不改 selection/history/overlay/notice 行为。
+- `WorkflowCanvas.tsx` 不再直接导入 `getCanvasGroupViewState`，只保留分组视图状态 hook 接线。
+- `WorkflowCanvas.tsx` 从约 1433 行降到约 1432 行（以 Node 换行统计为准）。
+- `use-canvas-group-view-state.ts` 当前约 37 行。
+- 未修改 Agent/provider/API route/model mapping/request payload semantics。
+- 未修改 history / undo / redo、selection、overlay、notice 行为语义。
+
+验证结果：
+- `rg -n "getCanvasGroupViewState|useCanvasGroupViewState|selectedNodesBounds|groupViews|selectedGroupBounds" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-interactions -g "*.ts" -g "*.tsx"` 确认 `WorkflowCanvas.tsx` 只保留 hook 接线，计算实现位于 `canvas-interactions`。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，HTTP 200，`.react-flow` 和 `.react-flow__pane` 渲染成功，`data-theme="dark"` 存在，console error 为 0。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-012311`，保留最近两个保存点。
+
+下一步：
+- 已获 Min 睡前继续授权；下一轮进入 Phase 11O 前先审计剩余 `WorkflowCanvas.tsx` 约 1432 行。
+- Phase 11O 建议候选：优先评估 Agent 图片引用相关块能否按“UI-only view/adaptor state”边界拆出；如果会改变 Agent 语义、provider/model mapping、history commit、selection 或 overlay 行为，则停止并只汇报风险，不硬拆。
