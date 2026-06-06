@@ -53,6 +53,7 @@ import {
 } from "./canvas-operations/use-codex-image-placeholder-actions";
 import { useNodeImageActions, type NodeImagePreviewState } from "./canvas-operations/use-node-image-actions";
 import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated-image-result-commit";
+import { REDRAW_RESULT_NODE_GAP, getRedrawResultNodePosition } from "./canvas-operations/redraw-result-position-helpers";
 import { DEFAULT_VISUAL_REVERSE_PROMPT, collectVisualReverseImageInputs } from "./canvas-operations/visual-reverse-helpers";
 import { getImageCountForRequest } from "./canvas-operations/image-generation-request-helpers";
 import {
@@ -119,7 +120,6 @@ import {
   type WorkflowTheme,
 } from "./canvas-shell/canvas-view-constants";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
-import { buildRedrawCommandResultNodePosition } from "./redraw/redraw-command-executor";
 import {
   getActiveImageEditNodeIds,
   getActiveImageEditModeStateFromIds,
@@ -310,12 +310,6 @@ function getImageModelId(model: string) {
 
 function getImageModelConfigId(model: string) {
   return findApiSettingsDefaultModel("image", getImageModelId(model))?.id ?? findApiSettingsDefaultModel("image", model)?.id;
-}
-
-const REDRAW_RESULT_NODE_GAP = 96;
-
-function getRedrawResultNodePosition(sourceNode: WorkflowCanvasNode, sourceParams: WorkflowImageParams) {
-  return buildRedrawCommandResultNodePosition({ sourceNode, sourceImageParams: sourceParams }).resultNodePosition;
 }
 
 function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
