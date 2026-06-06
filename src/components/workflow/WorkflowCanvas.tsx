@@ -45,9 +45,9 @@ import { useImageCropRunner } from "./canvas-operations/use-image-crop-runner";
 import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-runner";
 import { useImageGenerationRunner } from "./canvas-operations/use-image-generation-runner";
 import { useCanvasImageInsertActions } from "./canvas-operations/use-canvas-image-insert-actions";
+import { useCodexGeneratedImageInsertActions } from "./canvas-operations/use-codex-generated-image-insert-actions";
 import { useDetailPageGenerationRunner } from "./canvas-operations/use-detail-page-generation-runner";
 import { useDetailPageWorkflowActions } from "./canvas-operations/use-detail-page-workflow-actions";
-import { buildCodexGeneratedImageCanvasPayload } from "./canvas-operations/codex-generated-image-payload-helpers";
 import {
   buildCodexApiImageCanvasPayload,
   buildCodexApiImageGeneratedResult,
@@ -55,7 +55,6 @@ import {
 import {
   findCodexPlaceholderNode,
   getCodexPlaceholderIdFromNode,
-  getCodexResultNodePosition,
   useCodexImagePlaceholderActions,
 } from "./canvas-operations/use-codex-image-placeholder-actions";
 import { useNodeImageActions, type NodeImagePreviewState } from "./canvas-operations/use-node-image-actions";
@@ -94,7 +93,6 @@ import {
   getCodexReferenceImageUrlKind,
   hasReadableWorkflowImageAsset,
 } from "./canvas-operations/codex-reference-image-helpers";
-import { isFinalCodexCanvasImageEvent } from "./canvas-operations/codex-canvas-image-event-helpers";
 import {
   buildCancelledGenerationError,
   clearInterruptedImageGeneration,
@@ -148,8 +146,7 @@ import type { AgentComposerImageReference } from "./agent/agent-composer";
 import type { AgentMessageAttachment } from "./agent/agent-types";
 import { resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapters";
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsTab } from "@/lib/api-settings-defaults";
-import type { CodexSidecarGeneratedImageEvent } from "@/lib/codex-sidecar/codex-events";
-import { codexDiagnosticNow, createCodexDiagnosticTraceId, logCodexDiagnostic, logCodexDiagnosticDuration } from "@/lib/codex-sidecar/codex-diagnostics";
+import { createCodexDiagnosticTraceId, logCodexDiagnostic, logCodexDiagnosticDuration } from "@/lib/codex-sidecar/codex-diagnostics";
 import { assetService, historyService } from "./asset-history-service";
 import {
   buildWorkflowDocument,
@@ -239,35 +236,6 @@ async function resolveCanvasAssetSourceForWrite(node: WorkflowCanvasNode, source
 function getImageUrlFromCanvasNode(node: WorkflowCanvasNode | undefined) {
   if (!node || node.data.kind !== "image") return "";
   return resolveAgentUsableImage(node)?.imageUrl ?? "";
-}
-
-async function loadCodexGeneratedImage(projectId: string, event: CodexSidecarGeneratedImageEvent) {
-  if (!isFinalCodexCanvasImageEvent(event)) {
-    throw new Error("Codex image is not a final Minflow image.");
-  }
-
-  const response = await fetch("/api/codex-sidecar/image", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      projectId,
-      savedPath: event.savedPath ?? null,
-      result: event.result ?? null,
-    }),
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message = typeof payload.error === "string" ? payload.error : "Failed to load Codex image.";
-    throw new Error(message);
-  }
-
-  const dataUrl = typeof payload.dataUrl === "string" ? payload.dataUrl : "";
-  if (!dataUrl.startsWith("data:image/")) throw new Error("Codex image response is not an image.");
-
-  return {
-    dataUrl,
-    fileName: typeof payload.fileName === "string" && payload.fileName.trim() ? payload.fileName.trim() : "codex-generated.png",
-  };
 }
 
 function findApiSettingsDefaultModel(tab: ApiSettingsTab, model: string) {
@@ -1478,184 +1446,30 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setReferenceMenu,
   });
 
-  const insertCodexGeneratedImageToCanvas = useCallback(
-    async (event: CodexSidecarGeneratedImageEvent) => {
-      if (!isFinalCodexCanvasImageEvent(event)) return undefined;
-
-      const importStartedAt = codexDiagnosticNow();
-      logCodexDiagnostic(event.diagnosticTraceId, "canvas.codex_image.import_start", {
-        source: event.source,
-        hasSavedPath: Boolean(event.savedPath),
-        hasResult: Boolean(event.result),
-        placeholderId: event.placeholderId,
-      });
-      const targetProjectId = projectId ?? workflowIdRef.current ?? DEFAULT_CANVAS_ID;
-      const loadedImage = await loadCodexGeneratedImage(targetProjectId, event);
-      const dimensions: { width?: number; height?: number } = await readImageDimensions(loadedImage.dataUrl).catch(() => ({}));
-      let displayUrl = loadedImage.dataUrl;
-      let artifactId: string | undefined;
-      let stableImage: StableWorkflowImageUploadResult | null = null;
-
-      try {
-        const generatedBlob = await fetch(loadedImage.dataUrl).then((response) => response.blob());
-        stableImage = await uploadWorkflowStableImageSource(generatedBlob, loadedImage.fileName);
-        displayUrl = stableImage.imageUrl;
-      } catch {
-        try {
-          const asset = await storeWorkflowImageUrl(loadedImage.dataUrl, loadedImage.fileName, dimensions, "generated");
-          displayUrl = trackAssetObjectUrl(createWorkflowAssetObjectUrl(asset));
-          artifactId = asset.id;
-        } catch {
-          displayUrl = loadedImage.dataUrl;
-        }
-      }
-
-      const before = getCurrentCanvasSnapshot();
-      const placeholderNode = findCodexPlaceholderNode(before, event.placeholderId);
-      const point = {
-        x: window.innerWidth / 2,
-        y: Math.max(160, window.innerHeight / 2 - 80),
-      };
-      const fallbackPosition = reactFlow.screenToFlowPosition(point);
-      const pendingSourceNodeId = pendingCodexReferenceNodeIdsRef.current.find((nodeId) => {
-        const candidate = before.nodes.find((currentNode) => currentNode.id === nodeId);
-        return candidate?.data.kind === "image";
-      });
-      const sourceNodeId =
-        (typeof placeholderNode?.data.sourceNodeId === "string" ? placeholderNode.data.sourceNodeId : undefined) ?? pendingSourceNodeId;
-      const sourceNode = sourceNodeId ? before.nodes.find((currentNode) => currentNode.id === sourceNodeId) : undefined;
-      const position =
-        placeholderNode?.position ??
-        getCodexResultNodePosition({
-          sourceNode,
-          fallbackPosition,
-          existingNodes: before.nodes,
-          getNodeSnapInput: getWorkflowNodeSnapInput,
-          resultNodeGap: CODEX_RESULT_NODE_GAP,
-          layoutGap: CANVAS_LAYOUT_GAP,
-        });
-      const node = placeholderNode ?? createWorkflowNode("image", position, before.nodes.length);
-      const {
-        artifact,
-        caption,
-        codexRunId,
-        imageArtifactId,
-        imageHeight,
-        imageWidth,
-        nextNode,
-        storage,
-      } = buildCodexGeneratedImageCanvasPayload({
-        dimensions,
-        displayUrl,
-        event,
-        fileName: loadedImage.fileName,
-        node,
-        position,
-        sourceNode,
-        stableImage,
-        storedArtifactId: artifactId,
-      });
-      const edgeAlreadyExists = sourceNode ? before.edges.some((edge) => edge.source === sourceNode.id && edge.target === nextNode.id) : false;
-      const edge: WorkflowCanvasEdge | null = sourceNode && !edgeAlreadyExists
-        ? {
-            id: `edge-${sourceNode.id}-${nextNode.id}-${Date.now()}`,
-            source: sourceNode.id,
-            sourceHandle: "right",
-            target: nextNode.id,
-            targetHandle: "left",
-            type: "workflow",
-            animated: false,
-          }
-        : null;
-      const nextEdges = edge ? addEdge(edge, before.edges) : before.edges;
-      const hasExistingNode = before.nodes.some((currentNode) => currentNode.id === nextNode.id);
-      const rawNextNodes = hasExistingNode
-        ? before.nodes.map((currentNode): WorkflowCanvasNode => (currentNode.id === nextNode.id ? nextNode : { ...currentNode, selected: false }))
-        : [...before.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })), nextNode];
-      const nextNodes = edge ? ensureReferenceForEdge(rawNextNodes, edge) : rawNextNodes;
-      void historyService
-        .createHistoryItem({
-          canvasId: activeCanvasId,
-          mediaType: "image",
-          status: "success",
-          source: sourceNode ? "image_to_image" : "text_to_image",
-          title: loadedImage.fileName || "Codex Image",
-          url: loadedImage.dataUrl,
-          thumbnailUrl: loadedImage.dataUrl,
-          previewUrl: loadedImage.dataUrl,
-          nodeId: nextNode.id,
-          runId: codexRunId,
-          assetId: artifactId ?? null,
-          prompt: caption || undefined,
-          modelName: "Codex CLI",
-          params: {
-            source: "codex-sidecar",
-            sourceNodeId: sourceNode?.id,
-            resultNodeId: nextNode.id,
-            outputArtifactId: artifact.id,
-            codexPlaceholderId: event.placeholderId ?? undefined,
-            storage,
-          },
-          width: imageWidth,
-          height: imageHeight,
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          clearHistoryListCache();
-          if (activeModal === "history") void refreshHistory({ force: true });
-        });
-      const historyBefore =
-        event.placeholderId ? codexGenerationBeforeSnapshotByPlaceholderRef.current.get(event.placeholderId) ?? before : before;
-      if (event.placeholderId) codexGenerationBeforeSnapshotByPlaceholderRef.current.delete(event.placeholderId);
-
-      applyCanvasStateChange(
-        "Codex 生成图片",
-        createCanvasSnapshotRef.current(
-          nextNodes,
-          nextEdges,
-          {
-            selectedNodeId: nextNode.id,
-            selectedNodeIds: [nextNode.id],
-            selectedEdgeIds: [],
-          }
-        ),
-        historyBefore
-      );
-      setAddMenuPosition(null);
-      setReferenceMenu(null);
-      window.requestAnimationFrame(() => {
-        reactFlow.setCenter(position.x + 180, position.y + 120, {
-          zoom: Math.min(Math.max(reactFlow.getZoom(), 0.75), 1.15),
-          duration: 320,
-        });
-      });
-      showNotice("Codex 生成图片已放到画布。");
-      logCodexDiagnosticDuration(event.diagnosticTraceId, "canvas.codex_image.canvas_ready", importStartedAt, {
-        nodeId: nextNode.id,
-        storage,
-        width: imageWidth,
-        height: imageHeight,
-      });
-      return {
-        imageUrl: displayUrl,
-        imageName: loadedImage.fileName,
-        nodeId: nextNode.id,
-        artifactId: artifactId ?? imageArtifactId,
-      };
-    },
-    [
-      activeCanvasId,
-      activeModal,
-      applyCanvasStateChange,
-      clearHistoryListCache,
-      getCurrentCanvasSnapshot,
-      projectId,
-      reactFlow,
-      refreshHistory,
-      showNotice,
-      trackAssetObjectUrl,
-    ]
-  );
+  const { insertCodexGeneratedImageToCanvas } = useCodexGeneratedImageInsertActions({
+    activeCanvasId,
+    activeModal,
+    projectId,
+    defaultCanvasId: DEFAULT_CANVAS_ID,
+    workflowIdRef,
+    pendingReferenceNodeIdsRef: pendingCodexReferenceNodeIdsRef,
+    generationBeforeSnapshotByPlaceholderRef: codexGenerationBeforeSnapshotByPlaceholderRef,
+    createCanvasSnapshotRef,
+    getCurrentCanvasSnapshot,
+    applyCanvasStateChange,
+    clearHistoryListCache,
+    refreshHistory,
+    screenToFlowPosition: (point) => reactFlow.screenToFlowPosition(point),
+    setCenter: (x, y, options) => reactFlow.setCenter(x, y, options),
+    getZoom: () => reactFlow.getZoom(),
+    getNodeSnapInput: getWorkflowNodeSnapInput,
+    resultNodeGap: CODEX_RESULT_NODE_GAP,
+    layoutGap: CANVAS_LAYOUT_GAP,
+    setAddMenuPosition,
+    setReferenceMenu,
+    showNotice,
+    trackAssetObjectUrl,
+  });
 
   const runCodexApiImageGeneration = useCallback(
     async (request: CodexApiImageGenerationRequest) => {
