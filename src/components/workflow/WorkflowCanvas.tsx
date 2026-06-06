@@ -121,8 +121,9 @@ import {
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import { buildRedrawCommandResultNodePosition } from "./redraw/redraw-command-executor";
 import {
-  getActiveImageEditModeState,
   getActiveImageEditNodeIds,
+  getActiveImageEditModeStateFromIds,
+  getImageEditContextState,
   shouldClearActiveImageEditNode,
 } from "./image-edit-mode";
 import {
@@ -836,19 +837,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   );
 
   const activeImageEditModeState = useMemo(
-    () =>
-      getActiveImageEditModeState({
-        activeRedrawNodeId,
-        activeExpandNodeId,
-        activeCropNodeId,
-      }),
+    () => getActiveImageEditModeStateFromIds(activeRedrawNodeId, activeExpandNodeId, activeCropNodeId),
     [activeCropNodeId, activeExpandNodeId, activeRedrawNodeId]
   );
 
   const redrawContextValue = useMemo(
     () => ({
-      activeNodeId: activeImageEditModeState.activeNodeId,
-      activeMode: activeImageEditModeState.activeMode,
+      ...getImageEditContextState(activeImageEditModeState),
       startRedraw: startImageRedraw,
       startExpand: startImageExpand,
       startCrop: startImageCrop,

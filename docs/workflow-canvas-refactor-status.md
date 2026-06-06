@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 10D - Extract Canvas Group View State Helper
+当前 Phase：Phase 10E - Extract Image Edit Context State Helper
 
 当前状态：
 
@@ -47,6 +47,7 @@
 - 已抽离生成图片结果落画布提交入口到 `canvas-operations/use-generated-image-result-commit.ts`，包括生成图尺寸读取、workflow asset 存储、image artifact 构建、节点 success patch、history / outputs 更新和下游 references 同步。
 - 已抽离画布分组 / 布局 / 图片高亮入口到 `canvas-interactions/use-canvas-group-actions.ts`，包括分组创建、重命名、解组、选区布局、组内布局、空白分组命中判断和图片节点高亮切换。
 - 已抽离 canvas group view state helper 到 `canvas-interactions/canvas-group-view-helpers.ts`，包括多选 bounds、group views、当前选中分组和选中分组 bounds 计算。
+- 已抽离 active image edit context state helper 到 `image-edit-mode.ts`，包括 active edit mode ID 输入组装和 Provider context active state 映射。
 - 已抽离 Visual Reverse 的上游图片输入收集 helper 到 `canvas-operations/visual-reverse-helpers.ts`，包括从 text node references 和上游 edges 收集图片 URL / artifactId。
 - 已抽离详情页生成辅助 helper 到 `canvas-operations/detail-page-generation-helpers.ts`，包括详情页屏幕节点判定、长图拼接节点判定、屏幕配置读取和长图拼接节点创建。
 - 已抽离模型参考图 / 像素锁定源图解析 helper 到 `canvas-operations/model-reference-image-helpers.ts`，包括 blob/data URL 转换、参考图压缩、模型输入 URL 解析、像素锁定源图读取和图片生成诊断日志。
@@ -75,6 +76,7 @@
 - `WorkflowCanvas.tsx` 不再直接持有详情页单屏生成 / 长图拼接共用的生成图片结果 success commit 实现细节。
 - `WorkflowCanvas.tsx` 不再直接持有 canvas group / layout / highlight 的纯前端实现细节，只保留 group action hook 接线和 bounds helper 调用。
 - `WorkflowCanvas.tsx` 不再直接持有 canvas group view state 计算细节，只保留 group view helper 导入和 `useMemo` 接线。
+- `WorkflowCanvas.tsx` 不再直接持有 active image edit context active state 映射细节，只保留 image edit helper 导入和 `WorkflowRedrawProvider` value 接线。
 - `WorkflowCanvas.tsx` 不再直接持有 Visual Reverse 上游图片引用收集细节；`/api/ai/reason` 请求主流程仍留在原处。
 - `WorkflowCanvas.tsx` 不再直接持有详情页屏幕配置读取或长图拼接节点创建细节；详情页生成 / 拼接 fetch 主流程仍留在原处。
 - `WorkflowCanvas.tsx` 不再直接持有模型参考图压缩、blob/data URL 转换、像素锁定源图读取或图片生成诊断日志实现细节；API 出图、Visual Reverse、详情页生成 / 拼接请求主流程仍留在原处。
@@ -109,7 +111,7 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 3678 行（以 Node 换行统计为准）。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 3673 行（以 Node 换行统计为准）。
 - `src/components/workflow/WorkflowNode.tsx` 当前约 1059 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-shell/CanvasTopBar.tsx` 当前约 997 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
@@ -2266,3 +2268,45 @@ Phase 8 验证结果：
 
 - 等 Min 确认后进入 Phase 10E。
 - Phase 10E 建议继续只选一个剩余职责；优先拆不含 fetch / API / provider / Agent adapter 的纯前端 helper。若候选 helper 牵到请求主流程、history 语义或 selection / overlay / notice 行为，立即缩小范围。
+
+### Phase 10E - Extract Image Edit Context State Helper
+
+状态：complete
+
+完成结果：
+
+- 扩展 `src/components/workflow/image-edit-mode.ts`。
+- 将 active redraw / expand / crop node ID 到 active image edit mode state 的输入组装移入 `getActiveImageEditModeStateFromIds`。
+- 将 `WorkflowRedrawProvider` value 中的 active state 映射移入 `getImageEditContextState`。
+- `WorkflowCanvas.tsx` 只保留 image edit helper 导入、`useMemo` 接线和原有 startRedraw / startExpand / startCrop 回调。
+- startRedraw / startExpand / startCrop 的行为、依赖和引用保持原样；未移动任何开始裁剪 / 扩图 / 重绘的事件逻辑。
+- `WorkflowCanvas.tsx` 从约 3678 行降到约 3673 行。
+- `image-edit-mode.ts` 当前约 108 行。
+- 未移动任何 fetch 或 `/api/*` 请求主流程。
+- 未修改 API route、provider / model mapping / request payload semantics。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API route。
+
+验证结果：
+
+- `rg -n "getImageEditContextState|getActiveImageEditModeStateFromIds|redrawContextValue|WorkflowRedrawProvider|activeImageEditModeState" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\image-edit-mode.ts` 确认 active image edit context state helper 位于 `image-edit-mode.ts`，`WorkflowCanvas.tsx` 仅保留导入和接线。
+- `rg -n "fetch\(|/api/|provider|workflow-agent|useWorkflowAgent|modelConfigId|NEXT_PUBLIC|historyService|assetService|set[A-Z]|applyCanvasStateChange|commitCanvasHistory" src\components\workflow\image-edit-mode.ts` 无匹配。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- 浏览器 DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，`.react-flow` 和 `.react-flow__pane` 渲染成功；console error 为 0。
+
+项目保存：
+
+- 已创建 `.codex-runlogs/project-saves/20260606-161510`，保留最近两个保存点。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 10F。
+- Phase 10F 建议继续只选一个剩余职责；优先拆不含 fetch / API / provider / Agent adapter 的纯前端 helper。若候选 helper 牵到请求主流程、history 语义或 selection / overlay / notice 行为，立即缩小范围。

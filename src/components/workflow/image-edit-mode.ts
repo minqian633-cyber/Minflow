@@ -13,6 +13,25 @@ export type ActiveImageEditModeState = {
   activeMode: ImageEditMode | null;
 };
 
+export function getImageEditContextState(activeState: ActiveImageEditModeState): ActiveImageEditModeState {
+  return {
+    activeNodeId: activeState.activeNodeId,
+    activeMode: activeState.activeMode,
+  };
+}
+
+export function getActiveImageEditModeStateFromIds(
+  activeRedrawNodeId: string | null,
+  activeExpandNodeId: string | null,
+  activeCropNodeId: string | null
+): ActiveImageEditModeState {
+  return getActiveImageEditModeState({
+    activeRedrawNodeId,
+    activeExpandNodeId,
+    activeCropNodeId,
+  });
+}
+
 export function getActiveImageEditModeState(input: ActiveImageEditNodeIds): ActiveImageEditModeState {
   if (input.activeRedrawNodeId) {
     return { activeNodeId: input.activeRedrawNodeId, activeMode: "redraw" };
