@@ -46,6 +46,7 @@ import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-r
 import { useImageGenerationRunner } from "./canvas-operations/use-image-generation-runner";
 import { useDetailPageWorkflowActions } from "./canvas-operations/use-detail-page-workflow-actions";
 import { buildInsertMediaImageNodeData } from "./canvas-operations/insert-media-node-helpers";
+import { buildCodexGeneratedImageCanvasPayload } from "./canvas-operations/codex-generated-image-payload-helpers";
 import {
   findCodexPlaceholderNode,
   getCodexPlaceholderIdFromNode,
@@ -1638,83 +1639,26 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           layoutGap: CANVAS_LAYOUT_GAP,
         });
       const node = placeholderNode ?? createWorkflowNode("image", position, before.nodes.length);
-      const now = new Date().toISOString();
-      const imageArtifactId = artifactId || `artifact-${node.id}-image-current`;
-      const caption = event.caption?.trim() || "";
-      const codexRunId = event.placeholderId ? `codex-${event.placeholderId}` : `codex-${node.id}`;
-      const imageWidth = getStableWorkflowImageDimension(stableImage, dimensions, "width");
-      const imageHeight = getStableWorkflowImageDimension(stableImage, dimensions, "height");
-      const artifact: WorkflowArtifact = {
-        id: imageArtifactId,
-        kind: "image",
-        label: loadedImage.fileName,
-        createdAt: now,
-        sourceNodeId: node.id,
-        sourceOutputId: "image",
-        url: displayUrl,
-        width: imageWidth,
-        height: imageHeight,
-        metadata: {
-          storage: stableImage?.mediaRef ? "asset-media" : artifactId ? "indexeddb" : "data-url",
-          ...(stableImage?.mediaRef ? { mediaRef: stableImage.mediaRef } : {}),
-          ...(stableImage?.thumbnailUrl ? { thumbnailUrl: stableImage.thumbnailUrl } : {}),
-          ...(stableImage?.thumbnailRef ? { thumbnailRef: stableImage.thumbnailRef } : {}),
-          ...(stableImage?.previewUrl ? { previewUrl: stableImage.previewUrl } : {}),
-          ...(stableImage?.mimeType ? { mimeType: stableImage.mimeType } : {}),
-          ...(stableImage?.sizeBytes ? { sizeBytes: stableImage.sizeBytes } : {}),
-          sourceKind: "generated",
-          sourcePrompt: caption || undefined,
-          sourceModelName: "Codex CLI",
-          codexPlaceholderId: event.placeholderId ?? undefined,
-          codexSourceNodeId: sourceNode?.id,
-        },
-      };
-      const nextNode: WorkflowCanvasNode = {
-        ...node,
+      const {
+        artifact,
+        caption,
+        codexRunId,
+        imageArtifactId,
+        imageHeight,
+        imageWidth,
+        nextNode,
+        storage,
+      } = buildCodexGeneratedImageCanvasPayload({
+        dimensions,
+        displayUrl,
+        event,
+        fileName: loadedImage.fileName,
+        node,
         position,
-        selected: true,
-        data: {
-          ...node.data,
-          title: "Codex Image",
-          eyebrow: "Codex CLI",
-          status: "success",
-          runningStartedAt: undefined,
-          canCancelGeneration: false,
-          thumbnailUrl: stableImage?.thumbnailUrl ?? node.data.thumbnailUrl,
-          params: {
-            ...(node.data.params as WorkflowImageParams),
-            sourceKind: "generated",
-            sourceId: event.placeholderId ?? imageArtifactId,
-            sourceLabel: loadedImage.fileName,
-            sourcePrompt: caption,
-            sourceModelName: "Codex CLI",
-            sourceImageUrl: displayUrl,
-            sourceImageName: loadedImage.fileName,
-            sourceImageArtifactId: artifactId ?? imageArtifactId,
-            sourceImageWidth: imageWidth,
-            sourceImageHeight: imageHeight,
-            displayImageWidth: undefined,
-            displayImageHeight: undefined,
-          },
-          artifacts: upsertNodeArtifact(node.data.artifacts ?? [], artifact),
-          history: upsertNodeHistoryEntry(node.data.history ?? [], {
-            id: codexRunId,
-            status: "success",
-            startedAt:
-              typeof node.data.runningStartedAt === "string" && node.data.runningStartedAt
-                ? node.data.runningStartedAt
-                : now,
-            completedAt: now,
-            inputArtifactIds: [],
-            outputArtifactIds: [artifact.id],
-            message: "Codex 图片生成完成",
-          }),
-          outputs: updateNodeOutputArtifacts(node.data.outputs, "image", [artifact.id]),
-          sourceNodeId: sourceNode?.id,
-          codexPlaceholderId: event.placeholderId ?? undefined,
-          error: undefined,
-        },
-      };
+        sourceNode,
+        stableImage,
+        storedArtifactId: artifactId,
+      });
       const edgeAlreadyExists = sourceNode ? before.edges.some((edge) => edge.source === sourceNode.id && edge.target === nextNode.id) : false;
       const edge: WorkflowCanvasEdge | null = sourceNode && !edgeAlreadyExists
         ? {
@@ -1754,7 +1698,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             resultNodeId: nextNode.id,
             outputArtifactId: artifact.id,
             codexPlaceholderId: event.placeholderId ?? undefined,
-            storage: stableImage?.mediaRef ? "asset-media" : artifactId ? "indexeddb" : "data-url",
+            storage,
           },
           width: imageWidth,
           height: imageHeight,
@@ -1792,7 +1736,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       showNotice("Codex 生成图片已放到画布。");
       logCodexDiagnosticDuration(event.diagnosticTraceId, "canvas.codex_image.canvas_ready", importStartedAt, {
         nodeId: nextNode.id,
-        storage: stableImage?.mediaRef ? "asset-media" : artifactId ? "indexeddb" : "data-url",
+        storage,
         width: imageWidth,
         height: imageHeight,
       });
