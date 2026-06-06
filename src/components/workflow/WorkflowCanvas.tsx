@@ -40,6 +40,7 @@ import { useImageCropRunner } from "./canvas-operations/use-image-crop-runner";
 import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-runner";
 import { useImageGenerationRunner } from "./canvas-operations/use-image-generation-runner";
 import { useAddNodeActions } from "./canvas-operations/use-add-node-actions";
+import { useNodeParamActions } from "./canvas-operations/use-node-param-actions";
 import { useCanvasImageInsertActions } from "./canvas-operations/use-canvas-image-insert-actions";
 import { useCodexApiImageGenerationRunner } from "./canvas-operations/use-codex-api-image-generation-runner";
 import { useCodexGeneratedImageInsertActions } from "./canvas-operations/use-codex-generated-image-insert-actions";
@@ -134,11 +135,6 @@ import {
 import { CANVAS_LAYOUT_GAP, CODEX_RESULT_NODE_GAP, DEFAULT_CANVAS_ID, initialEdges, initialNodes } from "./canvas-core/workflow-canvas-defaults";
 import { getWorkflowNodeSnapInput } from "./canvas-core/canvas-node-snap-input";
 import {
-  IMAGE_PROMPT_BOX_MIN_HEIGHT,
-  clampImagePromptBoxHeight,
-  shouldTrackNodeParamsHistory,
-} from "./canvas-core/workflow-node-param-helpers";
-import {
   validateEdgeReferenceConsistency,
 } from "./workflow-reference-sync";
 import type {
@@ -149,7 +145,6 @@ import type {
   WorkflowDocument,
   WorkflowImageParams,
   WorkflowModal,
-  WorkflowNodeParams,
 } from "./workflow-types";
 
 function getImageUrlFromCanvasNode(node: WorkflowCanvasNode | undefined) {
@@ -1279,71 +1274,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice,
   });
 
-  const updateSelectedNodeParams = useCallback(
-    (params: Partial<WorkflowNodeParams>) => {
-      if (!selectedNodeId) return;
-
-      const before = getCurrentCanvasSnapshot();
-      const nextNodes = before.nodes.map((node): WorkflowCanvasNode =>
-        node.id === selectedNodeId
-          ? {
-              ...node,
-              data: {
-                ...node.data,
-                status: "ready",
-                params: {
-                  ...node.data.params,
-                  ...params,
-                },
-              },
-            }
-          : node
-      );
-      const after = createCanvasSnapshotRef.current(nextNodes, before.edges, before.selection);
-
-      if (shouldTrackNodeParamsHistory(params)) {
-        applyCanvasStateChange("修改节点配置", after, before);
-        return;
-      }
-
-      applyCanvasSnapshot(after);
-    },
-    [applyCanvasSnapshot, applyCanvasStateChange, getCurrentCanvasSnapshot, selectedNodeId]
-  );
-
-  const updateSelectedImagePromptBoxHeight = useCallback(
-    (height: number) => {
-      if (!selectedNodeId) return;
-
-      const nextHeight = clampImagePromptBoxHeight(height);
-      const before = getCurrentCanvasSnapshot();
-      let changed = false;
-      const nextNodes = before.nodes.map((node): WorkflowCanvasNode => {
-        if (node.id !== selectedNodeId || node.data.kind !== "image") return node;
-
-        const imageParams = node.data.params as WorkflowImageParams;
-        if (Math.abs((imageParams.promptBoxHeight ?? IMAGE_PROMPT_BOX_MIN_HEIGHT) - nextHeight) < 1) {
-          return node;
-        }
-
-        changed = true;
-        return {
-          ...node,
-          data: {
-            ...node.data,
-            params: {
-              ...imageParams,
-              promptBoxHeight: nextHeight,
-            },
-          },
-        };
-      });
-
-      if (!changed) return;
-      applyCanvasSnapshot(createCanvasSnapshotRef.current(nextNodes, before.edges, before.selection));
-    },
-    [applyCanvasSnapshot, getCurrentCanvasSnapshot, selectedNodeId]
-  );
+  const { updateSelectedNodeParams, updateSelectedImagePromptBoxHeight } = useNodeParamActions({
+    selectedNodeId,
+    createCanvasSnapshotRef,
+    getCurrentCanvasSnapshot,
+    applyCanvasSnapshot,
+    applyCanvasStateChange,
+  });
 
   const { runVisualReverse } = useVisualReverseRunner({
     nodes,
