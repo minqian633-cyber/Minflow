@@ -54,6 +54,7 @@ import {
 import { useNodeImageActions, type NodeImagePreviewState } from "./canvas-operations/use-node-image-actions";
 import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated-image-result-commit";
 import { REDRAW_RESULT_NODE_GAP, getRedrawResultNodePosition } from "./canvas-operations/redraw-result-position-helpers";
+import { buildSendImageToCanvasImagePayload, getSendImageToCanvasSource } from "./canvas-operations/send-image-to-canvas-helpers";
 import { applyWorkflowValidationIssuesToNodes, getWorkflowCheckRunTarget } from "./canvas-operations/workflow-check-helpers";
 import { DEFAULT_VISUAL_REVERSE_PROMPT, collectVisualReverseImageInputs } from "./canvas-operations/visual-reverse-helpers";
 import { getImageCountForRequest } from "./canvas-operations/image-generation-request-helpers";
@@ -1233,67 +1234,38 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       if (!currentSourceNode || currentSourceNode.data.kind !== "image") return;
 
       const currentSourceParams = currentSourceNode.data.params as WorkflowImageParams;
-      const currentSourceArtifact = currentSourceParams.sourceImageArtifactId
-        ? (currentSourceNode.data.artifacts ?? []).find(
-            (artifact) => artifact.id === currentSourceParams.sourceImageArtifactId && artifact.kind === "image"
-          )
-        : undefined;
-      const nextImageUrl =
-        stableSource.imageUrl || currentSourceParams.sourceImageUrl || (typeof currentSourceArtifact?.url === "string" ? currentSourceArtifact.url : "");
-      const nextImageWidth = stableSource.sourceImageWidth || currentSourceParams.sourceImageWidth || currentSourceArtifact?.width;
-      const nextImageHeight = stableSource.sourceImageHeight || currentSourceParams.sourceImageHeight || currentSourceArtifact?.height;
-      if (!nextImageUrl) {
+      const sendImageSource = getSendImageToCanvasSource(currentSourceNode, currentSourceParams, {
+        ...stableSource,
+        imageUrl: stableSource.imageUrl,
+      });
+      if (!sendImageSource.imageUrl) {
         showNotice("这个图片节点还没有可发送到画布的图片。");
         return;
       }
-      trackAssetObjectUrl(nextImageUrl);
+      trackAssetObjectUrl(sendImageSource.imageUrl);
 
       const node = createWorkflowNode(
         "image",
         getRedrawResultNodePosition(currentSourceNode, currentSourceParams),
         before.nodes.length
       );
-      const artifactId = currentSourceParams.sourceImageArtifactId || stableSource.sourceImageArtifactId || `artifact-${node.id}-image-current`;
-      const artifactLabel =
-        currentSourceParams.sourceImageName || stableSource.sourceImageName || currentSourceArtifact?.label || currentSourceNode.data.title || "Image";
-      const artifactMetadata: Record<string, unknown> = {
-        ...(currentSourceArtifact?.metadata ?? {}),
-      };
-      if (currentSourceParams.sourceImageArtifactId) artifactMetadata.storage = "indexeddb";
-      if (currentSourceParams.sourceKind) artifactMetadata.sourceKind = currentSourceParams.sourceKind;
-      if (currentSourceParams.sourceId) artifactMetadata.sourceId = currentSourceParams.sourceId;
-      if (currentSourceParams.sourcePrompt) artifactMetadata.sourcePrompt = currentSourceParams.sourcePrompt;
-      if (currentSourceParams.sourceModelName) artifactMetadata.sourceModelName = currentSourceParams.sourceModelName;
-
-      const artifact: WorkflowArtifact = {
-        ...(currentSourceArtifact ?? {}),
-        id: artifactId,
-        kind: "image",
-        label: artifactLabel,
-        createdAt: currentSourceArtifact?.createdAt || new Date().toISOString(),
-        sourceNodeId: node.id,
-        sourceOutputId: "image",
-        url: nextImageUrl,
-        width: nextImageWidth,
-        height: nextImageHeight,
-        metadata: Object.keys(artifactMetadata).length > 0 ? artifactMetadata : undefined,
-      };
-      const nextParams: WorkflowImageParams = {
-        ...(node.data.params as WorkflowImageParams),
-        ...currentSourceParams,
-        sourceImageUrl: nextImageUrl,
-        sourceImageName: artifactLabel,
-        sourceImageArtifactId: currentSourceParams.sourceImageArtifactId || stableSource.sourceImageArtifactId,
-        sourceImageWidth: artifact.width,
-        sourceImageHeight: artifact.height,
-      };
+      const { artifact, imageParams } = buildSendImageToCanvasImagePayload({
+        targetNode: node,
+        sourceNode: currentSourceNode,
+        sourceParams: currentSourceParams,
+        stableSource,
+        sourceArtifact: sendImageSource.artifact,
+        imageUrl: sendImageSource.imageUrl,
+        imageWidth: sendImageSource.imageWidth,
+        imageHeight: sendImageSource.imageHeight,
+      });
       const nextNode: WorkflowCanvasNode = {
         ...node,
         selected: true,
         data: {
           ...node.data,
           status: "success",
-          params: nextParams,
+          params: imageParams,
           artifacts: [artifact],
           outputs: updateNodeOutputArtifacts(node.data.outputs, "image", [artifact.id]),
         },
