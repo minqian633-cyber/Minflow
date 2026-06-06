@@ -16,11 +16,13 @@ import { useCanvasAssetCreationDialog } from "./canvas-panels/use-canvas-asset-c
 import { useCanvasPersistence } from "./canvas-persistence/use-canvas-persistence";
 import { useWorkflowDocumentBuilder } from "./canvas-persistence/use-workflow-document-builder";
 import { useCanvasProjectActions } from "./canvas-persistence/use-canvas-project-actions";
+import { useCanvasModalRefresh } from "./canvas-panels/use-canvas-modal-refresh";
 import { useAssetsPanel } from "./canvas-panels/use-assets-panel";
 import { useHistoryPanel } from "./canvas-panels/use-history-panel";
 import { useCanvasAssetHistoryActions } from "./canvas-panels/use-asset-history-actions";
 import { useCanvasSelectionActions } from "./canvas-state/use-canvas-selection-actions";
 import { useCanvasGroupDragging } from "./canvas-interactions/use-canvas-group-dragging";
+import { useEdgeReferenceConsistencyWarning } from "./canvas-interactions/use-edge-reference-consistency-warning";
 import { getCanvasGroupViewState } from "./canvas-interactions/canvas-group-view-helpers";
 import { useCanvasGroupActions } from "./canvas-interactions/use-canvas-group-actions";
 import { useEdgeMutations } from "./canvas-interactions/use-edge-mutations";
@@ -114,9 +116,7 @@ import {
 } from "./canvas-core/canvas-snapshot-controller";
 import { CANVAS_LAYOUT_GAP, CODEX_RESULT_NODE_GAP, DEFAULT_CANVAS_ID, initialEdges, initialNodes } from "./canvas-core/workflow-canvas-defaults";
 import { getWorkflowNodeSnapInput } from "./canvas-core/canvas-node-snap-input";
-import {
-  validateEdgeReferenceConsistency,
-} from "./workflow-reference-sync";
+import { useCanvasObjectUrlRegistry } from "./canvas-core/use-canvas-object-url-registry";
 import type {
   WorkflowCanvasAssetRef,
   WorkflowCanvasEdge,
@@ -238,9 +238,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     selectedEdgeIds: [],
   });
   const skipNextPaneClickRef = useRef(false);
-  const assetObjectUrlsRef = useRef<Set<string>>(new Set());
-  const edgeReferenceValidationSignatureRef = useRef<string | null>(null);
   const imageGenerationControllersRef = useRef<globalThis.Map<string, AbortController>>(new globalThis.Map());
+  const { trackObjectUrl: trackAssetObjectUrl } = useCanvasObjectUrlRegistry();
 
   const {
     edgeFlowEnabled,
@@ -654,14 +653,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice,
   });
 
-  const trackAssetObjectUrl = useCallback((url: string) => {
-    if (url.startsWith("blob:")) {
-      assetObjectUrlsRef.current.add(url);
-    }
-
-    return url;
-  }, []);
-
   const stabilizeWorkflowImageNodeSource = useCallback(
     async (node: WorkflowCanvasNode) => {
       const stableSource = await ensureWorkflowImageStableSourceUrl(node);
@@ -704,8 +695,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         window.clearTimeout(noticeTimerRef.current);
         noticeTimerRef.current = null;
       }
-      assetObjectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
-      assetObjectUrlsRef.current.clear();
     },
     []
   );
@@ -720,15 +709,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setNodeImagePreview,
   });
 
-  useEffect(() => {
-    if (activeModal !== "assets") return;
-    void refreshAssets();
-  }, [activeModal, refreshAssets]);
-
-  useEffect(() => {
-    if (activeModal !== "history") return;
-    void refreshHistory();
-  }, [activeModal, refreshHistory]);
+  useCanvasModalRefresh({
+    activeModal,
+    refreshAssets,
+    refreshHistory,
+  });
 
   const setCanvasViewport = useCallback(
     (viewport: WorkflowDocument["viewport"], options: { duration: number }) => reactFlow.setViewport(viewport, options),
@@ -784,28 +769,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     trackAssetObjectUrl,
   });
 
-  useEffect(() => {
-    if (process.env.NODE_ENV !== "development") return;
-
-    const report = validateEdgeReferenceConsistency(nodes, edges);
-    const signature = JSON.stringify({
-      issueCount: report.issueCount,
-      missingReferenceCount: report.missingReferenceCount,
-      danglingReferenceCount: report.danglingReferenceCount,
-      referenceWithoutEdgeCount: report.referenceWithoutEdgeCount,
-      inputsMissingReferenceCount: report.inputsMissingReferenceCount,
-      inputsWithoutReferenceCount: report.inputsWithoutReferenceCount,
-      danglingInputSourceCount: report.danglingInputSourceCount,
-      samples: report.samples,
-    });
-
-    if (edgeReferenceValidationSignatureRef.current === signature) return;
-    edgeReferenceValidationSignatureRef.current = signature;
-
-    if (report.issueCount > 0) {
-      console.warn("[workflow-canvas:edge-reference-consistency]", report);
-    }
-  }, [edges, nodes]);
+  useEdgeReferenceConsistencyWarning({ nodes, edges });
 
   const { addNodeAtScreenPoint } = useAddNodeActions({
     createCanvasSnapshotRef,
