@@ -115,6 +115,12 @@ import {
   isDetailPageStitchNode,
   readDetailPageScreenConfig,
 } from "./canvas-operations/detail-page-generation-helpers";
+import {
+  buildDetailPageScreenFailureNode,
+  buildDetailPageScreenRunningNode,
+  buildDetailPageStitchFailureNode,
+  buildDetailPageStitchRunningNode,
+} from "./canvas-operations/detail-page-result-payload-helpers";
 import { CanvasStage } from "./canvas-shell/CanvasStage";
 import { TopBar } from "./canvas-shell/CanvasTopBar";
 import { CanvasControls } from "./canvas-shell/CanvasToolbarComponents";
@@ -2522,24 +2528,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       setNodes((current) =>
         current.map((currentNode) =>
           currentNode.id === runTargetNode.id && currentNode.data.kind === "image"
-            ? {
-                ...currentNode,
-                data: {
-                  ...currentNode.data,
-                  status: "running",
-                  runningStartedAt: startedAt,
-                  canCancelGeneration: false,
-                  history: upsertNodeHistoryEntry(currentNode.data.history ?? [], {
-                    id: runId,
-                    status: "running",
-                    startedAt,
-                    inputArtifactIds,
-                    outputArtifactIds: [],
-                    message: "详情页单屏生成中",
-                  }),
-                  error: undefined,
-                },
-              }
+            ? buildDetailPageScreenRunningNode(currentNode, {
+                runId,
+                startedAt,
+                inputArtifactIds,
+              })
             : currentNode
         )
       );
@@ -2616,29 +2609,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         setNodes((current) =>
           current.map((currentNode) =>
             currentNode.id === runTargetNode.id && currentNode.data.kind === "image"
-              ? {
-                  ...currentNode,
-                  data: {
-                    ...currentNode.data,
-                    status: "error",
-                    runningStartedAt: undefined,
-                    canCancelGeneration: false,
-                    history: upsertNodeHistoryEntry(currentNode.data.history ?? [], {
-                      id: runId,
-                      status: "error",
-                      startedAt,
-                      completedAt,
-                      inputArtifactIds,
-                      outputArtifactIds: [],
-                      message,
-                    }),
-                    error: {
-                      message,
-                      code: "detail_screen_generation_failed",
-                      at: completedAt,
-                    },
-                  },
-                }
+              ? buildDetailPageScreenFailureNode(currentNode, {
+                  runId,
+                  startedAt,
+                  completedAt,
+                  inputArtifactIds,
+                  message,
+                })
               : currentNode
           )
         );
@@ -2691,24 +2668,11 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       setNodes((current) =>
         current.map((currentNode) =>
           currentNode.id === runTargetNode.id && currentNode.data.kind === "image"
-            ? {
-                ...currentNode,
-                data: {
-                  ...currentNode.data,
-                  status: "running",
-                  runningStartedAt: startedAt,
-                  canCancelGeneration: false,
-                  history: upsertNodeHistoryEntry(currentNode.data.history ?? [], {
-                    id: runId,
-                    status: "running",
-                    startedAt,
-                    inputArtifactIds,
-                    outputArtifactIds: [],
-                    message: "详情页长图拼接中",
-                  }),
-                  error: undefined,
-                },
-              }
+            ? buildDetailPageStitchRunningNode(currentNode, {
+                runId,
+                startedAt,
+                inputArtifactIds,
+              })
             : currentNode
         )
       );
@@ -2762,29 +2726,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         setNodes((current) =>
           current.map((currentNode) =>
             currentNode.id === runTargetNode.id && currentNode.data.kind === "image"
-              ? {
-                  ...currentNode,
-                  data: {
-                    ...currentNode.data,
-                    status: "error",
-                    runningStartedAt: undefined,
-                    canCancelGeneration: false,
-                    history: upsertNodeHistoryEntry(currentNode.data.history ?? [], {
-                      id: runId,
-                      status: "error",
-                      startedAt,
-                      completedAt,
-                      inputArtifactIds,
-                      outputArtifactIds: [],
-                      message,
-                    }),
-                    error: {
-                      message,
-                      code: "detail_long_image_stitch_failed",
-                      at: completedAt,
-                    },
-                  },
-                }
+              ? buildDetailPageStitchFailureNode(currentNode, {
+                  runId,
+                  startedAt,
+                  completedAt,
+                  inputArtifactIds,
+                  message,
+                })
               : currentNode
           )
         );
