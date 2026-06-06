@@ -51,8 +51,8 @@ import {
 } from "./canvas-operations/use-codex-image-placeholder-actions";
 import { useNodeImageActions, type NodeImagePreviewState } from "./canvas-operations/use-node-image-actions";
 import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated-image-result-commit";
+import { useWorkflowCheckActions } from "./canvas-operations/use-workflow-check-actions";
 import { REDRAW_RESULT_NODE_GAP } from "./canvas-operations/redraw-result-position-helpers";
-import { applyWorkflowValidationIssuesToNodes, getWorkflowCheckRunTarget } from "./canvas-operations/workflow-check-helpers";
 import { useVisualReverseRunner } from "./canvas-operations/use-visual-reverse-runner";
 import {
   IMAGE_GENERATION_CANCEL_EVENT,
@@ -134,7 +134,6 @@ import { assetService } from "./asset-history-service";
 import {
   buildWorkflowDocument,
   createWorkflowNode,
-  validateWorkflow,
 } from "./workflow-data";
 import { applyWorkflowImageStableSourceToNode, ensureWorkflowImageStableSourceUrl } from "./workflow-image-source";
 import {
@@ -1725,34 +1724,15 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     };
   }, [runImageCrop, setActiveCropNodeId]);
 
-  const runWorkflowCheck = useCallback(() => {
-    const runTarget = getWorkflowCheckRunTarget(nodes, selectedNodeId);
-
-    if (runTarget.kind === "image-generation") {
-      void runImageGeneration(runTarget.node).catch((error) => {
-        console.warn("[workflow-canvas] image generation failed", error);
-      });
-      return;
-    }
-
-    if (runTarget.kind === "visual-reverse") {
-      void runVisualReverse(runTarget.node).catch((error) => {
-        console.warn("[workflow-canvas] visual reverse failed", error);
-      });
-      return;
-    }
-
-    const issues = validateWorkflow(nodes, edges);
-
-    setNodes((current) => applyWorkflowValidationIssuesToNodes(current, issues));
-
-    if (issues.length === 0) {
-      showNotice("运行前检查通过，后续可以接真实生成接口。");
-      return;
-    }
-
-    showNotice(issues[0].message);
-  }, [edges, nodes, runImageGeneration, runVisualReverse, selectedNodeId, setNodes, showNotice]);
+  const { runWorkflowCheck } = useWorkflowCheckActions({
+    nodes,
+    edges,
+    selectedNodeId,
+    setNodes,
+    runImageGeneration,
+    runVisualReverse,
+    showNotice,
+  });
 
   const { selectedImageNodeForWorkflow, insertOneClickDetailPageWorkflow } = useDetailPageWorkflowActions({
     nodes,

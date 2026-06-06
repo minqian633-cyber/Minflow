@@ -189,7 +189,7 @@ const imageGenerationSection = getBetween(
 const editEventSection = getBetween(
   workflowCanvasSource,
   "const handleNodeImageRedrawExit = (event: Event) => {",
-  "const runWorkflowCheck = useCallback(",
+  "const { runWorkflowCheck } = useWorkflowCheckActions({",
   "WorkflowCanvas image edit event section"
 );
 
