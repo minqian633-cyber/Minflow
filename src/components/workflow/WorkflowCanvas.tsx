@@ -12,7 +12,8 @@ import {
 } from "@xyflow/react";
 import LeftDock from "./LeftDock";
 import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
-import { AddCanvasAssetsDialog, type AddCanvasAssetsDialogCandidate, type AddCanvasAssetsDialogState, type AddCanvasAssetsDialogStats } from "./canvas-panels/AddCanvasAssetsDialog";
+import { AddCanvasAssetsDialog, type AddCanvasAssetsDialogCandidate, type AddCanvasAssetsDialogState } from "./canvas-panels/AddCanvasAssetsDialog";
+import { buildAddCanvasAssetsDialogStats } from "./canvas-panels/asset-creation-dialog-helpers";
 import { useCanvasPersistence } from "./canvas-persistence/use-canvas-persistence";
 import { useCanvasProjectActions } from "./canvas-persistence/use-canvas-project-actions";
 import { ASSET_HISTORY_PAGE_LIMIT } from "./canvas-panels/asset-history-panel-constants";
@@ -3389,25 +3390,15 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     () => buildWorkflowStyledEdges(edges, selectedNodeIds, selectedEdgeIds, edgeFlowEnabled),
     [edgeFlowEnabled, edges, selectedEdgeIds, selectedNodeIds]
   );
-  const assetCreationStats = useMemo<AddCanvasAssetsDialogStats | null>(() => {
-    if (!assetCreationDialog) return null;
-    const duplicateCount =
-      assetCreationGroup === "all"
-        ? 0
-        : assetCreationDialog.candidates.filter((candidate) =>
-            detectDuplicateCanvasAssetRefs(canvasAssetRefs, candidate.node.id, assetCreationGroup)
-          ).length;
-    const addableCount = assetCreationGroup === "all" ? 0 : Math.max(0, assetCreationDialog.candidates.length - duplicateCount);
-
-    return {
-      selectedCount: assetCreationDialog.selectedCount,
-      imageCount: assetCreationDialog.imageCount,
-      addableCount,
-      skippedNonImage: assetCreationDialog.skippedNonImage,
-      skippedUnstable: assetCreationDialog.skippedUnstable,
-      duplicateCount,
-    };
-  }, [assetCreationDialog, assetCreationGroup, canvasAssetRefs]);
+  const assetCreationStats = useMemo(
+    () =>
+      buildAddCanvasAssetsDialogStats({
+        dialog: assetCreationDialog,
+        group: assetCreationGroup,
+        canvasAssetRefs,
+      }),
+    [assetCreationDialog, assetCreationGroup, canvasAssetRefs]
+  );
 
   const handlePaneClick = useCallback(
     (event: ReactMouseEvent) => {

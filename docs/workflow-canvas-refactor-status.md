@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 10B - Extract Canvas View Styling Helpers
+当前 Phase：Phase 10C - Extract Asset Creation Dialog Stats Helper
 
 当前状态：
 
@@ -37,6 +37,7 @@
 - 已抽离图片生成外层 runner 到 `canvas-operations/use-image-generation-runner.ts`，包括空 prompt 诊断、abort controller、running/success/failure patch、history、notice 和 canvas commit。
 - 已抽离 TopBar / ApiSettingsModal / API settings 本地草稿、读取、保存、测试连接状态到 `canvas-shell/CanvasTopBar.tsx`。
 - 已抽离资产 / 历史 modal 具体动作到 `canvas-panels/use-asset-history-actions.ts`，包括使用资产、删除资产、上传资产、资产拖拽 payload、使用历史项、删除历史项、保存历史项到资产、批量删除 / 下载 / 保存。
+- 已抽离资产创建弹窗统计 helper 到 `canvas-panels/asset-creation-dialog-helpers.ts`，包括候选数量、可添加数量、跳过数量和重复引用数量计算。
 - 已抽离画布图片输入 helper 到 `canvas-interactions/canvas-image-input-helpers.ts`，包括图片文件判断、图片尺寸读取、稳定图片源上传、粘贴 URL 读取和 image artifact 构建。
 - 已抽离画布图片输入 action hook 到 `canvas-interactions/use-canvas-image-input-actions.ts`，包括图片上传到节点、粘贴多图、图片文件拖放、隐藏图片 input ref、paste 指针位置和 paste 监听。
 - 已抽离导入 JSON / 项目入口动作到 `canvas-persistence/use-canvas-project-actions.ts`，包括项目列表入口、新建项目、删除当前项目、JSON 导入、隐藏 JSON input ref 和导入 input change handler。
@@ -81,6 +82,7 @@
 - `WorkflowCanvas.tsx` 不再直接持有 Codex reference image helper 实现细节，只保留 helper 导入和调用点；Codex sidecar 请求主链路仍留在原处。
 - `WorkflowCanvas.tsx` 不再直接持有 workflow run state helper 实现细节，只保留 helper 导入、调用点和传给既有 runner 的参数。
 - `WorkflowCanvas.tsx` 不再直接持有资产拖拽 MIME / payload 解析实现细节，只保留 helper 导入和调用点；资产面板 hook 接口暂不变。
+- `WorkflowCanvas.tsx` 不再直接持有资产创建弹窗统计计算细节，只保留 helper 导入和 `useMemo` 接线。
 - `WorkflowCanvas.tsx` 不再直接持有节点参数 history 判断和图片 prompt box 高度 clamp 实现细节，只保留 helper 导入和调用点。
 - `WorkflowCanvas.tsx` 不再直接持有 Codex sidecar 画布图片最终事件判定实现细节，只保留 helper 导入和调用点；`/api/codex-sidecar/image` fetch 主流程仍留在原处。
 - `WorkflowCanvas.tsx` 不再直接持有 editable event target wrapper，只保留 helper 导入和传给图片输入 action hook 的调用点。
@@ -105,7 +107,7 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 3704 行（以 Node 换行统计为准）。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 3695 行（以 Node 换行统计为准）。
 - `src/components/workflow/WorkflowNode.tsx` 当前约 1059 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-shell/CanvasTopBar.tsx` 当前约 997 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
@@ -116,6 +118,7 @@
 - `src/components/workflow/canvas-core/canvas-node-snap-input.ts` 当前约 86 行。
 - `src/components/workflow/canvas-core/workflow-canvas-defaults.ts` 当前约 7 行。
 - `src/components/workflow/canvas-core/workflow-node-param-helpers.ts` 当前约 14 行。
+- `src/components/workflow/canvas-panels/asset-creation-dialog-helpers.ts` 当前约 29 行。
 - `src/components/workflow/canvas-panels/use-asset-history-actions.ts` 当前约 241 行。
 - `src/components/workflow/canvas-panels/use-assets-panel.ts` 当前约 164 行。
 - `src/components/workflow/canvas-panels/use-history-panel.ts` 当前约 237 行。
@@ -152,17 +155,17 @@
 - `src/components/workflow/canvas-operations/codex-reference-image-helpers.ts` 当前约 18 行。
 - `src/components/workflow/canvas-operations/workflow-run-state-helpers.ts` 当前约 62 行。
 - 已有 `crop/`、`expand/`、`redraw/`、`generation/` executor / operation 初步拆分。
-- `WorkflowCanvas.tsx` 仍承担 shell 和部分画布业务动作入口；TopBar / API settings UI 状态、assets / history 具体动作、assets / history 列表面板状态、hydration helpers、persistence 主链路、project/import actions、一键详情页插入入口、Codex sidecar 生成中占位节点入口、节点图片预览 / 下载 / 设主图入口、生成图片结果落画布提交入口、canvas group / layout / highlight 入口、Visual Reverse 上游图片输入 helper / 默认提示词、详情页生成辅助 helper、模型参考图解析 helper、节点吸附尺寸 helper、节点参数 helper、画布默认值、画布视图样式 helper、图片节点右键菜单入口、节点运行结果 helper、Codex reference image helper、Codex canvas image event helper、workflow run state helper、canvas asset drag helper、canvas editable target helper、image generation request helper、workflow node event contracts、workflow connection edge renderer、workflow node types、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路、节点拖拽链路、图片上传 / 粘贴 / 图片文件拖放链路、Crop runner、Outpaint runner、Redraw runner 和 Image Generation runner 已不再堆在壳子内。
+- `WorkflowCanvas.tsx` 仍承担 shell 和部分画布业务动作入口；TopBar / API settings UI 状态、assets / history 具体动作、assets / history 列表面板状态、asset creation stats、hydration helpers、persistence 主链路、project/import actions、一键详情页插入入口、Codex sidecar 生成中占位节点入口、节点图片预览 / 下载 / 设主图入口、生成图片结果落画布提交入口、canvas group / layout / highlight 入口、Visual Reverse 上游图片输入 helper / 默认提示词、详情页生成辅助 helper、模型参考图解析 helper、节点吸附尺寸 helper、节点参数 helper、画布默认值、画布视图样式 helper、图片节点右键菜单入口、节点运行结果 helper、Codex reference image helper、Codex canvas image event helper、workflow run state helper、canvas asset drag helper、canvas editable target helper、image generation request helper、workflow node event contracts、workflow connection edge renderer、workflow node types、keyboard shortcuts、新增连线链路、删除 / 修改连线链路、分组拖拽链路、框选 / 选择拖拽链路、节点拖拽链路、图片上传 / 粘贴 / 图片文件拖放链路、Crop runner、Outpaint runner、Redraw runner 和 Image Generation runner 已不再堆在壳子内。
 
 ## Current Phase Whitelist
 
-Phase 10B 允许修改：
+Phase 10C 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-shell/canvas-view-constants.ts`
+- `src/components/workflow/canvas-panels/asset-creation-dialog-helpers.ts`
 
-Phase 10B 禁止修改：
+Phase 10C 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
@@ -189,19 +192,19 @@ Phase 10B 禁止修改：
 
 ## Current Phase Acceptance
 
-Phase 10B 完成标准：
+Phase 10C 完成标准：
 
-- `canvas-view-constants.ts` 承载 minimap 节点颜色、grid dot 颜色、默认 viewport 和 styled edges 构建 helper。
-- `WorkflowCanvas.tsx` 只保留 view helper 导入、`useMemo` / `useCallback` 接线和 React Flow prop 接线。
-- minimap 颜色、grid dot 颜色、默认 viewport、edge type / className / data / zIndex 值保持不变。
+- `asset-creation-dialog-helpers.ts` 承载 `buildAddCanvasAssetsDialogStats`。
+- `WorkflowCanvas.tsx` 只保留 helper 导入和 `useMemo` 接线。
+- selected / image / addable / skipped / duplicate 统计语义保持不变。
 - 不移动任何 fetch，不新增或修改 `/api/*` 请求主流程。
 - 不修改 history / undo / redo、selection、overlay、notice 行为。
 - 不触碰 Agent / provider / API route。
-- Phase 10B 验证通过。
+- Phase 10C 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 10C - Extract Remaining Canvas Business Entry Actions（待 Min 确认）
+下一 Phase：Phase 10D - Extract Remaining Canvas Business Entry Actions（待 Min 确认）
 
 目标：
 
@@ -214,7 +217,7 @@ Phase 10B 完成标准：
 - 继续清理 `WorkflowCanvas.tsx` 中仍可独立的小型前端 helper，但不碰请求主流程。
 - 若候选 helper 牵到 API/provider/fetch、history 语义或 selection / overlay / notice 行为，立即停止并缩小范围。
 
-Phase 10B 已运行验证：
+Phase 10C 已运行验证：
 
 ```bash
 git diff --check
@@ -2178,3 +2181,44 @@ Phase 8 验证结果：
 
 - 等 Min 确认后进入 Phase 10C。
 - Phase 10C 建议继续只选一个剩余职责；优先拆不含 fetch / API / provider / Agent adapter 的纯前端 helper。若候选 helper 牵到请求主流程、history 语义或 selection / overlay / notice 行为，立即缩小范围。
+
+### Phase 10C - Extract Asset Creation Dialog Stats Helper
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-panels/asset-creation-dialog-helpers.ts`。
+- 将资产创建弹窗的 selected / image / addable / skipped / duplicate 统计计算从 `WorkflowCanvas.tsx` 移入 `buildAddCanvasAssetsDialogStats`。
+- `WorkflowCanvas.tsx` 只保留 helper 导入和 `useMemo` 接线。
+- 继续复用现有 `detectDuplicateCanvasAssetRefs`，重复资产判断语义保持不变。
+- `WorkflowCanvas.tsx` 从约 3704 行降到约 3695 行。
+- `asset-creation-dialog-helpers.ts` 当前约 29 行。
+- 未移动任何 fetch 或 `/api/*` 请求主流程。
+- 未修改 API route、provider / model mapping / request payload semantics。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API route。
+
+验证结果：
+
+- `rg -n "buildAddCanvasAssetsDialogStats|assetCreationStats|AddCanvasAssetsDialogStats|detectDuplicateCanvasAssetRefs" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-panels\asset-creation-dialog-helpers.ts` 确认统计实现位于新 helper，`WorkflowCanvas.tsx` 仅保留导入和接线。
+- `rg -n "fetch\(|/api/|provider|workflow-agent|useWorkflowAgent|modelConfigId|NEXT_PUBLIC|historyService|assetService" src\components\workflow\canvas-panels\asset-creation-dialog-helpers.ts` 无匹配。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- 浏览器 DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，`.react-flow` 和 `.react-flow__pane` 渲染成功；console error 为 0。
+
+项目保存：
+
+- 已创建 `.codex-runlogs/project-saves/20260606-153629`，保留最近两个保存点。
+
+下一步：
+
+- 等 Min 确认后进入 Phase 10D。
+- Phase 10D 建议继续只选一个剩余职责；优先拆不含 fetch / API / provider / Agent adapter 的纯前端 helper。若候选 helper 牵到请求主流程、history 语义或 selection / overlay / notice 行为，立即缩小范围。
