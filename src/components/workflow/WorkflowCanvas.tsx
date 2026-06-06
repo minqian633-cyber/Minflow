@@ -39,6 +39,7 @@ import { useEdgeConnections } from "./canvas-interactions/use-edge-connections";
 import { useSelectionDrag } from "./canvas-interactions/use-selection-drag";
 import { useImageContextMenuActions, type ImageContextMenuState } from "./canvas-interactions/use-image-context-menu-actions";
 import { useCanvasImageInputActions } from "./canvas-interactions/use-canvas-image-input-actions";
+import { ASSET_DRAG_MIME, hasAssetDragTransfer, readAssetDragPayload } from "./canvas-interactions/canvas-asset-drag-helpers";
 import {
   readImageDimensions,
   uploadWorkflowStableImageSource,
@@ -173,7 +174,6 @@ import type {
   WorkflowTextParams,
 } from "./workflow-types";
 import type {
-  AssetDragPayload,
   HistoryItem,
   MediaInsertPayload,
 } from "./asset-history-types";
@@ -242,7 +242,6 @@ const edgeTypes = {
 
 const initialNodes: WorkflowCanvasNode[] = [];
 const initialEdges: WorkflowCanvasEdge[] = [];
-const ASSET_DRAG_MIME = "application/x-minflow-asset";
 const DEFAULT_CANVAS_ID = "canvas_001";
 const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
 const NODE_RESIZE_HISTORY_EVENT = "minflow:workflow-node-resize-history";
@@ -303,23 +302,6 @@ function shouldTrackNodeParamsHistory(params: Partial<WorkflowNodeParams>): bool
 function clampImagePromptBoxHeight(height: number) {
   if (!Number.isFinite(height)) return IMAGE_PROMPT_BOX_MIN_HEIGHT;
   return Math.min(IMAGE_PROMPT_BOX_MAX_HEIGHT, Math.max(IMAGE_PROMPT_BOX_MIN_HEIGHT, Math.round(height)));
-}
-
-function hasAssetDragTransfer(dataTransfer: DataTransfer) {
-  return Array.from(dataTransfer.types).includes(ASSET_DRAG_MIME);
-}
-
-function readAssetDragPayload(dataTransfer: DataTransfer): AssetDragPayload | null {
-  const raw = dataTransfer.getData(ASSET_DRAG_MIME);
-  if (!raw) return null;
-
-  try {
-    const payload = JSON.parse(raw) as AssetDragPayload;
-    if (payload.type !== "asset" || typeof payload.assetId !== "string" || typeof payload.url !== "string") return null;
-    return payload;
-  } catch {
-    return null;
-  }
 }
 
 async function resolveCanvasAssetSourceForWrite(node: WorkflowCanvasNode, source: CanvasAssetSource): Promise<CanvasAssetSource> {
