@@ -19,6 +19,7 @@ import { useCanvasProjectActions } from "./canvas-persistence/use-canvas-project
 import { useAssetsPanel } from "./canvas-panels/use-assets-panel";
 import { useHistoryPanel } from "./canvas-panels/use-history-panel";
 import { useCanvasAssetHistoryActions } from "./canvas-panels/use-asset-history-actions";
+import { useCanvasSelectionActions } from "./canvas-state/use-canvas-selection-actions";
 import { useCanvasGroupDragging } from "./canvas-interactions/use-canvas-group-dragging";
 import { getCanvasGroupViewState } from "./canvas-interactions/canvas-group-view-helpers";
 import { useCanvasGroupActions } from "./canvas-interactions/use-canvas-group-actions";
@@ -108,7 +109,6 @@ import {
   type WorkflowTheme,
 } from "./canvas-shell/canvas-view-constants";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
-import { createCanvasSelectionSnapshot } from "./canvas-selection";
 import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
 import AssistantPanel from "./AssistantPanel";
 import { useWorkflowAgent } from "./agent/use-workflow-agent";
@@ -1205,46 +1205,17 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice,
   });
 
-  const applyCanvasSelectionState = useCallback(
-    (nodeIds: string[], edgeIds: string[]) => {
-      const selectedNodeIdSet = new Set(nodeIds);
-      const selectedEdgeIdSet = new Set(edgeIds);
-      const nextSelection = createCanvasSelectionSnapshot(nodeIds, edgeIds);
-
-      selectionRef.current = nextSelection;
-      setSelectedNodeIds(nodeIds);
-      setSelectedEdgeIds(edgeIds);
-      setSelectedNodeId(nextSelection.selectedNodeId);
-      setSelectedGroupId(null);
-
-      setNodes((current) => {
-        let changed = false;
-        const nextNodes = current.map((node) => {
-          const selected = selectedNodeIdSet.has(node.id);
-          if (node.selected === selected) return node;
-          changed = true;
-          return { ...node, selected };
-        });
-
-        if (changed) nodesRef.current = nextNodes;
-        return changed ? nextNodes : current;
-      });
-
-      setEdges((current) => {
-        let changed = false;
-        const nextEdges = current.map((edge) => {
-          const selected = selectedEdgeIdSet.has(edge.id);
-          if (edge.selected === selected) return edge;
-          changed = true;
-          return { ...edge, selected };
-        });
-
-        if (changed) edgesRef.current = nextEdges;
-        return changed ? nextEdges : current;
-      });
-    },
-    [setEdges, setNodes]
-  );
+  const { applyCanvasSelectionState } = useCanvasSelectionActions({
+    nodesRef,
+    edgesRef,
+    selectionRef,
+    setSelectedNodeIds,
+    setSelectedEdgeIds,
+    setSelectedNodeId,
+    setSelectedGroupId,
+    setNodes,
+    setEdges,
+  });
 
   const {
     selectionDragActive,
