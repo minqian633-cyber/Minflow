@@ -14,6 +14,7 @@ import AddNodeMenu from "./AddNodeMenu";
 import { AddCanvasAssetsDialog } from "./canvas-panels/AddCanvasAssetsDialog";
 import { useCanvasAssetCreationDialog } from "./canvas-panels/use-canvas-asset-creation-dialog";
 import { useCanvasPersistence } from "./canvas-persistence/use-canvas-persistence";
+import { useWorkflowDocumentBuilder } from "./canvas-persistence/use-workflow-document-builder";
 import { useCanvasProjectActions } from "./canvas-persistence/use-canvas-project-actions";
 import { useAssetsPanel } from "./canvas-panels/use-assets-panel";
 import { useHistoryPanel } from "./canvas-panels/use-history-panel";
@@ -118,7 +119,6 @@ import type { AgentMessageAttachment } from "./agent/agent-types";
 import { resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapters";
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsTab } from "@/lib/api-settings-defaults";
 import { createCodexDiagnosticTraceId, logCodexDiagnostic } from "@/lib/codex-sidecar/codex-diagnostics";
-import { buildWorkflowDocument } from "./workflow-data";
 import { applyWorkflowImageStableSourceToNode, ensureWorkflowImageStableSourceUrl } from "./workflow-image-source";
 import {
   createCanvasHistoryState,
@@ -606,19 +606,19 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [setNodes]
   );
 
-  const createDocument = useCallback((): WorkflowDocument => {
-    const snapshot = reactFlow.toObject();
-    return buildWorkflowDocument({
-      id: projectId ?? workflowIdRef.current,
-      name: workflowName.trim() || "Untitled",
-      nodes,
-      edges,
-      canvasGroups,
-      canvasAssetRefs,
-      viewport: snapshot.viewport,
-      history: canvasHistory,
-    });
-  }, [canvasAssetRefs, canvasGroups, canvasHistory, edges, nodes, projectId, reactFlow, workflowName]);
+  const getWorkflowDocumentViewport = useCallback(() => reactFlow.toObject().viewport, [reactFlow]);
+
+  const { createDocument } = useWorkflowDocumentBuilder({
+    projectId,
+    workflowIdRef,
+    workflowName,
+    nodes,
+    edges,
+    canvasGroups,
+    canvasAssetRefs,
+    canvasHistory,
+    getViewport: getWorkflowDocumentViewport,
+  });
 
   const showNotice = useCallback((message: string) => {
     if (noticeTimerRef.current) {
