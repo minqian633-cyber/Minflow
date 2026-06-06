@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
   addEdge,
   ReactFlowProvider,
@@ -30,6 +30,7 @@ import { useSelectionDrag } from "./canvas-interactions/use-selection-drag";
 import { useImageContextMenuActions, type ImageContextMenuState } from "./canvas-interactions/use-image-context-menu-actions";
 import { useCanvasImageInputActions } from "./canvas-interactions/use-canvas-image-input-actions";
 import { useCanvasImageFocusActions } from "./canvas-interactions/use-canvas-image-focus-actions";
+import { usePaneClickActions } from "./canvas-interactions/use-pane-click-actions";
 import { ASSET_DRAG_MIME, hasAssetDragTransfer, readAssetDragPayload } from "./canvas-interactions/canvas-asset-drag-helpers";
 import { isEditableEventTarget } from "./canvas-interactions/canvas-editable-target-helpers";
 import { readImageDimensions } from "./canvas-interactions/canvas-image-input-helpers";
@@ -107,14 +108,7 @@ import {
   type WorkflowTheme,
 } from "./canvas-shell/canvas-view-constants";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
-import {
-  createCanvasSelectionSnapshot,
-  getActiveEditPaneSelection,
-  shouldClearAgentImageReferencesOnPaneClick,
-  shouldClearRedrawModeOnPaneClick,
-  shouldOpenAddMenuForPaneClick,
-  shouldPreserveActiveEditSelectionOnPaneClick,
-} from "./canvas-selection";
+import { createCanvasSelectionSnapshot } from "./canvas-selection";
 import WorkflowModals, { WorkflowImageLightbox } from "./WorkflowModals";
 import AssistantPanel from "./AssistantPanel";
 import { useWorkflowAgent } from "./agent/use-workflow-agent";
@@ -1759,46 +1753,19 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     () => buildWorkflowStyledEdges(edges, selectedNodeIds, selectedEdgeIds, edgeFlowEnabled),
     [edgeFlowEnabled, edges, selectedEdgeIds, selectedNodeIds]
   );
-  const handlePaneClick = useCallback(
-    (event: ReactMouseEvent) => {
-      if (skipNextPaneClickRef.current) {
-        skipNextPaneClickRef.current = false;
-        return;
-      }
-
-      const activeImageEditNodeId = activeImageEditModeState.activeNodeId;
-      if (shouldPreserveActiveEditSelectionOnPaneClick(activeImageEditNodeId)) {
-        const activeEditSelection = getActiveEditPaneSelection(activeImageEditNodeId);
-        applyCanvasSelectionState(activeEditSelection.nodeIds, activeEditSelection.edgeIds);
-        setSelectedGroupId(null);
-        setAddMenuPosition(null);
-        setReferenceMenu(null);
-        setImageContextMenu(null);
-        setActiveModal(null);
-        return;
-      }
-
-      const shouldClearAgentReferences = shouldClearAgentImageReferencesOnPaneClick(agentImageReferencesPinned);
-      const shouldOpenAddMenu = shouldOpenAddMenuForPaneClick(event.detail);
-      const shouldClearRedrawMode = shouldClearRedrawModeOnPaneClick(activeImageEditNodeId);
-      setSelectedGroupId(null);
-      if (shouldOpenAddMenu) {
-        if (shouldClearAgentReferences) setAgentImageReferenceNodeIds([]);
-        if (shouldClearRedrawMode) setActiveRedrawNodeId(null);
-        setAddMenuPosition({ x: event.clientX, y: event.clientY });
-        setReferenceMenu(null);
-        setImageContextMenu(null);
-        return;
-      }
-      if (shouldClearAgentReferences) setAgentImageReferenceNodeIds([]);
-      if (shouldClearRedrawMode) setActiveRedrawNodeId(null);
-      setAddMenuPosition(null);
-      setReferenceMenu(null);
-      setImageContextMenu(null);
-      setActiveModal(null);
-    },
-    [activeImageEditModeState.activeNodeId, agentImageReferencesPinned, applyCanvasSelectionState, setActiveRedrawNodeId]
-  );
+  const { handlePaneClick } = usePaneClickActions({
+    skipNextPaneClickRef,
+    activeImageEditNodeId: activeImageEditModeState.activeNodeId,
+    agentImageReferencesPinned,
+    applyCanvasSelectionState,
+    setSelectedGroupId,
+    setAddMenuPosition,
+    setReferenceMenu,
+    setImageContextMenu,
+    setActiveModal,
+    setAgentImageReferenceNodeIds,
+    setActiveRedrawNodeId,
+  });
 
   const handleSelectCanvasGroup = useCallback((groupId: string) => {
     setSelectedGroupId(groupId);
