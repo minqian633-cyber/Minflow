@@ -4,6 +4,7 @@ import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from
 import {
   collectDetailPageScreenImageInputs,
   collectDetailPageStitchImageInputs,
+  getDetailPageImageUrlFromCanvasNode,
   isDetailPageStitchNode,
   readDetailPageScreenConfig,
 } from "./detail-page-generation-helpers";
@@ -37,7 +38,6 @@ type UseDetailPageGenerationRunnerOptions = {
   setNodes: Dispatch<SetStateAction<WorkflowCanvasNode[]>>;
   showNotice: (message: string) => void;
   commitGeneratedImageResult: CommitGeneratedImageResult;
-  getImageUrlFromCanvasNode: (node: WorkflowCanvasNode | undefined) => string;
   normalizeWorkflowRunErrorMessage: (error: unknown, fallback: string) => string;
   resolveModelImageUrl: (url: string) => Promise<string>;
 };
@@ -48,7 +48,6 @@ export function useDetailPageGenerationRunner({
   setNodes,
   showNotice,
   commitGeneratedImageResult,
-  getImageUrlFromCanvasNode,
   normalizeWorkflowRunErrorMessage,
   resolveModelImageUrl,
 }: UseDetailPageGenerationRunnerOptions) {
@@ -69,7 +68,7 @@ export function useDetailPageGenerationRunner({
       const { referenceImages, inputArtifactIds } = collectDetailPageScreenImageInputs({
         config: detailConfig,
         nodeById,
-        getImageUrl: getImageUrlFromCanvasNode,
+        getImageUrl: getDetailPageImageUrlFromCanvasNode,
       });
 
       if (referenceImages.length === 0) {
@@ -178,7 +177,6 @@ export function useDetailPageGenerationRunner({
     },
     [
       commitGeneratedImageResult,
-      getImageUrlFromCanvasNode,
       nodes,
       normalizeWorkflowRunErrorMessage,
       resolveModelImageUrl,
@@ -204,7 +202,7 @@ export function useDetailPageGenerationRunner({
         edges: contextEdges,
         nodeById,
         targetNodeId: runTargetNode.id,
-        getImageUrl: getImageUrlFromCanvasNode,
+        getImageUrl: getDetailPageImageUrlFromCanvasNode,
       });
 
       if (upstreamImageUrls.length === 0) {
@@ -291,7 +289,6 @@ export function useDetailPageGenerationRunner({
     [
       commitGeneratedImageResult,
       edges,
-      getImageUrlFromCanvasNode,
       nodes,
       normalizeWorkflowRunErrorMessage,
       resolveModelImageUrl,

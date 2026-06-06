@@ -3721,3 +3721,36 @@ Phase 8 验证结果：
 
 - 已获 Min 继续授权；下一轮进入 Phase 11L，继续审计剩余 `WorkflowCanvas.tsx` 约 1443 行。
 - Phase 11L 建议候选：优先找仍留在 `WorkflowCanvas.tsx` 的低风险 shell 接线或纯 UI state action；如果候选牵涉 Agent 图片引用语义、provider/API、history commit、selection 或 overlay，则跳过或单独作为高风险 Phase 处理。
+
+### Phase 11L - Move Detail Page Image URL Helper
+
+状态：complete
+
+完成结果：
+- 将详情页生成使用的 `getImageUrlFromCanvasNode` 从 `WorkflowCanvas.tsx` 迁入 `src/components/workflow/canvas-operations/detail-page-generation-helpers.ts`，并命名为 `getDetailPageImageUrlFromCanvasNode`。
+- `useDetailPageGenerationRunner` 不再要求 `WorkflowCanvas.tsx` 传入图片 URL resolver，而是直接从详情页 operation helper 层读取。
+- `WorkflowCanvas.tsx` 不再承担详情页生成 runner 的图片 URL 读取细节，只保留 `useDetailPageGenerationRunner` 接线。
+- 未修改 `/api/generate-screen`、`/api/workflow/long-image-stitch` 或任何 API route。
+- 未修改 provider/model mapping/request payload semantics。
+- 未修改 history / undo / redo、selection、overlay、notice 行为语义。
+- `WorkflowCanvas.tsx` 从约 1443 行降到约 1437 行（以 Node 换行统计为准）。
+
+验证结果：
+- `rg -n "getImageUrlFromCanvasNode|getDetailPageImageUrlFromCanvasNode|resolveAgentUsableImage" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-operations\detail-page-generation-helpers.ts src\components\workflow\canvas-operations\use-detail-page-generation-runner.ts` 确认旧 helper 已离开 `WorkflowCanvas.tsx`，详情页 runner 使用新 helper。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 首次在 240s 工具 timeout 前已输出到 sanitize 阶段但没有退出码；随后使用更长 timeout 重跑，退出码 0，通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，HTTP 200，`.react-flow` 和 `.react-flow__pane` 渲染成功，`data-theme="dark"` 存在，console error 为 0。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-005939`，保留最近两个保存点。
+
+下一步：
+
+- 已获 Min 继续授权；下一轮进入 Phase 11M，继续审计剩余 `WorkflowCanvas.tsx` 约 1437 行。
+- Phase 11M 建议候选：优先做纯 UI 派生状态 helper，例如 selected node / image context menu node view-state；继续避开 Agent 图片引用语义、provider/API、history commit、selection 和 overlay 行为。

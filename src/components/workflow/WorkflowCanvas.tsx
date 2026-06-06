@@ -130,11 +130,6 @@ import type {
   WorkflowModal,
 } from "./workflow-types";
 
-function getImageUrlFromCanvasNode(node: WorkflowCanvasNode | undefined) {
-  if (!node || node.data.kind !== "image") return "";
-  return resolveAgentUsableImage(node)?.imageUrl ?? "";
-}
-
 function findApiSettingsDefaultModel(tab: ApiSettingsTab, model: string) {
   const normalized = model.trim().toLowerCase();
   if (!normalized) return undefined;
@@ -1012,7 +1007,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setNodes,
     showNotice,
     commitGeneratedImageResult,
-    getImageUrlFromCanvasNode,
     normalizeWorkflowRunErrorMessage,
     resolveModelImageUrl,
   });

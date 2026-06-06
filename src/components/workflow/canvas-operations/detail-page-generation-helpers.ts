@@ -1,3 +1,4 @@
+import { resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapters";
 import { createWorkflowNode } from "../workflow-data";
 import {
   DETAIL_PAGE_MAX_SCREEN_COUNT,
@@ -31,6 +32,11 @@ export function isDetailPageScreenNode(node: WorkflowCanvasNode) {
 
 export function isDetailPageStitchNode(node: WorkflowCanvasNode) {
   return node.data.kind === "image" && getWorkflowRole(node) === DETAIL_PAGE_STITCH_WORKFLOW_ROLE;
+}
+
+export function getDetailPageImageUrlFromCanvasNode(node: WorkflowCanvasNode | undefined) {
+  if (!node || node.data.kind !== "image") return "";
+  return resolveAgentUsableImage(node)?.imageUrl ?? "";
 }
 
 export function readDetailPageScreenConfig(node: WorkflowCanvasNode): DetailPageScreenConfig | null {
