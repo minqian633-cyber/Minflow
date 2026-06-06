@@ -31,6 +31,7 @@ import { useCanvasShortcuts } from "./canvas-interactions/use-canvas-shortcuts";
 import { useEdgeConnections } from "./canvas-interactions/use-edge-connections";
 import { useSelectionDrag } from "./canvas-interactions/use-selection-drag";
 import { useImageContextMenuActions, type ImageContextMenuState } from "./canvas-interactions/use-image-context-menu-actions";
+import { useCanvasMenuActions } from "./canvas-interactions/use-canvas-menu-actions";
 import { useCanvasImageInputActions } from "./canvas-interactions/use-canvas-image-input-actions";
 import { useCanvasImageFocusActions } from "./canvas-interactions/use-canvas-image-focus-actions";
 import { usePaneClickActions } from "./canvas-interactions/use-pane-click-actions";
@@ -260,24 +261,22 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     selectedEdgeIds,
   });
 
-  useEffect(() => {
-    if (!imageContextMenu) return;
-
-    const closeOnOutsidePointer = (event: PointerEvent) => {
-      if (event.target instanceof HTMLElement && event.target.closest(".mf-image-context-menu")) return;
-      setImageContextMenu(null);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setImageContextMenu(null);
-    };
-
-    document.addEventListener("pointerdown", closeOnOutsidePointer);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOnOutsidePointer);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [imageContextMenu]);
+  const {
+    clearImageEditContextMenu,
+    clearGroupDragMenus,
+    clearReferenceMenu,
+    clearConnectStartMenus,
+    openReferenceMenu,
+    clearNodeDragMenus,
+    clearImageFocusShortcutUi,
+    clearDeletedSelectionUi,
+  } = useCanvasMenuActions({
+    imageContextMenu,
+    setAddMenuPosition,
+    setReferenceMenu,
+    setImageContextMenu,
+    setSelectedGroupId,
+  });
 
   useEffect(() => {
     nodesRef.current = nodes;
@@ -521,10 +520,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     getViewport: getWorkflowDocumentViewport,
   });
 
-  const clearImageEditContextMenu = useCallback(() => {
-    setImageContextMenu(null);
-  }, []);
-
   const {
     activeRedrawNodeId,
     activeExpandNodeId,
@@ -581,12 +576,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     closeImageContextMenu,
     showNotice,
   });
-
-  const clearGroupDragMenus = useCallback(() => {
-    setAddMenuPosition(null);
-    setReferenceMenu(null);
-    setImageContextMenu(null);
-  }, []);
 
   const { startCanvasGroupDrag } = useCanvasGroupDragging({
     getCurrentCanvasSnapshot,
@@ -935,19 +924,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice,
   });
 
-  const clearReferenceMenu = useCallback(() => {
-    setReferenceMenu(null);
-  }, []);
-
-  const clearConnectStartMenus = useCallback(() => {
-    setAddMenuPosition(null);
-    setReferenceMenu(null);
-  }, []);
-
-  const openReferenceMenu = useCallback((position: { x: number; y: number }, sourceNodeId: string) => {
-    setReferenceMenu({ position, sourceNodeId });
-  }, []);
-
   const { onConnect, onConnectStart, onConnectEnd } = useEdgeConnections({
     createCanvasSnapshotRef,
     getCurrentCanvasSnapshot,
@@ -983,11 +959,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       return current.length === 1 && current[0] === node.id ? current : [node.id];
     });
     setAgentImageReferencesPinned(false);
-  }, []);
-
-  const clearNodeDragMenus = useCallback(() => {
-    setAddMenuPosition(null);
-    setReferenceMenu(null);
   }, []);
 
   const { snapGuides, onNodeDragStart, onNodeDrag, onNodeDragStop } = useNodeDragging({
@@ -1201,18 +1172,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     resolveModelImageUrl,
     addNotice: showNotice,
   });
-
-  const clearImageFocusShortcutUi = useCallback(() => {
-    setAddMenuPosition(null);
-    setReferenceMenu(null);
-    setImageContextMenu(null);
-  }, []);
-
-  const clearDeletedSelectionUi = useCallback(() => {
-    setReferenceMenu(null);
-    setAddMenuPosition(null);
-    setSelectedGroupId(null);
-  }, []);
 
   useCanvasShortcuts({
     selectedNodeIds,

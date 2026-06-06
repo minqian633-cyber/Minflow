@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 11H - Extract Canvas Notice Hook
+当前 Phase：Phase 11I - Extract Canvas Menu Actions
 
 当前状态：
 
@@ -77,6 +77,7 @@
 - 已抽离画布视图样式 helper 到 `canvas-shell/canvas-view-constants.ts`，包括 minimap 节点颜色、grid dot 颜色、默认 viewport 和 styled edges 构建。
 - 已抽离画布视图偏好 hook 到 `canvas-shell/use-canvas-view-preferences.ts`，包括 Ctrl/⌘ 滚轮缩放监听、edge flow / minimap / theme 本地存储、撤销快捷键标签和 styled edges 计算。
 - 已抽离画布 Notice 状态和计时器 cleanup 到 `canvas-shell/use-canvas-notice.ts`，包括 `showNotice`、2600ms 自动隐藏和 unmount 清理。
+- 已抽离画布菜单清理动作 hook 到 `canvas-interactions/use-canvas-menu-actions.ts`，包括图片右键菜单 dismiss effect、菜单清理回调和引用菜单打开入口。
 - 已抽离 redraw 结果节点定位 helper 到 `canvas-operations/redraw-result-position-helpers.ts`，包括 redraw 结果节点 gap 和发送图片到画布时的结果节点定位包装。
 - 已抽离 workflow check helper 到 `canvas-operations/workflow-check-helpers.ts`，包括运行目标判定和 validation issues 到节点 warning / ready 状态的纯数组映射。
 - 已抽离发送图片到画布 payload helper 到 `canvas-operations/send-image-to-canvas-helpers.ts`，包括可发送图片源读取和 image artifact / image params 构建。
@@ -3604,3 +3605,42 @@ Phase 8 验证结果：
 
 - 已获 Min 继续授权；下一轮进入 Phase 11I，继续审计剩余 `WorkflowCanvas.tsx` 约 1499 行。
 - Phase 11I 建议候选：优先评估剩余菜单打开/关闭小动作或 Agent 图片引用 UI 状态动作；如果候选牵到 Agent/provider/API、history commit、selection、overlay 或 notice 语义，继续单独 Phase 并跑完整验证。
+
+### Phase 11I - Extract Canvas Menu Actions
+
+状态：complete
+
+完成结果：
+- 新增 `src/components/workflow/canvas-interactions/use-canvas-menu-actions.ts`。
+- 将图片右键菜单 outside pointer / Escape dismiss effect 从 `WorkflowCanvas.tsx` 迁入 `useCanvasMenuActions`。
+- 将 `clearImageEditContextMenu`、`clearGroupDragMenus`、`clearReferenceMenu`、`clearConnectStartMenus`、`openReferenceMenu`、`clearNodeDragMenus`、`clearImageFocusShortcutUi` 和 `clearDeletedSelectionUi` 从 `WorkflowCanvas.tsx` 迁入 `useCanvasMenuActions`。
+- `WorkflowCanvas.tsx` 只保留 `useCanvasMenuActions` 接线和既有调用点。
+- 图片右键菜单 `.mf-image-context-menu` 内点击不关闭、外部 pointerdown 关闭、Escape 关闭的行为保持不变。
+- 新增节点菜单、引用菜单、图片右键菜单、分组拖拽菜单和删除选区后的 UI 清理行为保持不变。
+- `WorkflowCanvas.tsx` 从约 1499 行降到约 1458 行（以 Node 换行统计为准）。
+- `use-canvas-menu-actions.ts` 当前约 98 行。
+- 未修改任何 API route。
+- 未修改 provider / model mapping / request payload semantics。
+- 未修改 Agent 文件。
+- 未修改 history / undo / redo、selection、overlay、notice 行为语义。
+
+验证结果：
+- `rg -n "closeOnOutsidePointer|closeOnEscape|clearImageEditContextMenu|clearGroupDragMenus|clearReferenceMenu|clearConnectStartMenus|openReferenceMenu|clearNodeDragMenus|clearImageFocusShortcutUi|clearDeletedSelectionUi|useCanvasMenuActions" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-interactions\use-canvas-menu-actions.ts` 确认菜单动作实现位于新 hook，`WorkflowCanvas.tsx` 只保留 hook 接线和调用点。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，HTTP 200，`.react-flow` 和 `.react-flow__pane` 渲染成功，console error 为 0，`data-theme="dark"` 仍存在。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-002223`，保留最近两个保存点。
+
+下一步：
+
+- 已获 Min 继续授权；下一轮进入 Phase 11J，继续审计剩余 `WorkflowCanvas.tsx` 约 1458 行。
+- Phase 11J 建议候选：优先评估 `onNodeClick` / Agent 图片引用 UI 状态是否能作为独立 UI hook 迁移；如果判断它会触碰 Agent 产品语义，则跳过，改拆 `handleSelectCanvasGroup` 或其他低风险 shell 接线。
