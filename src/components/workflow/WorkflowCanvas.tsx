@@ -12,11 +12,10 @@ import {
 } from "@xyflow/react";
 import LeftDock from "./LeftDock";
 import AddNodeMenu, { type AddNodeMenuAction } from "./AddNodeMenu";
-import { AddCanvasAssetsDialog, type AddCanvasAssetsDialogCandidate, type AddCanvasAssetsDialogState } from "./canvas-panels/AddCanvasAssetsDialog";
-import { buildAddCanvasAssetsDialogStats } from "./canvas-panels/asset-creation-dialog-helpers";
+import { AddCanvasAssetsDialog } from "./canvas-panels/AddCanvasAssetsDialog";
+import { useCanvasAssetCreationDialog } from "./canvas-panels/use-canvas-asset-creation-dialog";
 import { useCanvasPersistence } from "./canvas-persistence/use-canvas-persistence";
 import { useCanvasProjectActions } from "./canvas-persistence/use-canvas-project-actions";
-import { ASSET_HISTORY_PAGE_LIMIT } from "./canvas-panels/asset-history-panel-constants";
 import { useAssetsPanel } from "./canvas-panels/use-assets-panel";
 import { useHistoryPanel } from "./canvas-panels/use-history-panel";
 import { useCanvasAssetHistoryActions } from "./canvas-panels/use-asset-history-actions";
@@ -70,7 +69,6 @@ import {
   type RedrawSubmitEventDetail,
 } from "./canvas-operations/workflow-node-event-contracts";
 import {
-  blobToDataUrl,
   logWorkflowImageGenerationDiagnostics,
   resolveModelImageUrl,
   resolvePixelLockSourceImageUrl,
@@ -137,13 +135,12 @@ import type { AgentMessageAttachment } from "./agent/agent-types";
 import { resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapters";
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsTab } from "@/lib/api-settings-defaults";
 import { createCodexDiagnosticTraceId, logCodexDiagnostic } from "@/lib/codex-sidecar/codex-diagnostics";
-import { assetService, historyService } from "./asset-history-service";
+import { assetService } from "./asset-history-service";
 import {
   buildWorkflowDocument,
   createWorkflowNode,
   validateWorkflow,
 } from "./workflow-data";
-import { getWorkflowAsset } from "./workflow-storage";
 import { applyWorkflowImageStableSourceToNode, ensureWorkflowImageStableSourceUrl } from "./workflow-image-source";
 import {
   createCanvasHistoryState,
@@ -165,17 +162,6 @@ import {
   shouldTrackNodeParamsHistory,
 } from "./canvas-core/workflow-node-param-helpers";
 import {
-  addCanvasAssetRefs,
-  buildSavedFromCanvasAssetPayload,
-  detectDuplicateCanvasAssetRefs,
-  extractCanvasAssetSourceFromHistory,
-  extractCanvasAssetSourceFromNode,
-  getCanvasAssetCandidateNodes,
-  isImageAssetCandidate,
-  type CanvasAssetGroup,
-  type CanvasAssetSource,
-} from "./canvas-assets";
-import {
   createWorkflowNodeReference,
   ensureReferenceForEdge,
   upsertWorkflowNodeReference,
@@ -191,37 +177,6 @@ import type {
   WorkflowModal,
   WorkflowNodeParams,
 } from "./workflow-types";
-import type { HistoryItem } from "./asset-history-types";
-
-async function resolveCanvasAssetSourceForWrite(node: WorkflowCanvasNode, source: CanvasAssetSource): Promise<CanvasAssetSource> {
-  if (!source.url.startsWith("blob:")) return source;
-
-  const params = node.data.params as WorkflowImageParams;
-  let sourceBlob: Blob | null = null;
-  if (params.sourceImageArtifactId) {
-    const storedAsset = await getWorkflowAsset(params.sourceImageArtifactId).catch(() => null);
-    sourceBlob = storedAsset?.blob ?? null;
-  }
-  if (!sourceBlob) {
-    const response = await fetch(source.url);
-    if (!response.ok) throw new Error("canvas-asset-blob-fetch-failed");
-    sourceBlob = await response.blob();
-  }
-  if (!sourceBlob || sourceBlob.size === 0) throw new Error("canvas-asset-empty-blob");
-
-  const dataUrl = await blobToDataUrl(sourceBlob);
-  return {
-    ...source,
-    url: dataUrl,
-    previewUrl: dataUrl,
-    thumbnailUrl: source.thumbnailUrl?.startsWith("blob:") ? undefined : source.thumbnailUrl,
-    mediaRef: undefined,
-    thumbnailRef: undefined,
-    previewRef: undefined,
-    mimeType: sourceBlob.type || source.mimeType,
-    sizeBytes: sourceBlob.size || source.sizeBytes,
-  };
-}
 
 function getImageUrlFromCanvasNode(node: WorkflowCanvasNode | undefined) {
   if (!node || node.data.kind !== "image") return "";
@@ -286,9 +241,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [activeRedrawNodeId, setActiveRedrawNodeId] = useState<string | null>(null);
   const [activeExpandNodeId, setActiveExpandNodeId] = useState<string | null>(null);
   const [activeCropNodeId, setActiveCropNodeId] = useState<string | null>(null);
-  const [assetCreationDialog, setAssetCreationDialog] = useState<AddCanvasAssetsDialogState | null>(null);
-  const [assetCreationGroup, setAssetCreationGroup] = useState<CanvasAssetGroup | "all">("other");
-  const [assetCreationSaving, setAssetCreationSaving] = useState(false);
   const [canvasHistory, setCanvasHistory] = useState(createCanvasHistoryState);
   const [activeModal, setActiveModal] = useState<WorkflowModal>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -998,155 +950,28 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     };
   }, []);
 
-  const openCanvasAssetCreationDialog = useCallback(async (targetNodeIds?: string[]) => {
-    const snapshot = getCurrentCanvasSnapshot();
-    const selectedNodes = getCanvasAssetCandidateNodes(snapshot.nodes, targetNodeIds ?? snapshot.selection.selectedNodeIds);
-
-    if (selectedNodes.length === 0) {
-      showNotice(selectedGroupId ? "请先选中组内图片节点后再创建资产" : "当前选区没有可添加的图片节点");
-      return;
-    }
-
-    const imageNodes = selectedNodes.filter(isImageAssetCandidate);
-    const skippedNonImage = selectedNodes.length - imageNodes.length;
-    if (imageNodes.length === 0) {
-      showNotice("当前选区没有可添加的图片节点");
-      return;
-    }
-
-    let historyItemsForMatch: HistoryItem[] = [];
-    const nodesNeedingHistory = imageNodes.filter((node) => !extractCanvasAssetSourceFromNode(node));
-    if (nodesNeedingHistory.length > 0) {
-      try {
-        const historyResult = await historyService.listHistory({
-          canvasId: activeCanvasId,
-          mediaType: "image",
-          sort: "desc",
-          limit: ASSET_HISTORY_PAGE_LIMIT,
-        });
-        historyItemsForMatch = historyResult.items;
-      } catch (error) {
-        console.warn("[workflow-canvas] failed to inspect image history for canvas asset creation", error);
-      }
-    }
-
-    const candidates: AddCanvasAssetsDialogCandidate[] = [];
-    let skippedUnstable = 0;
-    for (const node of imageNodes) {
-      const source = extractCanvasAssetSourceFromNode(node) ?? extractCanvasAssetSourceFromHistory(node, historyItemsForMatch);
-      if (!source) {
-        skippedUnstable += 1;
-        continue;
-      }
-      candidates.push({ node, source });
-    }
-
-    if (skippedNonImage > 0 || skippedUnstable > 0) {
-      const parts = [
-        skippedNonImage > 0 ? `已跳过 ${skippedNonImage} 个非图片节点` : "",
-        skippedUnstable > 0 ? `部分图片缺少可保存的图片来源，已跳过 ${skippedUnstable} 个` : "",
-      ].filter(Boolean);
-      showNotice(parts.join(" / "));
-    }
-
-    setAssetCreationGroup("other");
-    setAssetCreationDialog({
-      candidates,
-      selectedCount: selectedNodes.length,
-      imageCount: imageNodes.length,
-      skippedNonImage,
-      skippedUnstable,
-    });
-  }, [activeCanvasId, getCurrentCanvasSnapshot, selectedGroupId, showNotice]);
-
-  const closeCanvasAssetCreationDialog = useCallback(() => {
-    if (assetCreationSaving) return;
-    setAssetCreationDialog(null);
-  }, [assetCreationSaving]);
-
-  const confirmCanvasAssetCreation = useCallback(async () => {
-    if (!assetCreationDialog) return;
-    if (assetCreationGroup === "all") {
-      showNotice("请选择具体资产分组后再添加");
-      return;
-    }
-
-    const before = getCurrentCanvasSnapshot();
-    const liveNodesById = new globalThis.Map(before.nodes.map((node) => [node.id, node]));
-    const activeAssetIds = await assetService
-      .listAssets({ scope: "personal", limit: 1000 })
-      .then((result) => new Set(result.items.map((asset) => asset.id)))
-      .catch(() => null);
-    const baseCanvasAssetRefs = activeAssetIds
-      ? before.canvasAssetRefs.filter((ref) => activeAssetIds.has(ref.assetId))
-      : before.canvasAssetRefs;
-    const createdAssets: Array<{ assetId: string; sourceNodeId: string }> = [];
-    let duplicateCount = 0;
-    let failedCount = 0;
-
-    setAssetCreationSaving(true);
-    try {
-      for (const candidate of assetCreationDialog.candidates) {
-        if (detectDuplicateCanvasAssetRefs(baseCanvasAssetRefs, candidate.node.id, assetCreationGroup)) {
-          duplicateCount += 1;
-          continue;
-        }
-
-        const liveNode = liveNodesById.get(candidate.node.id);
-        if (!liveNode || !isImageAssetCandidate(liveNode)) {
-          failedCount += 1;
-          continue;
-        }
-
-        try {
-          const writableSource = await resolveCanvasAssetSourceForWrite(liveNode, candidate.source);
-          const payload = buildSavedFromCanvasAssetPayload(liveNode, assetCreationGroup, projectId ?? null, activeCanvasId, writableSource);
-          const asset = await assetService.createAsset(payload);
-          createdAssets.push({ assetId: asset.id, sourceNodeId: liveNode.id });
-        } catch (error) {
-          failedCount += 1;
-          console.warn("[workflow-canvas] failed to create saved canvas asset", error);
-        }
-      }
-
-      const result = addCanvasAssetRefs(baseCanvasAssetRefs, createdAssets, assetCreationGroup);
-      const addedCount = result.addedCount;
-      const totalDuplicateCount = duplicateCount + result.duplicateCount;
-
-      if (addedCount > 0) {
-        applyCanvasStateChange(
-          "创建资产",
-          createCanvasSnapshotRef.current(before.nodes, before.edges, before.selection, before.canvasGroups, result.refs),
-          before
-        );
-        clearAssetListCache();
-        if (activeModal === "assets") {
-          void refreshAssets({ force: true });
-        }
-      }
-
-      const noticeParts = [
-        addedCount > 0 ? `已添加 ${addedCount} 个资产` : "",
-        totalDuplicateCount > 0 ? `已跳过 ${totalDuplicateCount} 个已存在资产` : "",
-        failedCount > 0 ? `有 ${failedCount} 个资产添加失败` : "",
-      ].filter(Boolean);
-      showNotice(noticeParts.join(" / ") || "已存在的资产已跳过");
-      setAssetCreationDialog(null);
-    } finally {
-      setAssetCreationSaving(false);
-    }
-  }, [
-    activeCanvasId,
-    activeModal,
-    applyCanvasStateChange,
+  const {
     assetCreationDialog,
     assetCreationGroup,
-    clearAssetListCache,
-    getCurrentCanvasSnapshot,
+    assetCreationSaving,
+    assetCreationStats,
+    setAssetCreationGroup,
+    openCanvasAssetCreationDialog,
+    closeCanvasAssetCreationDialog,
+    confirmCanvasAssetCreation,
+  } = useCanvasAssetCreationDialog({
+    activeCanvasId,
+    activeModal,
+    canvasAssetRefs,
     projectId,
+    selectedGroupId,
+    createCanvasSnapshotRef,
+    getCurrentCanvasSnapshot,
+    applyCanvasStateChange,
+    clearAssetListCache,
     refreshAssets,
     showNotice,
-  ]);
+  });
 
   const trackAssetObjectUrl = useCallback((url: string) => {
     if (url.startsWith("blob:")) {
@@ -2121,16 +1946,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     () => buildWorkflowStyledEdges(edges, selectedNodeIds, selectedEdgeIds, edgeFlowEnabled),
     [edgeFlowEnabled, edges, selectedEdgeIds, selectedNodeIds]
   );
-  const assetCreationStats = useMemo(
-    () =>
-      buildAddCanvasAssetsDialogStats({
-        dialog: assetCreationDialog,
-        group: assetCreationGroup,
-        canvasAssetRefs,
-      }),
-    [assetCreationDialog, assetCreationGroup, canvasAssetRefs]
-  );
-
   const handlePaneClick = useCallback(
     (event: ReactMouseEvent) => {
       if (skipNextPaneClickRef.current) {
