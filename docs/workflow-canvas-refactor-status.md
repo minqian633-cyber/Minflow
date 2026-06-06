@@ -14,7 +14,7 @@
 
 ## Current State
 
-当前 Phase：Phase 10L - Extract Codex API Image Result Payload Helper
+当前 Phase：Phase 10M - Extract Visual Reverse Payload Helpers
 
 当前状态：
 
@@ -49,6 +49,7 @@
 - 已抽离 canvas group view state helper 到 `canvas-interactions/canvas-group-view-helpers.ts`，包括多选 bounds、group views、当前选中分组和选中分组 bounds 计算。
 - 已抽离 active image edit context state helper 到 `image-edit-mode.ts`，包括 active edit mode ID 输入组装和 Provider context active state 映射。
 - 已抽离 Visual Reverse 的上游图片输入收集 helper 到 `canvas-operations/visual-reverse-helpers.ts`，包括从 text node references 和上游 edges 收集图片 URL / artifactId。
+- 已抽离 Visual Reverse 运行态 / 成功态 / 失败态 payload helper 到 `canvas-operations/visual-reverse-payload-helpers.ts`，包括 text artifact、node params、node history 和 outputs patch 构建。
 - 已抽离详情页生成辅助 helper 到 `canvas-operations/detail-page-generation-helpers.ts`，包括详情页屏幕节点判定、长图拼接节点判定、屏幕配置读取和长图拼接节点创建。
 - 已抽离模型参考图 / 像素锁定源图解析 helper 到 `canvas-operations/model-reference-image-helpers.ts`，包括 blob/data URL 转换、参考图压缩、模型输入 URL 解析、像素锁定源图读取和图片生成诊断日志。
 - 已抽离画布节点吸附尺寸 helper 到 `canvas-core/canvas-node-snap-input.ts`，包括图片节点 fallback 尺寸、文本节点 fallback 尺寸和 measured size 优先级。
@@ -84,6 +85,7 @@
 - `WorkflowCanvas.tsx` 不再直接持有 canvas group view state 计算细节，只保留 group view helper 导入和 `useMemo` 接线。
 - `WorkflowCanvas.tsx` 不再直接持有 active image edit context active state 映射细节，只保留 image edit helper 导入和 `WorkflowRedrawProvider` value 接线。
 - `WorkflowCanvas.tsx` 不再直接持有 Visual Reverse 上游图片引用收集细节；`/api/ai/reason` 请求主流程仍留在原处。
+- `WorkflowCanvas.tsx` 不再直接持有 Visual Reverse warning / running / success / failure node payload 构建，只保留输入收集、`/api/ai/reason` 请求、`setNodes`、notice 和错误抛出。
 - `WorkflowCanvas.tsx` 不再直接持有详情页屏幕配置读取或长图拼接节点创建细节；详情页生成 / 拼接 fetch 主流程仍留在原处。
 - `WorkflowCanvas.tsx` 不再直接持有模型参考图压缩、blob/data URL 转换、像素锁定源图读取或图片生成诊断日志实现细节；API 出图、Visual Reverse、详情页生成 / 拼接请求主流程仍留在原处。
 - `WorkflowCanvas.tsx` 不再直接持有节点吸附尺寸计算细节，只保留 `getWorkflowNodeSnapInput` 调用点。
@@ -123,7 +125,7 @@
 
 当前基线：
 
-- `src/components/workflow/WorkflowCanvas.tsx` 当前约 3488 行（以 Node 换行统计为准）。
+- `src/components/workflow/WorkflowCanvas.tsx` 当前约 3420 行（以 Node 换行统计为准）。
 - `src/components/workflow/WorkflowNode.tsx` 当前约 1059 行（以 Node 换行统计为准）。
 - `src/components/workflow/canvas-shell/CanvasTopBar.tsx` 当前约 997 行。
 - `src/components/workflow/canvas-shell/CanvasStage.tsx` 当前约 206 行。
@@ -165,6 +167,7 @@
 - `src/components/workflow/canvas-operations/use-node-image-actions.ts` 当前约 240 行。
 - `src/components/workflow/canvas-operations/use-generated-image-result-commit.ts` 当前约 158 行。
 - `src/components/workflow/canvas-operations/visual-reverse-helpers.ts` 当前约 72 行。
+- `src/components/workflow/canvas-operations/visual-reverse-payload-helpers.ts` 当前约 146 行。
 - `src/components/workflow/canvas-operations/codex-canvas-image-event-helpers.ts` 当前约 9 行。
 - `src/components/workflow/canvas-operations/detail-page-generation-helpers.ts` 当前约 96 行。
 - `src/components/workflow/canvas-operations/model-reference-image-helpers.ts` 当前约 214 行。
@@ -180,13 +183,13 @@
 
 ## Current Phase Whitelist
 
-Phase 10L 允许修改：
+Phase 10M 允许修改：
 
 - `docs/workflow-canvas-refactor-status.md`
 - `src/components/workflow/WorkflowCanvas.tsx`
-- `src/components/workflow/canvas-operations/codex-api-image-payload-helpers.ts`
+- `src/components/workflow/canvas-operations/visual-reverse-payload-helpers.ts`
 
-Phase 10L 禁止修改：
+Phase 10M 禁止修改：
 
 - `src/app/api/**`
 - `src/lib/**` 运行时代码
@@ -213,34 +216,35 @@ Phase 10L 禁止修改：
 
 ## Current Phase Acceptance
 
-Phase 10L 完成标准：
+Phase 10M 完成标准：
 
-- `codex-api-image-payload-helpers.ts` 承载 Codex API 出图结果的 generated result / artifact 和 placeholder success node payload 构建。
-- `WorkflowCanvas.tsx` 只保留 helper 导入和 Codex API 出图落画布的副作用接线。
-- Codex API 出图的 artifact ID、storage、metadata、batchIndex / batchCount、node status、params、history entry 和 output artifact 语义保持不变。
+- `visual-reverse-payload-helpers.ts` 承载 Visual Reverse warning / running / success / failure node payload 构建。
+- `WorkflowCanvas.tsx` 只保留 helper 导入和 Visual Reverse 的输入收集、`/api/ai/reason` 请求、`setNodes`、notice 和错误抛出。
+- Visual Reverse 的 text artifact ID、node status、params、history entry、outputs、error code 和返回 artifactIds 语义保持不变。
 - 不移动任何 fetch，不新增或修改 `/api/*` 请求主流程。
-- 不移动参考图解析、图片稳定化、asset fallback、historyService 写入、history commit、selection、notice 或视口居中。
+- 不移动参考图解析、模型解析、`setNodes`、notice、错误归一化或错误抛出。
 - 不修改 history / undo / redo、selection、overlay、notice 行为。
 - 不触碰 Agent / provider / API route。
-- Phase 10L 验证通过。
+- Phase 10M 验证通过。
 
 ## Next Phase
 
-下一 Phase：Phase 10M - Batch Remaining Pure Canvas Helpers（待 Min 确认）
+下一 Phase：Phase 10N - Extract Detail Page Result Payload Helpers（待 Min 确认）
 
 目标：
 
 - 继续从 closeout 记录的剩余大块中按小 Phase 拆分。
-- 建议下一步重新审计 `WorkflowCanvas.tsx` 剩余可拆点，优先批量拆不含 fetch / API / provider / Agent / history commit / selection / overlay / notice 的纯前端 helper。
+- 建议下一步评估详情页单屏生成和长图拼接中的纯 result / failure node payload 构建是否可拆。
 - 不触碰 Agent / provider / API。
 
 下一轮候选方向：
 
 - 继续清理 `WorkflowCanvas.tsx` 中仍可独立的小型前端 helper，并按 Min 的偏好把多个低风险小块合并到同一 phase。
+- 若候选牵到详情页 fetch、`commitGeneratedImageResult`、history commit、selection、notice 或 API payload，则只拆纯节点 patch，执行和副作用仍留在 `WorkflowCanvas.tsx`。
 - 若候选链路牵到 fetch / API、asset upload/storage、history commit、selection 或 notice，则只拆纯对象构建，其他行为留在 `WorkflowCanvas.tsx`。
 - 若候选 helper 牵到 API/provider/fetch、history 语义或 selection / overlay / notice 行为，立即停止并缩小范围。
 
-Phase 10L 已运行验证：
+Phase 10M 已运行验证：
 
 ```bash
 git diff --check
@@ -2628,3 +2632,50 @@ Phase 8 验证结果：
 
 - 等 Min 确认或继续授权后进入 Phase 10M。
 - Phase 10M 建议候选：重新审计 `WorkflowCanvas.tsx` 剩余可拆点，按 Min 的偏好把多个低风险小 helper 合并处理；优先只拆不含 fetch / API / provider / Agent / history commit / selection / overlay / notice 的纯前端 helper。
+
+### Phase 10M - Extract Visual Reverse Payload Helpers
+
+状态：complete
+
+完成结果：
+
+- 新增 `src/components/workflow/canvas-operations/visual-reverse-payload-helpers.ts`。
+- 将 `runVisualReverse` 中无上游图片 warning node patch 移入 `buildVisualReverseWarningNode`。
+- 将 Visual Reverse running node patch 移入 `buildVisualReverseRunningNode`。
+- 将 Visual Reverse text artifact 构建移入 `buildVisualReverseTextArtifact`。
+- 将 Visual Reverse success node patch 移入 `buildVisualReverseSuccessNode`。
+- 将 Visual Reverse failure node patch 移入 `buildVisualReverseFailureNode`。
+- `WorkflowCanvas.tsx` 仍保留 Visual Reverse 输入收集、`/api/ai/reason` 请求、模型 ID / config ID 解析、`setNodes` 调用、notice、错误归一化和错误抛出。
+- Visual Reverse text artifact ID、node status、params、history entry、outputs、error code 和返回 artifactIds 语义保持不变。
+- `WorkflowCanvas.tsx` 从约 3488 行降到约 3420 行。
+- `visual-reverse-payload-helpers.ts` 当前约 146 行。
+- 未移动任何 fetch 或 `/api/*` 请求主流程。
+- 未移动模型解析、`setNodes`、notice、错误归一化或错误抛出。
+- 未修改 API route、provider / model mapping / request payload semantics。
+- 未修改 history / undo / redo、selection、overlay、notice 行为。
+- 未触碰 Agent / provider / API route。
+
+验证结果：
+
+- `rg -n "fetch\(|/api/|provider|workflow-agent|useWorkflowAgent|modelConfigId|NEXT_PUBLIC|historyService|assetService|set[A-Z]|applyCanvasStateChange|commitCanvasHistory|trackAssetObjectUrl|showNotice|createHistoryItem" src\components\workflow\canvas-operations\visual-reverse-payload-helpers.ts` 无匹配。
+- `rg -n "/api/ai/reason" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-operations\visual-reverse-payload-helpers.ts` 确认 `/api/ai/reason` fetch 仍在 `WorkflowCanvas.tsx`。
+- `rg -n "buildVisualReverseWarningNode|buildVisualReverseRunningNode|buildVisualReverseSuccessNode|buildVisualReverseFailureNode|showNotice|setNodes" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-operations\visual-reverse-payload-helpers.ts` 确认 payload helper 位于新文件，`setNodes` / notice 仍在 `WorkflowCanvas.tsx`。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM 冒烟通过：打开 `/canvas/project/codex-phase7d-smoke`，`.react-flow` 和 `.react-flow__pane` 渲染成功；console error 为 0。
+
+项目保存：
+
+- 已创建 `.codex-runlogs/project-saves/20260606-185446`，保留最近两个保存点。
+
+下一步：
+
+- 等 Min 确认或继续授权后进入 Phase 10N。
+- Phase 10N 建议候选：评估详情页单屏生成和长图拼接中的纯 result / failure node payload 构建；若牵到 fetch、`commitGeneratedImageResult`、history commit、selection 或 notice，则只拆纯节点 patch，执行和副作用仍留在 `WorkflowCanvas.tsx`。

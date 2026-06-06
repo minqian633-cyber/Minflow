@@ -63,6 +63,13 @@ import { REDRAW_RESULT_NODE_GAP, getRedrawResultNodePosition } from "./canvas-op
 import { buildSendImageToCanvasImagePayload, getSendImageToCanvasSource } from "./canvas-operations/send-image-to-canvas-helpers";
 import { applyWorkflowValidationIssuesToNodes, getWorkflowCheckRunTarget } from "./canvas-operations/workflow-check-helpers";
 import { DEFAULT_VISUAL_REVERSE_PROMPT, collectVisualReverseImageInputs } from "./canvas-operations/visual-reverse-helpers";
+import {
+  buildVisualReverseFailureNode,
+  buildVisualReverseRunningNode,
+  buildVisualReverseSuccessNode,
+  buildVisualReverseTextArtifact,
+  buildVisualReverseWarningNode,
+} from "./canvas-operations/visual-reverse-payload-helpers";
 import { getImageCountForRequest } from "./canvas-operations/image-generation-request-helpers";
 import {
   IMAGE_GENERATION_CANCEL_EVENT,
@@ -196,7 +203,6 @@ import {
   validateEdgeReferenceConsistency,
 } from "./workflow-reference-sync";
 import type {
-  WorkflowArtifact,
   WorkflowCanvasAssetRef,
   WorkflowCanvasEdge,
   WorkflowCanvasGroup,
@@ -2375,15 +2381,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         const message = "视觉反推需要先接入带图片的上游节点。";
         setNodes((current) =>
           current.map((currentNode) =>
-            currentNode.id === runTargetNode.id
-              ? {
-                  ...currentNode,
-                  data: {
-                    ...currentNode.data,
-                    status: "warning",
-                  },
-                }
-              : currentNode
+            currentNode.id === runTargetNode.id ? buildVisualReverseWarningNode(currentNode) : currentNode
           )
         );
         showNotice(message);
@@ -2393,28 +2391,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       setNodes((current) =>
         current.map((currentNode) =>
           currentNode.id === runTargetNode.id && currentNode.data.kind === "text"
-            ? {
-                ...currentNode,
-                data: {
-                  ...currentNode.data,
-                  status: "running",
-                  runningStartedAt: startedAt,
-                  params: {
-                    ...(currentNode.data.params as WorkflowTextParams),
-                    prompt: "",
-                    mode: "reverse-prompt",
-                  },
-                  history: upsertNodeHistoryEntry(currentNode.data.history ?? [], {
-                    id: runId,
-                    status: "running",
-                    startedAt,
-                    inputArtifactIds,
-                    outputArtifactIds: [],
-                    message: "视觉反推中",
-                  }),
-                  error: undefined,
-                },
-              }
+            ? buildVisualReverseRunningNode(currentNode, { inputArtifactIds, runId, startedAt })
             : currentNode
         )
       );
@@ -2459,44 +2436,19 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         }
 
         const completedAt = new Date().toISOString();
-        const textArtifact: WorkflowArtifact = {
-          id: `artifact-${runTargetNode.id}-text-current`,
-          kind: "text",
-          label: runTargetNode.data.title,
-          createdAt: completedAt,
-          sourceNodeId: runTargetNode.id,
-          sourceOutputId: "text",
-        };
+        const textArtifact = buildVisualReverseTextArtifact({ completedAt, node: runTargetNode });
 
         setNodes((current) =>
           current.map((currentNode) =>
             currentNode.id === runTargetNode.id && currentNode.data.kind === "text"
-              ? {
-                  ...currentNode,
-                  data: {
-                    ...currentNode.data,
-                    status: "success",
-                    params: {
-                      ...(currentNode.data.params as WorkflowTextParams),
-                      prompt: content,
-                      mode: "reverse-prompt",
-                    },
-                    artifacts: upsertNodeArtifact(currentNode.data.artifacts ?? [], textArtifact),
-                    history: upsertNodeHistoryEntry(currentNode.data.history ?? [], {
-                      id: runId,
-                      status: "success",
-                      startedAt,
-                      completedAt,
-                      inputArtifactIds,
-                      outputArtifactIds: [textArtifact.id],
-                      message: "视觉反推完成",
-                    }),
-                    outputs: updateNodeOutputArtifacts(currentNode.data.outputs, "text", [textArtifact.id]),
-                    runningStartedAt: undefined,
-                    canCancelGeneration: false,
-                    error: undefined,
-                  },
-                }
+              ? buildVisualReverseSuccessNode(currentNode, {
+                  completedAt,
+                  content,
+                  inputArtifactIds,
+                  runId,
+                  startedAt,
+                  textArtifact,
+                })
               : currentNode
           )
         );
@@ -2513,34 +2465,14 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         setNodes((current) =>
           current.map((currentNode) =>
             currentNode.id === runTargetNode.id && currentNode.data.kind === "text"
-              ? {
-                  ...currentNode,
-                  data: {
-                    ...currentNode.data,
-                    status: "error",
-                    params: {
-                      ...(currentNode.data.params as WorkflowTextParams),
-                      prompt: originalPrompt,
-                      mode: "reverse-prompt",
-                    },
-                    history: upsertNodeHistoryEntry(currentNode.data.history ?? [], {
-                      id: runId,
-                      status: "error",
-                      startedAt,
-                      completedAt,
-                      inputArtifactIds,
-                      outputArtifactIds: [],
-                      message,
-                    }),
-                    error: {
-                      message,
-                      code: "visual_reverse_failed",
-                      at: completedAt,
-                    },
-                    runningStartedAt: undefined,
-                    canCancelGeneration: false,
-                  },
-                }
+              ? buildVisualReverseFailureNode(currentNode, {
+                  completedAt,
+                  inputArtifactIds,
+                  message,
+                  originalPrompt,
+                  runId,
+                  startedAt,
+                })
               : currentNode
           )
         );
