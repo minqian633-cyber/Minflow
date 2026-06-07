@@ -212,6 +212,15 @@ npm.cmd run verify:canvas-history
 - History / Notice / Selection / Overlay 这类高耦合行为必须受控迁移。
 - 任何迁移都必须保持 undo / redo、history、selection、overlay、notice 行为等价。
 
+### Future Feature Placement Rule
+
+- 新增任何画布功能、workflow 功能、图片操作、Agent 画布适配或画布 UI 改动前，必须先读取并遵守 `docs/workflow-feature-placement-guide.md`。
+- 新功能必须先归类，再决定落在哪个目录；不要先写进 `WorkflowCanvas.tsx`，再事后拆。
+- `WorkflowCanvas.tsx` 只允许做 React Flow / provider 入口、顶层 hooks 编排和 `CanvasStage` / `CanvasOverlays` props 接线；默认不得承载新功能实现。
+- 如果新功能同时涉及多个职责目录，必须拆成小 Phase；不要把 UI、state、interaction、operation、persistence、Agent 或 provider/API/model mapping 混在一个文件里。
+- 涉及 provider/API/model mapping、Agent 行为、history / undo / redo、selection / overlay / notice 语义的新增功能，必须单独建高风险 Phase 并做专项验证。
+- 纯 helper 可以批量拆，但只能在同一 owner 目录内进行，且不得改变运行时行为。
+
 ### Small-step Rule
 
 - 每次只做一个 Phase，除非用户明确要求 Batch Phase。
