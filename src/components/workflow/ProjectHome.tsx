@@ -54,7 +54,12 @@ function notifyProjectSnapshotChanged() {
   }
 }
 
-export default function ProjectHome() {
+type ProjectHomeProps = {
+  variant?: "page" | "canvas-overlay";
+  onBack?: () => void;
+};
+
+export default function ProjectHome({ variant = "page", onBack }: ProjectHomeProps) {
   const router = useRouter();
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const [projects, setProjects] = useState<CanvasProjectMeta[]>([]);
@@ -199,24 +204,34 @@ export default function ProjectHome() {
     reader.readAsDataURL(file);
   };
 
+  const embedded = variant === "canvas-overlay";
+
   return (
-    <main className="min-h-screen bg-[#121212] px-6 py-10 text-zinc-100">
+    <main
+      className={[
+        "mf-project-home-surface px-6 py-10",
+        embedded
+          ? "fixed bottom-0 right-0 top-0 z-[35] overflow-y-auto transition-[left] duration-500"
+          : "min-h-screen",
+      ].join(" ")}
+      style={embedded ? { left: "var(--mf-canvas-studio-sidebar-width, 80px)" } : undefined}
+    >
       <div className="mx-auto w-full max-w-[1420px]">
         <header className="mb-9 flex items-center gap-4 text-sm font-semibold">
           <button
             type="button"
-            onClick={() => router.back()}
-            className="inline-flex items-center gap-1 rounded-full px-1 py-1 text-zinc-300 transition hover:text-white"
+            onClick={onBack ?? (() => router.back())}
+            className="mf-project-home-back inline-flex items-center gap-1 rounded-full px-1 py-1 transition"
           >
             <ChevronLeft className="h-4 w-4" />
             返回
           </button>
-          <div className="h-4 w-px bg-white/20" />
-          <h1 className="text-base font-bold text-white">全部项目</h1>
+          <div className="mf-project-home-divider h-4 w-px" />
+          <h1 className="mf-project-home-title text-base font-bold">全部项目</h1>
         </header>
 
         {projectStoreMessage ? (
-          <div className="mb-5 rounded-lg border border-amber-300/25 bg-amber-300/10 px-4 py-3 text-sm font-semibold text-amber-100">
+          <div className="mf-project-home-message mb-5 rounded-lg border px-4 py-3 text-sm font-semibold">
             {projectStoreMessage}
           </div>
         ) : null}
@@ -238,13 +253,13 @@ export default function ProjectHome() {
             onClick={createProject}
             className="group block w-full self-start p-0 text-left align-top"
           >
-            <div className="flex aspect-[16/9] items-center justify-center rounded-xl border border-white/12 bg-gradient-to-br from-[#2a2d31] to-[#1b1e22] shadow-[0_18px_50px_rgba(0,0,0,0.26)] transition group-hover:border-[#52ffd5]/50 group-hover:bg-[#24282d]">
-              <div className="flex flex-col items-center gap-3 text-white">
+            <div className="mf-project-create-cover flex aspect-[16/9] items-center justify-center rounded-xl border shadow-[0_18px_50px_rgba(0,0,0,0.20)] transition">
+              <div className="flex flex-col items-center gap-3">
                 <Plus className="h-6 w-6" />
                 <span className="text-sm font-bold">开始创作</span>
               </div>
             </div>
-            <div className="mt-4 text-sm font-semibold text-zinc-300">创建新的画布项目</div>
+            <div className="mf-project-create-title mt-4 text-sm font-semibold">创建新的画布项目</div>
           </button>
 
           {projects.map((project) => (
@@ -257,13 +272,13 @@ export default function ProjectHome() {
                 onClick={() => openProject(project.id)}
                 className="block w-full p-0 text-left"
               >
-                <div className="aspect-[16/9] overflow-hidden rounded-xl border border-white/10 bg-[#242424] shadow-[0_18px_50px_rgba(0,0,0,0.24)] transition group-hover:border-white/22">
+                <div className="mf-project-cover aspect-[16/9] overflow-hidden rounded-xl border shadow-[0_18px_50px_rgba(0,0,0,0.18)] transition">
                   <ProjectCover project={project} />
                 </div>
                 <div className="mt-3 flex items-start gap-3">
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-bold text-zinc-100">{project.name}</div>
-                    <div className="mt-2 text-sm text-zinc-500">{formatProjectDate(project.updatedAt)}</div>
+                    <div className="mf-project-title truncate text-sm font-bold">{project.name}</div>
+                    <div className="mf-project-date mt-2 text-sm">{formatProjectDate(project.updatedAt)}</div>
                   </div>
                 </div>
               </button>
@@ -275,29 +290,29 @@ export default function ProjectHome() {
                   event.stopPropagation();
                   setOpenMenuProjectId((current) => (current === project.id ? null : project.id));
                 }}
-                className="absolute bottom-7 right-0 flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                className="mf-project-more absolute bottom-7 right-0 flex h-8 w-8 items-center justify-center rounded-lg transition"
               >
                 <MoreHorizontal className="h-5 w-5" />
               </button>
 
               {openMenuProjectId === project.id ? (
                 <div
-                  className="absolute right-2 top-[calc(100%-24px)] z-40 w-44 rounded-xl border border-white/12 bg-[#343434] py-2 text-sm font-semibold text-white shadow-[0_18px_70px_rgba(0,0,0,0.55)]"
+                  className="mf-project-menu absolute right-2 top-[calc(100%-24px)] z-40 w-44 rounded-xl border py-2 text-sm font-semibold shadow-[0_18px_70px_rgba(0,0,0,0.28)]"
                   onClick={(event) => event.stopPropagation()}
                 >
-                  <button type="button" onClick={() => openProject(project.id)} className="block w-full px-5 py-2.5 text-left hover:bg-white/8">
+                  <button type="button" onClick={() => openProject(project.id)} className="mf-project-menu-item block w-full px-5 py-2.5 text-left">
                     打开
                   </button>
-                  <button type="button" onClick={() => renameProject(project)} className="block w-full px-5 py-2.5 text-left hover:bg-white/8">
+                  <button type="button" onClick={() => renameProject(project)} className="mf-project-menu-item block w-full px-5 py-2.5 text-left">
                     重命名
                   </button>
-                  <button type="button" onClick={() => chooseCover(project)} className="block w-full px-5 py-2.5 text-left hover:bg-white/8">
+                  <button type="button" onClick={() => chooseCover(project)} className="mf-project-menu-item block w-full px-5 py-2.5 text-left">
                     修改封面
                   </button>
-                  <button type="button" onClick={() => duplicateProject(project)} className="block w-full px-5 py-2.5 text-left hover:bg-white/8">
+                  <button type="button" onClick={() => duplicateProject(project)} className="mf-project-menu-item block w-full px-5 py-2.5 text-left">
                     创建副本
                   </button>
-                  <button type="button" onClick={() => deleteProject(project)} className="block w-full px-5 py-2.5 text-left hover:bg-white/8">
+                  <button type="button" onClick={() => deleteProject(project)} className="mf-project-menu-item block w-full px-5 py-2.5 text-left">
                     删除项目
                   </button>
                 </div>
@@ -306,7 +321,7 @@ export default function ProjectHome() {
           ))}
         </section>
 
-        <div className="py-16 text-center text-sm font-semibold text-zinc-600">没有更多了</div>
+        <div className="mf-project-footer py-16 text-center text-sm font-semibold">没有更多了</div>
       </div>
     </main>
   );

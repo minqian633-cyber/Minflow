@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
   ReactFlowProvider,
   useEdgesState,
@@ -83,6 +83,7 @@ import { CanvasStage } from "./canvas-shell/CanvasStage";
 import { CanvasOverlays } from "./canvas-shell/CanvasOverlays";
 import { workflowCanvasEdgeTypes } from "./canvas-shell/WorkflowConnectionEdge";
 import { workflowCanvasNodeTypes } from "./canvas-shell/WorkflowNodeTypes";
+import type { CanvasStudioSidebarItemId } from "./canvas-shell/CanvasStudioSidebar";
 import { DEFAULT_CANVAS_VIEWPORT } from "./canvas-shell/canvas-view-constants";
 import { useCanvasNotice } from "./canvas-shell/use-canvas-notice";
 import { useCanvasNodeViewState } from "./canvas-shell/use-canvas-node-view-state";
@@ -193,6 +194,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [nodeImagePreview, setNodeImagePreview] = useState<NodeImagePreviewState | null>(null);
   const [workflowName, setWorkflowName] = useState("Untitled");
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
+  const [projectHomeOpen, setProjectHomeOpen] = useState(false);
+  const [activeStudioSidebarItem, setActiveStudioSidebarItem] = useState<CanvasStudioSidebarItemId>("canvas");
   const { notice, showNotice } = useCanvasNotice();
   const {
     canvasRootRef, workflowIdRef, pendingCodexReferenceNodeIdsRef, codexGenerationBeforeSnapshotByPlaceholderRef,
@@ -236,12 +239,46 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setImageContextMenu,
     setSelectedGroupId,
   });
-  const { closeActiveModal, openAddNodeMenu, toggleWorkflowModal, selectCanvasGroup } = useCanvasShellUiActions({
+  const {
+    assistantOpen,
+    agentImageReferences,
+    agentContextSelectedNodeIds,
+    agentContextFocusedNodeId,
+    agentImageReferencesPinned,
+    setAgentImageReferenceNodeIds,
+    prepareAgentImageReferenceAttachments,
+    onNodeClick,
+    toggleAssistantOpen,
+    pinAgentImageReferences,
+    clearAgentImageReferences,
+    removeAgentImageReference,
+  } = useCanvasAgentImageReferences({
+    nodes,
+    selectedNodeId,
+    selectedNodeIds,
+    nodesRef,
+    setNodes,
+    setSelectedGroupId,
+  });
+  const {
+    closeActiveModal,
+    closeApiSettings,
+    openAddNodeMenu,
+    toggleWorkflowModal,
+    selectStudioSidebarItem,
+    selectCanvasGroup,
+  } = useCanvasShellUiActions({
     setActiveModal,
+    setActiveStudioSidebarItem,
+    setApiSettingsOpen,
+    setProjectHomeOpen,
     setAddMenuPosition,
     setReferenceMenu,
     setImageContextMenu,
     setSelectedGroupId,
+    assistantOpen,
+    toggleAssistantOpen,
+    showNotice,
   });
 
   const {
@@ -275,27 +312,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   });
 
   const { imageContextMenuNode, selectedNode } = useCanvasNodeViewState({ imageContextMenu, nodes, selectedNodeId });
-  const {
-    assistantOpen,
-    agentImageReferences,
-    agentContextSelectedNodeIds,
-    agentContextFocusedNodeId,
-    agentImageReferencesPinned,
-    setAgentImageReferenceNodeIds,
-    prepareAgentImageReferenceAttachments,
-    onNodeClick,
-    toggleAssistantOpen,
-    pinAgentImageReferences,
-    clearAgentImageReferences,
-    removeAgentImageReference,
-  } = useCanvasAgentImageReferences({
-    nodes,
-    selectedNodeId,
-    selectedNodeIds,
-    nodesRef,
-    setNodes,
-    setSelectedGroupId,
-  });
 
   const { createDocument } = useWorkflowDocumentBuilder({
     projectId,
@@ -462,7 +478,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
   const {
     fileInputRef,
-    openProjectHome,
     createNewProjectFromCanvas,
     deleteCurrentProject,
     onWorkflowImportInputChange,
@@ -481,6 +496,17 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice,
     trackAssetObjectUrl,
   });
+
+  const openProjectHomePanel = useCallback(() => {
+    saveWorkflow(false);
+    setActiveModal(null);
+    setApiSettingsOpen(false);
+    setAddMenuPosition(null);
+    setReferenceMenu(null);
+    setImageContextMenu(null);
+    if (assistantOpen) toggleAssistantOpen();
+    setProjectHomeOpen(true);
+  }, [assistantOpen, saveWorkflow, toggleAssistantOpen]);
 
   useEdgeReferenceConsistencyWarning({ nodes, edges });
 
@@ -1021,12 +1047,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           lastSavedAt,
           onNameChange: setWorkflowName,
           onToggleAssistant: toggleAssistantOpen,
-          onOpenProjects: openProjectHome,
+          onOpenProjects: openProjectHomePanel,
           onCreateProject: createNewProjectFromCanvas,
           onDeleteProject: deleteCurrentProject,
           canDeleteProject: Boolean(projectId),
           apiSettingsOpen,
-          onCloseApiSettings: () => setApiSettingsOpen(false),
+          onCloseApiSettings: closeApiSettings,
         }}
         leftDockProps={{
           activeModal,
@@ -1035,8 +1061,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         }}
         studioSidebarProps={{
           theme,
+          activeItem: activeStudioSidebarItem,
           onToggleTheme: toggleTheme,
-          onOpenApiSettings: () => setApiSettingsOpen(true),
+          onSelectItem: selectStudioSidebarItem,
         }}
         controlsProps={{
           edgeFlowEnabled,
@@ -1069,6 +1096,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         notice={notice}
         nodeImagePreview={nodeImagePreview}
         onCloseNodeImagePreview={closeNodeImagePreview}
+        projectHomeOpen={projectHomeOpen}
+        onCloseProjectHome={() => setProjectHomeOpen(false)}
         workflowModalsProps={{
           activeModal,
           onClose: closeActiveModal,

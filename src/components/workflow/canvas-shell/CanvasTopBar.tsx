@@ -65,7 +65,7 @@ export function TopBar({
 
             {logoMenuOpen ? (
               <div
-                className="absolute left-0 top-8 z-50 w-36 overflow-hidden rounded-lg border border-white/10 bg-[#2f2f2f]/98 py-1 text-[11px] font-bold text-white shadow-[0_18px_64px_rgba(0,0,0,0.58)] backdrop-blur-xl"
+                className="mf-canvas-logo-menu absolute left-0 top-8 z-50 w-36 overflow-hidden rounded-lg border py-1 text-[11px] font-bold shadow-[0_18px_64px_rgba(0,0,0,0.18)] backdrop-blur-xl"
                 onClick={(event) => event.stopPropagation()}
               >
                 <button
@@ -74,18 +74,18 @@ export function TopBar({
                     setLogoMenuOpen(false);
                     onOpenProjects();
                   }}
-                  className="block w-full px-3 py-2 text-left hover:bg-white/8"
+                  className="mf-canvas-logo-menu-item block w-full px-3 py-2 text-left transition"
                 >
                   全部项目
                 </button>
-                <div className="my-1 h-px bg-white/10" />
+                <div className="my-1 h-px bg-[var(--mf-panel-border)]" />
                 <button
                   type="button"
                   onClick={() => {
                     setLogoMenuOpen(false);
                     onCreateProject();
                   }}
-                  className="block w-full px-3 py-2 text-left hover:bg-white/8"
+                  className="mf-canvas-logo-menu-item block w-full px-3 py-2 text-left transition"
                 >
                   创建新项目
                 </button>
@@ -96,7 +96,7 @@ export function TopBar({
                     setLogoMenuOpen(false);
                     onDeleteProject();
                   }}
-                  className="block w-full px-3 py-2 text-left hover:bg-white/8 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-transparent"
+                  className="mf-canvas-logo-menu-item block w-full px-3 py-2 text-left transition disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
                 >
                   删除项目
                 </button>

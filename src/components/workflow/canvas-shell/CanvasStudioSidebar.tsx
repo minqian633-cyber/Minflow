@@ -17,10 +17,26 @@ import {
 } from "lucide-react";
 import type { WorkflowTheme } from "./canvas-view-constants";
 
+export type CanvasStudioSidebarItemId =
+  | "text-to-image"
+  | "enhance"
+  | "image-edit"
+  | "angle"
+  | "online"
+  | "chat"
+  | "canvas"
+  | "assets"
+  | "api-settings"
+  | "version";
+
 type SidebarItem = {
-  id: string;
+  id: CanvasStudioSidebarItemId;
   label: string;
   icon: ComponentType<{ className?: string }>;
+};
+
+type SidebarFooterItem = Omit<SidebarItem, "id"> & {
+  id: CanvasStudioSidebarItemId | "theme";
 };
 
 const PINNED_STORAGE_KEY = "minflow.canvasSidebar.pinned";
@@ -86,7 +102,7 @@ function SidebarNavButton({
   item: SidebarItem;
   expanded: boolean;
   active: boolean;
-  onSelect: (id: string) => void;
+  onSelect: (id: CanvasStudioSidebarItemId) => void;
 }) {
   const Icon = item.icon;
 
@@ -116,10 +132,10 @@ function SidebarFooterButton({
   active,
   onSelect,
 }: {
-  item: SidebarItem;
+  item: SidebarFooterItem;
   expanded: boolean;
   active: boolean;
-  onSelect: (id: string) => void;
+  onSelect: (id: SidebarFooterItem["id"]) => void;
 }) {
   const Icon = item.icon;
 
@@ -145,21 +161,22 @@ function SidebarFooterButton({
 
 export function CanvasStudioSidebar({
   theme,
+  activeItem,
   onToggleTheme,
-  onOpenApiSettings,
+  onSelectItem,
 }: {
   theme: WorkflowTheme;
+  activeItem: CanvasStudioSidebarItemId;
   onToggleTheme: () => void;
-  onOpenApiSettings: () => void;
+  onSelectItem: (id: CanvasStudioSidebarItemId) => void;
 }) {
   const sidebarRef = useRef<HTMLElement | null>(null);
   const [pinned, setPinned] = useState(false);
   const [localCollapsed, setLocalCollapsed] = useState(false);
-  const [activeItem, setActiveItem] = useState("canvas");
   const [hovered, setHovered] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
   const expanded = pinned || hovered || focusWithin;
-  const footerItems: SidebarItem[] = [
+  const footerItems: SidebarFooterItem[] = [
     { id: "theme", label: theme === "dark" ? "深色模式" : "亮色模式", icon: theme === "dark" ? Moon : Sun },
     { id: "api-settings", label: "API 设置", icon: Link2 },
   ];
@@ -273,7 +290,7 @@ export function CanvasStudioSidebar({
         {!localCollapsed ? (
           <div className="flex w-full flex-col items-center gap-2">
             {localItems.map((item) => (
-              <SidebarNavButton key={item.id} item={item} expanded={expanded} active={activeItem === item.id} onSelect={setActiveItem} />
+              <SidebarNavButton key={item.id} item={item} expanded={expanded} active={activeItem === item.id} onSelect={onSelectItem} />
             ))}
           </div>
         ) : null}
@@ -282,7 +299,7 @@ export function CanvasStudioSidebar({
 
         <div className="flex w-full flex-col items-center gap-2">
           {mainItems.map((item) => (
-            <SidebarNavButton key={item.id} item={item} expanded={expanded} active={activeItem === item.id} onSelect={setActiveItem} />
+            <SidebarNavButton key={item.id} item={item} expanded={expanded} active={activeItem === item.id} onSelect={onSelectItem} />
           ))}
         </div>
       </nav>
@@ -300,17 +317,16 @@ export function CanvasStudioSidebar({
                 return;
               }
               if (id === "api-settings") {
-                setActiveItem(id);
-                onOpenApiSettings();
+                onSelectItem(id);
                 return;
               }
-              setActiveItem(id);
+              onSelectItem(id);
             }}
           />
         ))}
         <button
           type="button"
-          onClick={() => setActiveItem("version")}
+          onClick={() => onSelectItem("version")}
           aria-pressed={activeItem === "version"}
           title="版本"
           className={[

@@ -222,6 +222,111 @@ body {
   border-color: rgba(15, 23, 42, 0.14) !important;
 }
 
+.mf-canvas-logo-menu {
+  background: var(--mf-panel-bg-strong);
+  border-color: var(--mf-panel-border);
+  color: var(--mf-text);
+  box-shadow: var(--mf-panel-shadow);
+}
+
+.mf-canvas-logo-menu-item {
+  color: var(--mf-text);
+}
+
+.mf-canvas-logo-menu-item:hover {
+  background: var(--mf-button-hover);
+}
+
+.mf-project-home-surface {
+  --mf-project-bg: #121212;
+  --mf-project-panel: #202226;
+  --mf-project-panel-soft: #26292e;
+  --mf-project-border: rgba(255, 255, 255, 0.12);
+  --mf-project-border-hover: rgba(255, 255, 255, 0.24);
+  --mf-project-text: #f8fafc;
+  --mf-project-muted: #8b93a1;
+  --mf-project-faint: #5f6672;
+  --mf-project-menu: rgba(52, 52, 52, 0.98);
+  --mf-project-hover: rgba(255, 255, 255, 0.08);
+  background: var(--mf-project-bg);
+  color: var(--mf-project-text);
+}
+
+.mf-theme-root[data-theme="light"] .mf-project-home-surface {
+  --mf-project-bg: #f3f5f8;
+  --mf-project-panel: #ffffff;
+  --mf-project-panel-soft: #f8fafc;
+  --mf-project-border: rgba(15, 23, 42, 0.1);
+  --mf-project-border-hover: rgba(15, 23, 42, 0.18);
+  --mf-project-text: #0f172a;
+  --mf-project-muted: #64748b;
+  --mf-project-faint: #94a3b8;
+  --mf-project-menu: rgba(255, 255, 255, 0.98);
+  --mf-project-hover: rgba(15, 23, 42, 0.06);
+}
+
+.mf-project-home-back,
+.mf-project-create-title,
+.mf-project-more {
+  color: var(--mf-project-muted);
+}
+
+.mf-project-home-back:hover,
+.mf-project-more:hover {
+  background: var(--mf-project-hover);
+  color: var(--mf-project-text);
+}
+
+.mf-project-home-title,
+.mf-project-title {
+  color: var(--mf-project-text);
+}
+
+.mf-project-home-divider {
+  background: var(--mf-project-border);
+}
+
+.mf-project-home-message {
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.28);
+  color: #fde68a;
+}
+
+.mf-theme-root[data-theme="light"] .mf-project-home-message {
+  color: #b45309;
+}
+
+.mf-project-create-cover,
+.mf-project-cover {
+  background: var(--mf-project-panel);
+  border-color: var(--mf-project-border);
+}
+
+.mf-project-create-cover {
+  color: var(--mf-project-text);
+  background: linear-gradient(135deg, var(--mf-project-panel-soft), var(--mf-project-panel));
+}
+
+.mf-project-create-cover:hover,
+.group:hover .mf-project-cover {
+  border-color: var(--mf-project-border-hover);
+}
+
+.mf-project-date,
+.mf-project-footer {
+  color: var(--mf-project-faint);
+}
+
+.mf-project-menu {
+  background: var(--mf-project-menu);
+  border-color: var(--mf-project-border);
+  color: var(--mf-project-text);
+}
+
+.mf-project-menu-item:hover {
+  background: var(--mf-project-hover);
+}
+
 .mf-panel,
 .mf-toolbar,
 .mf-agent-panel,

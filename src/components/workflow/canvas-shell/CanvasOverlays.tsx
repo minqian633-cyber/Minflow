@@ -4,6 +4,7 @@ import type { ChangeEventHandler, ComponentProps, RefObject } from "react";
 import AssistantPanel from "../AssistantPanel";
 import AddNodeMenu, { type AddNodeMenuAction } from "../AddNodeMenu";
 import LeftDock from "../LeftDock";
+import ProjectHome from "../ProjectHome";
 import { AddCanvasAssetsDialog } from "../canvas-panels/AddCanvasAssetsDialog";
 import type { ImageContextMenuState } from "../canvas-interactions/use-image-context-menu-actions";
 import type { NodeImagePreviewState } from "../canvas-operations/use-node-image-actions";
@@ -53,6 +54,8 @@ type CanvasOverlaysProps = {
   onCloseNodeImagePreview: () => void;
   workflowModalsProps: ComponentProps<typeof WorkflowModals>;
   assistantPanelProps: ComponentProps<typeof AssistantPanel>;
+  projectHomeOpen: boolean;
+  onCloseProjectHome: () => void;
 };
 
 export function CanvasOverlays({
@@ -86,6 +89,8 @@ export function CanvasOverlays({
   onCloseNodeImagePreview,
   workflowModalsProps,
   assistantPanelProps,
+  projectHomeOpen,
+  onCloseProjectHome,
 }: CanvasOverlaysProps) {
   const shouldShowPromptPanel = Boolean(
     !selectionDragActive &&
@@ -125,6 +130,7 @@ export function CanvasOverlays({
       <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={onImageInputChange} />
       <CanvasStudioSidebar {...studioSidebarProps} />
       <TopBar {...topBarProps} />
+      {projectHomeOpen ? <ProjectHome variant="canvas-overlay" onBack={onCloseProjectHome} /> : null}
       <LeftDock {...leftDockProps} />
       <CanvasControls {...controlsProps} />
       {nodesCount === 0 ? <EmptyState onAddNode={(kind) => onAddNodeAtScreenPoint(kind)} /> : null}
