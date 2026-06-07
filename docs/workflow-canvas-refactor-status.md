@@ -4185,3 +4185,34 @@ Phase 8 验证结果：
 下一步：
 - 已获 Min 授权继续；下一轮建议进入 Phase 11X / Closeout Report。
 - Phase 11X 建议候选：生成最终收尾报告，列出 `WorkflowCanvas.tsx` 当前行数、各拆分目录职责、已完成 Phase / commit、完整验证结果、仍需人工检查点，以及“如果未来要继续拆，必须单独确认的高风险候选”：model resolver 迁移、Agent controller 注入迁移、整层 shell 文件重命名/搬迁。
+
+### Phase 11X - WorkflowCanvas Refactor Closeout Report
+
+状态：complete
+
+本阶段白名单：
+- `docs/workflow-canvas-refactor-closeout-report.md`
+- `docs/workflow-canvas-refactor-status.md`
+
+完成结果：
+- 新增最终收尾报告：`docs/workflow-canvas-refactor-closeout-report.md`。
+- 报告记录：
+  - `WorkflowCanvas.tsx` 当前 1136 行。
+  - 当前 `WorkflowCanvas.tsx` 的定位：shell/orchestrator，而不是功能实现桶。
+  - `canvas-shell`、`canvas-core`、`canvas-state`、`canvas-persistence`、`canvas-panels`、`canvas-interactions`、`canvas-operations`、`crop`、`expand`、`redraw`、`generation`、`agent` 的职责边界。
+  - Phase 0 到 Phase 11W 的 commit ledger。
+  - 最近一次运行时代码变更 Phase 11V 的完整验证结果。
+  - 后续必须单独确认的高风险候选：model resolver 迁移、Agent controller 注入迁移、整层 shell 文件搬迁。
+- 本阶段未修改运行时代码。
+- 本阶段结论：当前 WorkflowCanvas 瘦身工作流应视为收尾完成；未来继续拆应作为新的、明确范围的工作流处理。
+
+验证结果：
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `git status --short` 仅包含本阶段文档变更后提交，提交后工作区干净。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-085037`，保留最近两个保存点。
+
+下一步：
+- 默认不继续拆 `WorkflowCanvas.tsx`。
+- 如果 Min 后续要继续推进，建议开新工作流，并在开始前明确选择一个高风险方向：model resolver、Agent controller boundary，或纯文件名层面的 shell relocation。
