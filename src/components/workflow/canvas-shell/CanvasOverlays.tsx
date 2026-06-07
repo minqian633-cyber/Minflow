@@ -13,6 +13,7 @@ import { CanvasControls } from "./CanvasToolbarComponents";
 import { EmptyState } from "./EmptyState";
 import { ImageNodeContextMenu } from "./ImageNodeContextMenu";
 import { PromptPanelAnchor } from "./PromptPanelAnchor";
+import { CanvasStudioSidebar } from "./CanvasStudioSidebar";
 import { TopBar } from "./CanvasTopBar";
 
 type CanvasPoint = { x: number; y: number };
@@ -35,6 +36,7 @@ type CanvasOverlaysProps = {
   onImageInputChange: ChangeEventHandler<HTMLInputElement>;
   topBarProps: ComponentProps<typeof TopBar>;
   leftDockProps: ComponentProps<typeof LeftDock>;
+  studioSidebarProps: ComponentProps<typeof CanvasStudioSidebar>;
   controlsProps: ComponentProps<typeof CanvasControls>;
   nodesCount: number;
   addMenuPosition: CanvasPoint | null;
@@ -67,6 +69,7 @@ export function CanvasOverlays({
   onImageInputChange,
   topBarProps,
   leftDockProps,
+  studioSidebarProps,
   controlsProps,
   nodesCount,
   addMenuPosition,
@@ -107,7 +110,10 @@ export function CanvasOverlays({
         <AddCanvasAssetsDialog {...assetCreationDialogProps} />
       ) : null}
 
-      <div className="mf-canvas-glow pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_97%_93%,rgba(42,255,190,0.16),transparent_9%),radial-gradient(circle_at_44%_66%,rgba(34,211,180,0.06),transparent_18%)]" />
+      <div
+        className="mf-canvas-glow pointer-events-none absolute bottom-0 right-0 top-0 bg-[radial-gradient(circle_at_97%_93%,rgba(42,255,190,0.16),transparent_9%),radial-gradient(circle_at_44%_66%,rgba(34,211,180,0.06),transparent_18%)] transition-[left] duration-500"
+        style={{ left: "var(--mf-canvas-studio-sidebar-width, 80px)" }}
+      />
 
       <input
         ref={fileInputRef}
@@ -117,6 +123,7 @@ export function CanvasOverlays({
         onChange={onWorkflowImportInputChange}
       />
       <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={onImageInputChange} />
+      <CanvasStudioSidebar {...studioSidebarProps} />
       <TopBar {...topBarProps} />
       <LeftDock {...leftDockProps} />
       <CanvasControls {...controlsProps} />

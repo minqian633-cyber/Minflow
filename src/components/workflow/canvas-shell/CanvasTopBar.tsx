@@ -878,7 +878,10 @@ export function TopBar({
 
   return (
     <>
-      <header className="mf-topbar absolute left-0 right-0 top-0 z-30 flex h-10 items-center justify-between px-4 text-zinc-200">
+      <header
+        className="mf-topbar absolute right-0 top-0 z-30 flex h-10 items-center justify-between px-4 text-zinc-200 transition-[left] duration-500"
+        style={{ left: "calc(var(--mf-canvas-studio-sidebar-width, 80px) + 12px)" }}
+      >
         <div className="flex items-center gap-2">
           <div className="relative">
             <button

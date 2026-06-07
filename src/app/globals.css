@@ -166,8 +166,13 @@ body {
 }
 
 .mf-workflow-canvas {
+  --mf-canvas-studio-sidebar-width: 80px;
   background: var(--mf-canvas-bg) !important;
   color: var(--mf-text) !important;
+}
+
+.mf-workflow-canvas:has([data-canvas-studio-sidebar="true"][data-expanded="true"]) {
+  --mf-canvas-studio-sidebar-width: 220px;
 }
 
 .workflow-canvas .react-flow__selection,

@@ -1030,17 +1030,19 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           onAddClick: openAddNodeMenu,
           onOpenModal: toggleWorkflowModal,
         }}
+        studioSidebarProps={{
+          theme,
+          onToggleTheme: toggleTheme,
+        }}
         controlsProps={{
           edgeFlowEnabled,
           minimapVisible,
-          theme,
           canUndo: canvasHistory.undoStack.length > 0,
           canRedo: canvasHistory.redoStack.length > 0,
           undoShortcutLabel: historyShortcutLabels.undo,
           redoShortcutLabel: historyShortcutLabels.redo,
           onToggleEdgeFlow: toggleEdgeFlow,
           onToggleMinimap: toggleMinimap,
-          onToggleTheme: toggleTheme,
           onUndo: undoCanvasAction,
           onRedo: redoCanvasAction,
         }}

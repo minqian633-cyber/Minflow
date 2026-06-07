@@ -2,11 +2,11 @@
 
 import { useCallback, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useReactFlow, useViewport, ViewportPortal } from "@xyflow/react";
-import { ChevronDown, Download, Eye, EyeOff, FileText, Grid3X3, Layers3, Map, Moon, Play, Redo2, Scan, Sun, Undo2, Ungroup, WandSparkles } from "lucide-react";
+import { ChevronDown, Download, Eye, EyeOff, FileText, Grid3X3, Layers3, Map, Play, Redo2, Scan, Undo2, Ungroup, WandSparkles } from "lucide-react";
 import type { CanvasGroupBounds, CanvasLayoutMode } from "../canvas-groups";
 import type { NodeSnapGuide } from "../node-snapping";
 import type { WorkflowCanvasGroup } from "../workflow-types";
-import { CANVAS_ZOOM_CONTROL_BASE, CANVAS_ZOOM_CONTROL_MAX, CANVAS_ZOOM_CONTROL_MIN, type WorkflowTheme, zoomToControlValue } from "./canvas-view-constants";
+import { CANVAS_ZOOM_CONTROL_BASE, CANVAS_ZOOM_CONTROL_MAX, CANVAS_ZOOM_CONTROL_MIN, zoomToControlValue } from "./canvas-view-constants";
 
 const CANVAS_GROUP_TOOLBAR_OFFSET = 18;
 const CANVAS_FLOATING_TOOLBAR_MIN_VISUAL_ZOOM = 0.88;
@@ -15,14 +15,12 @@ const CANVAS_FLOATING_TOOLBAR_MAX_COUNTER_SCALE = 3.5;
 type CanvasControlsProps = {
   edgeFlowEnabled: boolean;
   minimapVisible: boolean;
-  theme: WorkflowTheme;
   canUndo: boolean;
   canRedo: boolean;
   undoShortcutLabel: string;
   redoShortcutLabel: string;
   onToggleEdgeFlow: () => void;
   onToggleMinimap: () => void;
-  onToggleTheme: () => void;
   onUndo: () => void;
   onRedo: () => void;
 };
@@ -30,14 +28,12 @@ type CanvasControlsProps = {
 export function CanvasControls({
   edgeFlowEnabled,
   minimapVisible,
-  theme,
   canUndo,
   canRedo,
   undoShortcutLabel,
   redoShortcutLabel,
   onToggleEdgeFlow,
   onToggleMinimap,
-  onToggleTheme,
   onUndo,
   onRedo,
 }: CanvasControlsProps) {
@@ -46,7 +42,10 @@ export function CanvasControls({
   const zoom = zoomToControlValue(viewport.zoom);
 
   return (
-    <div className="absolute bottom-3 left-16 z-30 flex items-center gap-1.5">
+    <div
+      className="absolute bottom-3 z-30 flex items-center gap-1.5 transition-[left] duration-500"
+      style={{ left: "calc(var(--mf-canvas-studio-sidebar-width, 80px) + 16px)" }}
+    >
       <div className="mf-toolbar flex h-[26px] items-center gap-1.5 rounded-full border border-white/10 bg-[#1d1d20]/90 px-2 text-zinc-400 shadow-lg backdrop-blur">
         <button type="button" onClick={() => reactFlow.fitView({ padding: 0.24 })} className="rounded-full p-0.5 hover:bg-white/10 hover:text-white" title="适配视图">
           <Map className="h-3 w-3" />
@@ -109,15 +108,6 @@ export function CanvasControls({
         aria-pressed={minimapVisible}
       >
         {minimapVisible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-      </button>
-      <button
-        type="button"
-        onClick={onToggleTheme}
-        className="mf-button flex h-[26px] w-[26px] items-center justify-center rounded-full border border-white/10 bg-[#1d1d20]/90 text-zinc-400 hover:bg-white/10 hover:text-white"
-        title={theme === "dark" ? "切换亮色主题" : "切换暗色主题"}
-        aria-label={theme === "dark" ? "切换亮色主题" : "切换暗色主题"}
-      >
-        {theme === "dark" ? <Sun className="h-3 w-3" /> : <Moon className="h-3 w-3" />}
       </button>
     </div>
   );

@@ -118,38 +118,42 @@ export function CanvasStage({
   onLayoutSelection,
 }: CanvasStageProps) {
   return (
-    <ReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>
-      nodes={nodes}
-      edges={edges}
-      nodeTypes={nodeTypes}
-      edgeTypes={edgeTypes}
-      onNodesChange={onNodesChange}
-      onEdgesChange={onEdgesChange}
-      onConnect={onConnect}
-      onConnectStart={onConnectStart}
-      onConnectEnd={onConnectEnd}
-      onSelectionChange={onSelectionChange}
-      onSelectionEnd={onSelectionEnd}
-      onNodeClick={onNodeClick}
-      onEdgeDoubleClick={onEdgeDoubleClick}
-      onNodeDragStart={onNodeDragStart}
-      onNodeDrag={onNodeDrag}
-      onNodeDragStop={onNodeDragStop}
-      onDragOver={onDragOver}
-      onDrop={onDrop}
-      onPaneClick={onPaneClick}
-      defaultViewport={defaultViewport}
-      fitViewOptions={{ padding: 0.25 }}
-      minZoom={CANVAS_MIN_ZOOM}
-      maxZoom={CANVAS_MAX_ZOOM}
-      onlyRenderVisibleElements
-      zoomOnDoubleClick={false}
-      panOnScroll
-      selectionKeyCode="Control"
-      selectionMode={SelectionMode.Partial}
-      proOptions={{ hideAttribution: true }}
-      className="workflow-canvas"
+    <div
+      className="absolute bottom-0 right-0 top-0 z-0 transition-[left] duration-500"
+      style={{ left: "var(--mf-canvas-studio-sidebar-width, 80px)" }}
     >
+      <ReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onConnect={onConnect}
+        onConnectStart={onConnectStart}
+        onConnectEnd={onConnectEnd}
+        onSelectionChange={onSelectionChange}
+        onSelectionEnd={onSelectionEnd}
+        onNodeClick={onNodeClick}
+        onEdgeDoubleClick={onEdgeDoubleClick}
+        onNodeDragStart={onNodeDragStart}
+        onNodeDrag={onNodeDrag}
+        onNodeDragStop={onNodeDragStop}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+        onPaneClick={onPaneClick}
+        defaultViewport={defaultViewport}
+        fitViewOptions={{ padding: 0.25 }}
+        minZoom={CANVAS_MIN_ZOOM}
+        maxZoom={CANVAS_MAX_ZOOM}
+        onlyRenderVisibleElements
+        zoomOnDoubleClick={false}
+        panOnScroll
+        selectionKeyCode="Control"
+        selectionMode={SelectionMode.Partial}
+        proOptions={{ hideAttribution: true }}
+        className="h-full w-full workflow-canvas"
+      >
       <ViewportPortal>
         <div className="pointer-events-none absolute left-0 top-0 z-[390]">
           {groupViews.map(({ group, bounds }) => (
@@ -200,6 +204,7 @@ export function CanvasStage({
           className="mf-panel mf-canvas-minimap !bottom-[42px] !left-5 !h-[80px] !w-[142px] !overflow-hidden !rounded-md !border !border-white/15 !bg-[#17181b]/88"
         />
       ) : null}
-    </ReactFlow>
+      </ReactFlow>
+    </div>
   );
 }
