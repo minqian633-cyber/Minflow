@@ -4150,3 +4150,38 @@ Phase 8 验证结果：
 下一步：
 - 已获 Min 授权继续；下一轮进入 Phase 11W 前先检查工作区干净并创建保存点。
 - Phase 11W 建议候选：继续审计 `WorkflowCanvas.tsx` 约 1136 行。剩余明显职责主要是 model resolver helper、runner/Agent/shell props 接线和少量 glue code；model resolver 涉及 provider/model mapping，默认不碰。下一步优先做 closeout 风险审计，确认是否还有值得拆的真实职责块；如果只剩把 props 包起来、或者会碰 provider/API/model/history/selection/overlay 语义，就停止大拆并进入收尾报告。
+
+### Phase 11W - WorkflowCanvas Closeout Risk Audit
+
+状态：complete
+
+本阶段白名单：
+- `docs/workflow-canvas-refactor-status.md`
+
+完成结果：
+- 本阶段只做 closeout 风险审计，不修改运行时代码。
+- 重新审计 `WorkflowCanvas.tsx` 当前约 1136 行的剩余职责：
+  - 顶层 model resolver helper：`findApiSettingsDefaultModel`、`getReasoningModelId`、`getReasoningModelConfigId`、`getImageModelId`、`getImageModelConfigId`，位于 `WorkflowCanvas.tsx` 约 108-149 行。
+  - `WorkflowCanvasInner` 中主要剩余内容是 React Flow 状态入口、已抽离 hooks 的编排接线、runner 注入、Agent controller 注入、快捷键 / pane click 注入和 root JSX。
+  - root JSX 已经收敛为 `WorkflowRedrawProvider`、canvas root、`CanvasStage` 和 `CanvasOverlays`，不再直接承载大量内嵌 UI 子组件。
+- 审计判断：
+  - model resolver helper 是真实剩余逻辑，但属于 provider/model mapping 边界；按当前工作流默认禁止触碰，不应在普通瘦身 Phase 里顺手迁移。
+  - `CanvasStage` / `CanvasOverlays` 的 props 接线仍然较长，但属于 shell composition；继续把 props 包成 builder 或再套一层 hook，只会把复杂度藏起来，不会真正减少耦合。
+  - Agent controller 接线仍在 `WorkflowCanvas.tsx`，但当前工作不是 Agent 优化；继续拆会进入 Agent 行为 / action 注入边界，不适合作为默认低风险 Phase。
+  - history / selection / overlay / notice 已经受控迁移到对应 hooks 和 overlay 层；剩余使用点是 shell 调度入口，不能为了行数继续移动。
+- 结论：`WorkflowCanvas.tsx` 当前已从原始巨型文件进入 shell/orchestrator 形态。继续默认大拆的收益开始低于风险；后续应优先进入最终 closeout 报告，而不是继续按行数拆。
+- 未修改 Agent/provider/API route/model mapping/request payload semantics。
+- 未修改 history / undo / redo、selection、overlay 或 notice 行为语义。
+
+验证结果：
+- `rg -n "^function |^export default function|^  const .* = use|^  use[A-Z]" src\components\workflow\WorkflowCanvas.tsx` 确认剩余结构以 helper、hook orchestration 和 shell entry 为主。
+- `rg -n "model|Model|provider|API|api|history|selection|overlay|notice|Agent|agent" src\components\workflow\WorkflowCanvas.tsx` 确认剩余高风险关键词主要集中在 model resolver、Agent 注入、history/selection/notice shell 接线。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `git status --short` 仅包含本阶段文档变更后提交，提交后工作区干净。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-084542`，保留最近两个保存点。
+
+下一步：
+- 已获 Min 授权继续；下一轮建议进入 Phase 11X / Closeout Report。
+- Phase 11X 建议候选：生成最终收尾报告，列出 `WorkflowCanvas.tsx` 当前行数、各拆分目录职责、已完成 Phase / commit、完整验证结果、仍需人工检查点，以及“如果未来要继续拆，必须单独确认的高风险候选”：model resolver 迁移、Agent controller 注入迁移、整层 shell 文件重命名/搬迁。
