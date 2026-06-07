@@ -1,11 +1,13 @@
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsDefaultModel, type ApiSettingsTab } from "./api-settings-defaults";
+import type { ApiSettingsProviderProtocol } from "./api-settings-providers";
 import { normalizeApiSettingsBaseUrl, readApiSettingsFile, type ApiSettingsFile, type ApiSettingsStoredModel } from "./api-settings-store";
 
-export type ApiSettingsRuntimeSource = "model" | "global" | "env";
+export type ApiSettingsRuntimeSource = "provider" | "model" | "global" | "env";
 export type ApiSettingsRuntimeResolveFailureStatus = "missing_config" | "missing_model" | "unsupported";
 
 export type ApiSettingsRuntimeResolveInput = {
   capability: ApiSettingsTab;
+  providerId?: string;
   modelConfigId?: string;
   requestedModelId?: string;
   allowEnvFallback?: boolean;
@@ -15,7 +17,9 @@ export type ApiSettingsRuntimeConfig = {
   ok: true;
   source: ApiSettingsRuntimeSource;
   capability: ApiSettingsTab;
+  providerId?: string;
   modelConfigId?: string;
+  protocol: ApiSettingsProviderProtocol;
   modelId: string;
   baseUrl: string;
   apiKey: string;
@@ -165,6 +169,56 @@ function resolveEnvFallback(input: {
     ok: true,
     source: "env",
     capability: input.capability,
+    protocol: "openai",
+    modelId,
+    baseUrl,
+    apiKey,
+  };
+}
+
+function getProviderApiKey(settings: ApiSettingsFile, providerId: string) {
+  const credential = settings.providerCredentials[providerId];
+  if (!credential) return "";
+  if (providerId === "runninghub") return credential.apiKey.trim() || credential.walletApiKey.trim();
+  return credential.apiKey.trim();
+}
+
+function resolveProviderRuntimeConfig(input: {
+  settings: ApiSettingsFile;
+  capability: ApiSettingsTab;
+  providerId: string;
+  requestedModelId?: string;
+}): ApiSettingsRuntimeResolveResult | null {
+  const providerId = input.providerId.trim();
+  if (!providerId) return null;
+
+  const provider = input.settings.providers.find((item) => item.id === providerId && item.enabled !== false);
+  if (!provider) {
+    return {
+      ok: false,
+      status: "missing_model",
+      message: "找不到当前 API 平台。",
+    };
+  }
+
+  const modelId = normalizeModelId(input.requestedModelId) || provider.modelGroups[input.capability][0]?.trim() || "";
+  const baseUrl = normalizeApiSettingsBaseUrl(provider.baseUrl);
+  const apiKey = getProviderApiKey(input.settings, provider.id);
+
+  if (!modelId || !baseUrl || !apiKey) {
+    return {
+      ok: false,
+      status: "missing_config",
+      message: "当前 API 平台缺少 API 地址、API Key 或模型 ID。",
+    };
+  }
+
+  return {
+    ok: true,
+    source: "provider",
+    capability: input.capability,
+    providerId: provider.id,
+    protocol: provider.protocol,
     modelId,
     baseUrl,
     apiKey,
@@ -174,6 +228,17 @@ function resolveEnvFallback(input: {
 export async function resolveApiSettingsRuntimeConfig(
   input: ApiSettingsRuntimeResolveInput
 ): Promise<ApiSettingsRuntimeResolveResult> {
+  if (input.capability === "video" && input.providerId) {
+    const { settings } = await readApiSettingsFile();
+    const providerResolved = resolveProviderRuntimeConfig({
+      settings,
+      capability: input.capability,
+      providerId: input.providerId,
+      requestedModelId: input.requestedModelId,
+    });
+    if (providerResolved) return providerResolved;
+  }
+
   if (input.capability === "video") {
     return {
       ok: false,
@@ -184,6 +249,16 @@ export async function resolveApiSettingsRuntimeConfig(
 
   const { settings } = await readApiSettingsFile();
   const allowEnvFallback = input.allowEnvFallback !== false;
+  const providerResolved = input.providerId
+    ? resolveProviderRuntimeConfig({
+        settings,
+        capability: input.capability,
+        providerId: input.providerId,
+        requestedModelId: input.requestedModelId,
+      })
+    : null;
+  if (providerResolved) return providerResolved;
+
   const selectedModel = selectModel({
     settings,
     capability: input.capability,
@@ -217,6 +292,7 @@ export async function resolveApiSettingsRuntimeConfig(
       source: modelBaseUrl || modelApiKey ? "model" : "global",
       capability: input.capability,
       ...(selectedModel.modelConfigId ? { modelConfigId: selectedModel.modelConfigId } : {}),
+      protocol: "openai",
       modelId,
       baseUrl,
       apiKey,
@@ -243,6 +319,8 @@ export function toApiSettingsRuntimeDiagnostics(config: ApiSettingsRuntimeConfig
   return {
     apiSettingsSource: config.source,
     resolvedModelId: config.modelId,
+    protocol: config.protocol,
+    ...(config.providerId ? { providerId: config.providerId } : {}),
     ...(config.modelConfigId ? { modelConfigId: config.modelConfigId } : {}),
   };
 }

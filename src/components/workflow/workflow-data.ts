@@ -50,7 +50,7 @@ export const defaultImageParams: WorkflowImageParams = {
   sourceImageWidth: 0,
   sourceImageHeight: 0,
   aspectRatio: "1:1",
-  quality: "medium",
+  quality: "high",
   resolution: "1k",
   cameraControl: false,
   panorama: false,

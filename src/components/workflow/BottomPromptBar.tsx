@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ArrowUp, Camera, ChevronDown, Eye, FileText, ImageIcon, Layers3, LoaderCircle, Maximize2, Plus, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { useApiSettingsModelOptions, type WorkflowApiModelOption } from "./api-settings/use-api-settings-model-options";
 import { DETAIL_PAGE_STITCH_WORKFLOW_ROLE } from "./workflow-detail-page-template";
 import type { WorkflowCanvasNode, WorkflowImageParams, WorkflowNodeParams, WorkflowNodeReference, WorkflowTextParams } from "./workflow-types";
 
@@ -17,8 +18,6 @@ type BottomPromptBarProps = {
 
 const IMAGE_PROMPT_MIN_HEIGHT = 48;
 const IMAGE_PROMPT_MAX_HEIGHT = 280;
-const imageModels = ["gpt-image-2", "nano banana pro", "nano banana 2"];
-const textModels = ["全能语言模型G3", "Gemini 3.1 Pro", "品牌文案模型", "短视频脚本模型"];
 const aspectRatios = ["自适应", "1:1", "9:16", "16:9", "3:4", "4:3", "3:2", "2:3", "4:5", "5:4", "21:9"];
 const resolutions: WorkflowImageParams["resolution"][] = ["1k", "2k", "4k"];
 const qualityOptions: Array<{ value: WorkflowImageParams["quality"]; label: string }> = [
@@ -91,6 +90,28 @@ function ReferenceChip({
   );
 }
 
+function getOptionKey(option: WorkflowApiModelOption) {
+  return `${option.providerId ?? "legacy"}:${option.model}`;
+}
+
+function isGptImage2Model(model: string) {
+  const normalized = model.trim().toLowerCase().replace(/\s+/g, "-");
+  return normalized === "gpt-image-2" || normalized.startsWith("gpt-image-2-") || normalized.startsWith("gpt-image-2_");
+}
+
+function createLocalModelOption(
+  model: string,
+  capability: WorkflowApiModelOption["capability"],
+  providerId?: string
+): WorkflowApiModelOption {
+  return {
+    providerId,
+    model,
+    label: model,
+    capability,
+  };
+}
+
 export default function BottomPromptBar({
   selectedNode,
   onUpdateParams,
@@ -103,6 +124,7 @@ export default function BottomPromptBar({
   const isImage = selectedNode.data.kind === "image";
   const imageParams = selectedNode.data.params as WorkflowImageParams;
   const textParams = selectedNode.data.params as WorkflowTextParams;
+  const apiModelOptions = useApiSettingsModelOptions();
   const references = selectedNode.data.references ?? [];
   const isLongImageStitchNode = isImage && selectedNode.data.workflowRole === DETAIL_PAGE_STITCH_WORKFLOW_ROLE;
   const hasImageReference = references.some((reference) => reference.sourceNodeKind === "image");
@@ -114,9 +136,21 @@ export default function BottomPromptBar({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
   const isRunning = selectedNode.data.status === "running";
-  const selectedImageModel = imageModels.includes(imageParams.model) ? imageParams.model : "gpt-image-2";
-  const modelOptions = isImage ? imageModels : textModels;
-  const selectedModel = isImage ? selectedImageModel : textParams.model;
+  const selectedProviderId = isImage ? imageParams.providerId : textParams.providerId;
+  const selectedRawModel = (isImage ? imageParams.model : textParams.model) || (isImage ? "gpt-image-2" : "全能语言模型G3");
+  const modelOptions = useMemo(() => {
+    const sourceOptions = isImage ? apiModelOptions.imageModels : apiModelOptions.textModels;
+    const hasSelected = sourceOptions.some((option) => option.model === selectedRawModel && (option.providerId ?? "") === (selectedProviderId ?? ""));
+    if (hasSelected) return sourceOptions;
+    if (isImage) return sourceOptions;
+    return [createLocalModelOption(selectedRawModel, "chat", selectedProviderId), ...sourceOptions];
+  }, [apiModelOptions.imageModels, apiModelOptions.textModels, isImage, selectedProviderId, selectedRawModel]);
+  const selectedOption =
+    modelOptions.find((option) => option.model === selectedRawModel && (option.providerId ?? "") === (selectedProviderId ?? "")) ??
+    modelOptions.find((option) => option.model === selectedRawModel) ??
+    modelOptions[0];
+  const selectedModel = selectedOption?.label ?? selectedRawModel;
+  const supportsImageQualityControl = isImage && isGptImage2Model(selectedRawModel);
   const qualityLabel = qualityOptions.find((option) => option.value === imageParams.quality)?.label ?? "中";
   const imageCountLabel = imageCountOptions.find((option) => option.value === imageParams.multiplier)?.label ?? "1张";
   const imagePromptHeight = clampImagePromptHeight(imageParams.promptBoxHeight);
@@ -139,10 +173,23 @@ export default function BottomPromptBar({
   const updateImageSettings = (params: Partial<WorkflowImageParams>) => {
     onUpdateParams(params);
   };
-  const updateModel = (model: string) => {
-    onUpdateParams({ model });
+  const updateModel = (option: WorkflowApiModelOption) => {
+    onUpdateParams({ model: option.model, providerId: option.providerId });
     setModelOpen(false);
   };
+
+  useEffect(() => {
+    if (!isImage || !apiModelOptions.loaded) return;
+    const hasSelectedImageModel = apiModelOptions.imageModels.some(
+      (option) => option.model === selectedRawModel && (option.providerId ?? "") === (selectedProviderId ?? "")
+    );
+    if (hasSelectedImageModel) return;
+
+    const firstAvailableModel = apiModelOptions.imageModels[0];
+    if (!firstAvailableModel) return;
+    onUpdateParams({ model: firstAvailableModel.model, providerId: firstAvailableModel.providerId });
+  }, [apiModelOptions.imageModels, apiModelOptions.loaded, isImage, onUpdateParams, selectedProviderId, selectedRawModel]);
+
   const startImagePromptResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (!isImage) return;
 
@@ -354,18 +401,18 @@ export default function BottomPromptBar({
           </button>
           {modelOpen ? (
             <div className="absolute bottom-[calc(100%+8px)] left-0 z-40 min-w-full overflow-hidden rounded-xl border border-white/10 bg-[#242424]/98 py-1 text-sm font-semibold text-zinc-300 shadow-[0_20px_60px_rgba(0,0,0,0.45)] backdrop-blur-xl" role="listbox">
-              {modelOptions.map((model) => (
+              {modelOptions.map((option) => (
                 <button
-                  key={model}
+                  key={getOptionKey(option)}
                   type="button"
-                  onClick={() => updateModel(model)}
+                  onClick={() => updateModel(option)}
                   className={`block w-full whitespace-nowrap px-3 py-2 text-left transition ${
-                    selectedModel === model ? "bg-white/12 text-white" : "hover:bg-white/8 hover:text-white"
+                    getOptionKey(selectedOption ?? option) === getOptionKey(option) ? "bg-white/12 text-white" : "hover:bg-white/8 hover:text-white"
                   }`}
                   role="option"
-                  aria-selected={selectedModel === model}
+                  aria-selected={getOptionKey(selectedOption ?? option) === getOptionKey(option)}
                 >
-                  {model}
+                  {option.label}
                 </button>
               ))}
             </div>
@@ -417,15 +464,23 @@ export default function BottomPromptBar({
                       </button>
                     ))}
                   </div>
-                  <div className="mb-3 mt-4 text-sm font-semibold text-zinc-400">图像质量</div>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className={`mb-3 mt-4 text-sm font-semibold ${supportsImageQualityControl ? "text-zinc-400" : "text-zinc-600"}`}>图像质量</div>
+                  <div className={`grid grid-cols-3 gap-2 ${supportsImageQualityControl ? "" : "opacity-60"}`}>
                     {qualityOptions.map((option) => (
                       <button
                         key={option.value}
                         type="button"
+                        disabled={!supportsImageQualityControl}
+                        title={supportsImageQualityControl ? undefined : "当前模型不使用图像质量参数"}
                         onClick={() => updateImageSettings({ quality: option.value })}
                         className={`rounded-lg border px-4 py-2 text-sm font-semibold ${
-                          imageParams.quality === option.value ? "border-white/70 bg-white/12 text-white" : "border-white/10 bg-white/[0.03] text-zinc-500 hover:bg-white/8 hover:text-zinc-200"
+                          !supportsImageQualityControl
+                            ? imageParams.quality === option.value
+                              ? "cursor-not-allowed border-white/15 bg-white/[0.04] text-zinc-500"
+                              : "cursor-not-allowed border-white/8 bg-white/[0.02] text-zinc-600"
+                            : imageParams.quality === option.value
+                              ? "border-white/70 bg-white/12 text-white"
+                              : "border-white/10 bg-white/[0.03] text-zinc-500 hover:bg-white/8 hover:text-zinc-200"
                         }`}
                       >
                         {option.label}

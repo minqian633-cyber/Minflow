@@ -146,9 +146,11 @@ function SidebarFooterButton({
 export function CanvasStudioSidebar({
   theme,
   onToggleTheme,
+  onOpenApiSettings,
 }: {
   theme: WorkflowTheme;
   onToggleTheme: () => void;
+  onOpenApiSettings: () => void;
 }) {
   const sidebarRef = useRef<HTMLElement | null>(null);
   const [pinned, setPinned] = useState(false);
@@ -163,12 +165,12 @@ export function CanvasStudioSidebar({
   ];
 
   useEffect(() => {
-    const restoreStoredState = window.requestAnimationFrame(() => {
+    const restoreStoredState = window.setTimeout(() => {
       setPinned(readStoredBoolean(PINNED_STORAGE_KEY));
       setLocalCollapsed(readStoredBoolean(LOCAL_COLLAPSED_STORAGE_KEY));
-    });
+    }, 0);
 
-    return () => window.cancelAnimationFrame(restoreStoredState);
+    return () => window.clearTimeout(restoreStoredState);
   }, []);
 
   useEffect(() => {
@@ -295,6 +297,11 @@ export function CanvasStudioSidebar({
             onSelect={(id) => {
               if (id === "theme") {
                 onToggleTheme();
+                return;
+              }
+              if (id === "api-settings") {
+                setActiveItem(id);
+                onOpenApiSettings();
                 return;
               }
               setActiveItem(id);

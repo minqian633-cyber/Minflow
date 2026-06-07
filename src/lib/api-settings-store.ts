@@ -1,6 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { normalizeApiSettingsProviderCredentials, type ApiSettingsProviderCredentials } from "./api-settings-credentials";
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsTab } from "./api-settings-defaults";
+import { createDefaultApiSettingsProviders, normalizeApiSettingsProviders, type ApiSettingsProvider } from "./api-settings-providers";
 import { getMinflowDataRoot } from "./minflow-data-root";
 
 export type ApiSettingsStoredModel = {
@@ -18,6 +20,8 @@ export type ApiSettingsFile = {
   };
   selectedModelIds: Record<ApiSettingsTab, string>;
   models: Record<ApiSettingsTab, Record<string, ApiSettingsStoredModel>>;
+  providers: ApiSettingsProvider[];
+  providerCredentials: ApiSettingsProviderCredentials;
   updatedAt: string;
 };
 
@@ -58,7 +62,7 @@ function createEmptyModelsByTab(): Record<ApiSettingsTab, Record<string, ApiSett
 }
 
 export function createEmptyApiSettings(): ApiSettingsFile {
-  return {
+  const settings: ApiSettingsFile = {
     version: API_SETTINGS_VERSION,
     global: {
       baseUrl: "",
@@ -70,7 +74,17 @@ export function createEmptyApiSettings(): ApiSettingsFile {
       video: "",
     },
     models: createEmptyModelsByTab(),
+    providers: [],
+    providerCredentials: {},
     updatedAt: "",
+  };
+
+  return {
+    ...settings,
+    providers: createDefaultApiSettingsProviders({
+      global: settings.global,
+      models: settings.models,
+    }),
   };
 }
 
@@ -141,7 +155,7 @@ export function normalizeApiSettings(value: unknown): ApiSettingsFile {
   const source = isPlainObject(value) ? value : {};
   const globalSource = isPlainObject(source.global) ? source.global : {};
   const selectedModelIdsSource = isPlainObject(source.selectedModelIds) ? source.selectedModelIds : {};
-  const settings: ApiSettingsFile = {
+  const settingsWithoutProviders: ApiSettingsFile = {
     version: API_SETTINGS_VERSION,
     global: {
       baseUrl: normalizeApiSettingsBaseUrl(readString(globalSource.baseUrl)),
@@ -153,10 +167,24 @@ export function normalizeApiSettings(value: unknown): ApiSettingsFile {
       video: readString(selectedModelIdsSource.video),
     },
     models: normalizeModels(source.models),
+    providers: [],
+    providerCredentials: {},
     updatedAt: readString(source.updatedAt),
   };
+  const settings = ensureDefaultModelIds(settingsWithoutProviders);
+  const providers = normalizeApiSettingsProviders(source.providers, {
+    global: settings.global,
+    models: settings.models,
+  });
 
-  return ensureDefaultModelIds(settings);
+  return {
+    ...settings,
+    providers,
+    providerCredentials: normalizeApiSettingsProviderCredentials(
+      source.providerCredentials,
+      providers.map((provider) => provider.id)
+    ),
+  };
 }
 
 export function resolveApiSettingsModelForTest(input: {

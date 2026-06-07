@@ -258,8 +258,9 @@ export function useImageGenerationRunner({
       try {
         const { requestParams } = buildImageGenerationCommandRequestParams({
           imageParams,
-          model: getImageModelId(imageParams.model),
-          modelConfigId: getImageModelConfigId(imageParams.model),
+          model: imageParams.providerId ? imageParams.model : getImageModelId(imageParams.model),
+          providerId: imageParams.providerId,
+          modelConfigId: imageParams.providerId ? undefined : getImageModelConfigId(imageParams.model),
         });
         const { successPayload } = await executeImageGenerationCommand({
           activeCanvasId,

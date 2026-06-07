@@ -196,17 +196,19 @@ export type ImageGenerationApiRequestBody = {
   count: number;
   imageUrls: string[];
   model: string;
+  providerId?: string;
   modelConfigId?: string;
 };
 
 export type ImageGenerationCommandRequestParams = Pick<
   ImageGenerationApiRequestBody,
-  "ratio" | "resolution" | "quality" | "count" | "model" | "modelConfigId"
+  "ratio" | "resolution" | "quality" | "count" | "model" | "providerId" | "modelConfigId"
 >;
 
 export type ImageGenerationCommandRequestParamsInput = {
   imageParams: Pick<WorkflowImageParams, "aspectRatio" | "resolution" | "quality" | "multiplier">;
   model: string;
+  providerId?: string;
   modelConfigId?: string;
 };
 
@@ -244,6 +246,7 @@ export type ImageGenerationCommandExecutionInput = {
   quality: WorkflowImageParams["quality"];
   count: number;
   model: string;
+  providerId?: string;
   modelConfigId?: string;
   abortSignal?: AbortSignal;
   throwIfCancelled?: () => void;
@@ -886,6 +889,7 @@ export function buildImageGenerationCommandRequestParams(
     quality: input.imageParams.quality,
     count: getImageGenerationCommandCountForRequest(input.imageParams.multiplier),
     model: input.model,
+    providerId: input.providerId,
     modelConfigId: input.modelConfigId,
   };
 
@@ -1198,6 +1202,7 @@ export async function executeImageGenerationCommand(
       count: input.count,
       imageUrls: modelImageUrls,
       model: input.model,
+      providerId: input.providerId,
       modelConfigId: input.modelConfigId,
     },
     { signal: input.abortSignal }

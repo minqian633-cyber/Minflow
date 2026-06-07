@@ -73,6 +73,7 @@ export type WorkflowNodeRunHistoryEntry = {
 export type WorkflowTextParams = {
   prompt: string;
   model: string;
+  providerId?: string;
   mode: "script" | "video" | "reverse-prompt";
   textBoxWidth?: number;
   textBoxHeight?: number;
@@ -81,6 +82,7 @@ export type WorkflowTextParams = {
 export type WorkflowImageParams = {
   prompt: string;
   model: string;
+  providerId?: string;
   sourceKind?: "asset" | "history" | "upload" | "generated";
   sourceId?: string;
   sourceLabel?: string;

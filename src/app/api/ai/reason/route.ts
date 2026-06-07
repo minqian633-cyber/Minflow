@@ -394,6 +394,7 @@ export async function POST(request: NextRequest) {
       ? [imageUrl]
       : [];
   const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
+  const providerId = typeof body.providerId === "string" && body.providerId.trim() ? body.providerId.trim() : undefined;
   const modelConfigId = typeof body.modelConfigId === "string" && body.modelConfigId.trim() ? body.modelConfigId.trim() : undefined;
   const messages = Array.isArray(body.messages) ? body.messages : undefined;
   const debugRequested = body.debug === true;
@@ -466,6 +467,7 @@ export async function POST(request: NextRequest) {
       : undefined;
     const runtimeConfig = await resolveApiSettingsRuntimeConfig({
       capability: "chat",
+      providerId,
       modelConfigId,
       requestedModelId: requestedModelForResolver,
       allowEnvFallback: true,

@@ -192,6 +192,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [imageContextMenu, setImageContextMenu] = useState<ImageContextMenuState | null>(null);
   const [nodeImagePreview, setNodeImagePreview] = useState<NodeImagePreviewState | null>(null);
   const [workflowName, setWorkflowName] = useState("Untitled");
+  const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
   const { notice, showNotice } = useCanvasNotice();
   const {
     canvasRootRef, workflowIdRef, pendingCodexReferenceNodeIdsRef, codexGenerationBeforeSnapshotByPlaceholderRef,
@@ -1024,6 +1025,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           onCreateProject: createNewProjectFromCanvas,
           onDeleteProject: deleteCurrentProject,
           canDeleteProject: Boolean(projectId),
+          apiSettingsOpen,
+          onCloseApiSettings: () => setApiSettingsOpen(false),
         }}
         leftDockProps={{
           activeModal,
@@ -1033,6 +1036,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         studioSidebarProps={{
           theme,
           onToggleTheme: toggleTheme,
+          onOpenApiSettings: () => setApiSettingsOpen(true),
         }}
         controlsProps={{
           edgeFlowEnabled,

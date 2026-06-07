@@ -234,8 +234,9 @@ export function useImageRedrawRunner({
         const { requestParams } = buildRedrawCommandRequestParams({
           sourceImageParams: imageParams,
           redrawMultiplier,
-          model: getImageModelId(imageParams.model),
-          modelConfigId: getImageModelConfigId(imageParams.model),
+          model: imageParams.providerId ? imageParams.model : getImageModelId(imageParams.model),
+          providerId: imageParams.providerId,
+          modelConfigId: imageParams.providerId ? undefined : getImageModelConfigId(imageParams.model),
         });
         const { operation: successOperation } = await executeRedrawCommand({
           activeCanvasId,

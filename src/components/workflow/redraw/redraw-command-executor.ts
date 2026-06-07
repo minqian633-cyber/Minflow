@@ -220,6 +220,7 @@ export type RedrawApiRequestBody = {
   lockUnmaskedPixels: boolean;
   pixelLockSourceImageUrl?: string;
   model: string;
+  providerId?: string;
   modelConfigId?: string;
 };
 
@@ -276,13 +277,14 @@ export type RedrawCommandResultNodePositionResult = {
 
 export type RedrawCommandRequestParams = Pick<
   RedrawApiRequestBody,
-  "ratio" | "resolution" | "quality" | "count" | "model" | "modelConfigId"
+  "ratio" | "resolution" | "quality" | "count" | "model" | "providerId" | "modelConfigId"
 >;
 
 export type RedrawCommandRequestParamsInput = {
   sourceImageParams: Pick<WorkflowImageParams, "aspectRatio" | "resolution" | "quality">;
   redrawMultiplier: string;
   model: string;
+  providerId?: string;
   modelConfigId?: string;
 };
 
@@ -325,6 +327,7 @@ export type RedrawCommandExecutionInput = {
   resolution: WorkflowImageParams["resolution"];
   count: number;
   model: string;
+  providerId?: string;
   modelConfigId?: string;
   adapters: {
     modelImageAdapter: RedrawModelImageAdapter;
@@ -881,6 +884,7 @@ export function buildRedrawCommandRequestParams(
     quality: input.sourceImageParams.quality,
     count: getRedrawCommandCountForRequest(input.redrawMultiplier),
     model: input.model,
+    providerId: input.providerId,
     modelConfigId: input.modelConfigId,
   };
 
@@ -1023,6 +1027,7 @@ export async function executeRedrawCommand(
     lockUnmaskedPixels: input.lockUnmaskedPixels,
     pixelLockSourceImageUrl,
     model: input.model,
+    providerId: input.providerId,
     modelConfigId: input.modelConfigId,
   });
   const generatedImages = normalizeGeneratedImages(payload);

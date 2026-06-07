@@ -87,8 +87,9 @@ export function useVisualReverseRunner({
           body: JSON.stringify({
             prompt: instruction,
             imageUrls: modelImageUrls,
-            model: getReasoningModelId(textParams.model),
-            modelConfigId: getReasoningModelConfigId(textParams.model),
+            model: textParams.providerId ? textParams.model : getReasoningModelId(textParams.model),
+            providerId: textParams.providerId,
+            modelConfigId: textParams.providerId ? undefined : getReasoningModelConfigId(textParams.model),
             agentToolCall: true,
             mock: process.env.NEXT_PUBLIC_MINFLOW_WORKFLOW_AGENT_MOCK_AI === "true",
           }),

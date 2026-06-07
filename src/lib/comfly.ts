@@ -41,6 +41,8 @@ export interface GeneratedImage {
 export interface GenerateImageInput {
   prompt: string;
   size?: string;
+  aspectRatio?: string;
+  imageSize?: string;
   quality?: "low" | "medium" | "high";
   count?: number;
   model?: string;
@@ -127,7 +129,7 @@ export function getComflyConfig() {
   return { baseUrl, apiKey, imageModel, reasoningModel };
 }
 
-type ComflyProviderConfig = Pick<ApiSettingsRuntimeConfig, "baseUrl" | "apiKey">;
+type ComflyProviderConfig = Pick<ApiSettingsRuntimeConfig, "baseUrl" | "apiKey"> & { protocol?: ApiSettingsRuntimeConfig["protocol"] };
 export type ComflyRuntimeConfig = ApiSettingsRuntimeConfig;
 type ComflyRequestOptions = {
   timeoutMs?: number;
@@ -468,6 +470,57 @@ function parseImageDataUrl(url: string, index: number) {
   };
 }
 
+async function comflyPostAbsolute(url: string, body: ComflyJson, headers: Record<string, string>, options?: ComflyRequestOptions) {
+  const timeoutMs =
+    typeof options?.timeoutMs === "number" && Number.isFinite(options.timeoutMs)
+      ? Math.max(1, Math.floor(options.timeoutMs))
+      : null;
+  const effectiveTimeoutMs = timeoutMs ?? 0;
+  const controller = timeoutMs ? new AbortController() : null;
+  const timeoutId = controller
+    ? setTimeout(() => {
+        controller.abort(new ComflyRequestTimeoutError({ path: url, timeoutMs: effectiveTimeoutMs }));
+      }, effectiveTimeoutMs)
+    : null;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: controller?.signal,
+    });
+  } catch (error) {
+    if (controller?.signal.aborted) {
+      const reason = controller.signal.reason;
+      if (reason instanceof Error) throw reason;
+      if (timeoutMs) throw new ComflyRequestTimeoutError({ path: url, timeoutMs: effectiveTimeoutMs });
+    }
+    throw error;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+
+  const payload = await parseResponse(response);
+  if (!response.ok) {
+    const details = extractErrorDetails(payload);
+    throw new ComflyApiError({
+      status: response.status,
+      message: details.message,
+      code: details.code,
+      type: details.type,
+      param: details.param,
+      payload,
+    });
+  }
+
+  return payload;
+}
+
 function isPathInsideDirectory(root: string, targetPath: string) {
   const relativePath = relative(root, targetPath);
   return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
@@ -538,6 +591,311 @@ function extractGeneratedImages(payload: ComflyJson) {
   return images;
 }
 
+const geminiAspectRatios = new Set(["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9", "9:21"]);
+
+function normalizeGeminiAspectRatio(value: string | undefined) {
+  const ratio = value?.trim();
+  return ratio && geminiAspectRatios.has(ratio) ? ratio : "1:1";
+}
+
+function normalizeGeminiImageSize(value: string | undefined) {
+  const imageSize = value?.trim().toUpperCase();
+  return imageSize === "2K" || imageSize === "4K" ? imageSize : "1K";
+}
+
+function isComflyRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseImageSizePair(value: string | undefined) {
+  const match = value?.trim().match(/^(\d+)\s*[xX*]\s*(\d+)$/);
+  if (!match) return null;
+
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+
+  return {
+    width: Math.floor(width),
+    height: Math.floor(height),
+  };
+}
+
+function createImageLayout(input: Pick<GenerateImageInput, "size" | "aspectRatio" | "imageSize">) {
+  const size = parseImageSizePair(input.size);
+  const aspectRatio = normalizeGeminiAspectRatio(input.aspectRatio);
+  const imageSize = normalizeGeminiImageSize(input.imageSize);
+
+  return {
+    width: size?.width,
+    height: size?.height,
+    aspectRatio,
+    imageSize,
+    imageSizeLower: imageSize.toLowerCase(),
+  };
+}
+
+function promptWithLayoutInstruction(
+  prompt: string,
+  layout: ReturnType<typeof createImageLayout>
+) {
+  const cleanPrompt = prompt.trim();
+  const instructions: string[] = [];
+
+  if (layout.aspectRatio) instructions.push(`Use aspect ratio ${layout.aspectRatio}.`);
+  if (layout.width && layout.height) instructions.push(`Target canvas size ${layout.width}x${layout.height} pixels.`);
+  if (layout.imageSize) instructions.push(`Target resolution ${layout.imageSize}.`);
+  if (instructions.length === 0) return cleanPrompt;
+
+  return `${cleanPrompt}\n\nImage generation constraints: ${instructions.join(" ")} Do not change the requested orientation or crop to a square.`;
+}
+
+function isOpenAiChatImageModel(model: string | undefined) {
+  const normalized = model?.trim().toLowerCase() ?? "";
+  return normalized.includes("banana") || (normalized.includes("gemini") && normalized.includes("image"));
+}
+
+function shouldUseOpenAiChatImagePayload(config: ApiSettingsRuntimeConfig, model: string) {
+  return config.protocol !== "gemini" && isOpenAiChatImageModel(model);
+}
+
+function applyImageLayoutPayloadFields(body: ComflyJson, layout: ReturnType<typeof createImageLayout>) {
+  if (layout.width && layout.height) {
+    body.size = `${layout.width}x${layout.height}`;
+    body.width = layout.width;
+    body.height = layout.height;
+    body.image_size_pixels = `${layout.width}x${layout.height}`;
+    body.imageSizePixels = { width: layout.width, height: layout.height };
+  }
+
+  if (layout.aspectRatio) {
+    body.aspect_ratio = layout.aspectRatio;
+    body.ratio = layout.aspectRatio;
+    body.aspectRatio = layout.aspectRatio;
+  }
+
+  if (layout.imageSizeLower) {
+    body.resolution = layout.imageSizeLower;
+    body.resolution_label = layout.imageSize;
+    body.image_size = layout.imageSize;
+    body.imageSize = layout.imageSize;
+  }
+
+  if (layout.aspectRatio || layout.imageSize) {
+    const imageConfig: ComflyJson = {};
+    if (layout.aspectRatio) imageConfig.aspectRatio = layout.aspectRatio;
+    if (layout.imageSize) imageConfig.imageSize = layout.imageSize;
+    body.imageConfig = imageConfig;
+    body.image_config = imageConfig;
+    body.generationConfig = {
+      responseModalities: ["TEXT", "IMAGE"],
+      imageConfig,
+    };
+    body.generation_config = {
+      response_modalities: ["TEXT", "IMAGE"],
+      image_config: imageConfig,
+    };
+  }
+}
+
+function createGeminiGeneratedImage(data: string, mimeType: string | undefined): GeneratedImage | null {
+  const imageData = data.trim();
+  if (!imageData) return null;
+
+  return {
+    url: /^https?:\/\//i.test(imageData) || imageData.startsWith("data:")
+      ? imageData
+      : `data:${mimeType || "image/png"};base64,${imageData.replace(/\s/g, "")}`,
+  };
+}
+
+function uniqueGeneratedImages(images: GeneratedImage[]) {
+  const seen = new Set<string>();
+  return images.filter((image) => {
+    const url = image.url.trim();
+    if (!url || seen.has(url)) return false;
+    seen.add(url);
+    return true;
+  });
+}
+
+function geminiGenerateContentUrl(config: ComflyProviderConfig, model: string) {
+  const baseUrl = config.baseUrl.replace(/\/+$/, "");
+  const modelPath = `models/${encodeURIComponent(model)}`;
+  if (/\/v1beta$/i.test(baseUrl)) return `${baseUrl}/${modelPath}:generateContent`;
+  return `${baseUrl}/v1beta/${modelPath}:generateContent`;
+}
+
+function createGeminiAuthHeaders(config: ComflyProviderConfig): Record<string, string> {
+  if (/generativelanguage\.googleapis\.com/i.test(config.baseUrl)) {
+    return { "x-goog-api-key": config.apiKey };
+  }
+
+  return { Authorization: `Bearer ${config.apiKey}` };
+}
+
+async function createGeminiImageParts(prompt: string, imageUrls: string[]) {
+  const parts: ComflyJson[] = [{ text: prompt }];
+  const imageFiles = await Promise.all(imageUrls.map((url, index) => imageUrlToBlob(url, index)));
+
+  for (const image of imageFiles) {
+    const bytes = Buffer.from(await image.blob.arrayBuffer()).toString("base64");
+    parts.push({
+      inlineData: {
+        mimeType: image.blob.type || "image/png",
+        data: bytes,
+      },
+    });
+  }
+
+  return parts;
+}
+
+function extractGeminiImagesFromRecord(record: Record<string, unknown>) {
+  const images: GeneratedImage[] = [];
+  const inlineData = record.inlineData ?? record.inline_data;
+  const inlineRecord = inlineData && typeof inlineData === "object" ? (inlineData as Record<string, unknown>) : {};
+  const data = inlineRecord.data;
+  const mimeType =
+    typeof inlineRecord.mimeType === "string"
+      ? inlineRecord.mimeType
+      : typeof inlineRecord.mime_type === "string"
+        ? inlineRecord.mime_type
+        : "image/png";
+
+  if (typeof data === "string") {
+    const image = createGeminiGeneratedImage(data, mimeType);
+    if (image) images.push(image);
+  }
+
+  const fileData = record.fileData ?? record.file_data;
+  const fileRecord = fileData && typeof fileData === "object" ? (fileData as Record<string, unknown>) : {};
+  const fileUri = fileRecord.fileUri ?? fileRecord.file_uri;
+  if (typeof fileUri === "string" && fileUri.trim()) {
+    images.push({ url: fileUri.trim() });
+  }
+
+  return images;
+}
+
+function toStringList(value: unknown) {
+  if (typeof value === "string") return [value];
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+function extractFlattenedGeminiGeneratedImages(payload: ComflyJson) {
+  const dataList = toStringList(payload["candidates[].content.parts[].inlineData.data"]);
+  if (dataList.length === 0) return [];
+
+  const mimeList = toStringList(payload["candidates[].content.parts[].inlineData.mimeType"]);
+  return dataList.flatMap((data, index) => {
+    const image = createGeminiGeneratedImage(data, mimeList[index] ?? mimeList[0] ?? "image/png");
+    return image ? [image] : [];
+  });
+}
+
+function extractRecursiveGeminiGeneratedImages(value: unknown, depth = 0): GeneratedImage[] {
+  if (depth > 8 || !value || typeof value !== "object") return [];
+
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => extractRecursiveGeminiGeneratedImages(item, depth + 1));
+  }
+
+  const record = value as Record<string, unknown>;
+  const directImages = extractGeminiImagesFromRecord(record);
+  const nestedImages = Object.values(record).flatMap((item) => extractRecursiveGeminiGeneratedImages(item, depth + 1));
+  return directImages.concat(nestedImages);
+}
+
+function extractGeminiGeneratedImages(payload: ComflyJson) {
+  const candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
+  const images: GeneratedImage[] = [];
+
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== "object") continue;
+    const content = (candidate as { content?: unknown }).content;
+    if (!content || typeof content !== "object") continue;
+    const parts = Array.isArray((content as { parts?: unknown }).parts) ? (content as { parts: unknown[] }).parts : [];
+
+    for (const part of parts) {
+      if (!part || typeof part !== "object") continue;
+      images.push(...extractGeminiImagesFromRecord(part as Record<string, unknown>));
+    }
+  }
+
+  if (images.length) return uniqueGeneratedImages(images);
+
+  const flattenedImages = extractFlattenedGeminiGeneratedImages(payload);
+  if (flattenedImages.length) return uniqueGeneratedImages(flattenedImages);
+
+  const recursiveImages = extractRecursiveGeminiGeneratedImages(payload);
+  if (recursiveImages.length) return uniqueGeneratedImages(recursiveImages);
+
+  return extractGeneratedImages(payload);
+}
+
+async function generateGeminiImage(input: GenerateImageInput & { runtimeConfig: ApiSettingsRuntimeConfig; imageUrls?: string[] }) {
+  const model = input.runtimeConfig.modelId;
+  const imageUrls = prepareComflyImageUrlsForRequest(input.imageUrls);
+  const layout = createImageLayout(input);
+  const prompt = promptWithLayoutInstruction(input.prompt, layout);
+  const body: ComflyJson = {
+    contents: [
+      {
+        role: "user",
+        parts: await createGeminiImageParts(prompt, imageUrls),
+      },
+    ],
+    generationConfig: {
+      responseModalities: ["TEXT", "IMAGE"],
+      temperature: 1.0,
+      topP: 0.95,
+      maxOutputTokens: 8192,
+      imageConfig: {
+        aspectRatio: layout.aspectRatio,
+        imageSize: layout.imageSize,
+      },
+    },
+  };
+
+  if (process.env.NODE_ENV === "development") {
+    console.info("[image-debug] gemini image request", {
+      model,
+      aspectRatio: layout.aspectRatio,
+      imageSize: layout.imageSize,
+      size: input.size,
+      targetWidth: layout.width,
+      targetHeight: layout.height,
+      promptLength: prompt.length,
+      imageUrlsLength: imageUrls.length,
+      imageUrlsSummary: imageUrls.map(summarizeImageUrl),
+    });
+  }
+
+  const payload = await comflyPostAbsolute(
+    geminiGenerateContentUrl(input.runtimeConfig, model),
+    body,
+    createGeminiAuthHeaders(input.runtimeConfig),
+    {
+      timeoutMs: input.timeoutMs ?? DEFAULT_COMFLY_IMAGE_TIMEOUT_MS,
+      runtimeConfig: input.runtimeConfig,
+    }
+  );
+
+  const images = extractGeminiGeneratedImages(payload);
+  if (images.length === 0) {
+    console.warn("[image-debug] gemini image response returned no usable image", {
+      model,
+      payloadKeys: Object.keys(payload).slice(0, 12),
+      hasCandidates: Array.isArray(payload.candidates),
+    });
+    throw new Error("Gemini 上游没有返回可用图片，请检查当前模型、比例和尺寸是否被这个 API 支持。");
+  }
+
+  return { images, raw: payload };
+}
+
 export async function generateImageWithEdit(input: GenerateImageInput) {
   const imageUrls = prepareComflyImageUrlsForRequest(input.imageUrls);
 
@@ -551,6 +909,10 @@ export async function generateImageWithEdit(input: GenerateImageInput) {
     modelConfigId: input.modelConfigId,
     runtimeConfig: input.runtimeConfig,
   });
+  if (runtimeConfig.protocol === "gemini" && !input.maskDataUrl) {
+    return generateGeminiImage({ ...input, runtimeConfig, imageUrls });
+  }
+
   const model = runtimeConfig.modelId;
   const formData = new FormData();
   formData.set("model", model);
@@ -590,6 +952,93 @@ export async function generateImageWithEdit(input: GenerateImageInput) {
   return { images: extractGeneratedImages(payload), raw: payload };
 }
 
+function unwrapCompatImagePayload(payload: ComflyJson): ComflyJson {
+  const data = payload.data;
+  if (isComflyRecord(data) && ("choices" in data || "data" in data || "result" in data)) {
+    return data;
+  }
+
+  return payload;
+}
+
+function extractImageFromTextValue(value: unknown): GeneratedImage | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!text) return null;
+
+  const dataMatch = text.match(/data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\r\n]+)/);
+  if (dataMatch) {
+    return {
+      url: `data:${dataMatch[1]};base64,${dataMatch[2].replace(/\s/g, "")}`,
+    };
+  }
+
+  const markdownMatch = text.match(/!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/);
+  if (markdownMatch) return { url: markdownMatch[1] };
+
+  if (/^https?:\/\//i.test(text) || text.startsWith("data:image/")) return { url: text };
+
+  return null;
+}
+
+function extractChatImageFromPart(value: unknown): GeneratedImage | null {
+  if (!isComflyRecord(value)) return null;
+
+  for (const key of ["image_url", "input_image", "image"]) {
+    const candidate = value[key];
+    if (isComflyRecord(candidate)) {
+      const image = extractImageFromTextValue(candidate.url ?? candidate.image_url ?? candidate.data ?? candidate.b64_json);
+      if (image) return image;
+    } else {
+      const image = extractImageFromTextValue(candidate);
+      if (image) return image;
+    }
+  }
+
+  return extractImageFromTextValue(value.url ?? value.b64_json ?? value.data ?? value.text ?? value.content);
+}
+
+function extractChatGeneratedImages(payload: ComflyJson) {
+  const source = unwrapCompatImagePayload(payload);
+  const images: GeneratedImage[] = [];
+  const choices = Array.isArray(source.choices) ? source.choices : [];
+
+  for (const choice of choices) {
+    if (!isComflyRecord(choice)) continue;
+    const message = isComflyRecord(choice.message)
+      ? choice.message
+      : isComflyRecord(choice.delta)
+        ? choice.delta
+        : {};
+    const revisedPrompt = typeof message.revised_prompt === "string" ? message.revised_prompt : undefined;
+
+    for (const key of ["images", "image_urls", "attachments"]) {
+      const list = message[key];
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const image = extractChatImageFromPart(item);
+        if (image) images.push({ ...image, revisedPrompt });
+      }
+    }
+
+    const content = message.content;
+    if (Array.isArray(content)) {
+      for (const item of content) {
+        const image = extractChatImageFromPart(item);
+        if (image) images.push({ ...image, revisedPrompt });
+      }
+    } else {
+      const image = extractImageFromTextValue(content);
+      if (image) images.push({ ...image, revisedPrompt });
+    }
+
+    const directImage = extractImageFromTextValue(message.url ?? message.b64_json ?? message.data);
+    if (directImage) images.push({ ...directImage, revisedPrompt });
+  }
+
+  return images.length ? uniqueGeneratedImages(images) : extractGeneratedImages(source);
+}
+
 /**
  * Generate image via /v1/chat/completions using multimodal messages.
  *
@@ -597,17 +1046,14 @@ export async function generateImageWithEdit(input: GenerateImageInput) {
  * The /v1/images/generations endpoint historically ignores image_urls/referenced_images,
  * but /v1/chat/completions correctly processes multimodal content with image_url parts.
  */
-export async function generateImageWithChat(input: GenerateImageWithChatInput) {
-  const runtimeConfig = await resolveComflyRuntimeConfig({
-    capability: "image",
-    model: input.model,
-    modelConfigId: input.modelConfigId,
-    runtimeConfig: input.runtimeConfig,
-  });
+async function generateOpenAiChatImage(input: GenerateImageWithChatInput & { runtimeConfig: ApiSettingsRuntimeConfig; imageUrls?: string[] }) {
+  const runtimeConfig = input.runtimeConfig;
   const model = runtimeConfig.modelId;
   const imageUrls = prepareComflyImageUrlsForRequest(input.imageUrls);
+  const layout = createImageLayout(input);
+  const prompt = promptWithLayoutInstruction(input.prompt, layout);
 
-  const content: ComflyJson[] = [{ type: "text", text: input.prompt }];
+  const content: ComflyJson[] = [{ type: "text", text: prompt }];
 
   for (const imageUrl of imageUrls) {
     content.push({
@@ -628,19 +1074,21 @@ export async function generateImageWithChat(input: GenerateImageWithChatInput) {
     n: input.count || 1,
   };
 
-  if (input.size) {
-    body.size = input.size;
-  }
+  applyImageLayoutPayloadFields(body, layout);
 
   if (process.env.NODE_ENV === "development") {
     console.info("[image-debug] comfly chat request", {
       model,
       messagesContentTypes: content.map((c) => c.type),
-      promptLength: input.prompt.length,
-      promptPreview: input.prompt.slice(0, 300),
+      promptLength: prompt.length,
+      promptPreview: prompt.slice(0, 300),
       imageUrlsLength: imageUrls.length,
       imageUrlsSummary: imageUrls.map(summarizeImageUrl),
-      hasSize: Boolean(input.size),
+      size: body.size,
+      aspectRatio: layout.aspectRatio,
+      imageSize: layout.imageSize,
+      targetWidth: layout.width,
+      targetHeight: layout.height,
       quality: input.quality,
     });
   }
@@ -650,54 +1098,22 @@ export async function generateImageWithChat(input: GenerateImageWithChatInput) {
     runtimeConfig,
   });
 
-  const images: GeneratedImage[] = [];
-  const choices = Array.isArray(payload.choices) ? payload.choices : [];
+  return { images: extractChatGeneratedImages(payload), raw: payload };
+}
 
-  for (const choice of choices) {
-    if (!choice || typeof choice !== "object") continue;
-    const message = choice.message as ComflyJson | undefined;
-    if (!message || typeof message !== "object") continue;
-    const messageContent = message.content;
-    const revisedContent = message.revised_prompt as string | undefined;
-
-    // Try data URL from content
-    if (typeof messageContent === "string") {
-      const dataUrlMatch = messageContent.match(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\r\n]+/);
-      if (dataUrlMatch) {
-        images.push({ url: dataUrlMatch[0], revisedPrompt: revisedContent });
-        continue;
-      }
-    }
-
-    // Try image_url from content array
-    if (Array.isArray(messageContent)) {
-      for (const item of messageContent) {
-        if (typeof item === "object" && item?.type === "image_url" && typeof item?.image_url?.url === "string") {
-          images.push({ url: item.image_url.url, revisedPrompt: revisedContent });
-        }
-      }
-    }
-
-    // Try b64_json
-    const messageImage = message as { b64_json?: unknown };
-    if (typeof messageImage.b64_json === "string") {
-      images.push({ url: `data:image/png;base64,${messageImage.b64_json}`, revisedPrompt: revisedContent });
-    }
+export async function generateImageWithChat(input: GenerateImageWithChatInput) {
+  const runtimeConfig = await resolveComflyRuntimeConfig({
+    capability: "image",
+    model: input.model,
+    modelConfigId: input.modelConfigId,
+    runtimeConfig: input.runtimeConfig,
+  });
+  const imageUrls = prepareComflyImageUrlsForRequest(input.imageUrls);
+  if (runtimeConfig.protocol === "gemini") {
+    return generateGeminiImage({ ...input, runtimeConfig, imageUrls });
   }
 
-  if (images.length === 0) {
-    // Fallback: parse direct response data
-    const data = Array.isArray(payload.data) ? payload.data : [];
-    for (const item of data) {
-      if (typeof item?.url === "string") {
-        images.push({ url: item.url });
-      } else if (typeof item?.b64_json === "string") {
-        images.push({ url: `data:image/png;base64,${item.b64_json}` });
-      }
-    }
-  }
-
-  return { images, raw: payload };
+  return generateOpenAiChatImage({ ...input, runtimeConfig, imageUrls });
 }
 
 export async function generateImage(input: GenerateImageInput) {
@@ -708,6 +1124,13 @@ export async function generateImage(input: GenerateImageInput) {
     runtimeConfig: input.runtimeConfig,
   });
   const imageUrls = prepareComflyImageUrlsForRequest(input.imageUrls);
+  if (runtimeConfig.protocol === "gemini") {
+    return generateGeminiImage({ ...input, runtimeConfig, imageUrls });
+  }
+  if (shouldUseOpenAiChatImagePayload(runtimeConfig, runtimeConfig.modelId)) {
+    return generateOpenAiChatImage({ ...input, runtimeConfig, imageUrls });
+  }
+
   const body: ComflyJson = {
     model: runtimeConfig.modelId,
     prompt: input.prompt,
