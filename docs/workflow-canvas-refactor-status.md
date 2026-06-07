@@ -4066,3 +4066,48 @@ Phase 8 验证结果：
 下一步：
 - 已获 Min 睡前继续授权；下一轮进入 Phase 11U 前先检查工作区干净并创建保存点。
 - Phase 11U 建议候选：继续审计 `WorkflowCanvas.tsx` 约 1275 行。剩余明显大块主要是 Agent 图片引用适配、model resolver helper 和 shell prop 接线；默认继续避开 Agent/provider/model mapping，除非能找到纯 shell 接线拆分且不会只为了藏 props 而牺牲可读性。
+
+### Phase 11U - Extract Canvas Agent Image References
+
+状态：complete
+
+本阶段白名单：
+- `src/components/workflow/WorkflowCanvas.tsx`
+- `src/components/workflow/canvas-operations/use-canvas-agent-image-references.ts`
+- `docs/workflow-canvas-refactor-status.md`
+
+完成结果：
+- 新增 `src/components/workflow/canvas-operations/use-canvas-agent-image-references.ts`。
+- 将 Agent 图片引用适配层从 `WorkflowCanvas.tsx` 迁入 `useCanvasAgentImageReferences`，包括：
+  - AssistantPanel open state。
+  - Agent image reference node ids / pinned state。
+  - `validAgentImageReferenceNodeIds`、`agentImageReferences`、Agent context selected/focused ids。
+  - `prepareAgentImageReferenceAttachments`。
+  - 点击 image node 打开 AssistantPanel 并设置图片引用的 `onNodeClick`。
+  - 图片引用 pin / clear / remove / toggle 动作。
+- 保持 `resolveAgentUsableImage`、Codex diagnostic trace、stable source 准备、fallback asset 可读性检查和 unreadable/ready status 构建逻辑不变。
+- `WorkflowCanvas.tsx` 不再直接导入 Agent 图片引用 helper、Codex diagnostic helper、stable source helper 或 Agent attachment/reference 类型；只保留 hook 接线和传给 `useWorkflowAgent` / `AssistantPanel` / `usePaneClickActions` 的必要入口。
+- 未修改 Agent 回答策略、Agent route、provider/API route、model mapping 或 request payload semantics。
+- 未修改 history / undo / redo、selection、overlay 或 notice 行为语义。
+- `WorkflowCanvas.tsx` 从约 1275 行降到约 1138 行（以 Node 换行统计为准）。
+- `use-canvas-agent-image-references.ts` 当前约 216 行。
+
+验证结果：
+- `rg -n "useCanvasAgentImageReferences|validAgentImageReferenceNodeIds|agentImageReferences|agentContextSelectedNodeIds|agentContextFocusedNodeId|prepareAgentImageReferenceAttachments|onNodeClick|resolveAgentUsableImage|hasReadableWorkflowImageAsset|createCodexDiagnosticTraceId" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-operations\use-canvas-agent-image-references.ts` 确认实现位于新 hook，`WorkflowCanvas.tsx` 只保留 hook 接线和使用点。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM + AssistantPanel 冒烟通过：临时启动当前 build 到 `http://127.0.0.1:3021/canvas/project/codex-phase7d-smoke`，HTTP 200，`.react-flow`、`.react-flow__pane`、`data-theme="dark"` 存在，点击 `button[aria-label*="Workflow Agent"]` 后 `.mf-agent-panel` 出现，console error 为 0；验证后 3021 临时服务已关闭。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-080742`，保留最近两个保存点。
+
+下一步：
+- 已获 Min 授权继续；下一轮进入 Phase 11V 前先检查工作区干净并创建保存点。
+- Phase 11V 建议候选：继续审计 `WorkflowCanvas.tsx` 约 1138 行。剩余大块主要是 model resolver helper 和 shell prop 接线；model resolver 涉及 provider/model mapping，默认不碰。优先找非 provider、非 Agent、非 history/selection/overlay 的真实职责块，否则先做 closeout 风险审计。

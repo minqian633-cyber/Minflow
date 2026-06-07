@@ -1,0 +1,215 @@
+"use client";
+
+import { useCallback, useMemo, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import type { NodeMouseHandler } from "@xyflow/react";
+import type { AgentComposerImageReference } from "../agent/agent-composer";
+import type { AgentMessageAttachment } from "../agent/agent-types";
+import { createCodexDiagnosticTraceId, logCodexDiagnostic } from "@/lib/codex-sidecar/codex-diagnostics";
+import { resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapters";
+import {
+  getCodexReferenceImageUrlKind,
+  hasReadableWorkflowImageAsset,
+} from "./codex-reference-image-helpers";
+import {
+  applyWorkflowImageStableSourceToNode,
+  ensureWorkflowImageStableSourceUrl,
+} from "../workflow-image-source";
+import type { WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
+
+type UseCanvasAgentImageReferencesParams = {
+  nodes: WorkflowCanvasNode[];
+  selectedNodeId: string | null;
+  selectedNodeIds: string[];
+  nodesRef: MutableRefObject<WorkflowCanvasNode[]>;
+  setNodes: Dispatch<SetStateAction<WorkflowCanvasNode[]>>;
+  setSelectedGroupId: Dispatch<SetStateAction<string | null>>;
+};
+
+export function useCanvasAgentImageReferences({
+  nodes,
+  selectedNodeId,
+  selectedNodeIds,
+  nodesRef,
+  setNodes,
+  setSelectedGroupId,
+}: UseCanvasAgentImageReferencesParams) {
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [agentImageReferenceNodeIds, setAgentImageReferenceNodeIds] = useState<string[]>([]);
+  const [agentImageReferencesPinned, setAgentImageReferencesPinned] = useState(false);
+
+  const validAgentImageReferenceNodeIds = useMemo(() => {
+    const imageNodeIds = new Set(nodes.filter((node) => node.data.kind === "image").map((node) => node.id));
+    return agentImageReferenceNodeIds.filter((nodeId) => imageNodeIds.has(nodeId));
+  }, [agentImageReferenceNodeIds, nodes]);
+
+  const agentImageReferences = useMemo<AgentComposerImageReference[]>(() => {
+    const nodesById = new globalThis.Map(nodes.map((node) => [node.id, node]));
+    return validAgentImageReferenceNodeIds.flatMap((nodeId) => {
+      const node = nodesById.get(nodeId);
+      if (!node || node.data.kind !== "image") return [];
+      const usableImage = resolveAgentUsableImage(node);
+      return [
+        {
+          nodeId: node.id,
+          title: node.data.title || "Image",
+          imageUrl: usableImage?.imageUrl,
+          artifactId:
+            usableImage?.artifactId ||
+            ((node.data.params ?? {}) as Partial<WorkflowImageParams>).sourceImageArtifactId ||
+            (node.data.artifacts ?? []).find((artifact) => artifact.kind === "image")?.id ||
+            (node.data.outputs ?? []).find((output) => output.kind === "image" && output.artifactIds.length > 0)?.artifactIds[0],
+        },
+      ];
+    });
+  }, [nodes, validAgentImageReferenceNodeIds]);
+
+  const agentContextSelectedNodeIds = useMemo(() => {
+    if (validAgentImageReferenceNodeIds.length === 0) return selectedNodeIds;
+    return Array.from(new Set([...selectedNodeIds, ...validAgentImageReferenceNodeIds]));
+  }, [selectedNodeIds, validAgentImageReferenceNodeIds]);
+
+  const agentContextFocusedNodeId = useMemo(
+    () => selectedNodeId ?? validAgentImageReferenceNodeIds[0] ?? null,
+    [selectedNodeId, validAgentImageReferenceNodeIds]
+  );
+
+  const prepareAgentImageReferenceAttachments = useCallback(
+    async (attachments: AgentMessageAttachment[]) => {
+      if (!attachments.some((attachment) => attachment.type === "image")) return attachments;
+
+      const currentNodes = nodesRef.current;
+      let nextNodes = currentNodes;
+      const preparedAttachments: AgentMessageAttachment[] = [];
+      const diagnosticTraceId = createCodexDiagnosticTraceId("codex_ref");
+
+      for (const attachment of attachments) {
+        if (attachment.type !== "image") {
+          preparedAttachments.push(attachment);
+          continue;
+        }
+
+        const referenceNodeId = attachment.nodeId || attachment.id;
+        const sourceNode = nextNodes.find((node) => node.id === referenceNodeId);
+        if (!sourceNode || sourceNode.data.kind !== "image") {
+          preparedAttachments.push({
+            ...attachment,
+            referenceStatus: "unreadable",
+            referenceError: "Referenced image node was not found.",
+          });
+          logCodexDiagnostic(diagnosticTraceId, "canvas.references.image_prepare", {
+            nodeId: referenceNodeId,
+            result: "unreadable",
+            reason: "node-not-found",
+            hadInitialUrl: Boolean(attachment.imageUrl),
+            initialUrlKind: getCodexReferenceImageUrlKind(attachment.imageUrl),
+          });
+          continue;
+        }
+
+        let stableSource: Awaited<ReturnType<typeof ensureWorkflowImageStableSourceUrl>> | null = null;
+        let stableSourceError = "";
+        try {
+          stableSource = await ensureWorkflowImageStableSourceUrl(sourceNode);
+          if (stableSource.changed) {
+            const resolvedStableSource = stableSource;
+            nextNodes = nextNodes.map((node) =>
+              node.id === sourceNode.id ? applyWorkflowImageStableSourceToNode(node, resolvedStableSource) : node
+            );
+          }
+        } catch (error) {
+          stableSourceError = error instanceof Error ? error.message : "Failed to prepare stable image source.";
+          stableSource = null;
+        }
+
+        const latestNode = nextNodes.find((node) => node.id === sourceNode.id) ?? sourceNode;
+        const usableImage = resolveAgentUsableImage(latestNode);
+        const latestParams = latestNode.data.params as WorkflowImageParams;
+        const imageUrl = stableSource?.imageUrl || usableImage?.imageUrl || attachment.imageUrl;
+        const artifactId =
+          stableSource?.sourceImageArtifactId ||
+          usableImage?.artifactId ||
+          attachment.artifactId ||
+          latestParams.sourceImageArtifactId;
+        const hasReadableFallbackAsset = await hasReadableWorkflowImageAsset(artifactId);
+        const hasReadableReference = Boolean(imageUrl || hasReadableFallbackAsset);
+        preparedAttachments.push({
+          ...attachment,
+          nodeId: sourceNode.id,
+          imageUrl,
+          artifactId,
+          referenceStatus: hasReadableReference ? "ready" : "unreadable",
+          ...(hasReadableReference
+            ? {}
+            : { referenceError: stableSourceError || "Referenced image does not have a readable source." }),
+        });
+        logCodexDiagnostic(diagnosticTraceId, "canvas.references.image_prepare", {
+          nodeId: sourceNode.id,
+          result: hasReadableReference ? "ready" : "unreadable",
+          stableSuccess: Boolean(stableSource?.imageUrl),
+          stableChanged: stableSource?.changed ?? false,
+          stableError: stableSourceError || null,
+          hadInitialUrl: Boolean(attachment.imageUrl),
+          initialUrlKind: getCodexReferenceImageUrlKind(attachment.imageUrl),
+          finalUrlKind: getCodexReferenceImageUrlKind(imageUrl),
+          hasArtifactId: Boolean(artifactId),
+          hasReadableFallbackAsset,
+        });
+      }
+
+      if (nextNodes !== currentNodes) {
+        nodesRef.current = nextNodes;
+        setNodes(nextNodes);
+      }
+
+      return preparedAttachments;
+    },
+    [nodesRef, setNodes]
+  );
+
+  const onNodeClick = useCallback<NodeMouseHandler<WorkflowCanvasNode>>((event, node) => {
+    setSelectedGroupId(null);
+    if (node.data.kind !== "image") return;
+
+    setAssistantOpen(true);
+    setAgentImageReferenceNodeIds((current) => {
+      if (event.ctrlKey || event.metaKey) {
+        return current.includes(node.id) ? current : [...current, node.id];
+      }
+      return current.length === 1 && current[0] === node.id ? current : [node.id];
+    });
+    setAgentImageReferencesPinned(false);
+  }, [setSelectedGroupId]);
+
+  const toggleAssistantOpen = useCallback(() => {
+    setAssistantOpen((open) => !open);
+  }, []);
+
+  const pinAgentImageReferences = useCallback(() => {
+    setAgentImageReferencesPinned(true);
+  }, []);
+
+  const clearAgentImageReferences = useCallback(() => {
+    setAgentImageReferenceNodeIds([]);
+    setAgentImageReferencesPinned(false);
+  }, []);
+
+  const removeAgentImageReference = useCallback((nodeId: string) => {
+    setAgentImageReferenceNodeIds((current) => current.filter((item) => item !== nodeId));
+    setAgentImageReferencesPinned(false);
+  }, []);
+
+  return {
+    assistantOpen,
+    agentImageReferences,
+    agentContextSelectedNodeIds,
+    agentContextFocusedNodeId,
+    agentImageReferencesPinned,
+    setAgentImageReferenceNodeIds,
+    prepareAgentImageReferenceAttachments,
+    onNodeClick,
+    toggleAssistantOpen,
+    pinAgentImageReferences,
+    clearAgentImageReferences,
+    removeAgentImageReference,
+  };
+}
