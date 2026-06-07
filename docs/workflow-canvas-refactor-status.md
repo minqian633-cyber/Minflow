@@ -4111,3 +4111,42 @@ Phase 8 验证结果：
 下一步：
 - 已获 Min 授权继续；下一轮进入 Phase 11V 前先检查工作区干净并创建保存点。
 - Phase 11V 建议候选：继续审计 `WorkflowCanvas.tsx` 约 1138 行。剩余大块主要是 model resolver helper 和 shell prop 接线；model resolver 涉及 provider/model mapping，默认不碰。优先找非 provider、非 Agent、非 history/selection/overlay 的真实职责块，否则先做 closeout 风险审计。
+
+### Phase 11V - Move AssistantPanel JSX Into CanvasOverlays
+
+状态：complete
+
+本阶段白名单：
+- `src/components/workflow/WorkflowCanvas.tsx`
+- `src/components/workflow/canvas-shell/CanvasOverlays.tsx`
+- `docs/workflow-canvas-refactor-status.md`
+
+完成结果：
+- 将 `AssistantPanel` 的 JSX 渲染从 `WorkflowCanvas.tsx` 迁入 `CanvasOverlays`。
+- `CanvasOverlays` 新增 `assistantPanelProps`，类型使用 `ComponentProps<typeof AssistantPanel>`，并在 overlay 组合层末尾渲染 `<AssistantPanel {...assistantPanelProps} />`。
+- `WorkflowCanvas.tsx` 不再直接导入 `AssistantPanel`，只把原有 `AssistantPanel` props 原样传给 `CanvasOverlays`。
+- 保持 Agent controller、Agent 图片引用、Codex sidecar 图片生成回调和画布聚焦回调不变。
+- 未修改 Agent route、provider/API route、model mapping 或 request payload semantics。
+- 未修改 history / undo / redo、selection、overlay 或 notice 行为语义。
+- `WorkflowCanvas.tsx` 从约 1137 行降到约 1136 行（以 PowerShell `Get-Content` 换行统计为准）。本阶段重点是 shell 职责归位，不追求大幅减行。
+- `CanvasOverlays.tsx` 当前约 154 行。
+
+验证结果：
+- `rg -n "AssistantPanel|assistantPanelProps|CanvasOverlays" src\components\workflow\WorkflowCanvas.tsx src\components\workflow\canvas-shell\CanvasOverlays.tsx` 确认 `WorkflowCanvas.tsx` 不再直接导入/渲染 `AssistantPanel`，具体渲染位于 `CanvasOverlays`。
+- `git diff --check` 通过；仅出现 Windows CRLF 提醒，不是失败。
+- `npx.cmd tsc --noEmit` 通过。
+- `npm.cmd run lint` 通过。
+- `npm.cmd run build` 通过。
+- `npm.cmd run verify:canvas-history` 通过。
+- `node scripts\verify-canvas-project-persistence.mjs` 通过。
+- `node scripts\verify-canvas-image-source-stability.mjs` 通过。
+- `node scripts\verify-workflow-canvas-closeout-audit.mjs` 通过。
+- `node scripts\verify-workflow-canvas-executor-boundaries.mjs` 通过。
+- Playwright DOM + AssistantPanel 冒烟通过：临时启动当前 build 到 `http://127.0.0.1:3021/canvas/project/codex-phase7d-smoke`，HTTP 200，`.react-flow`、`.react-flow__pane`、`data-theme="dark"` 存在，点击 `button[aria-label*="Workflow Agent"]` 后 `.mf-agent-panel` 出现，console error 为 0；验证后 3021 临时服务已关闭。
+
+项目保存：
+- 已创建 `.codex-runlogs/project-saves/20260607-083102`，保留最近两个保存点。
+
+下一步：
+- 已获 Min 授权继续；下一轮进入 Phase 11W 前先检查工作区干净并创建保存点。
+- Phase 11W 建议候选：继续审计 `WorkflowCanvas.tsx` 约 1136 行。剩余明显职责主要是 model resolver helper、runner/Agent/shell props 接线和少量 glue code；model resolver 涉及 provider/model mapping，默认不碰。下一步优先做 closeout 风险审计，确认是否还有值得拆的真实职责块；如果只剩把 props 包起来、或者会碰 provider/API/model/history/selection/overlay 语义，就停止大拆并进入收尾报告。

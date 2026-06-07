@@ -91,7 +91,6 @@ import { useCanvasShellUiActions } from "./canvas-shell/use-canvas-shell-ui-acti
 import { useCanvasViewPreferences } from "./canvas-shell/use-canvas-view-preferences";
 import { useCanvasViewportActions } from "./canvas-shell/use-canvas-viewport-actions";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
-import AssistantPanel from "./AssistantPanel";
 import { useWorkflowAgent } from "./agent/use-workflow-agent";
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsTab } from "@/lib/api-settings-defaults";
 import { createCanvasHistoryState } from "./canvas-history";
@@ -1104,24 +1103,24 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             onInsertOneClickDetailPage: insertOneClickDetailPageWorkflow,
           },
         }}
-      />
-      <AssistantPanel
-        open={assistantOpen}
-        onToggle={toggleAssistantOpen}
-        projectId={projectId}
-        agent={agent}
-        imageReferences={agentImageReferences}
-        onCodexSubmitImageReferences={(nodeIds) => {
-          pendingCodexReferenceNodeIdsRef.current = nodeIds;
+        assistantPanelProps={{
+          open: assistantOpen,
+          onToggle: toggleAssistantOpen,
+          projectId,
+          agent,
+          imageReferences: agentImageReferences,
+          onCodexSubmitImageReferences: (nodeIds) => {
+            pendingCodexReferenceNodeIdsRef.current = nodeIds;
+          },
+          onCodexImageGenerationStarted: createCodexGeneratingImagePlaceholder,
+          onCodexImageGenerated: insertCodexGeneratedImageToCanvas,
+          onCodexApiImageRequest: runCodexApiImageGeneration,
+          onImageAttachmentClick: focusAgentImageAttachmentOnCanvas,
+          onEditWithImageReferences: pinAgentImageReferences,
+          onClearImageReferences: clearAgentImageReferences,
+          onRemoveImageReference: removeAgentImageReference,
+          onPrepareImageReferenceAttachments: prepareAgentImageReferenceAttachments,
         }}
-        onCodexImageGenerationStarted={createCodexGeneratingImagePlaceholder}
-        onCodexImageGenerated={insertCodexGeneratedImageToCanvas}
-        onCodexApiImageRequest={runCodexApiImageGeneration}
-        onImageAttachmentClick={focusAgentImageAttachmentOnCanvas}
-        onEditWithImageReferences={pinAgentImageReferences}
-        onClearImageReferences={clearAgentImageReferences}
-        onRemoveImageReference={removeAgentImageReference}
-        onPrepareImageReferenceAttachments={prepareAgentImageReferenceAttachments}
       />
     </div>
     </WorkflowRedrawProvider>

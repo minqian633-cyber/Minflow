@@ -1,6 +1,7 @@
 "use client";
 
 import type { ChangeEventHandler, ComponentProps, RefObject } from "react";
+import AssistantPanel from "../AssistantPanel";
 import AddNodeMenu, { type AddNodeMenuAction } from "../AddNodeMenu";
 import LeftDock from "../LeftDock";
 import { AddCanvasAssetsDialog } from "../canvas-panels/AddCanvasAssetsDialog";
@@ -49,6 +50,7 @@ type CanvasOverlaysProps = {
   nodeImagePreview: NodeImagePreviewState | null;
   onCloseNodeImagePreview: () => void;
   workflowModalsProps: ComponentProps<typeof WorkflowModals>;
+  assistantPanelProps: ComponentProps<typeof AssistantPanel>;
 };
 
 export function CanvasOverlays({
@@ -80,6 +82,7 @@ export function CanvasOverlays({
   nodeImagePreview,
   onCloseNodeImagePreview,
   workflowModalsProps,
+  assistantPanelProps,
 }: CanvasOverlaysProps) {
   const shouldShowPromptPanel = Boolean(
     !selectionDragActive &&
@@ -145,6 +148,7 @@ export function CanvasOverlays({
         />
       ) : null}
       <WorkflowModals {...workflowModalsProps} />
+      <AssistantPanel {...assistantPanelProps} />
     </>
   );
 }
