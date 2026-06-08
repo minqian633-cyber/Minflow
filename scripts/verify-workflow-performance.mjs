@@ -16,6 +16,7 @@ const DEFAULT_HISTORY_PATH = `/api/canvases/${DEFAULT_HISTORY_CANVAS_ID}/history
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const scriptPath = fileURLToPath(import.meta.url);
 const fixtureMode = process.argv.includes("--fixture") || process.env.MINFLOW_VERIFY_WORKFLOW_FIXTURE === "1";
+const minimapVisibleOverride = getOptionalBooleanArg("--minimap-visible", "MINFLOW_VERIFY_MINIMAP_VISIBLE");
 const CANVAS_STRESS_IMAGE_NODE_COUNT = readPositiveIntegerEnv("MINFLOW_VERIFY_CANVAS_IMAGE_NODE_COUNT", 80);
 const CANVAS_STRESS_ASSET_COUNT = Math.max(12, Math.min(CANVAS_STRESS_IMAGE_NODE_COUNT, 120));
 const CANVAS_STRESS_COLUMNS = readPositiveIntegerEnv("MINFLOW_VERIFY_CANVAS_GRID_COLUMNS", 10);
@@ -47,6 +48,18 @@ function getArgValue(flag) {
 
 function hasArg(flag) {
   return process.argv.includes(flag) || process.argv.some((argument) => argument.startsWith(`${flag}=`));
+}
+
+function readOptionalBoolean(value) {
+  if (value === undefined) return null;
+  const normalized = value.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "off"].includes(normalized)) return false;
+  return null;
+}
+
+function getOptionalBooleanArg(flag, envName) {
+  return readOptionalBoolean(getArgValue(flag) ?? process.env[envName]);
 }
 
 function readPositiveIntegerEnv(name, fallback) {
@@ -519,6 +532,7 @@ async function runFixtureMode() {
         MINFLOW_VERIFY_WORKFLOW_PROJECT_ID: DEFAULT_WORKFLOW_PROJECT_ID,
         MINFLOW_VERIFY_WORKFLOW_PATH: getWorkflowProjectPath(DEFAULT_WORKFLOW_PROJECT_ID),
         MINFLOW_VERIFY_WORKFLOW_FIXTURE: "0",
+        ...(typeof minimapVisibleOverride === "boolean" ? { MINFLOW_VERIFY_MINIMAP_VISIBLE: String(minimapVisibleOverride) } : {}),
       },
       stdio: "inherit",
       windowsHide: true,
@@ -1137,6 +1151,11 @@ async function runBrowserVerification(baseUrl, options) {
   const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+    if (typeof options.minimapVisibleOverride === "boolean") {
+      await context.addInitScript((visible) => {
+        window.localStorage.setItem("minflow.workflow.minimapVisible", String(visible));
+      }, options.minimapVisibleOverride);
+    }
     const page = await context.newPage();
     const baseOrigin = new URL(baseUrl).origin;
     const assetListRequests = [];
@@ -1442,6 +1461,7 @@ async function runBrowserVerification(baseUrl, options) {
       canvasStress: {
         expectedImageNodes: CANVAS_STRESS_IMAGE_NODE_COUNT,
         fixtureAssetCount: CANVAS_STRESS_ASSET_COUNT,
+        minimapVisibleOverride: options.minimapVisibleOverride ?? null,
         initialCanvasReady,
         agentOpenMs,
         closedAgent: closedAgentCanvas,
@@ -1479,6 +1499,7 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
     MINFLOW_VERIFY_EXPECT_HISTORY_HAS_MORE: String(Boolean(apiSummary.history?.payload?.hasMore)),
     MINFLOW_VERIFY_TARGET_ASSET_NAME: apiSummary.firstImageAsset?.name ?? "",
     MINFLOW_VERIFY_TARGET_ASSET_URL: apiSummary.firstImageAsset?.url ?? "",
+    ...(typeof minimapVisibleOverride === "boolean" ? { MINFLOW_VERIFY_MINIMAP_VISIBLE: String(minimapVisibleOverride) } : {}),
   };
 
   if (!hasLocalPlaywright()) {
@@ -1660,7 +1681,11 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
 async function main() {
   if (hasArg("--browser-run")) {
     const baseUrl = getArgValue("--base-url") || process.env.MINFLOW_VERIFY_BASE_URL || DEFAULT_BASE_URL;
-    await runBrowserVerification(baseUrl, { reportFile: getArgValue("--report-file"), workflowPath: getWorkflowBrowserPath() });
+    await runBrowserVerification(baseUrl, {
+      reportFile: getArgValue("--report-file"),
+      workflowPath: getWorkflowBrowserPath(),
+      minimapVisibleOverride,
+    });
     return;
   }
 
