@@ -859,6 +859,95 @@ async function collectCanvasDomStats(page) {
     const visibleNodes = nodes.filter((node) => intersectsViewport(node.getBoundingClientRect()));
     const visibleStressNodes = stressNodes.filter((node) => intersectsViewport(node.getBoundingClientRect()));
     const imageFrames = Array.from(document.querySelectorAll(".mf-workflow-node-frame"));
+    const getSourceKind = (source) => {
+      if (!source) return "missing";
+      if (source.startsWith("blob:")) return "blob";
+      if (source.startsWith("data:")) return "data";
+
+      try {
+        const url = new URL(source, window.location.origin);
+        const pathname = url.pathname;
+        if (
+          (pathname.startsWith("/api/asset-media/") || pathname.startsWith("/api/history-media/")) &&
+          pathname.includes("/originals/")
+        ) {
+          return "original";
+        }
+        if (
+          (pathname.startsWith("/api/asset-media/") || pathname.startsWith("/api/history-media/")) &&
+          pathname.includes("/thumbnails/")
+        ) {
+          return "thumbnail";
+        }
+        if (pathname.startsWith("/api/asset-media/") || pathname.startsWith("/api/history-media/")) return "media";
+        if (url.origin === window.location.origin) return "same-origin";
+        return "remote";
+      } catch {
+        return "unknown";
+      }
+    };
+    const increment = (counts, key) => {
+      counts[key] = (counts[key] ?? 0) + 1;
+      return counts;
+    };
+    const getElementStats = (element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        visible: intersectsViewport(rect),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      };
+    };
+    const images = Array.from(document.images);
+    const workflowImages = images.filter((image) => image.closest(".react-flow__node"));
+    const imageSourceCounts = workflowImages.reduce((counts, image) => {
+      increment(counts, getSourceKind(image.currentSrc || image.src));
+      return counts;
+    }, {});
+    const imageLoadCounts = workflowImages.reduce(
+      (counts, image) => {
+        if (image.complete) counts.complete += 1;
+        if (image.loading === "lazy") counts.lazy += 1;
+        if (image.decoding === "async") counts.asyncDecoding += 1;
+        if (getElementStats(image).visible) counts.visible += 1;
+        return counts;
+      },
+      { complete: 0, lazy: 0, asyncDecoding: 0, visible: 0 }
+    );
+    const imageRenderedArea = workflowImages.reduce((total, image) => {
+      const rect = image.getBoundingClientRect();
+      return total + Math.max(0, Math.round(rect.width)) * Math.max(0, Math.round(rect.height));
+    }, 0);
+    const imageNaturalPixels = workflowImages.reduce((total, image) => {
+      if (!image.complete || !image.naturalWidth || !image.naturalHeight) return total;
+      return total + image.naturalWidth * image.naturalHeight;
+    }, 0);
+    const backgroundImageElements = Array.from(document.querySelectorAll(".react-flow__node *")).filter((element) => {
+      const backgroundImage = window.getComputedStyle(element).backgroundImage;
+      return backgroundImage && backgroundImage !== "none" && backgroundImage.includes("url(");
+    });
+    const backgroundImageSourceCounts = backgroundImageElements.reduce((counts, element) => {
+      const backgroundImage = window.getComputedStyle(element).backgroundImage;
+      const match = backgroundImage.match(/url\(["']?([^"')]+)["']?\)/);
+      increment(counts, getSourceKind(match?.[1] ?? ""));
+      return counts;
+    }, {});
+    const backgroundImageVisibleCount = backgroundImageElements.filter((element) => getElementStats(element).visible).length;
+    const imageSamples = workflowImages.slice(0, 12).map((image) => {
+      const elementStats = getElementStats(image);
+      return {
+        nodeId: image.closest(".react-flow__node")?.getAttribute("data-id") || "",
+        sourceKind: getSourceKind(image.currentSrc || image.src),
+        loading: image.loading || image.getAttribute("loading") || "",
+        decoding: image.decoding || image.getAttribute("decoding") || "",
+        complete: Boolean(image.complete),
+        naturalWidth: image.naturalWidth || 0,
+        naturalHeight: image.naturalHeight || 0,
+        visible: elementStats.visible,
+        renderedWidth: elementStats.width,
+        renderedHeight: elementStats.height,
+      };
+    });
 
     return {
       expectedStressNodeCount,
@@ -867,6 +956,16 @@ async function collectCanvasDomStats(page) {
       visibleRenderedNodeCount: visibleNodes.length,
       visibleStressNodeCount: visibleStressNodes.length,
       imageFrameCount: imageFrames.length,
+      imageElementCount: workflowImages.length,
+      visibleImageElementCount: imageLoadCounts.visible,
+      imageSourceCounts,
+      imageLoadCounts,
+      imageRenderedArea,
+      imageNaturalPixels,
+      backgroundImageElementCount: backgroundImageElements.length,
+      backgroundImageVisibleCount,
+      backgroundImageSourceCounts,
+      imageSamples,
       minimapRendered: Boolean(document.querySelector('[data-testid="rf__minimap"]')),
       agentPanelRendered: Boolean(document.querySelector(".mf-agent-panel")),
       viewport,
@@ -1021,15 +1120,40 @@ async function endCanvasFrameProbe(page) {
 function diffNetworkSnapshot(after, before) {
   return {
     originalRequestDelta: after.originalRequestCount - before.originalRequestCount,
+    originalUniqueRequestDelta: after.originalUniqueRequestCount - before.originalUniqueRequestCount,
+    originalDuplicateRequestDelta: after.originalDuplicateRequestCount - before.originalDuplicateRequestCount,
     originalResponseDelta: after.originalResponseCount - before.originalResponseCount,
     originalBytesDelta: after.originalBytes - before.originalBytes,
     thumbnailResponseDelta: after.thumbnailResponseCount - before.thumbnailResponseCount,
+    thumbnailUniqueResponseDelta: after.thumbnailUniqueResponseCount - before.thumbnailUniqueResponseCount,
     thumbnailBytesDelta: after.thumbnailBytes - before.thumbnailBytes,
+  };
+}
+
+function getCount(stats, bucket, key) {
+  return Number(stats?.[bucket]?.[key] ?? 0);
+}
+
+function diffCanvasDomStats(after, before) {
+  return {
+    renderedNodeDelta: after.allRenderedNodeCount - before.allRenderedNodeCount,
+    visibleNodeDelta: after.visibleRenderedNodeCount - before.visibleRenderedNodeCount,
+    imageElementDelta: after.imageElementCount - before.imageElementCount,
+    visibleImageElementDelta: after.visibleImageElementCount - before.visibleImageElementCount,
+    originalImageElementDelta: getCount(after, "imageSourceCounts", "original") - getCount(before, "imageSourceCounts", "original"),
+    thumbnailImageElementDelta: getCount(after, "imageSourceCounts", "thumbnail") - getCount(before, "imageSourceCounts", "thumbnail"),
+    completeImageElementDelta: getCount(after, "imageLoadCounts", "complete") - getCount(before, "imageLoadCounts", "complete"),
+    backgroundImageElementDelta: after.backgroundImageElementCount - before.backgroundImageElementCount,
+    originalBackgroundImageDelta:
+      getCount(after, "backgroundImageSourceCounts", "original") - getCount(before, "backgroundImageSourceCounts", "original"),
+    imageRenderedAreaDelta: after.imageRenderedArea - before.imageRenderedArea,
+    imageNaturalPixelsDelta: after.imageNaturalPixels - before.imageNaturalPixels,
   };
 }
 
 async function measureCanvasInteraction(page, name, action, readNetworkSnapshot) {
   const beforeNetwork = readNetworkSnapshot();
+  const beforeDomStats = await collectCanvasDomStats(page);
   const startedAt = performance.now();
   await beginCanvasFrameProbe(page);
 
@@ -1038,6 +1162,7 @@ async function measureCanvasInteraction(page, name, action, readNetworkSnapshot)
     await page.waitForTimeout(250);
     const frameProbe = await endCanvasFrameProbe(page);
     const afterNetwork = readNetworkSnapshot();
+    const afterDomStats = await collectCanvasDomStats(page);
 
     return {
       name,
@@ -1045,11 +1170,15 @@ async function measureCanvasInteraction(page, name, action, readNetworkSnapshot)
       elapsedMs: Number((performance.now() - startedAt).toFixed(1)),
       frameProbe,
       networkDelta: diffNetworkSnapshot(afterNetwork, beforeNetwork),
+      domBefore: beforeDomStats,
+      domAfter: afterDomStats,
+      domDelta: diffCanvasDomStats(afterDomStats, beforeDomStats),
       ...actionDetails,
     };
   } catch (error) {
     const frameProbe = await endCanvasFrameProbe(page).catch(() => null);
     const afterNetwork = readNetworkSnapshot();
+    const afterDomStats = await collectCanvasDomStats(page).catch(() => null);
     return {
       name,
       ok: false,
@@ -1057,6 +1186,9 @@ async function measureCanvasInteraction(page, name, action, readNetworkSnapshot)
       elapsedMs: Number((performance.now() - startedAt).toFixed(1)),
       frameProbe,
       networkDelta: diffNetworkSnapshot(afterNetwork, beforeNetwork),
+      domBefore: beforeDomStats,
+      domAfter: afterDomStats,
+      domDelta: afterDomStats ? diffCanvasDomStats(afterDomStats, beforeDomStats) : null,
     };
   }
 }
@@ -1213,6 +1345,7 @@ async function runBrowserVerification(baseUrl, options) {
           imageOriginalRequests.push({
             url: request.url(),
             pathname: url.pathname,
+            resourceType: request.resourceType(),
             startedAt: Date.now(),
           });
         }
@@ -1255,13 +1388,20 @@ async function runBrowserVerification(baseUrl, options) {
       }
     });
 
-    const readMediaSnapshot = () => ({
-      originalRequestCount: imageOriginalRequests.length,
-      originalResponseCount: imageOriginalResponses.length,
-      originalBytes: Array.from(imageOriginalBytesByUrl.values()).reduce((sum, value) => sum + value, 0),
-      thumbnailResponseCount: thumbnailResponses.length,
-      thumbnailBytes: Array.from(thumbnailBytesByUrl.values()).reduce((sum, value) => sum + value, 0),
-    });
+    const readMediaSnapshot = () => {
+      const originalUniqueRequestCount = new Set(imageOriginalRequests.map((entry) => entry.url)).size;
+      const thumbnailUniqueResponseCount = new Set(thumbnailResponses.map((entry) => entry.pathname)).size;
+      return {
+        originalRequestCount: imageOriginalRequests.length,
+        originalUniqueRequestCount,
+        originalDuplicateRequestCount: Math.max(0, imageOriginalRequests.length - originalUniqueRequestCount),
+        originalResponseCount: imageOriginalResponses.length,
+        originalBytes: Array.from(imageOriginalBytesByUrl.values()).reduce((sum, value) => sum + value, 0),
+        thumbnailResponseCount: thumbnailResponses.length,
+        thumbnailUniqueResponseCount,
+        thumbnailBytes: Array.from(thumbnailBytesByUrl.values()).reduce((sum, value) => sum + value, 0),
+      };
+    };
 
     const expectAssetCards = Number(process.env.MINFLOW_VERIFY_EXPECT_ASSET_COUNT || "0") > 0;
     const expectHistoryCards = Number(process.env.MINFLOW_VERIFY_EXPECT_HISTORY_COUNT || "0") > 0;
@@ -1468,10 +1608,14 @@ async function runBrowserVerification(baseUrl, options) {
         openAgent: openAgentCanvas,
         mediaRequests: {
           originalRequestCount: imageOriginalRequests.length,
+          originalUniqueRequestCount: new Set(imageOriginalRequests.map((entry) => entry.url)).size,
+          originalDuplicateRequestCount: Math.max(0, imageOriginalRequests.length - new Set(imageOriginalRequests.map((entry) => entry.url)).size),
           originalResponseCount: imageOriginalResponses.length,
           originalBytes: Array.from(imageOriginalBytesByUrl.values()).reduce((sum, value) => sum + value, 0),
           thumbnailResponseCount: thumbnailResponses.length,
+          thumbnailUniqueResponseCount: new Set(thumbnailResponses.map((entry) => entry.pathname)).size,
           thumbnailBytes: Array.from(thumbnailBytesByUrl.values()).reduce((sum, value) => sum + value, 0),
+          originalRequestSample: imageOriginalRequests.slice(0, 12),
           originalSample: imageOriginalResponses.slice(0, 12),
         },
       },
@@ -1629,7 +1773,13 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
           longTaskCount: action.frameProbe?.longTaskCount ?? null,
           longTaskTotalMs: action.frameProbe?.longTaskTotalMs ?? null,
           originalRequestDelta: action.networkDelta?.originalRequestDelta ?? null,
+          originalUniqueRequestDelta: action.networkDelta?.originalUniqueRequestDelta ?? null,
+          originalDuplicateRequestDelta: action.networkDelta?.originalDuplicateRequestDelta ?? null,
           thumbnailResponseDelta: action.networkDelta?.thumbnailResponseDelta ?? null,
+          imageElementDelta: action.domDelta?.imageElementDelta ?? null,
+          visibleImageElementDelta: action.domDelta?.visibleImageElementDelta ?? null,
+          originalImageElementDelta: action.domDelta?.originalImageElementDelta ?? null,
+          backgroundImageElementDelta: action.domDelta?.backgroundImageElementDelta ?? null,
           skipped: action.skipped,
           skipReason: action.skipReason,
           error: action.error,
@@ -1641,8 +1791,14 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
       expectedImageNodes: canvasStress.expectedImageNodes,
       closedRenderedNodes: canvasStress.closedAgent?.beforeStats?.allRenderedNodeCount ?? null,
       closedVisibleNodes: canvasStress.closedAgent?.beforeStats?.visibleRenderedNodeCount ?? null,
+      closedImageElements: canvasStress.closedAgent?.beforeStats?.imageElementCount ?? null,
+      closedOriginalImageElements: canvasStress.closedAgent?.beforeStats?.imageSourceCounts?.original ?? null,
+      closedBackgroundImageElements: canvasStress.closedAgent?.beforeStats?.backgroundImageElementCount ?? null,
       openRenderedNodes: canvasStress.openAgent?.beforeStats?.allRenderedNodeCount ?? null,
       openVisibleNodes: canvasStress.openAgent?.beforeStats?.visibleRenderedNodeCount ?? null,
+      openImageElements: canvasStress.openAgent?.beforeStats?.imageElementCount ?? null,
+      openOriginalImageElements: canvasStress.openAgent?.beforeStats?.imageSourceCounts?.original ?? null,
+      openBackgroundImageElements: canvasStress.openAgent?.beforeStats?.backgroundImageElementCount ?? null,
       agentOpenMs: canvasStress.agentOpenMs,
       initialCanvasReady: canvasStress.initialCanvasReady?.ok ?? null,
       initialRenderedNodes: canvasStress.initialCanvasReady?.stats?.allRenderedNodeCount ?? null,
@@ -1669,10 +1825,17 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
   });
   recorder.pass("canvas-ui:image-request-diagnostics", {
     originalRequestCount: canvasStress?.mediaRequests?.originalRequestCount ?? null,
+    originalUniqueRequestCount: canvasStress?.mediaRequests?.originalUniqueRequestCount ?? null,
+    originalDuplicateRequestCount: canvasStress?.mediaRequests?.originalDuplicateRequestCount ?? null,
     originalResponseCount: canvasStress?.mediaRequests?.originalResponseCount ?? null,
     originalBytes: canvasStress?.mediaRequests?.originalBytes ?? null,
     thumbnailResponseCount: canvasStress?.mediaRequests?.thumbnailResponseCount ?? null,
+    thumbnailUniqueResponseCount: canvasStress?.mediaRequests?.thumbnailUniqueResponseCount ?? null,
     thumbnailBytes: canvasStress?.mediaRequests?.thumbnailBytes ?? null,
+    closedAgentImageSourceCounts: canvasStress?.closedAgent?.beforeStats?.imageSourceCounts ?? null,
+    openAgentImageSourceCounts: canvasStress?.openAgent?.beforeStats?.imageSourceCounts ?? null,
+    closedAgentBackgroundImageSourceCounts: canvasStress?.closedAgent?.beforeStats?.backgroundImageSourceCounts ?? null,
+    openAgentBackgroundImageSourceCounts: canvasStress?.openAgent?.beforeStats?.backgroundImageSourceCounts ?? null,
   });
 
   return report;
