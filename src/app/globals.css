@@ -352,6 +352,25 @@ body {
   cursor: grabbing;
 }
 
+.workflow-canvas .react-flow__node {
+  will-change: transform;
+}
+
+.workflow-canvas .react-flow__node.dragging * {
+  transition: none !important;
+}
+
+.workflow-canvas .react-flow__node.dragging .mf-node-toolbar,
+.workflow-canvas .react-flow__node.dragging .mf-node-handle,
+.workflow-canvas .react-flow__node.dragging .mf-node-selection-control {
+  display: none !important;
+}
+
+.workflow-canvas .react-flow__node.dragging .mf-workflow-node-frame,
+.workflow-canvas .react-flow__node.dragging .mf-workflow-node-textarea {
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.24) !important;
+}
+
 .mf-agent-panel {
   cursor: default;
 }
