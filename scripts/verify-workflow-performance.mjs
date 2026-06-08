@@ -16,6 +16,10 @@ const DEFAULT_HISTORY_PATH = `/api/canvases/${DEFAULT_HISTORY_CANVAS_ID}/history
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const scriptPath = fileURLToPath(import.meta.url);
 const fixtureMode = process.argv.includes("--fixture") || process.env.MINFLOW_VERIFY_WORKFLOW_FIXTURE === "1";
+const CANVAS_STRESS_IMAGE_NODE_COUNT = readPositiveIntegerEnv("MINFLOW_VERIFY_CANVAS_IMAGE_NODE_COUNT", 80);
+const CANVAS_STRESS_ASSET_COUNT = Math.max(12, Math.min(CANVAS_STRESS_IMAGE_NODE_COUNT, 120));
+const CANVAS_STRESS_COLUMNS = readPositiveIntegerEnv("MINFLOW_VERIFY_CANVAS_GRID_COLUMNS", 10);
+const BROWSER_VERIFICATION_TIMEOUT_MS = readPositiveIntegerEnv("MINFLOW_VERIFY_BROWSER_TIMEOUT_MS", 120_000);
 const BUDGETS = {
   assetsBytes: 100 * 1024,
   historyBytes: 150 * 1024,
@@ -43,6 +47,11 @@ function getArgValue(flag) {
 
 function hasArg(flag) {
   return process.argv.includes(flag) || process.argv.some((argument) => argument.startsWith(`${flag}=`));
+}
+
+function readPositiveIntegerEnv(name, fallback) {
+  const value = Number(process.env[name] || "");
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
 }
 
 function getWorkflowProjectPath(projectId = DEFAULT_WORKFLOW_PROJECT_ID) {
@@ -202,7 +211,7 @@ async function writeFixtureStore(dataRoot, fixtureImageRoot) {
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
     "base64"
   );
-  const assetCount = 12;
+  const assetCount = CANVAS_STRESS_ASSET_COUNT;
   const historyCount = 36;
   const assets = [];
   const history = [];
@@ -313,39 +322,70 @@ async function writeFixtureStore(dataRoot, fixtureImageRoot) {
   await writeFile(path.join(dataRoot, "usage.json"), "[]\n", "utf8");
 }
 
-function createFixtureWorkflowNode(index) {
-  const nodeId = `text-perf-${index}`;
-  const prompt = `workflow performance text node ${index}`;
+function createFixtureImageWorkflowNode(index) {
+  const nodeId = `image-perf-${index}`;
+  const assetIndex = index % CANVAS_STRESS_ASSET_COUNT;
+  const suffix = String(assetIndex + 1).padStart(2, "0");
+  const imageUrl = `/api/asset-media/assets/originals/perf-asset-${suffix}.png`;
+  const imageName = `Perf Image ${index + 1}.png`;
+  const artifactId = `artifact-${nodeId}-image-current`;
+  const columns = Math.max(1, CANVAS_STRESS_COLUMNS);
+  const row = Math.floor(index / columns);
+  const column = index % columns;
 
   return {
     id: nodeId,
     type: "workflowNode",
     position: {
-      x: (index % 3) * 320,
-      y: Math.floor(index / 3) * 220,
+      x: column * 440,
+      y: row * 420,
     },
     data: {
-      kind: "text",
-      title: `Perf Text ${index + 1}`,
-      eyebrow: "Text",
+      kind: "image",
+      title: `Perf Image ${index + 1}`,
+      eyebrow: "Image",
       status: "idle",
       params: {
-        prompt,
-        model: "verify",
-        mode: "script",
+        prompt: `workflow performance image node ${index + 1}`,
+        model: "gpt-image-2",
+        sourceKind: "asset",
+        sourceId: `asset_perf_${suffix}`,
+        sourceLabel: imageName,
+        sourceImageUrl: imageUrl,
+        sourceImageName: imageName,
+        sourceImageArtifactId: artifactId,
+        sourceImageWidth: 640,
+        sourceImageHeight: 640,
+        displayImageWidth: 320,
+        displayImageHeight: 320,
+        aspectRatio: "1:1",
+        quality: "high",
+        resolution: "1k",
+        cameraControl: false,
+        panorama: false,
+        multiplier: "1x",
+        price: "0.586",
       },
       references: [],
-      suggestions: [{ icon: "pen", label: "Write" }],
-      inputs: [{ id: "text", label: "Input", kind: "text", multiple: true, required: false, sourceNodeIds: [] }],
-      outputs: [{ id: "text", label: "Text", kind: "text", artifactIds: [`artifact-${nodeId}-text-current`] }],
+      suggestions: [
+        { icon: "image", label: "Image" },
+        { icon: "film", label: "Video" },
+        { icon: "swap", label: "Swap" },
+      ],
+      inputs: [{ id: "upstream", label: "Input", kind: "any", multiple: true, required: false, sourceNodeIds: [] }],
+      outputs: [{ id: "image", label: "Image", kind: "image", artifactIds: [artifactId] }],
       artifacts: [
         {
-          id: `artifact-${nodeId}-text-current`,
-          kind: "text",
-          label: `Perf Text ${index + 1}`,
+          id: artifactId,
+          kind: "image",
+          label: imageName,
           createdAt: createTimestamp(index + 1),
           sourceNodeId: nodeId,
-          sourceOutputId: "text",
+          sourceOutputId: "image",
+          url: imageUrl,
+          mimeType: "image/png",
+          width: 640,
+          height: 640,
         },
       ],
       history: [],
@@ -361,7 +401,7 @@ async function writeFixtureProject(dataRoot) {
     id: DEFAULT_WORKFLOW_PROJECT_ID,
     name: "Workflow Performance Fixture",
     updatedAt: now,
-    nodes: Array.from({ length: 3 }, (_, index) => createFixtureWorkflowNode(index)),
+    nodes: Array.from({ length: CANVAS_STRESS_IMAGE_NODE_COUNT }, (_, index) => createFixtureImageWorkflowNode(index)),
     edges: [],
     canvasGroups: [],
     canvasAssetRefs: [],
@@ -427,7 +467,14 @@ async function waitForFixtureServer(fixtureBaseUrl, getServerLog, timeoutMs = 90
       const assetsPayload = assetsResponse.ok ? await assetsResponse.json() : null;
       const historyResponse = await fetch(`${fixtureBaseUrl}/api/canvases/canvas_001/history?mediaType=image&sort=desc&limit=1`);
       const historyPayload = historyResponse.ok ? await historyResponse.json() : null;
-      if (assetsResponse.status < 500 && assetsPayload?.total === 12 && historyResponse.status < 500 && historyPayload?.total === 36) return;
+      if (
+        assetsResponse.status < 500 &&
+        assetsPayload?.total === CANVAS_STRESS_ASSET_COUNT &&
+        historyResponse.status < 500 &&
+        historyPayload?.total === 36
+      ) {
+        return;
+      }
       lastError = `assets=${assetsResponse.status}/${assetsPayload?.total ?? "unknown"} history=${historyResponse.status}/${
         historyPayload?.total ?? "unknown"
       }`;
@@ -701,14 +748,22 @@ async function assertAssetOriginalLoads(recorder, baseUrl, assets) {
 }
 
 async function assertWorkflowCacheSourceGuards(recorder) {
-  const canvasPath = path.join(process.cwd(), "src", "components", "workflow", "WorkflowCanvas.tsx");
-  const content = await readFile(canvasPath, "utf8");
+  const workflowRoot = path.join(process.cwd(), "src", "components", "workflow");
+  const constantsContent = await readFile(path.join(workflowRoot, "canvas-panels", "asset-history-panel-constants.ts"), "utf8");
+  const assetsPanelContent = await readFile(path.join(workflowRoot, "canvas-panels", "use-assets-panel.ts"), "utf8");
+  const historyPanelContent = await readFile(path.join(workflowRoot, "canvas-panels", "use-history-panel.ts"), "utf8");
+  const canvasStageContent = await readFile(path.join(workflowRoot, "canvas-shell", "CanvasStage.tsx"), "utf8");
   const checks = [
-    { name: "source:45s-cache-ttl", ok: /ASSET_HISTORY_LIST_CACHE_TTL_MS\s*=\s*45_000/.test(content) },
-    { name: "source:asset-cache-fresh-return", ok: /!options\.force\s*&&\s*isFresh\)\s*return/.test(content) },
-    { name: "source:asset-inflight-dedupe", ok: /cached\?\.isFetching\s*&&\s*cached\.inFlightPromise/.test(content) },
-    { name: "source:history-load-more-cursor", ok: /cursor,\s*\n\s*}\);/.test(content) && /limit:\s*ASSET_HISTORY_PAGE_LIMIT/.test(content) },
-    { name: "source:workflow-visible-render-window", ok: /<ReactFlow[\s\S]*onlyRenderVisibleElements/.test(content) },
+    { name: "source:45s-cache-ttl", ok: /ASSET_HISTORY_LIST_CACHE_TTL_MS\s*=\s*45_000/.test(constantsContent) },
+    { name: "source:asset-cache-fresh-return", ok: /!options\.force\s*&&\s*isFresh\)\s*return/.test(assetsPanelContent) },
+    { name: "source:asset-inflight-dedupe", ok: /cached\?\.isFetching\s*&&\s*cached\.inFlightPromise/.test(assetsPanelContent) },
+    { name: "source:history-cache-fresh-return", ok: /!options\.force\s*&&\s*isFresh\)\s*return/.test(historyPanelContent) },
+    { name: "source:history-inflight-dedupe", ok: /cached\?\.isFetching\s*&&\s*cached\.inFlightPromise/.test(historyPanelContent) },
+    {
+      name: "source:history-load-more-cursor",
+      ok: /limit:\s*ASSET_HISTORY_PAGE_LIMIT/.test(historyPanelContent) && /cursor,\s*\n\s*}\);/.test(historyPanelContent),
+    },
+    { name: "source:workflow-visible-render-window", ok: /<ReactFlow[\s\S]*onlyRenderVisibleElements/.test(canvasStageContent) },
   ];
 
   for (const check of checks) {
@@ -776,6 +831,305 @@ async function checkClientBundle(recorder) {
   };
 }
 
+function summarizeError(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function collectCanvasDomStats(page) {
+  return page.evaluate((expectedStressNodeCount) => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const nodes = Array.from(document.querySelectorAll(".react-flow__node"));
+    const stressNodes = nodes.filter((node) => node.getAttribute("data-id")?.startsWith("image-perf-"));
+    const intersectsViewport = (rect) =>
+      rect.width > 0 && rect.height > 0 && rect.right >= 0 && rect.bottom >= 0 && rect.left <= viewport.width && rect.top <= viewport.height;
+    const visibleNodes = nodes.filter((node) => intersectsViewport(node.getBoundingClientRect()));
+    const visibleStressNodes = stressNodes.filter((node) => intersectsViewport(node.getBoundingClientRect()));
+    const imageFrames = Array.from(document.querySelectorAll(".mf-workflow-node-frame"));
+
+    return {
+      expectedStressNodeCount,
+      allRenderedNodeCount: nodes.length,
+      stressRenderedNodeCount: stressNodes.length,
+      visibleRenderedNodeCount: visibleNodes.length,
+      visibleStressNodeCount: visibleStressNodes.length,
+      imageFrameCount: imageFrames.length,
+      minimapRendered: Boolean(document.querySelector('[data-testid="rf__minimap"]')),
+      agentPanelRendered: Boolean(document.querySelector(".mf-agent-panel")),
+      viewport,
+    };
+  }, CANVAS_STRESS_IMAGE_NODE_COUNT);
+}
+
+async function waitForCanvasNodesSettled(page, timeoutMs = 15_000) {
+  const waitResult = await page
+    .waitForFunction(() => document.querySelectorAll(".react-flow__node").length > 0, null, { timeout: timeoutMs })
+    .then(() => ({ ok: true }))
+    .catch((error) => ({ ok: false, error: summarizeError(error).slice(0, 500) }));
+  const stats = await collectCanvasDomStats(page);
+
+  return {
+    ...waitResult,
+    timeoutMs,
+    stats,
+  };
+}
+
+async function pickCanvasPanePoint(page) {
+  const point = await page.evaluate(() => {
+    const pane = document.querySelector(".react-flow__pane");
+    if (!(pane instanceof HTMLElement)) return null;
+
+    const paneRect = pane.getBoundingClientRect();
+    const occupiedRects = Array.from(document.querySelectorAll(".react-flow__node, .mf-agent-panel")).map((element) =>
+      element.getBoundingClientRect()
+    );
+    const xFractions = [0.5, 0.25, 0.75, 0.12, 0.88, 0.4, 0.6];
+    const yFractions = [0.5, 0.25, 0.75, 0.12, 0.88, 0.4, 0.6];
+
+    for (const yFraction of yFractions) {
+      for (const xFraction of xFractions) {
+        const x = paneRect.left + paneRect.width * xFraction;
+        const y = paneRect.top + paneRect.height * yFraction;
+        const isOccupied = occupiedRects.some((rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom);
+        const elementAtPoint = document.elementFromPoint(x, y);
+        if (!isOccupied && elementAtPoint?.closest(".react-flow__pane")) {
+          return { x, y };
+        }
+      }
+    }
+
+    return {
+      x: paneRect.left + paneRect.width * 0.5,
+      y: paneRect.top + paneRect.height * 0.5,
+    };
+  });
+
+  if (point) return point;
+
+  const paneBox = await page.locator(".react-flow__pane").boundingBox();
+  if (!paneBox) throw new Error("react-flow pane is not measurable");
+  return {
+    x: paneBox.x + paneBox.width * 0.5,
+    y: paneBox.y + paneBox.height * 0.5,
+  };
+}
+
+async function pickVisibleCanvasNodePoint(page) {
+  return page.evaluate(() => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const selectors = [".react-flow__node[data-id^='image-perf-']", ".react-flow__node"];
+    for (const selector of selectors) {
+      const nodes = Array.from(document.querySelectorAll(selector));
+      for (const node of nodes) {
+        const rect = node.getBoundingClientRect();
+        const isVisible = rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 && rect.left < viewport.width && rect.top < viewport.height;
+        if (!isVisible) continue;
+        return {
+          x: Math.min(Math.max(rect.left + rect.width * 0.5, 12), viewport.width - 12),
+          y: Math.min(Math.max(rect.top + rect.height * 0.5, 12), viewport.height - 12),
+          nodeId: node.getAttribute("data-id") || "",
+        };
+      }
+    }
+    return null;
+  });
+}
+
+async function beginCanvasFrameProbe(page) {
+  await page.evaluate(() => {
+    const previousProbe = window.__minflowCanvasPerfProbe;
+    if (previousProbe?.raf) window.cancelAnimationFrame(previousProbe.raf);
+    if (previousProbe?.observer) previousProbe.observer.disconnect();
+
+    const probe = {
+      active: true,
+      startedAt: performance.now(),
+      lastFrameAt: 0,
+      gaps: [],
+      longTasks: [],
+      raf: 0,
+      observer: null,
+    };
+
+    const tick = (timestamp) => {
+      if (!probe.active) return;
+      if (probe.lastFrameAt > 0) probe.gaps.push(timestamp - probe.lastFrameAt);
+      probe.lastFrameAt = timestamp;
+      probe.raf = window.requestAnimationFrame(tick);
+    };
+
+    if ("PerformanceObserver" in window) {
+      try {
+        const observer = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            probe.longTasks.push({
+              duration: entry.duration,
+              startTime: entry.startTime,
+            });
+          }
+        });
+        observer.observe({ entryTypes: ["longtask"] });
+        probe.observer = observer;
+      } catch {
+        // Long task entries are not available in every browser build.
+      }
+    }
+
+    probe.raf = window.requestAnimationFrame(tick);
+    window.__minflowCanvasPerfProbe = probe;
+  });
+}
+
+async function endCanvasFrameProbe(page) {
+  return page.evaluate(() => {
+    const probe = window.__minflowCanvasPerfProbe;
+    if (!probe) return null;
+
+    probe.active = false;
+    if (probe.raf) window.cancelAnimationFrame(probe.raf);
+    if (probe.observer) probe.observer.disconnect();
+
+    const sortedGaps = probe.gaps.filter((gap) => Number.isFinite(gap)).sort((a, b) => a - b);
+    const p95Index = sortedGaps.length > 0 ? Math.min(sortedGaps.length - 1, Math.floor(sortedGaps.length * 0.95)) : -1;
+    const longTaskTotalMs = probe.longTasks.reduce((sum, entry) => sum + (Number.isFinite(entry.duration) ? entry.duration : 0), 0);
+
+    return {
+      elapsedMs: Number((performance.now() - probe.startedAt).toFixed(1)),
+      frameCount: probe.gaps.length + (probe.lastFrameAt > 0 ? 1 : 0),
+      p95FrameGapMs: p95Index >= 0 ? Number(sortedGaps[p95Index].toFixed(1)) : null,
+      maxFrameGapMs: sortedGaps.length > 0 ? Number(sortedGaps.at(-1).toFixed(1)) : null,
+      longTaskCount: probe.longTasks.length,
+      longTaskTotalMs: Number(longTaskTotalMs.toFixed(1)),
+    };
+  });
+}
+
+function diffNetworkSnapshot(after, before) {
+  return {
+    originalRequestDelta: after.originalRequestCount - before.originalRequestCount,
+    originalResponseDelta: after.originalResponseCount - before.originalResponseCount,
+    originalBytesDelta: after.originalBytes - before.originalBytes,
+    thumbnailResponseDelta: after.thumbnailResponseCount - before.thumbnailResponseCount,
+    thumbnailBytesDelta: after.thumbnailBytes - before.thumbnailBytes,
+  };
+}
+
+async function measureCanvasInteraction(page, name, action, readNetworkSnapshot) {
+  const beforeNetwork = readNetworkSnapshot();
+  const startedAt = performance.now();
+  await beginCanvasFrameProbe(page);
+
+  try {
+    const actionDetails = (await action()) || {};
+    await page.waitForTimeout(250);
+    const frameProbe = await endCanvasFrameProbe(page);
+    const afterNetwork = readNetworkSnapshot();
+
+    return {
+      name,
+      ok: true,
+      elapsedMs: Number((performance.now() - startedAt).toFixed(1)),
+      frameProbe,
+      networkDelta: diffNetworkSnapshot(afterNetwork, beforeNetwork),
+      ...actionDetails,
+    };
+  } catch (error) {
+    const frameProbe = await endCanvasFrameProbe(page).catch(() => null);
+    const afterNetwork = readNetworkSnapshot();
+    return {
+      name,
+      ok: false,
+      error: summarizeError(error).slice(0, 500),
+      elapsedMs: Number((performance.now() - startedAt).toFixed(1)),
+      frameProbe,
+      networkDelta: diffNetworkSnapshot(afterNetwork, beforeNetwork),
+    };
+  }
+}
+
+async function runCanvasInteractionSuite(page, label, readNetworkSnapshot) {
+  const beforeStats = await collectCanvasDomStats(page);
+  const pane = page.locator(".react-flow__pane");
+  await pane.waitFor({ state: "visible", timeout: 10_000 });
+
+  const pan = await measureCanvasInteraction(
+    page,
+    `${label}:pan`,
+    async () => {
+      const start = await pickCanvasPanePoint(page);
+      const paneBox = await pane.boundingBox();
+      if (!paneBox) throw new Error("react-flow pane is not measurable");
+      const end = {
+        x: Math.min(paneBox.x + paneBox.width - 24, start.x + 260),
+        y: Math.min(paneBox.y + paneBox.height - 24, start.y + 140),
+      };
+
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      for (let step = 1; step <= 12; step += 1) {
+        await page.mouse.move(start.x + ((end.x - start.x) * step) / 12, start.y + ((end.y - start.y) * step) / 12);
+      }
+      await page.mouse.up();
+
+      return { start, end };
+    },
+    readNetworkSnapshot
+  );
+
+  const zoom = await measureCanvasInteraction(
+    page,
+    `${label}:zoom`,
+    async () => {
+      const point = await pickCanvasPanePoint(page);
+      await page.mouse.move(point.x, point.y);
+      await page.mouse.wheel(0, -520);
+      await page.waitForTimeout(80);
+      await page.mouse.wheel(0, 360);
+      return { point };
+    },
+    readNetworkSnapshot
+  );
+
+  const drag = await measureCanvasInteraction(
+    page,
+    `${label}:drag-node`,
+    async () => {
+      const start = await pickVisibleCanvasNodePoint(page);
+      if (!start) {
+        return { skipped: true, skipReason: "no-visible-canvas-node" };
+      }
+      const viewport = await page.viewportSize();
+      const end = {
+        x: Math.min((viewport?.width ?? 1440) - 24, start.x + 190),
+        y: Math.min((viewport?.height ?? 960) - 24, start.y + 120),
+      };
+
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      for (let step = 1; step <= 12; step += 1) {
+        await page.mouse.move(start.x + ((end.x - start.x) * step) / 12, start.y + ((end.y - start.y) * step) / 12);
+      }
+      await page.mouse.up();
+
+      return { start, end, nodeId: start.nodeId };
+    },
+    readNetworkSnapshot
+  );
+
+  const afterStats = await collectCanvasDomStats(page);
+
+  return {
+    label,
+    beforeStats,
+    afterStats,
+    actions: {
+      pan,
+      zoom,
+      drag,
+    },
+  };
+}
+
 async function runBrowserVerification(baseUrl, options) {
   const reportFile = options.reportFile;
   const workflowPath = options.workflowPath || getWorkflowBrowserPath();
@@ -787,6 +1141,9 @@ async function runBrowserVerification(baseUrl, options) {
     const baseOrigin = new URL(baseUrl).origin;
     const assetListRequests = [];
     const historyListRequests = [];
+    const imageOriginalRequests = [];
+    const imageOriginalResponses = [];
+    const imageOriginalBytesByUrl = new Map();
     const thumbnailResponses = [];
     const thumbnailBytesByUrl = new Map();
     const browserDiagnostics = {
@@ -830,6 +1187,16 @@ async function runBrowserVerification(baseUrl, options) {
             startedAt: Date.now(),
           });
         }
+        const isOriginalImage =
+          (url.pathname.startsWith("/api/asset-media/") || url.pathname.startsWith("/api/history-media/")) &&
+          url.pathname.includes("/originals/");
+        if (isOriginalImage) {
+          imageOriginalRequests.push({
+            url: request.url(),
+            pathname: url.pathname,
+            startedAt: Date.now(),
+          });
+        }
       } catch {
         // ignore invalid URLs
       }
@@ -842,18 +1209,39 @@ async function runBrowserVerification(baseUrl, options) {
         const isThumbnail =
           (url.pathname.startsWith("/api/asset-media/") || url.pathname.startsWith("/api/history-media/")) &&
           url.pathname.includes("/thumbnails/");
+        const isOriginalImage =
+          (url.pathname.startsWith("/api/asset-media/") || url.pathname.startsWith("/api/history-media/")) &&
+          url.pathname.includes("/originals/");
 
-        if (!isThumbnail || thumbnailBytesByUrl.has(response.url()) || !response.ok()) return;
-        const bytes = (await response.body()).length;
-        thumbnailBytesByUrl.set(response.url(), bytes);
-        thumbnailResponses.push({
-          pathname: url.pathname,
-          bytes,
-          cacheControl: response.headers()["cache-control"] || "",
-        });
+        if (isThumbnail && !thumbnailBytesByUrl.has(response.url()) && response.ok()) {
+          const bytes = (await response.body()).length;
+          thumbnailBytesByUrl.set(response.url(), bytes);
+          thumbnailResponses.push({
+            pathname: url.pathname,
+            bytes,
+            cacheControl: response.headers()["cache-control"] || "",
+          });
+        }
+        if (isOriginalImage && !imageOriginalBytesByUrl.has(response.url()) && response.ok()) {
+          const bytes = (await response.body()).length;
+          imageOriginalBytesByUrl.set(response.url(), bytes);
+          imageOriginalResponses.push({
+            pathname: url.pathname,
+            bytes,
+            cacheControl: response.headers()["cache-control"] || "",
+          });
+        }
       } catch {
         // ignore response body failures
       }
+    });
+
+    const readMediaSnapshot = () => ({
+      originalRequestCount: imageOriginalRequests.length,
+      originalResponseCount: imageOriginalResponses.length,
+      originalBytes: Array.from(imageOriginalBytesByUrl.values()).reduce((sum, value) => sum + value, 0),
+      thumbnailResponseCount: thumbnailResponses.length,
+      thumbnailBytes: Array.from(thumbnailBytesByUrl.values()).reduce((sum, value) => sum + value, 0),
     });
 
     const expectAssetCards = Number(process.env.MINFLOW_VERIFY_EXPECT_ASSET_COUNT || "0") > 0;
@@ -878,6 +1266,21 @@ async function runBrowserVerification(baseUrl, options) {
     const pageEnterMs = Number((performance.now() - pageEnterStartedAt).toFixed(1));
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
     await page.waitForTimeout(1_000);
+
+    const initialCanvasReady = await waitForCanvasNodesSettled(page);
+    const closedAgentCanvas = await runCanvasInteractionSuite(page, "agent-closed", readMediaSnapshot);
+    const agentOpenStartedAt = performance.now();
+    const agentPanel = page.locator(".mf-agent-panel");
+    const agentPanelAlreadyOpen = (await agentPanel.count()) > 0 && (await agentPanel.first().isVisible().catch(() => false));
+    if (!agentPanelAlreadyOpen) {
+      const agentTrigger = page.locator('button[aria-label*="Workflow Agent"]').first();
+      await agentTrigger.waitFor({ state: "visible", timeout: 10_000 });
+      await agentTrigger.click();
+      await agentPanel.first().waitFor({ state: "visible", timeout: 10_000 });
+    }
+    const agentOpenMs = Number((performance.now() - agentOpenStartedAt).toFixed(1));
+    await page.waitForTimeout(500);
+    const openAgentCanvas = await runCanvasInteractionSuite(page, "agent-open", readMediaSnapshot);
 
     const openModal = async (dockTestId, modalTestId) => {
       const startedAt = performance.now();
@@ -1036,6 +1439,22 @@ async function runBrowserVerification(baseUrl, options) {
         cardCountBefore: historyCountBeforeLoadMore,
         cardCountAfter: historyCountAfterLoadMore,
       },
+      canvasStress: {
+        expectedImageNodes: CANVAS_STRESS_IMAGE_NODE_COUNT,
+        fixtureAssetCount: CANVAS_STRESS_ASSET_COUNT,
+        initialCanvasReady,
+        agentOpenMs,
+        closedAgent: closedAgentCanvas,
+        openAgent: openAgentCanvas,
+        mediaRequests: {
+          originalRequestCount: imageOriginalRequests.length,
+          originalResponseCount: imageOriginalResponses.length,
+          originalBytes: Array.from(imageOriginalBytesByUrl.values()).reduce((sum, value) => sum + value, 0),
+          thumbnailResponseCount: thumbnailResponses.length,
+          thumbnailBytes: Array.from(thumbnailBytesByUrl.values()).reduce((sum, value) => sum + value, 0),
+          originalSample: imageOriginalResponses.slice(0, 12),
+        },
+      },
     };
 
     if (reportFile) {
@@ -1080,8 +1499,8 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
 
     const timer = setTimeout(() => {
       child.kill("SIGTERM");
-      reject(new Error("browser verification timed out after 60s"));
-    }, 60_000);
+      reject(new Error(`browser verification timed out after ${BROWSER_VERIFICATION_TIMEOUT_MS}ms`));
+    }, BROWSER_VERIFICATION_TIMEOUT_MS);
     child.once("exit", (code) => {
       clearTimeout(timer);
       if (code === 0) resolve();
@@ -1172,6 +1591,68 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
       matchesOriginal: report.assetPreview.matchesOriginal,
     });
   }
+
+  const canvasStress = report.canvasStress;
+  const closedActions = canvasStress?.closedAgent?.actions ?? {};
+  const openActions = canvasStress?.openAgent?.actions ?? {};
+  const requiredCanvasActions = [closedActions.pan, closedActions.zoom, closedActions.drag, openActions.pan, openActions.zoom, openActions.drag];
+  const failedCanvasActions = requiredCanvasActions.filter((action) => !action?.ok);
+
+  const summarizeCanvasAction = (action) =>
+    action
+      ? {
+          ok: Boolean(action.ok),
+          elapsedMs: action.elapsedMs,
+          p95FrameGapMs: action.frameProbe?.p95FrameGapMs ?? null,
+          maxFrameGapMs: action.frameProbe?.maxFrameGapMs ?? null,
+          longTaskCount: action.frameProbe?.longTaskCount ?? null,
+          longTaskTotalMs: action.frameProbe?.longTaskTotalMs ?? null,
+          originalRequestDelta: action.networkDelta?.originalRequestDelta ?? null,
+          thumbnailResponseDelta: action.networkDelta?.thumbnailResponseDelta ?? null,
+          skipped: action.skipped,
+          skipReason: action.skipReason,
+          error: action.error,
+        }
+      : null;
+
+  if (canvasStress && failedCanvasActions.length === 0) {
+    recorder.pass("canvas-ui:stress-collected", {
+      expectedImageNodes: canvasStress.expectedImageNodes,
+      closedRenderedNodes: canvasStress.closedAgent?.beforeStats?.allRenderedNodeCount ?? null,
+      closedVisibleNodes: canvasStress.closedAgent?.beforeStats?.visibleRenderedNodeCount ?? null,
+      openRenderedNodes: canvasStress.openAgent?.beforeStats?.allRenderedNodeCount ?? null,
+      openVisibleNodes: canvasStress.openAgent?.beforeStats?.visibleRenderedNodeCount ?? null,
+      agentOpenMs: canvasStress.agentOpenMs,
+      initialCanvasReady: canvasStress.initialCanvasReady?.ok ?? null,
+      initialRenderedNodes: canvasStress.initialCanvasReady?.stats?.allRenderedNodeCount ?? null,
+    });
+  } else {
+    recorder.fail("canvas-ui:stress-collected", {
+      hasCanvasStress: Boolean(canvasStress),
+      failedActions: failedCanvasActions.map((action) => ({
+        name: action?.name ?? "missing-action",
+        error: action?.error ?? "missing-action",
+      })),
+    });
+  }
+
+  recorder.pass("canvas-ui:agent-closed-metrics", {
+    pan: summarizeCanvasAction(closedActions.pan),
+    zoom: summarizeCanvasAction(closedActions.zoom),
+    drag: summarizeCanvasAction(closedActions.drag),
+  });
+  recorder.pass("canvas-ui:agent-open-metrics", {
+    pan: summarizeCanvasAction(openActions.pan),
+    zoom: summarizeCanvasAction(openActions.zoom),
+    drag: summarizeCanvasAction(openActions.drag),
+  });
+  recorder.pass("canvas-ui:image-request-diagnostics", {
+    originalRequestCount: canvasStress?.mediaRequests?.originalRequestCount ?? null,
+    originalResponseCount: canvasStress?.mediaRequests?.originalResponseCount ?? null,
+    originalBytes: canvasStress?.mediaRequests?.originalBytes ?? null,
+    thumbnailResponseCount: canvasStress?.mediaRequests?.thumbnailResponseCount ?? null,
+    thumbnailBytes: canvasStress?.mediaRequests?.thumbnailBytes ?? null,
+  });
 
   return report;
 }
