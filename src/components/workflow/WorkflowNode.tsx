@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import type { NodeProps } from "@xyflow/react";
 import { Handle, Position, useReactFlow } from "@xyflow/react";
 import { Brush, ChevronDown, ChevronRight, Crop, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, Plus, Scissors, Sparkles } from "lucide-react";
@@ -322,7 +322,7 @@ function DownloadOnlyToolbar({
   );
 }
 
-export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
+function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
   const reactFlow = useReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>();
   const { activeNodeId, activeMode } = useWorkflowRedrawContext();
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -1079,3 +1079,9 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
     </div>
   );
 }
+
+function areWorkflowNodePropsEqual(previous: NodeProps<WorkflowCanvasNode>, next: NodeProps<WorkflowCanvasNode>) {
+  return previous.id === next.id && previous.selected === next.selected && previous.data === next.data;
+}
+
+export default memo(WorkflowNode, areWorkflowNodePropsEqual);
