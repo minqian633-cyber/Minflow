@@ -194,6 +194,7 @@ const afterMove = snapshot([makeNode("node-a", { x: 60, y: 40 }), makeNode("node
   selectedNodeIds: ["node-a", "node-b"],
 });
 state = commit(state, "batch move", beforeMove, afterMove);
+assert.equal(state.undoStack.length, 1, "position changes should enter undo stack");
 result = history.undoCanvasHistory(state);
 assert.deepEqual(
   result.snapshot.nodes.map((node) => node.position),
@@ -203,6 +204,19 @@ assert.deepEqual(
   ],
   "batch move should undo as one action"
 );
+
+state = history.createCanvasHistoryState();
+const beforeNoop = snapshot([makeNode("node-a", { x: 0, y: 0 })], [], { selectedNodeId: "node-a", selectedNodeIds: ["node-a"] });
+const afterNoop = snapshot([makeNode("node-a", { x: 0, y: 0 })], [], { selectedNodeId: "node-a", selectedNodeIds: ["node-a"] });
+state = commit(state, "noop", beforeNoop, afterNoop);
+assert.equal(state.undoStack.length, 0, "unchanged canvas content should not enter undo stack");
+
+state = history.createCanvasHistoryState();
+const mutableBefore = snapshot([makeNode("node-a", { x: 0, y: 0 })], [], { selectedNodeId: "node-a", selectedNodeIds: ["node-a"] });
+const mutableAfter = snapshot([makeNode("node-a", { x: 24, y: 0 })], [], { selectedNodeId: "node-a", selectedNodeIds: ["node-a"] });
+state = commit(state, "clone safety", mutableBefore, mutableAfter);
+mutableAfter.nodes[0].position.x = 999;
+assert.equal(state.undoStack[0].after.nodes[0].position.x, 24, "public history commits should clone snapshots by default");
 
 state = history.createCanvasHistoryState();
 const group = {

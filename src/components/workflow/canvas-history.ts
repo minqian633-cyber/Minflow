@@ -33,6 +33,9 @@ export type CanvasHistoryResult = {
 };
 
 export type CanvasHistoryKeyboardIntent = "undo" | "redo";
+export type CommitCanvasHistoryOptions = {
+  cloneSnapshots?: boolean;
+};
 
 const CANVAS_HISTORY_LIMIT = 80;
 
@@ -100,7 +103,58 @@ function getCanvasContentSignature(snapshot: CanvasSnapshot): string {
   });
 }
 
+function haveCanvasNodesObviousDifference(first: WorkflowCanvasNode, second: WorkflowCanvasNode): boolean {
+  return (
+    first.id !== second.id ||
+    first.type !== second.type ||
+    first.selected !== second.selected ||
+    first.position.x !== second.position.x ||
+    first.position.y !== second.position.y ||
+    first.width !== second.width ||
+    first.height !== second.height ||
+    first.measured?.width !== second.measured?.width ||
+    first.measured?.height !== second.measured?.height ||
+    first.data.kind !== second.data.kind ||
+    first.data.title !== second.data.title ||
+    first.data.status !== second.data.status
+  );
+}
+
+function haveCanvasEdgesObviousDifference(first: WorkflowCanvasEdge, second: WorkflowCanvasEdge): boolean {
+  return (
+    first.id !== second.id ||
+    first.type !== second.type ||
+    first.source !== second.source ||
+    first.target !== second.target ||
+    first.sourceHandle !== second.sourceHandle ||
+    first.targetHandle !== second.targetHandle ||
+    first.selected !== second.selected
+  );
+}
+
+function haveCanvasSnapshotsObviousContentDifference(first: CanvasSnapshot, second: CanvasSnapshot): boolean {
+  if (
+    first.nodes.length !== second.nodes.length ||
+    first.edges.length !== second.edges.length ||
+    (first.canvasGroups ?? []).length !== (second.canvasGroups ?? []).length ||
+    (first.canvasAssetRefs ?? []).length !== (second.canvasAssetRefs ?? []).length
+  ) {
+    return true;
+  }
+
+  for (let index = 0; index < first.nodes.length; index += 1) {
+    if (haveCanvasNodesObviousDifference(first.nodes[index], second.nodes[index])) return true;
+  }
+
+  for (let index = 0; index < first.edges.length; index += 1) {
+    if (haveCanvasEdgesObviousDifference(first.edges[index], second.edges[index])) return true;
+  }
+
+  return false;
+}
+
 export function areCanvasSnapshotsEqual(first: CanvasSnapshot, second: CanvasSnapshot): boolean {
+  if (haveCanvasSnapshotsObviousContentDifference(first, second)) return false;
   return getCanvasContentSignature(first) === getCanvasContentSignature(second);
 }
 
@@ -108,15 +162,17 @@ export function commitCanvasHistoryAction(
   state: CanvasHistoryState,
   label: string,
   before: CanvasSnapshot,
-  after: CanvasSnapshot
+  after: CanvasSnapshot,
+  options: CommitCanvasHistoryOptions = {}
 ): CanvasHistoryState {
   if (areCanvasSnapshotsEqual(before, after)) return state;
+  const shouldCloneSnapshots = options.cloneSnapshots !== false;
 
   const nextAction: CanvasHistoryAction = {
     type: "SNAPSHOT",
     label,
-    before: cloneCanvasSnapshot(before),
-    after: cloneCanvasSnapshot(after),
+    before: shouldCloneSnapshots ? cloneCanvasSnapshot(before) : before,
+    after: shouldCloneSnapshots ? cloneCanvasSnapshot(after) : after,
   };
 
   return {

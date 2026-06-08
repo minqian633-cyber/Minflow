@@ -68,5 +68,6 @@ export function commitCanvasSnapshotHistory(
   before: CanvasSnapshot,
   after: CanvasSnapshot
 ): CanvasHistoryState {
-  return commitCanvasHistoryAction(state, label, before, after);
+  // Snapshots reaching this controller are already detached by the snapshot accessors.
+  return commitCanvasHistoryAction(state, label, before, after, { cloneSnapshots: false });
 }
