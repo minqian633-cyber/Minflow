@@ -36,16 +36,27 @@ export function useCanvasAgentImageReferences({
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [agentImageReferenceNodeIds, setAgentImageReferenceNodeIds] = useState<string[]>([]);
   const [agentImageReferencesPinned, setAgentImageReferencesPinned] = useState(false);
+  const shouldResolveAgentImageReferences = assistantOpen || agentImageReferencesPinned;
 
   const validAgentImageReferenceNodeIds = useMemo(() => {
-    const imageNodeIds = new Set(nodes.filter((node) => node.data.kind === "image").map((node) => node.id));
-    return agentImageReferenceNodeIds.filter((nodeId) => imageNodeIds.has(nodeId));
-  }, [agentImageReferenceNodeIds, nodes]);
+    if (!shouldResolveAgentImageReferences || agentImageReferenceNodeIds.length === 0) return [];
+
+    const requestedNodeIds = new Set(agentImageReferenceNodeIds);
+    const validNodeIds = new Set<string>();
+    for (const node of nodes) {
+      if (requestedNodeIds.has(node.id) && node.data.kind === "image") {
+        validNodeIds.add(node.id);
+      }
+    }
+
+    return agentImageReferenceNodeIds.filter((nodeId) => validNodeIds.has(nodeId));
+  }, [agentImageReferenceNodeIds, nodes, shouldResolveAgentImageReferences]);
 
   const agentImageReferences = useMemo<AgentComposerImageReference[]>(() => {
-    const nodesById = new globalThis.Map(nodes.map((node) => [node.id, node]));
+    if (validAgentImageReferenceNodeIds.length === 0) return [];
+
     return validAgentImageReferenceNodeIds.flatMap((nodeId) => {
-      const node = nodesById.get(nodeId);
+      const node = nodes.find((item) => item.id === nodeId);
       if (!node || node.data.kind !== "image") return [];
       const usableImage = resolveAgentUsableImage(node);
       return [
