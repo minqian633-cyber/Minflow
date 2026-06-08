@@ -151,6 +151,33 @@ Validation:
 - Workflow performance verification.
 - Browser save/load smoke check.
 
+## Phase 4B - Save Scheduling And Queueing
+
+Status: done.
+
+Owner area:
+
+- `src/components/workflow/canvas-persistence/`
+
+Goal:
+
+- Reduce save-trigger jank when the canvas is busy.
+- Prevent overlapping project saves from stacking up on the client.
+
+Approach:
+
+- Move autosave to an idle-scheduled debounce.
+- Keep only the latest pending project save while a save is in flight.
+- Keep document schema and history semantics unchanged.
+
+Validation:
+
+- `npx.cmd tsc --noEmit`
+- `npm.cmd run lint`
+- `node scripts\\verify-canvas-project-persistence.mjs`
+- `npm.cmd run verify:canvas-history`
+- `npm.cmd run verify:workflow-performance:live`
+
 ## Phase 5 - Minimap And Heavy Overlay Budget
 
 Owner area:

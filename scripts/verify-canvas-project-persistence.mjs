@@ -264,6 +264,8 @@ assertIncludes(projectStorageSource, "stripProjectCoverForLocalBackup", "localSt
 assertIncludes(projectStorageSource, "updateProjectMetaOnServer", "metadata updates preserve server document");
 assertIncludes(canvasPersistenceSource, "readProjectDocumentFromServer", "server project load");
 assertIncludes(canvasPersistenceSource, "saveProjectDocumentToServer", "server project save");
+assertIncludes(canvasPersistenceSource, "queuedProjectSaveRef", "client project save coalescing queue");
+assertIncludes(canvasPersistenceSource, "requestWorkflowIdleCallback", "idle-scheduled workflow autosave");
 assertIncludes(workflowTypesSource, "canvasGroups: WorkflowCanvasGroup[]", "canvas group document field");
 assertIncludes(workflowTypesSource, "canvasAssetRefs: WorkflowCanvasAssetRef[]", "canvas asset ref document field");
 assertIncludes(workflowDataSource, "normalizeWorkflowCanvasGroups(candidate.canvasGroups)", "canvas group document normalization");

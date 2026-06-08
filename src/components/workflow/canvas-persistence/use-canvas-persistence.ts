@@ -71,6 +71,17 @@ type UseCanvasPersistenceOptions = {
   autoSaveState: CanvasPersistenceAutoSaveState;
 };
 
+type QueuedProjectDocumentSave = {
+  targetProjectId: string;
+  document: WorkflowDocument;
+  manual: boolean;
+  documentSignature: string;
+  serverDocument?: WorkflowDocument;
+};
+
+const WORKFLOW_AUTO_SAVE_DEBOUNCE_MS = 900;
+const WORKFLOW_AUTO_SAVE_IDLE_TIMEOUT_MS = 2400;
+
 function createWorkflowDocumentPersistenceSnapshot(document: WorkflowDocument) {
   const serverDocument = buildServerWorkflowDocument(document);
   const signature = JSON.stringify({
@@ -91,6 +102,16 @@ function createWorkflowDocumentPersistenceSnapshot(document: WorkflowDocument) {
 
 function getWorkflowDocumentPersistenceSignature(document: WorkflowDocument) {
   return createWorkflowDocumentPersistenceSnapshot(document).signature;
+}
+
+function requestWorkflowIdleCallback(callback: () => void) {
+  if (typeof window.requestIdleCallback !== "function") {
+    const timer = window.setTimeout(callback, 0);
+    return () => window.clearTimeout(timer);
+  }
+
+  const handle = window.requestIdleCallback(callback, { timeout: WORKFLOW_AUTO_SAVE_IDLE_TIMEOUT_MS });
+  return () => window.cancelIdleCallback(handle);
 }
 
 export function useCanvasPersistence({
@@ -120,6 +141,47 @@ export function useCanvasPersistence({
   const lastPersistedWorkflowDocumentSignatureRef = useRef<string | null>(null);
   const workflowStorageQuotaNoticeShownRef = useRef(false);
   const projectFileSaveNoticeShownRef = useRef(false);
+  const queuedProjectSaveRef = useRef<QueuedProjectDocumentSave | null>(null);
+  const projectSaveInFlightRef = useRef(false);
+  const flushQueuedProjectSaveRef = useRef<() => void>(() => undefined);
+
+  const flushQueuedProjectSave = useCallback(() => {
+    if (projectSaveInFlightRef.current) return;
+
+    const request = queuedProjectSaveRef.current;
+    if (!request) return;
+
+    queuedProjectSaveRef.current = null;
+    if (!request.manual && lastPersistedWorkflowDocumentSignatureRef.current === request.documentSignature) {
+      return;
+    }
+
+    projectSaveInFlightRef.current = true;
+    void saveProjectDocumentToServer(request.targetProjectId, request.document, undefined, {
+      serverDocument: request.serverDocument,
+    })
+      .then(
+        () => {
+          lastPersistedWorkflowDocumentSignatureRef.current = request.documentSignature;
+          projectFileSaveNoticeShownRef.current = false;
+        },
+        (error) => {
+          console.warn("[workflow-canvas] failed to save project file", error);
+          if (request.manual || !projectFileSaveNoticeShownRef.current) {
+            showNotice("项目文件保存失败，已保留浏览器备份。");
+          }
+          projectFileSaveNoticeShownRef.current = true;
+        }
+      )
+      .finally(() => {
+        projectSaveInFlightRef.current = false;
+        if (queuedProjectSaveRef.current) flushQueuedProjectSaveRef.current();
+      });
+  }, [showNotice]);
+
+  useEffect(() => {
+    flushQueuedProjectSaveRef.current = flushQueuedProjectSave;
+  }, [flushQueuedProjectSave]);
 
   const persistProjectDocumentToServer = useCallback(
     (
@@ -129,21 +191,16 @@ export function useCanvasPersistence({
       documentSignature = getWorkflowDocumentPersistenceSignature(document),
       serverDocument?: WorkflowDocument
     ) => {
-      void saveProjectDocumentToServer(targetProjectId, document, undefined, { serverDocument }).then(
-        () => {
-          lastPersistedWorkflowDocumentSignatureRef.current = documentSignature;
-          projectFileSaveNoticeShownRef.current = false;
-        },
-        (error) => {
-          console.warn("[workflow-canvas] failed to save project file", error);
-          if (manual || !projectFileSaveNoticeShownRef.current) {
-            showNotice("项目文件保存失败，已保留浏览器备份。");
-          }
-          projectFileSaveNoticeShownRef.current = true;
-        }
-      );
+      queuedProjectSaveRef.current = {
+        targetProjectId,
+        document,
+        manual,
+        documentSignature,
+        serverDocument,
+      };
+      flushQueuedProjectSave();
     },
-    [showNotice]
+    [flushQueuedProjectSave]
   );
 
   const saveWorkflow = useCallback(
@@ -195,6 +252,7 @@ export function useCanvasPersistence({
     let cancelled = false;
     restoredRef.current = false;
     lastPersistedWorkflowDocumentSignatureRef.current = null;
+    queuedProjectSaveRef.current = null;
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
@@ -306,8 +364,14 @@ export function useCanvasPersistence({
 
   useEffect(() => {
     if (!restoredRef.current) return;
-    const timer = window.setTimeout(() => saveWorkflow(false), 420);
-    return () => window.clearTimeout(timer);
+    let cancelIdleSave: (() => void) | null = null;
+    const timer = window.setTimeout(() => {
+      cancelIdleSave = requestWorkflowIdleCallback(() => saveWorkflow(false));
+    }, WORKFLOW_AUTO_SAVE_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      cancelIdleSave?.();
+    };
   }, [
     autoSaveCanvasAssetRefs,
     autoSaveCanvasGroups,
