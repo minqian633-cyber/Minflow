@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import type { NodeProps } from "@xyflow/react";
 import { Handle, Position, useReactFlow } from "@xyflow/react";
 import { Brush, ChevronDown, ChevronRight, Crop, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, Plus, Scissors, Sparkles } from "lucide-react";
@@ -68,6 +68,31 @@ type ImageResizeState = {
   startHeight: number;
   ratio: number;
 };
+
+function LazyWorkflowImage({
+  src,
+  alt,
+  className = "",
+  style,
+}: {
+  src: string;
+  alt: string;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- Canvas nodes render local/blob asset URLs that next/image cannot optimize.
+    <img
+      src={src}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      className={["block h-full w-full select-none object-cover object-center", className].filter(Boolean).join(" ")}
+      style={style}
+    />
+  );
+}
 
 function getAspectRatioValue(aspectRatio?: string) {
   const match = aspectRatio?.match(/^\s*(\d+)\s*:\s*(\d+)\s*$/);
@@ -874,11 +899,11 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
                         <div
                           key={artifact.id}
                           className={[
-                            "group/image relative overflow-hidden rounded-[17px] bg-zinc-950/70 bg-cover bg-center bg-no-repeat",
+                            "group/image relative overflow-hidden rounded-[17px] bg-zinc-950/70",
                             isPrimaryArtifact ? "ring-2 ring-[#52ffd5]/80" : "",
                           ].join(" ")}
-                          style={{ backgroundImage: `url(${artifact.url})` }}
                         >
+                          <LazyWorkflowImage src={artifact.url} alt={artifact.label || data.title} />
                           {isPrimaryArtifact ? (
                             <button
                               type="button"
@@ -913,10 +938,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
                     })}
                   </div>
                 ) : (
-                  <div
-                    className="h-full w-full overflow-hidden rounded-[17px] bg-zinc-950/70 bg-cover bg-center bg-no-repeat"
-                    style={{ backgroundImage: `url(${sourceImageUrl})` }}
-                  />
+                  <LazyWorkflowImage src={sourceImageUrl} alt={sourceImageName || data.title} className="rounded-[17px] bg-zinc-950/70" />
                 )}
                 {!isImageBatchExpanded ? (
                   <button
@@ -931,10 +953,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<WorkflowC
                 ) : null}
               </>
             ) : (
-              <div
-                className="h-full w-full overflow-hidden rounded-[17px] bg-zinc-950/70 bg-cover bg-center bg-no-repeat"
-                style={{ backgroundImage: `url(${sourceImageUrl})` }}
-              />
+              <LazyWorkflowImage src={sourceImageUrl} alt={sourceImageName || data.title} className="rounded-[17px] bg-zinc-950/70" />
             )}
             {isRedrawActive && imageFrameSize && sourceImageWidth && sourceImageHeight && imageParams ? (
               <ImageRedrawOverlay
