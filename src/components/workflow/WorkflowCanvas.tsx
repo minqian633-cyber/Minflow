@@ -1084,6 +1084,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         onAddNodeAtScreenPoint={addNodeAtScreenPoint}
         selectionDragActive={selectionDragActive}
         nodeDragActive={nodeDragActive}
+        hasMultipleSelectedNodes={selectedNodeIds.length > 1}
         selectedNode={selectedNode}
         activeRedrawNodeId={activeRedrawNodeId}
         activeExpandNodeId={activeExpandNodeId}
