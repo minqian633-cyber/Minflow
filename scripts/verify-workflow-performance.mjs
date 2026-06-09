@@ -1060,6 +1060,7 @@ async function beginCanvasFrameProbe(page) {
       lastFrameAt: 0,
       gaps: [],
       longTasks: [],
+      phaseMarks: [],
       raf: 0,
       observer: null,
     };
@@ -1093,6 +1094,17 @@ async function beginCanvasFrameProbe(page) {
   });
 }
 
+async function markCanvasFrameProbePhase(page, name) {
+  await page.evaluate((phaseName) => {
+    const probe = window.__minflowCanvasPerfProbe;
+    if (!probe?.active) return;
+    probe.phaseMarks.push({
+      name: phaseName,
+      at: performance.now(),
+    });
+  }, name);
+}
+
 async function endCanvasFrameProbe(page) {
   return page.evaluate(() => {
     const probe = window.__minflowCanvasPerfProbe;
@@ -1105,6 +1117,42 @@ async function endCanvasFrameProbe(page) {
     const sortedGaps = probe.gaps.filter((gap) => Number.isFinite(gap)).sort((a, b) => a - b);
     const p95Index = sortedGaps.length > 0 ? Math.min(sortedGaps.length - 1, Math.floor(sortedGaps.length * 0.95)) : -1;
     const longTaskTotalMs = probe.longTasks.reduce((sum, entry) => sum + (Number.isFinite(entry.duration) ? entry.duration : 0), 0);
+    const phaseMarks = [{ name: "probe:start", at: probe.startedAt }, ...probe.phaseMarks]
+      .filter((mark) => mark && typeof mark.name === "string" && Number.isFinite(mark.at))
+      .sort((a, b) => a.at - b.at);
+    const getPhaseForTime = (time) => {
+      let phase = "probe:start";
+      for (const mark of phaseMarks) {
+        if (mark.at <= time) phase = mark.name;
+        else break;
+      }
+      return phase;
+    };
+    const longTaskEntries = probe.longTasks.map((entry) => {
+      const duration = Number.isFinite(entry.duration) ? entry.duration : 0;
+      const startTime = Number.isFinite(entry.startTime) ? entry.startTime : probe.startedAt;
+      return {
+        phase: getPhaseForTime(startTime),
+        startMs: Number((startTime - probe.startedAt).toFixed(1)),
+        durationMs: Number(duration.toFixed(1)),
+      };
+    });
+    const longTasksByPhase = {};
+    const longTaskSamples = [...longTaskEntries]
+      .sort((a, b) => b.durationMs - a.durationMs)
+      .slice(0, 12);
+
+    for (const entry of longTaskEntries) {
+      const current = longTasksByPhase[entry.phase] || {
+        count: 0,
+        totalMs: 0,
+        maxMs: 0,
+      };
+      current.count += 1;
+      current.totalMs = Number((current.totalMs + entry.durationMs).toFixed(1));
+      current.maxMs = Math.max(current.maxMs, entry.durationMs);
+      longTasksByPhase[entry.phase] = current;
+    }
 
     return {
       elapsedMs: Number((performance.now() - probe.startedAt).toFixed(1)),
@@ -1113,6 +1161,12 @@ async function endCanvasFrameProbe(page) {
       maxFrameGapMs: sortedGaps.length > 0 ? Number(sortedGaps.at(-1).toFixed(1)) : null,
       longTaskCount: probe.longTasks.length,
       longTaskTotalMs: Number(longTaskTotalMs.toFixed(1)),
+      longTasksByPhase,
+      longTaskSamples,
+      phaseMarks: phaseMarks.map((mark) => ({
+        name: mark.name,
+        atMs: Number((mark.at - probe.startedAt).toFixed(1)),
+      })),
     };
   });
 }
@@ -1156,9 +1210,12 @@ async function measureCanvasInteraction(page, name, action, readNetworkSnapshot)
   const beforeDomStats = await collectCanvasDomStats(page);
   const startedAt = performance.now();
   await beginCanvasFrameProbe(page);
+  const markPhase = (phaseName) => markCanvasFrameProbePhase(page, phaseName);
+  await markPhase("measure:action-start");
 
   try {
-    const actionDetails = (await action()) || {};
+    const actionDetails = (await action(markPhase)) || {};
+    await markPhase("measure:post-action-wait");
     await page.waitForTimeout(250);
     const frameProbe = await endCanvasFrameProbe(page);
     const afterNetwork = readNetworkSnapshot();
@@ -1201,7 +1258,7 @@ async function runCanvasInteractionSuite(page, label, readNetworkSnapshot) {
   const pan = await measureCanvasInteraction(
     page,
     `${label}:pan`,
-    async () => {
+    async (markPhase) => {
       const start = await pickCanvasPanePoint(page);
       const paneBox = await pane.boundingBox();
       if (!paneBox) throw new Error("react-flow pane is not measurable");
@@ -1211,11 +1268,15 @@ async function runCanvasInteractionSuite(page, label, readNetworkSnapshot) {
       };
 
       await page.mouse.move(start.x, start.y);
+      await markPhase("pan:start");
       await page.mouse.down();
+      await markPhase("pan:move");
       for (let step = 1; step <= 12; step += 1) {
         await page.mouse.move(start.x + ((end.x - start.x) * step) / 12, start.y + ((end.y - start.y) * step) / 12);
       }
+      await markPhase("pan:stop");
       await page.mouse.up();
+      await markPhase("pan:post-stop");
 
       return { start, end };
     },
@@ -1225,12 +1286,16 @@ async function runCanvasInteractionSuite(page, label, readNetworkSnapshot) {
   const zoom = await measureCanvasInteraction(
     page,
     `${label}:zoom`,
-    async () => {
+    async (markPhase) => {
       const point = await pickCanvasPanePoint(page);
       await page.mouse.move(point.x, point.y);
+      await markPhase("zoom:first-wheel");
       await page.mouse.wheel(0, -520);
+      await markPhase("zoom:between-wheels");
       await page.waitForTimeout(80);
+      await markPhase("zoom:second-wheel");
       await page.mouse.wheel(0, 360);
+      await markPhase("zoom:post-wheel");
       return { point };
     },
     readNetworkSnapshot
@@ -1239,7 +1304,7 @@ async function runCanvasInteractionSuite(page, label, readNetworkSnapshot) {
   const drag = await measureCanvasInteraction(
     page,
     `${label}:drag-node`,
-    async () => {
+    async (markPhase) => {
       const start = await pickVisibleCanvasNodePoint(page);
       if (!start) {
         return { skipped: true, skipReason: "no-visible-canvas-node" };
@@ -1251,11 +1316,15 @@ async function runCanvasInteractionSuite(page, label, readNetworkSnapshot) {
       };
 
       await page.mouse.move(start.x, start.y);
+      await markPhase("drag:start");
       await page.mouse.down();
+      await markPhase("drag:move");
       for (let step = 1; step <= 12; step += 1) {
         await page.mouse.move(start.x + ((end.x - start.x) * step) / 12, start.y + ((end.y - start.y) * step) / 12);
       }
+      await markPhase("drag:stop");
       await page.mouse.up();
+      await markPhase("drag:post-stop");
 
       return { start, end, nodeId: start.nodeId };
     },
@@ -1762,6 +1831,17 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
   const openActions = canvasStress?.openAgent?.actions ?? {};
   const requiredCanvasActions = [closedActions.pan, closedActions.zoom, closedActions.drag, openActions.pan, openActions.zoom, openActions.drag];
   const failedCanvasActions = requiredCanvasActions.filter((action) => !action?.ok);
+  const getSlowestLongTaskPhase = (frameProbe) => {
+    const entries = Object.entries(frameProbe?.longTasksByPhase ?? {});
+    if (entries.length === 0) return null;
+    const [phase, stats] = entries.sort((a, b) => (b[1]?.totalMs ?? 0) - (a[1]?.totalMs ?? 0))[0];
+    return {
+      phase,
+      count: stats?.count ?? 0,
+      totalMs: stats?.totalMs ?? 0,
+      maxMs: stats?.maxMs ?? 0,
+    };
+  };
 
   const summarizeCanvasAction = (action) =>
     action
@@ -1772,6 +1852,8 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
           maxFrameGapMs: action.frameProbe?.maxFrameGapMs ?? null,
           longTaskCount: action.frameProbe?.longTaskCount ?? null,
           longTaskTotalMs: action.frameProbe?.longTaskTotalMs ?? null,
+          slowestLongTaskPhase: getSlowestLongTaskPhase(action.frameProbe),
+          longTasksByPhase: action.frameProbe?.longTasksByPhase ?? null,
           originalRequestDelta: action.networkDelta?.originalRequestDelta ?? null,
           originalUniqueRequestDelta: action.networkDelta?.originalUniqueRequestDelta ?? null,
           originalDuplicateRequestDelta: action.networkDelta?.originalDuplicateRequestDelta ?? null,
