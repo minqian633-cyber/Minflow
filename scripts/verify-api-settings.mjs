@@ -270,7 +270,13 @@ assertIncludes(comflySource, "imageSize: layout.imageSize", "comfly gemini image
 assertIncludes(comflySource, "promptWithLayoutInstruction", "comfly image layout prompt constraints");
 assertIncludes(comflySource, "Target canvas size", "comfly sends target pixel size in prompt constraints");
 assertIncludes(comflySource, "shouldUseOpenAiChatImagePayload", "comfly routes banana/gemini image models to chat-compatible payload");
-assertIncludes(comflySource, "config.protocol !== \"gemini\"", "comfly keeps native Gemini protocol separate from chat-compatible payload");
+assertIncludes(comflySource, "isOfficialGoogleGeminiRuntimeConfig", "comfly separates official Gemini from OpenAI-compatible Gemini image providers");
+assertIncludes(comflySource, "generativelanguage\\.googleapis\\.com", "comfly keeps official Google Gemini on native generateContent");
+assertIncludes(comflySource, "extra_body", "comfly sends OpenAI-compatible Gemini image config through extra_body");
+assertIncludes(comflySource, "image_config", "comfly sends OpenAI-compatible Gemini image config");
+assertIncludes(comflySource, "aspect_ratio", "comfly sends OpenAI-compatible Gemini aspect ratio");
+assertIncludes(comflySource, "image_size", "comfly sends OpenAI-compatible Gemini image size");
+assertIncludes(comflySource, "imageUrlToDataUrl", "comfly converts OpenAI-compatible Gemini reference images to data URLs");
 assertIncludes(comflySource, "generateOpenAiChatImage", "comfly OpenAI chat image generation branch");
 assertIncludes(comflySource, "body.imageSizePixels", "comfly chat image payload includes pixel dimensions");
 assertIncludes(comflySource, "body.aspect_ratio", "comfly chat image payload includes snake-case aspect ratio");
