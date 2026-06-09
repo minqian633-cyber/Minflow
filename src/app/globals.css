@@ -107,6 +107,26 @@ body {
   --mf-button-hover: rgba(255, 255, 255, 0.1);
   --mf-input-bg: rgba(255, 255, 255, 0.03);
   --mf-accent: #52ffd5;
+  --mf-canvas-toolbar-bg: rgba(32, 33, 35, 0.96);
+  --mf-canvas-toolbar-border: rgba(255, 255, 255, 0.12);
+  --mf-canvas-toolbar-text: #f4f7fb;
+  --mf-canvas-toolbar-muted: #a3aab5;
+  --mf-canvas-toolbar-hover: rgba(255, 255, 255, 0.1);
+  --mf-canvas-toolbar-separator: rgba(255, 255, 255, 0.1);
+  --mf-canvas-layout-menu-bg: rgba(36, 36, 38, 0.98);
+  --mf-canvas-layout-menu-hover: rgba(255, 255, 255, 0.1);
+  --mf-canvas-group-frame-bg: rgba(128, 128, 128, 0.22);
+  --mf-canvas-group-frame-border: rgba(88, 246, 211, 0.24);
+  --mf-canvas-group-frame-selected-border: rgba(111, 255, 224, 0.55);
+  --mf-canvas-group-hidden-bg: rgba(90, 97, 108, 0.28);
+  --mf-canvas-group-hidden-border: rgba(179, 190, 205, 0.36);
+  --mf-canvas-group-label-bg: rgba(32, 33, 35, 0.94);
+  --mf-canvas-group-label-text: #f4f7fb;
+  --mf-canvas-group-hidden-marker-bg: rgba(31, 32, 35, 0.88);
+  --mf-canvas-group-hidden-marker-text: #e5e7eb;
+  --mf-canvas-group-run-text: #d7fff4;
+  --mf-canvas-group-run-hover-bg: rgba(82, 255, 213, 0.09);
+  --mf-canvas-group-run-hover-text: #f4fffc;
   --mf-node-handle-bg: rgba(17, 18, 20, 0.95);
   --mf-node-handle-border: rgba(255, 255, 255, 0.4);
   --mf-node-handle-text: #e5e7eb;
@@ -144,6 +164,26 @@ body {
   --mf-button-bg: rgba(255, 255, 255, 0.92);
   --mf-button-hover: rgba(15, 23, 42, 0.06);
   --mf-input-bg: rgba(255, 255, 255, 0.84);
+  --mf-canvas-toolbar-bg: rgba(255, 255, 255, 0.96);
+  --mf-canvas-toolbar-border: rgba(15, 23, 42, 0.12);
+  --mf-canvas-toolbar-text: #111827;
+  --mf-canvas-toolbar-muted: #64748b;
+  --mf-canvas-toolbar-hover: rgba(15, 23, 42, 0.06);
+  --mf-canvas-toolbar-separator: rgba(15, 23, 42, 0.1);
+  --mf-canvas-layout-menu-bg: rgba(255, 255, 255, 0.98);
+  --mf-canvas-layout-menu-hover: rgba(15, 23, 42, 0.06);
+  --mf-canvas-group-frame-bg: rgba(148, 163, 184, 0.14);
+  --mf-canvas-group-frame-border: rgba(71, 85, 105, 0.24);
+  --mf-canvas-group-frame-selected-border: rgba(15, 23, 42, 0.42);
+  --mf-canvas-group-hidden-bg: rgba(100, 116, 139, 0.2);
+  --mf-canvas-group-hidden-border: rgba(71, 85, 105, 0.34);
+  --mf-canvas-group-label-bg: rgba(255, 255, 255, 0.96);
+  --mf-canvas-group-label-text: #111827;
+  --mf-canvas-group-hidden-marker-bg: rgba(255, 255, 255, 0.88);
+  --mf-canvas-group-hidden-marker-text: #334155;
+  --mf-canvas-group-run-text: #111827;
+  --mf-canvas-group-run-hover-bg: rgba(15, 23, 42, 0.06);
+  --mf-canvas-group-run-hover-text: #020617;
   --mf-node-handle-bg: rgba(255, 255, 255, 0.96);
   --mf-node-handle-border: rgba(15, 23, 42, 0.22);
   --mf-node-handle-text: #475569;
@@ -388,6 +428,97 @@ body {
 
 .mf-button[data-active="true"] {
   color: var(--mf-accent) !important;
+}
+
+.mf-canvas-floating-toolbar {
+  background: var(--mf-canvas-toolbar-bg) !important;
+  border-color: var(--mf-canvas-toolbar-border) !important;
+  color: var(--mf-canvas-toolbar-text) !important;
+}
+
+.mf-canvas-toolbar-button,
+.mf-canvas-layout-trigger,
+.mf-canvas-group-toggle-button {
+  color: var(--mf-canvas-toolbar-text) !important;
+}
+
+.mf-canvas-toolbar-button:hover,
+.mf-canvas-layout-trigger:hover,
+.mf-canvas-group-toggle-button:hover {
+  background: var(--mf-canvas-toolbar-hover) !important;
+  color: var(--mf-canvas-toolbar-text) !important;
+}
+
+.mf-canvas-toolbar-separator {
+  background: var(--mf-canvas-toolbar-separator) !important;
+}
+
+.mf-canvas-layout-trigger svg {
+  color: var(--mf-canvas-toolbar-muted) !important;
+}
+
+.mf-canvas-layout-menu {
+  background: var(--mf-canvas-layout-menu-bg) !important;
+  border-color: var(--mf-canvas-toolbar-border) !important;
+  color: var(--mf-canvas-toolbar-text) !important;
+}
+
+.mf-canvas-layout-menu-item {
+  color: var(--mf-canvas-toolbar-text) !important;
+}
+
+.mf-canvas-layout-menu-item:hover {
+  background: var(--mf-canvas-layout-menu-hover) !important;
+  color: var(--mf-canvas-toolbar-text) !important;
+}
+
+.mf-canvas-group-frame {
+  background: var(--mf-canvas-group-frame-bg) !important;
+  border-color: var(--mf-canvas-group-frame-border) !important;
+}
+
+.mf-canvas-group-frame-selected {
+  border-color: var(--mf-canvas-group-frame-selected-border) !important;
+}
+
+.mf-canvas-group-frame-hidden {
+  background: var(--mf-canvas-group-hidden-bg) !important;
+  border-color: var(--mf-canvas-group-hidden-border) !important;
+}
+
+.mf-canvas-group-label {
+  background: var(--mf-canvas-group-label-bg) !important;
+  border-color: var(--mf-canvas-toolbar-border) !important;
+  color: var(--mf-canvas-group-label-text) !important;
+}
+
+.mf-canvas-group-label:hover {
+  border-color: var(--mf-canvas-group-frame-selected-border) !important;
+  color: var(--mf-canvas-group-label-text) !important;
+}
+
+.mf-canvas-group-hidden-marker {
+  background: var(--mf-canvas-group-hidden-marker-bg) !important;
+  border-color: var(--mf-canvas-group-hidden-border) !important;
+  color: var(--mf-canvas-group-hidden-marker-text) !important;
+}
+
+.mf-canvas-group-run-button {
+  color: var(--mf-canvas-group-run-text) !important;
+}
+
+.mf-canvas-group-run-button:hover {
+  background: var(--mf-canvas-group-run-hover-bg) !important;
+  color: var(--mf-canvas-group-run-hover-text) !important;
+}
+
+.mf-canvas-group-name-input {
+  background: rgba(255, 255, 255, 0.04) !important;
+  color: var(--mf-canvas-toolbar-text) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-canvas-group-name-input {
+  background: rgba(15, 23, 42, 0.04) !important;
 }
 
 .mf-input {

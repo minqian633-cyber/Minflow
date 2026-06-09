@@ -1,5 +1,6 @@
 import { useCallback, type MutableRefObject } from "react";
 import type { CanvasSelectionSnapshot, CanvasSnapshot } from "../canvas-history";
+import { createCanvasSelectionSnapshot } from "../canvas-selection";
 import {
   createCanvasGroup,
   findWorkflowCanvasGroupForNode,
@@ -44,6 +45,21 @@ type UseCanvasGroupActionsOptions = {
 function createCanvasGroupId() {
   const randomId = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2);
   return `canvas-group-${Date.now()}-${randomId}`;
+}
+
+function getSelectionWithoutHiddenGroupNodes(
+  selection: CanvasSelectionSnapshot,
+  edges: readonly WorkflowCanvasEdge[],
+  hiddenNodeIds: ReadonlySet<string>
+) {
+  const selectedNodeIds = selection.selectedNodeIds.filter((nodeId) => !hiddenNodeIds.has(nodeId));
+  const edgesById = new globalThis.Map(edges.map((edge) => [edge.id, edge]));
+  const selectedEdgeIds = selection.selectedEdgeIds.filter((edgeId) => {
+    const edge = edgesById.get(edgeId);
+    return Boolean(edge && !hiddenNodeIds.has(edge.source) && !hiddenNodeIds.has(edge.target));
+  });
+
+  return createCanvasSelectionSnapshot(selectedNodeIds, selectedEdgeIds);
 }
 
 export function getWorkflowNodeLayoutItem(
@@ -122,6 +138,7 @@ export function useCanvasGroupActions({
           flowPoint.y >= bounds.top &&
           flowPoint.y <= bounds.bottom;
         if (!insideGroup) continue;
+        if (group.hidden) return group.id;
 
         const groupNodeIds = new Set(group.nodeIds);
         const insideNode = currentNodes.some((node) => {
@@ -226,6 +243,54 @@ export function useCanvasGroupActions({
     [applyCanvasStateChange, createCanvasSnapshotRef, getCurrentCanvasSnapshot, setSelectedGroupId, showNotice]
   );
 
+  const toggleCanvasGroupHidden = useCallback(
+    (groupId: string) => {
+      const before = getCurrentCanvasSnapshot();
+      const group = before.canvasGroups.find((currentGroup) => currentGroup.id === groupId);
+      if (!group) return;
+
+      const nextHidden = !group.hidden;
+      const now = new Date().toISOString();
+      const nextGroups = before.canvasGroups.map((currentGroup) =>
+        currentGroup.id === groupId
+          ? {
+              ...currentGroup,
+              hidden: nextHidden ? true : undefined,
+              updatedAt: now,
+            }
+          : currentGroup
+      );
+      const hiddenNodeIds = new Set(group.nodeIds);
+      const nextSelection = nextHidden
+        ? getSelectionWithoutHiddenGroupNodes(before.selection, before.edges, hiddenNodeIds)
+        : before.selection;
+      const nextSelectedNodeIds = new Set(nextSelection.selectedNodeIds);
+      const nextSelectedEdgeIds = new Set(nextSelection.selectedEdgeIds);
+      const nextNodes = nextHidden
+        ? before.nodes.map((node) => {
+            const selected = nextSelectedNodeIds.has(node.id);
+            return node.selected === selected ? node : { ...node, selected };
+          })
+        : before.nodes;
+      const nextEdges = nextHidden
+        ? before.edges.map((edge) => {
+            const selected = nextSelectedEdgeIds.has(edge.id);
+            return edge.selected === selected ? edge : { ...edge, selected };
+          })
+        : before.edges;
+
+      applyCanvasStateChange(
+        nextHidden ? "隐藏分组" : "显示分组",
+        createCanvasSnapshotRef.current(nextNodes, nextEdges, nextSelection, nextGroups),
+        before
+      );
+      setSelectedGroupId(groupId);
+      closeImageContextMenu();
+      showNotice(nextHidden ? "已隐藏分组，组内节点暂不渲染。" : "已显示分组。");
+    },
+    [applyCanvasStateChange, closeImageContextMenu, createCanvasSnapshotRef, getCurrentCanvasSnapshot, setSelectedGroupId, showNotice]
+  );
+
   const layoutCanvasNodeIds = useCallback(
     (nodeIds: string[], mode: CanvasLayoutMode, label: string) => {
       const before = getCurrentCanvasSnapshot();
@@ -309,6 +374,7 @@ export function useCanvasGroupActions({
     createGroupFromSelection,
     renameCanvasGroup,
     ungroupCanvasGroup,
+    toggleCanvasGroupHidden,
     layoutSelectedNodes,
     layoutGroupNodes,
     toggleImageNodeHighlight,

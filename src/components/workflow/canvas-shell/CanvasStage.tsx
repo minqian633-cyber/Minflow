@@ -67,6 +67,7 @@ type CanvasStageProps = {
   onLayoutGroup: (groupId: string, mode: CanvasLayoutMode) => void;
   onRunGroup: () => void;
   onRenameGroup: (groupId: string, name: string) => void;
+  onToggleGroupHidden: (groupId: string) => void;
   onUngroup: (groupId: string) => void;
   onCreateSelectionAsset: () => void | Promise<void>;
   onCreateSelectionGroup: () => void;
@@ -113,6 +114,7 @@ export function CanvasStage({
   onLayoutGroup,
   onRunGroup,
   onRenameGroup,
+  onToggleGroupHidden,
   onUngroup,
   onCreateSelectionAsset,
   onCreateSelectionGroup,
@@ -175,12 +177,13 @@ export function CanvasStage({
           ))}
           {!selectionDragActive && selectedGroup && selectedGroupBounds ? (
             <CanvasGroupToolbar
-              key={`${selectedGroup.id}-${selectedGroup.name}`}
+              key={`${selectedGroup.id}-${selectedGroup.name}-${selectedGroup.hidden ? "hidden" : "visible"}`}
               group={selectedGroup}
               bounds={selectedGroupBounds}
               onLayout={(mode) => onLayoutGroup(selectedGroup.id, mode)}
               onRunGroup={onRunGroup}
               onRename={(name) => onRenameGroup(selectedGroup.id, name)}
+              onToggleHidden={() => onToggleGroupHidden(selectedGroup.id)}
               onUngroup={() => onUngroup(selectedGroup.id)}
             />
           ) : null}

@@ -170,14 +170,14 @@ function CanvasLayoutMenuButton({ onLayout, size = "default" }: { onLayout: (mod
           event.stopPropagation();
           setOpen((current) => !current);
         }}
-        className={`${isLarge ? "h-10 px-4 text-sm" : "h-8 px-3"} flex items-center gap-2 rounded-full text-zinc-200 transition hover:bg-white/10 hover:text-white`}
+        className={`mf-canvas-layout-trigger ${isLarge ? "h-10 px-4 text-sm" : "h-8 px-3"} flex items-center gap-2 rounded-full text-zinc-200 transition hover:bg-white/10 hover:text-white`}
       >
         <Grid3X3 className={isLarge ? "h-[18px] w-[18px]" : "h-4 w-4"} />
         <span>布局</span>
         <ChevronDown className={`${isLarge ? "h-4 w-4" : "h-3.5 w-3.5"} text-zinc-500`} />
       </button>
       {open ? (
-        <div className="absolute left-0 top-[calc(100%+8px)] z-50 w-36 overflow-hidden rounded-xl border border-white/10 bg-[#242426]/98 p-1.5 text-xs text-zinc-200 shadow-[0_18px_48px_rgba(0,0,0,0.45)] backdrop-blur-xl">
+        <div className="mf-canvas-layout-menu absolute left-0 top-[calc(100%+8px)] z-50 w-36 overflow-hidden rounded-xl border border-white/10 bg-[#242426]/98 p-1.5 text-xs text-zinc-200 shadow-[0_18px_48px_rgba(0,0,0,0.45)] backdrop-blur-xl">
           {layoutModeOptions.map((option) => (
             <button
               key={option.mode}
@@ -188,7 +188,7 @@ function CanvasLayoutMenuButton({ onLayout, size = "default" }: { onLayout: (mod
                 setOpen(false);
                 onLayout(option.mode);
               }}
-              className="block w-full rounded-lg px-3 py-2.5 text-left transition hover:bg-white/10 hover:text-white"
+              className="mf-canvas-layout-menu-item block w-full rounded-lg px-3 py-2.5 text-left transition hover:bg-white/10 hover:text-white"
             >
               {option.label}
             </button>
@@ -217,7 +217,7 @@ function CanvasFloatingToolbar({
   return (
     <div
       className={[
-        "nodrag nopan pointer-events-auto absolute z-[1200] flex w-max items-center border border-white/12 bg-[#202123]/96 font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl",
+        "mf-canvas-floating-toolbar nodrag nopan pointer-events-auto absolute z-[1200] flex w-max items-center border border-white/12 bg-[#202123]/96 font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl",
         size === "large" ? "gap-2 rounded-[22px] px-4 py-2.5 text-sm" : "gap-1 rounded-[18px] px-3 py-2 text-[13px]",
       ].join(" ")}
       style={{
@@ -247,20 +247,20 @@ export function CanvasMultiSelectToolbar({
 }) {
   return (
     <CanvasFloatingToolbar bounds={bounds}>
-      <button type="button" onClick={onCreateAsset} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white">
+      <button type="button" onClick={onCreateAsset} className="mf-canvas-toolbar-button flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white">
         <FileText className="h-4 w-4" />
         <span>创建资产</span>
       </button>
-      <button type="button" onClick={onCreateGroup} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white">
+      <button type="button" onClick={onCreateGroup} className="mf-canvas-toolbar-button flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white">
         <Layers3 className="h-4 w-4" />
         <span>打组</span>
       </button>
-      <div className="mx-1 h-7 w-px bg-white/10" />
-      <button type="button" onClick={onBatchDownload} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white">
+      <div className="mf-canvas-toolbar-separator mx-1 h-7 w-px bg-white/10" />
+      <button type="button" onClick={onBatchDownload} className="mf-canvas-toolbar-button flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3 text-zinc-200 transition hover:bg-white/10 hover:text-white">
         <Download className="h-4 w-4" />
         <span>批量下载</span>
       </button>
-      <div className="mx-1 h-7 w-px bg-white/10" />
+      <div className="mf-canvas-toolbar-separator mx-1 h-7 w-px bg-white/10" />
       <CanvasLayoutMenuButton onLayout={onLayout} />
     </CanvasFloatingToolbar>
   );
@@ -289,8 +289,9 @@ export function CanvasGroupFrame({
   return (
     <div
       className={[
-        "pointer-events-none absolute z-[400] rounded-2xl border bg-[rgba(128,128,128,0.22)] shadow-[0_0_34px_rgba(45,255,206,0.08)]",
-        selected ? "border-[#6fffe0]/55" : "border-[#58f6d3]/24",
+        "mf-canvas-group-frame pointer-events-none absolute z-[400] rounded-2xl border bg-[rgba(128,128,128,0.22)] shadow-[0_0_34px_rgba(45,255,206,0.08)]",
+        selected ? "mf-canvas-group-frame-selected" : "",
+        group.hidden ? "mf-canvas-group-frame-hidden" : "",
       ].join(" ")}
       style={{
         transform: `translate(${bounds.left}px, ${bounds.top}px)`,
@@ -334,6 +335,26 @@ export function CanvasGroupFrame({
           onSelect();
         }}
       />
+      {group.hidden ? (
+        <button
+          type="button"
+          onPointerDown={onMovePointerDown}
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelect();
+          }}
+          className="mf-canvas-group-hidden-marker nodrag nopan nokey pointer-events-auto absolute left-1/2 top-1/2 flex items-center gap-2 whitespace-nowrap rounded-full border px-4 py-2 text-sm font-semibold shadow-lg backdrop-blur-xl"
+          style={{
+            transform: `translate(-50%, -50%) scale(${labelCounterScale})`,
+            transformOrigin: "center center",
+          }}
+          aria-label={`${group.name} 已隐藏`}
+          title={`${group.name} 已隐藏`}
+        >
+          <EyeOff className="h-4 w-4" />
+          <span>已隐藏</span>
+        </button>
+      ) : null}
       <button
         type="button"
         onPointerDown={onMovePointerDown}
@@ -341,7 +362,7 @@ export function CanvasGroupFrame({
           event.stopPropagation();
           onSelect();
         }}
-        className="nodrag nopan nokey pointer-events-auto absolute left-1/2 top-0 max-w-[260px] -translate-x-1/2 -translate-y-1/2 cursor-move truncate rounded-full border border-white/12 bg-[#202123]/94 px-4 py-1.5 text-sm font-semibold text-zinc-200 shadow-[0_10px_30px_rgba(0,0,0,0.32)] backdrop-blur-xl transition hover:border-[#6fffe0]/45 hover:text-white"
+        className="mf-canvas-group-label nodrag nopan nokey pointer-events-auto absolute left-1/2 top-0 max-w-[260px] cursor-move truncate rounded-full border border-white/12 bg-[#202123]/94 px-4 py-1.5 text-sm font-semibold text-zinc-200 shadow-[0_10px_30px_rgba(0,0,0,0.32)] backdrop-blur-xl transition hover:border-[#6fffe0]/45 hover:text-white"
         style={{
           transform: `translate(-50%, -50%) scale(${labelCounterScale})`,
           transformOrigin: "center center",
@@ -360,6 +381,7 @@ export function CanvasGroupToolbar({
   onLayout,
   onRunGroup,
   onRename,
+  onToggleHidden,
   onUngroup,
 }: {
   group: WorkflowCanvasGroup;
@@ -367,6 +389,7 @@ export function CanvasGroupToolbar({
   onLayout: (mode: CanvasLayoutMode) => void;
   onRunGroup: () => void;
   onRename: (name: string) => void;
+  onToggleHidden: () => void;
   onUngroup: () => void;
 }) {
   const [draftName, setDraftName] = useState(group.name);
@@ -378,14 +401,24 @@ export function CanvasGroupToolbar({
   return (
     <CanvasFloatingToolbar bounds={bounds} size="large">
       <span className="mx-1 h-5 w-5 rounded-full border border-white/25 bg-white/10 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]" />
-      <div className="mx-1 h-8 w-px bg-white/10" />
+      <div className="mf-canvas-toolbar-separator mx-1 h-8 w-px bg-white/10" />
       <CanvasLayoutMenuButton onLayout={onLayout} size="large" />
-      <div className="mx-1 h-8 w-px bg-white/10" />
-      <button type="button" onClick={onRunGroup} className="flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm text-[#67ffd8] transition hover:bg-[#67ffd8]/10 hover:text-[#a7ffe9]">
+      <div className="mf-canvas-toolbar-separator mx-1 h-8 w-px bg-white/10" />
+      <button type="button" onClick={onRunGroup} className="mf-canvas-group-run-button flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm text-[#67ffd8] transition hover:bg-[#67ffd8]/10 hover:text-[#a7ffe9]">
         <Play className="h-[18px] w-[18px]" />
         <span>整组执行</span>
       </button>
-      <div className="mx-1 h-8 w-px bg-white/10" />
+      <button
+        type="button"
+        onClick={onToggleHidden}
+        className="mf-canvas-group-toggle-button flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm text-zinc-200 transition hover:bg-white/10 hover:text-white"
+        aria-pressed={Boolean(group.hidden)}
+        title={group.hidden ? "显示分组" : "隐藏分组"}
+      >
+        {group.hidden ? <Eye className="h-[18px] w-[18px]" /> : <EyeOff className="h-[18px] w-[18px]" />}
+        <span>{group.hidden ? "显示" : "隐藏"}</span>
+      </button>
+      <div className="mf-canvas-toolbar-separator mx-1 h-8 w-px bg-white/10" />
       <input
         value={draftName}
         onChange={(event) => setDraftName(event.target.value)}
@@ -396,11 +429,11 @@ export function CanvasGroupToolbar({
           }
         }}
         onPointerDown={(event) => event.stopPropagation()}
-        className="h-10 w-52 rounded-full border border-transparent bg-white/[0.03] px-4 text-center text-sm font-semibold text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/10 focus:border-[#6fffe0]/50 focus:bg-black/20"
+        className="mf-canvas-group-name-input h-10 w-52 rounded-full border border-transparent bg-white/[0.03] px-4 text-center text-sm font-semibold text-zinc-100 outline-none transition placeholder:text-zinc-600 hover:border-white/10 focus:border-[#6fffe0]/50 focus:bg-black/20"
         aria-label="组名"
       />
-      <div className="mx-1 h-8 w-px bg-white/10" />
-      <button type="button" onClick={onUngroup} className="flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm text-zinc-200 transition hover:bg-white/10 hover:text-white">
+      <div className="mf-canvas-toolbar-separator mx-1 h-8 w-px bg-white/10" />
+      <button type="button" onClick={onUngroup} className="mf-canvas-toolbar-button flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm text-zinc-200 transition hover:bg-white/10 hover:text-white">
         <Ungroup className="h-[18px] w-[18px]" />
         <span>解组</span>
       </button>

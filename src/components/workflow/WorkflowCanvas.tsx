@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   ReactFlowProvider,
   useEdgesState,
@@ -23,6 +23,11 @@ import { useCanvasGroupDragging } from "./canvas-interactions/use-canvas-group-d
 import { useEdgeReferenceConsistencyWarning } from "./canvas-interactions/use-edge-reference-consistency-warning";
 import { useCanvasGroupActions } from "./canvas-interactions/use-canvas-group-actions";
 import { useCanvasGroupViewState } from "./canvas-interactions/use-canvas-group-view-state";
+import {
+  getHiddenCanvasGroupNodeIds,
+  getRenderableCanvasEdgesForGroups,
+  getRenderableCanvasNodesForGroups,
+} from "./canvas-interactions/canvas-group-view-helpers";
 import { useEdgeMutations } from "./canvas-interactions/use-edge-mutations";
 import { useNodeDragging } from "./canvas-interactions/use-node-dragging";
 import { useCanvasShortcuts } from "./canvas-interactions/use-canvas-shortcuts";
@@ -366,6 +371,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     layoutSelectedNodes,
     layoutGroupNodes,
     toggleImageNodeHighlight,
+    toggleCanvasGroupHidden,
   } = useCanvasGroupActions({
     selectedNodeIds,
     canvasGroupsRef,
@@ -380,6 +386,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     closeImageContextMenu,
     showNotice,
   });
+
+  const hiddenCanvasGroupNodeIds = useMemo(() => getHiddenCanvasGroupNodeIds(canvasGroups), [canvasGroups]);
+  const renderedCanvasNodes = useMemo(
+    () => getRenderableCanvasNodesForGroups(nodes, hiddenCanvasGroupNodeIds),
+    [hiddenCanvasGroupNodeIds, nodes]
+  );
+  const renderedCanvasEdges = useMemo(
+    () => getRenderableCanvasEdgesForGroups(styledEdges, hiddenCanvasGroupNodeIds),
+    [hiddenCanvasGroupNodeIds, styledEdges]
+  );
 
   const { startCanvasGroupDrag } = useCanvasGroupDragging({
     getCurrentCanvasSnapshot,
@@ -972,8 +988,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       onContextMenuCapture={handleCanvasContextMenu}
     >
       <CanvasStage
-        nodes={nodes}
-        edges={styledEdges}
+        nodes={renderedCanvasNodes}
+        edges={renderedCanvasEdges}
         nodeTypes={workflowCanvasNodeTypes}
         edgeTypes={workflowCanvasEdgeTypes}
         onNodesChange={onWorkflowNodesChange}
@@ -1010,6 +1026,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         onLayoutGroup={layoutGroupNodes}
         onRunGroup={() => showNotice("整组执行入口已预留，本阶段不会执行 AI 逻辑。")}
         onRenameGroup={renameCanvasGroup}
+        onToggleGroupHidden={toggleCanvasGroupHidden}
         onUngroup={ungroupCanvasGroup}
         onCreateSelectionAsset={openCanvasAssetCreationDialog}
         onCreateSelectionGroup={createGroupFromSelection}

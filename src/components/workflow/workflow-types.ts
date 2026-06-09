@@ -145,6 +145,7 @@ export type WorkflowCanvasGroup = {
   id: string;
   name: string;
   nodeIds: string[];
+  hidden?: boolean;
   createdAt: string;
   updatedAt: string;
 };

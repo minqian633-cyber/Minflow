@@ -48,6 +48,7 @@ export function normalizeWorkflowCanvasGroups(value: unknown): WorkflowCanvasGro
         id: candidate.id,
         name: typeof candidate.name === "string" && candidate.name.trim() ? candidate.name.trim() : "Group",
         nodeIds,
+        hidden: candidate.hidden === true ? true : undefined,
         createdAt: typeof candidate.createdAt === "string" ? candidate.createdAt : now,
         updatedAt: typeof candidate.updatedAt === "string" ? candidate.updatedAt : now,
       },
