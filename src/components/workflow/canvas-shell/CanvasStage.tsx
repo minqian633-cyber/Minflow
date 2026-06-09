@@ -55,6 +55,7 @@ type CanvasStageProps = {
   selectedGroupBounds: CanvasGroupBounds | null;
   selectedNodesBounds: CanvasGroupBounds | null;
   selectionDragActive: boolean;
+  minimapDragPaused: boolean;
   snapGuides: NodeSnapGuide[];
   viewportZoom: number;
   minimapVisible: boolean;
@@ -100,6 +101,7 @@ export function CanvasStage({
   selectedGroupBounds,
   selectedNodesBounds,
   selectionDragActive,
+  minimapDragPaused,
   snapGuides,
   viewportZoom,
   minimapVisible,
@@ -195,7 +197,7 @@ export function CanvasStage({
       </ViewportPortal>
       <Background variant={BackgroundVariant.Dots} gap={24} size={1.35} color={gridDotColor} />
       <CanvasSnapGuides guides={snapGuides} zoom={viewportZoom} />
-      {minimapVisible ? (
+      {minimapVisible && !minimapDragPaused ? (
         <MiniMap<WorkflowCanvasNode>
           pannable
           zoomable

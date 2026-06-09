@@ -44,6 +44,7 @@ type CanvasOverlaysProps = {
   referenceMenu: ReferenceMenuState;
   onAddNodeAtScreenPoint: (kind: AddNodeMenuAction, screenPoint?: CanvasPoint, referenceSourceId?: string) => void;
   selectionDragActive: boolean;
+  nodeDragActive: boolean;
   selectedNode: WorkflowCanvasNode | null;
   activeRedrawNodeId: string | null;
   activeExpandNodeId: string | null;
@@ -79,6 +80,7 @@ export function CanvasOverlays({
   referenceMenu,
   onAddNodeAtScreenPoint,
   selectionDragActive,
+  nodeDragActive,
   selectedNode,
   activeRedrawNodeId,
   activeExpandNodeId,
@@ -94,6 +96,7 @@ export function CanvasOverlays({
 }: CanvasOverlaysProps) {
   const shouldShowPromptPanel = Boolean(
     !selectionDragActive &&
+    !nodeDragActive &&
     selectedNode &&
     selectedNode.id !== activeRedrawNodeId &&
     selectedNode.id !== activeExpandNodeId &&

@@ -712,7 +712,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice,
   });
 
-  const { snapGuides, onNodeDragStart, onNodeDrag, onNodeDragStop } = useNodeDragging({
+  const { nodeDragActive, snapGuides, onNodeDragStart, onNodeDrag, onNodeDragStop } = useNodeDragging({
     selectedNodeIds,
     nodesRef,
     createCanvasSnapshotRef,
@@ -998,6 +998,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         selectedGroupBounds={selectedGroupBounds}
         selectedNodesBounds={selectedNodesBounds}
         selectionDragActive={selectionDragActive}
+        minimapDragPaused={assistantOpen && nodeDragActive}
         snapGuides={snapGuides}
         viewportZoom={viewport.zoom}
         minimapVisible={minimapVisible}
@@ -1082,6 +1083,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         referenceMenu={referenceMenu}
         onAddNodeAtScreenPoint={addNodeAtScreenPoint}
         selectionDragActive={selectionDragActive}
+        nodeDragActive={nodeDragActive}
         selectedNode={selectedNode}
         activeRedrawNodeId={activeRedrawNodeId}
         activeExpandNodeId={activeExpandNodeId}

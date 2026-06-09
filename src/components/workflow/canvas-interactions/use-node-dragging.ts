@@ -121,12 +121,14 @@ export function useNodeDragging({
   showNotice,
 }: UseNodeDraggingOptions) {
   const [snapGuides, setSnapGuides] = useState<NodeSnapGuide[]>([]);
+  const [nodeDragActive, setNodeDragActive] = useState(false);
   const nodeDragSnapshotRef = useRef<CanvasSnapshot | null>(null);
   const nodeSnapDragRef = useRef<NodeSnapDragContext | null>(null);
   const altDragDuplicateRef = useRef<AltDragDuplicateSnapshot | null>(null);
 
   const onNodeDragStart = useCallback<OnNodeDrag<WorkflowCanvasNode>>(
     (event, node) => {
+      setNodeDragActive(true);
       const isPrimaryPointerDrag = "button" in event ? event.button === 0 : true;
       if (!event.altKey || !isPrimaryPointerDrag) {
         altDragDuplicateRef.current = null;
@@ -161,6 +163,7 @@ export function useNodeDragging({
 
       if (snapshotNodes.length === 0) {
         altDragDuplicateRef.current = null;
+        setNodeDragActive(false);
         return;
       }
 
@@ -326,6 +329,7 @@ export function useNodeDragging({
 
   const onNodeDragStop = useCallback<OnNodeDrag<WorkflowCanvasNode>>(
     (_event, node) => {
+      setNodeDragActive(false);
       const snapshot = altDragDuplicateRef.current;
       altDragDuplicateRef.current = null;
       const snapContext = nodeSnapDragRef.current;
@@ -426,6 +430,7 @@ export function useNodeDragging({
   );
 
   return {
+    nodeDragActive,
     snapGuides,
     onNodeDragStart,
     onNodeDrag,
