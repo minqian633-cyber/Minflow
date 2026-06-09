@@ -245,12 +245,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     agentContextSelectedNodeIds,
     agentContextFocusedNodeId,
     agentImageReferencesPinned,
-    setAgentImageReferenceNodeIds,
     prepareAgentImageReferenceAttachments,
     onNodeClick,
     toggleAssistantOpen,
     pinAgentImageReferences,
     clearAgentImageReferences,
+    clearAgentImageReferencePanel,
     removeAgentImageReference,
   } = useCanvasAgentImageReferences({
     nodes,
@@ -949,7 +949,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setReferenceMenu,
     setImageContextMenu,
     setActiveModal,
-    setAgentImageReferenceNodeIds,
+    clearAgentImageReferencePanel,
     setActiveRedrawNodeId,
   });
 

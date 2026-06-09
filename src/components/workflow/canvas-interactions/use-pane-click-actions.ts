@@ -28,7 +28,7 @@ type UsePaneClickActionsOptions = {
   setReferenceMenu: Dispatch<SetStateAction<ReferenceMenuState>>;
   setImageContextMenu: Dispatch<SetStateAction<ImageContextMenuState | null>>;
   setActiveModal: Dispatch<SetStateAction<WorkflowModal>>;
-  setAgentImageReferenceNodeIds: Dispatch<SetStateAction<string[]>>;
+  clearAgentImageReferencePanel: () => void;
   setActiveRedrawNodeId: Dispatch<SetStateAction<string | null>>;
 };
 
@@ -42,7 +42,7 @@ export function usePaneClickActions({
   setReferenceMenu,
   setImageContextMenu,
   setActiveModal,
-  setAgentImageReferenceNodeIds,
+  clearAgentImageReferencePanel,
   setActiveRedrawNodeId,
 }: UsePaneClickActionsOptions) {
   const handlePaneClick = useCallback(
@@ -68,14 +68,14 @@ export function usePaneClickActions({
       const shouldClearRedrawMode = shouldClearRedrawModeOnPaneClick(activeImageEditNodeId);
       setSelectedGroupId(null);
       if (shouldOpenAddMenu) {
-        if (shouldClearAgentReferences) setAgentImageReferenceNodeIds([]);
+        if (shouldClearAgentReferences) clearAgentImageReferencePanel();
         if (shouldClearRedrawMode) setActiveRedrawNodeId(null);
         setAddMenuPosition({ x: event.clientX, y: event.clientY });
         setReferenceMenu(null);
         setImageContextMenu(null);
         return;
       }
-      if (shouldClearAgentReferences) setAgentImageReferenceNodeIds([]);
+      if (shouldClearAgentReferences) clearAgentImageReferencePanel();
       if (shouldClearRedrawMode) setActiveRedrawNodeId(null);
       setAddMenuPosition(null);
       setReferenceMenu(null);
@@ -86,10 +86,10 @@ export function usePaneClickActions({
       activeImageEditNodeId,
       agentImageReferencesPinned,
       applyCanvasSelectionState,
+      clearAgentImageReferencePanel,
       setActiveModal,
       setActiveRedrawNodeId,
       setAddMenuPosition,
-      setAgentImageReferenceNodeIds,
       setImageContextMenu,
       setReferenceMenu,
       setSelectedGroupId,

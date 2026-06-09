@@ -36,6 +36,7 @@ export function useCanvasAgentImageReferences({
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [agentImageReferenceNodeIds, setAgentImageReferenceNodeIds] = useState<string[]>([]);
   const [agentImageReferencesPinned, setAgentImageReferencesPinned] = useState(false);
+  const [agentImageReferencePanelActive, setAgentImageReferencePanelActive] = useState(false);
   const shouldResolveAgentImageReferences = assistantOpen || agentImageReferencesPinned;
 
   const validAgentImageReferenceNodeIds = useMemo(() => {
@@ -180,33 +181,43 @@ export function useCanvasAgentImageReferences({
   const onNodeClick = useCallback<NodeMouseHandler<WorkflowCanvasNode>>((event, node) => {
     setSelectedGroupId(null);
     if (node.data.kind !== "image") return;
+    if (!event.ctrlKey && !event.metaKey) return;
 
     setAssistantOpen(true);
+    setAgentImageReferencePanelActive((active) => active || !assistantOpen);
     setAgentImageReferenceNodeIds((current) => {
-      if (event.ctrlKey || event.metaKey) {
-        return current.includes(node.id) ? current : [...current, node.id];
-      }
-      return current.length === 1 && current[0] === node.id ? current : [node.id];
+      return current.includes(node.id) ? current : [...current, node.id];
     });
     setAgentImageReferencesPinned(false);
-  }, [setSelectedGroupId]);
+  }, [assistantOpen, setSelectedGroupId]);
 
   const toggleAssistantOpen = useCallback(() => {
+    setAgentImageReferencePanelActive(false);
     setAssistantOpen((open) => !open);
   }, []);
 
   const pinAgentImageReferences = useCallback(() => {
     setAgentImageReferencesPinned(true);
+    setAgentImageReferencePanelActive(false);
   }, []);
 
   const clearAgentImageReferences = useCallback(() => {
     setAgentImageReferenceNodeIds([]);
     setAgentImageReferencesPinned(false);
+    setAgentImageReferencePanelActive(false);
   }, []);
+
+  const clearAgentImageReferencePanel = useCallback(() => {
+    setAgentImageReferenceNodeIds([]);
+    setAgentImageReferencesPinned(false);
+    setAgentImageReferencePanelActive(false);
+    if (agentImageReferencePanelActive) setAssistantOpen(false);
+  }, [agentImageReferencePanelActive]);
 
   const removeAgentImageReference = useCallback((nodeId: string) => {
     setAgentImageReferenceNodeIds((current) => current.filter((item) => item !== nodeId));
     setAgentImageReferencesPinned(false);
+    setAgentImageReferencePanelActive(false);
   }, []);
 
   return {
@@ -215,12 +226,12 @@ export function useCanvasAgentImageReferences({
     agentContextSelectedNodeIds,
     agentContextFocusedNodeId,
     agentImageReferencesPinned,
-    setAgentImageReferenceNodeIds,
     prepareAgentImageReferenceAttachments,
     onNodeClick,
     toggleAssistantOpen,
     pinAgentImageReferences,
     clearAgentImageReferences,
+    clearAgentImageReferencePanel,
     removeAgentImageReference,
   };
 }
