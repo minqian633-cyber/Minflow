@@ -194,6 +194,10 @@ function normalizeCodexIntentText(text: string) {
     .trim();
 }
 
+function hasCodexNumberedImageReference(normalized: string) {
+  return /图\s*\d+/.test(normalized) || /\bimage\s*\d+\b/.test(normalized);
+}
+
 function hasCodexImageTroubleshootingIntent(normalized: string) {
   if (!normalized) return false;
   const hasAny = (terms: readonly string[]) => terms.some((term) => normalized.includes(term));
@@ -244,7 +248,7 @@ function hasCodexImageTroubleshootingIntent(normalized: string) {
     "图片",
     "这张图",
     "刚才那张",
-  ]) || /图\s*\d+/.test(normalized);
+  ]) || hasCodexNumberedImageReference(normalized);
 
   if (hasQuestion && hasFailure) return true;
   if (hasFailure && hasGenerationContext) return true;
@@ -660,7 +664,7 @@ function classifyCodexImageIntent(text: string, attachments?: AgentMessage["atta
   const hasTextGenerationIntent = includesAny(textGenerationTerms) || (includesAny(creativeVerbTerms) && includesAny(textualOutputNouns));
   if (hasTextGenerationIntent) return "text_generation";
   const hasEditVerb = includesAny(editVerbTerms);
-  const hasTextImageReference = includesAny(imageReferenceTerms);
+  const hasTextImageReference = includesAny(imageReferenceTerms) || hasCodexNumberedImageReference(normalized);
   if (hasEditVerb && (hasImageReference || hasTextImageReference)) return "image_edit";
 
   const hasAnalysisOnlyIntent = includesAny(analysisOnlyTerms);
@@ -755,7 +759,11 @@ function hasCodexContextDependentImageRequest(text: string) {
     /(把|将|给).{0,20}(图|图片|照片|原图).{0,20}(改|换|修|去|加|扩|重绘|优化|美化)/,
     /(参考|按照|根据|基于).{0,20}(上面|刚才|上一|这张|这个|选中|节点|引用)/,
   ];
-  return contextTerms.some((term) => normalized.includes(term)) || contextPatterns.some((pattern) => pattern.test(normalized));
+  return (
+    contextTerms.some((term) => normalized.includes(term)) ||
+    hasCodexNumberedImageReference(normalized) ||
+    contextPatterns.some((pattern) => pattern.test(normalized))
+  );
 }
 
 function shouldUseDirectCodexApiImageRequest(intent: CodexImageIntent) {

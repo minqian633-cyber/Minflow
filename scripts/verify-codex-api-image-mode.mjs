@@ -47,6 +47,7 @@ const runnerSource = read("src/components/workflow/canvas-operations/use-codex-a
 const assistantPanelSource = read("src/components/workflow/AssistantPanel.tsx");
 
 assertIncludes(agentSource, "function hasCodexImageTroubleshootingIntent", "troubleshooting intent guard");
+assertIncludes(agentSource, "function hasCodexNumberedImageReference", "numbered image reference helper");
 assertIncludes(agentSource, 'if (hasCodexImageTroubleshootingIntent(normalized)) return "normal_chat";', "troubleshooting guard routing");
 assertIncludes(agentSource, '"\u4e3a\u4ec0\u4e48"', "why troubleshooting term");
 assertIncludes(agentSource, '"\u6ca1\u8fd4\u56de"', "API no-return troubleshooting term");
@@ -54,6 +55,16 @@ assertIncludes(agentSource, '"\u751f\u6210\u56fe\u7247"', "image-generation trou
 assertIncludes(agentSource, "function shouldUseDirectCodexApiImageRequest", "direct API image helper");
 assertIncludes(agentSource, "return shouldExecuteCodexImageIntent(intent);", "direct API image helper routes executable image intents");
 assertIncludes(agentSource, "function shouldUseCodexApiReferenceImages", "API reference-image decision helper");
+assertIncludes(
+  agentSource,
+  "const hasTextImageReference = includesAny(imageReferenceTerms) || hasCodexNumberedImageReference(normalized);",
+  "numbered image references are protected as image analysis references"
+);
+assertIncludes(
+  agentSource,
+  "hasCodexNumberedImageReference(normalized) ||",
+  "numbered image references require API reference image routing"
+);
 assertIncludes(agentSource, "function getRecentCompletedCodexImageAttachments", "recent generated image fallback");
 assertIncludes(agentSource, "const useDirectApiImageRequest =", "direct API image decision");
 assertIncludes(agentSource, "client.turn.direct_api_image", "direct API image diagnostic");
