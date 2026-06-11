@@ -832,6 +832,33 @@ function normalizeCodexImageGenerationSettings(settings?: AgentImageGenerationSe
   };
 }
 
+function codexApiImageToolUseId(placeholderId: string) {
+  return `codex_api_image_${placeholderId}`;
+}
+
+function normalizeCodexApiImageRequestCount(count: number | undefined, fallback: number) {
+  if (typeof count !== "number" || !Number.isFinite(count)) return fallback;
+  return Math.min(8, Math.max(1, Math.floor(count)));
+}
+
+function formatCodexApiImageToolDetail(
+  settings: AgentImageGenerationSettings | undefined,
+  count: number | undefined,
+  referenceCount: number
+) {
+  const normalized = normalizeCodexImageGenerationSettings(settings);
+  const resolvedCount = normalizeCodexApiImageRequestCount(count, normalized.count);
+  const parts = [
+    normalized.model || "default model",
+    normalized.aspectRatio === "auto" ? "auto ratio" : normalized.aspectRatio,
+    normalized.resolution.toUpperCase(),
+    normalized.quality,
+    `${resolvedCount} image${resolvedCount === 1 ? "" : "s"}`,
+  ];
+  if (referenceCount > 0) parts.push(`${referenceCount} reference${referenceCount === 1 ? "" : "s"}`);
+  return parts.join(" · ");
+}
+
 function describeCodexAspectRatio(aspectRatio: string) {
   if (aspectRatio === "21:9") return "21:9 ultra-wide horizontal landscape frame";
   if (aspectRatio === "16:9") return "16:9 wide horizontal landscape frame";
@@ -2189,9 +2216,15 @@ export function useCodexSidecarAgent({
     const targetMessageId = input.targetMessageId ?? activeAssistantMessageIdRef.current;
     const placeholderId = createCodexImagePlaceholderId();
     const runId = `codex-api-${placeholderId}`;
+    const toolUseId = codexApiImageToolUseId(placeholderId);
     const launchedAt = Date.now();
     const placeholderSize = codexPlaceholderSizeForSettings(input.imageGenerationSettings);
     const referenceNodeIds = getCodexImageReferenceNodeIds(input.attachments);
+    const apiImageToolDetail = formatCodexApiImageToolDetail(
+      input.imageGenerationSettings,
+      input.request.count,
+      getCodexImageAttachments(input.attachments).length
+    );
     const startedEvent: CodexSidecarGenerationStartedEvent = {
       kind: "generationStarted",
       placeholderId,
@@ -2210,9 +2243,10 @@ export function useCodexSidecarAgent({
     setChat((current) => {
       const cleanedContent = cleanApiImageVisibleText(input.visibleText, "正在生成图片。");
       const cleanedMessages = replaceAssistantMessageContent(current.messages, targetMessageId, cleanedContent);
+      const messagesWithImageActivity = appendAssistantImageGenerationStarted(cleanedMessages, placeholderId, targetMessageId);
       const next = syncActiveSession(
         current,
-        appendAssistantImageGenerationStarted(cleanedMessages, placeholderId, targetMessageId)
+        appendAssistantToolStart(messagesWithImageActivity, toolUseId, "Minflow API Image", apiImageToolDetail, targetMessageId)
       );
       chatRef.current = next;
       return next;
@@ -2242,7 +2276,12 @@ export function useCodexSidecarAgent({
           current,
           settleAssistantImageActivity(
             markAssistantGeneratedImageFailed(
-              appendAssistantText(current.messages, "\n\nAPI 出图入口还没有准备好。", targetMessageId),
+              markAssistantToolDone(
+                appendAssistantText(current.messages, "\n\nAPI 出图入口还没有准备好。", targetMessageId),
+                toolUseId,
+                "API image entry is not ready.",
+                targetMessageId
+              ),
               placeholderId,
               targetMessageId
             ),
@@ -2285,7 +2324,13 @@ export function useCodexSidecarAgent({
             current,
             settleAssistantImageActivity(
               completeAssistantApiImageMessage(
-                appendAssistantGeneratedImage(current.messages, eventId, placement, targetMessageId, placeholderId),
+                appendAssistantGeneratedImage(
+                  markAssistantToolDone(current.messages, toolUseId, "Generated and placed on canvas.", targetMessageId),
+                  eventId,
+                  placement,
+                  targetMessageId,
+                  placeholderId
+                ),
                 targetMessageId
               ),
               targetMessageId
@@ -2322,7 +2367,7 @@ export function useCodexSidecarAgent({
             current,
             settleAssistantImageActivity(
               markAssistantGeneratedImageFailed(
-                appendAssistantText(current.messages, `\n\n${message}`, targetMessageId),
+                markAssistantToolDone(appendAssistantText(current.messages, `\n\n${message}`, targetMessageId), toolUseId, message, targetMessageId),
                 placeholderId,
                 targetMessageId
               ),

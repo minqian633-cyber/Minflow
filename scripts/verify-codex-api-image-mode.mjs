@@ -65,6 +65,15 @@ assertIncludes(
   "hasCodexNumberedImageReference(normalized) ||",
   "numbered image references require API reference image routing"
 );
+assertIncludes(agentSource, "function formatCodexApiImageToolDetail", "direct API image tool detail formatter");
+assertIncludes(agentSource, "const toolUseId = codexApiImageToolUseId(placeholderId);", "direct API image process tool id");
+assertIncludes(
+  agentSource,
+  'appendAssistantToolStart(messagesWithImageActivity, toolUseId, "Minflow API Image", apiImageToolDetail, targetMessageId)',
+  "direct API image process tool starts"
+);
+assertIncludes(agentSource, "markAssistantToolDone(current.messages, toolUseId", "direct API image success marks process tool done");
+assertIncludes(agentSource, "markAssistantToolDone(appendAssistantText", "direct API image failure marks process tool done");
 assertIncludes(agentSource, "function getRecentCompletedCodexImageAttachments", "recent generated image fallback");
 assertIncludes(agentSource, "const useDirectApiImageRequest =", "direct API image decision");
 assertIncludes(agentSource, "client.turn.direct_api_image", "direct API image diagnostic");
