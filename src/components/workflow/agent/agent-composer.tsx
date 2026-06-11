@@ -2,7 +2,13 @@
 
 import { ArrowUp, BookOpen, Box, ChevronDown, Globe2, Image as ImageIcon, LoaderCircle, Sparkles, Square, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import AgentImageSettingsPopover, { DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS } from "./agent-image-settings-popover";
+import { useApiSettingsModelOptions } from "../api-settings/use-api-settings-model-options";
+import AgentImageSettingsPopover, {
+  DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS,
+  fallbackAgentImageModelOptions,
+  getAgentImageModelOptionKey,
+  getAgentImageSettingsModelKey,
+} from "./agent-image-settings-popover";
 import type { AgentImageGenerationSettings, AgentMessageAttachment } from "./agent-types";
 
 type AgentComposerTemplateAction = {
@@ -61,11 +67,6 @@ type ComposerSkill = {
   icon: "template" | "quick";
 };
 
-const agentImageModelOptions = [
-  { value: "gpt-image-2", label: "GPT-image-2" },
-  { value: "nano banana pro", label: "Nano Banana Pro" },
-  { value: "nano banana 2", label: "Nano Banana 2" },
-];
 const skillCategories = ["Video", "Social Media", "E-Commerce", "Branding"] as const;
 const TEXTAREA_MIN_HEIGHT = 36;
 const TEXTAREA_MAX_HEIGHT = 120;
@@ -80,6 +81,16 @@ function formatCategory(value: unknown) {
   if (category.includes("website") || category.includes("branding")) return "Branding";
   if (category.includes("video")) return "Video";
   return "Social Media";
+}
+
+function stripProviderFromImageSettings(settings: AgentImageGenerationSettings): AgentImageGenerationSettings {
+  return {
+    model: settings.model,
+    aspectRatio: settings.aspectRatio,
+    quality: settings.quality,
+    resolution: settings.resolution,
+    multiplier: settings.multiplier,
+  };
 }
 
 export default function AgentComposer({
@@ -119,6 +130,7 @@ export default function AgentComposer({
   );
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const imageModelRef = useRef<HTMLDivElement | null>(null);
+  const apiModelOptions = useApiSettingsModelOptions();
 
   const safeQuickActions = useMemo(
     () => (Array.isArray(quickActions) ? quickActions.filter((action) => typeof action === "string" && action.trim()) : []),
@@ -158,10 +170,29 @@ export default function AgentComposer({
 
     return [...templateSkills, ...quickSkills];
   }, [safeQuickActions, safeTemplateActions]);
-  const selectedImageModelLabel =
-    agentImageModelOptions.find((option) => option.value === imageGenerationSettings.model)?.label ??
-    safeText(imageGenerationSettings.model, DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS.model);
   const isCodexEngine = engine === "codex";
+  const imageModelOptions = useMemo(
+    () => (isCodexEngine ? apiModelOptions.imageModels : fallbackAgentImageModelOptions),
+    [apiModelOptions.imageModels, isCodexEngine]
+  );
+  const rawSelectedImageModelKey = getAgentImageSettingsModelKey(imageGenerationSettings);
+  const exactSelectedImageModelOption = imageModelOptions.find((option) => getAgentImageModelOptionKey(option) === rawSelectedImageModelKey);
+  const selectedImageModelOption =
+    exactSelectedImageModelOption ??
+    (isCodexEngine && apiModelOptions.loaded
+      ? imageModelOptions[0]
+      : imageModelOptions.find((option) => option.model === imageGenerationSettings.model));
+  const effectiveImageGenerationSettings =
+    selectedImageModelOption && isCodexEngine && apiModelOptions.loaded && !exactSelectedImageModelOption
+      ? {
+          ...imageGenerationSettings,
+          model: selectedImageModelOption.model,
+          providerId: selectedImageModelOption.providerId,
+        }
+      : imageGenerationSettings;
+  const selectedImageModelKey = getAgentImageSettingsModelKey(effectiveImageGenerationSettings);
+  const selectedImageModelLabel =
+    selectedImageModelOption?.label ?? safeText(effectiveImageGenerationSettings.model, DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS.model);
   const imageModelDisabled = isCodexEngine && !codexApiImageModeEnabled;
 
   useLayoutEffect(() => {
@@ -236,7 +267,9 @@ export default function AgentComposer({
     const submitPromise = onSubmit(displayMessage, {
       requestMessage,
       attachments,
-      imageGenerationSettings,
+      imageGenerationSettings: isCodexEngine
+        ? effectiveImageGenerationSettings
+        : stripProviderFromImageSettings(effectiveImageGenerationSettings),
       ...(isCodexEngine ? { apiImageModeEnabled: codexApiImageModeEnabled } : { webSearchEnabled }),
     });
     onClearImageReferences?.();
@@ -372,7 +405,8 @@ export default function AgentComposer({
               Agent
             </button>
             <AgentImageSettingsPopover
-              value={imageGenerationSettings}
+              value={effectiveImageGenerationSettings}
+              modelOptions={imageModelOptions}
               onChange={setImageGenerationSettings}
             />
             <button
@@ -422,24 +456,28 @@ export default function AgentComposer({
                   className="mf-agent-image-model-menu absolute bottom-[calc(100%+8px)] left-0 z-[80] w-[190px] overflow-hidden rounded-xl border border-white/12 bg-[#202124]/98 py-1 text-xs font-medium text-zinc-200 shadow-[0_18px_56px_rgba(0,0,0,0.48)] backdrop-blur-xl"
                   role="listbox"
                 >
-                  {agentImageModelOptions.map((option) => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      onClick={() => {
-                        setImageGenerationSettings((current) => ({ ...current, model: option.value }));
-                        setImageModelOpen(false);
-                      }}
-                      className={[
-                        "block w-full px-3 py-2 text-left transition",
-                        imageGenerationSettings.model === option.value ? "bg-white/12 text-white" : "hover:bg-white/[0.08] hover:text-white",
-                      ].join(" ")}
-                      role="option"
-                      aria-selected={imageGenerationSettings.model === option.value}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
+                  {imageModelOptions.map((option) => {
+                    const optionKey = getAgentImageModelOptionKey(option);
+                    const selected = selectedImageModelKey === optionKey;
+                    return (
+                      <button
+                        key={optionKey}
+                        type="button"
+                        onClick={() => {
+                          setImageGenerationSettings((current) => ({ ...current, model: option.model, providerId: option.providerId }));
+                          setImageModelOpen(false);
+                        }}
+                        className={[
+                          "block w-full px-3 py-2 text-left transition",
+                          selected ? "bg-white/12 text-white" : "hover:bg-white/[0.08] hover:text-white",
+                        ].join(" ")}
+                        role="option"
+                        aria-selected={selected}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
                 </div>
               ) : null}
             </div>

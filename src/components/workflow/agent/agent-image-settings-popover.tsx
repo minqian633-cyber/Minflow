@@ -2,9 +2,13 @@
 
 import { ChevronDown, Images, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type { WorkflowApiModelOption } from "../api-settings/use-api-settings-model-options";
 import type { AgentImageGenerationSettings } from "./agent-types";
 
-type CompleteAgentImageGenerationSettings = Required<AgentImageGenerationSettings>;
+type CompleteAgentImageGenerationSettings = Omit<Required<AgentImageGenerationSettings>, "providerId"> & {
+  providerId?: string;
+};
+export type AgentImageModelOption = Pick<WorkflowApiModelOption, "providerId" | "providerName" | "model" | "label">;
 
 export const DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS: CompleteAgentImageGenerationSettings = {
   model: "gpt-image-2",
@@ -14,10 +18,10 @@ export const DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS: CompleteAgentImageGenerati
   multiplier: "1x",
 };
 
-const agentImageModelOptions: Array<{ value: CompleteAgentImageGenerationSettings["model"]; label: string }> = [
-  { value: "gpt-image-2", label: "GPT-image-2" },
-  { value: "nano banana pro", label: "Nano Banana Pro" },
-  { value: "nano banana 2", label: "Nano Banana 2" },
+export const fallbackAgentImageModelOptions: AgentImageModelOption[] = [
+  { model: "gpt-image-2", label: "GPT-image-2" },
+  { model: "nano banana pro", label: "Nano Banana Pro" },
+  { model: "nano banana 2", label: "Nano Banana 2" },
 ];
 const aspectRatios = ["auto", "1:1", "9:16", "16:9", "3:4", "4:3", "3:2", "2:3", "4:5", "5:4", "21:9", "9:21"] as const;
 const resolutions: Array<CompleteAgentImageGenerationSettings["resolution"]> = ["1k", "2k", "4k"];
@@ -45,10 +49,19 @@ function getRatioLabel(ratio: string) {
   return ratio === "auto" ? "自适应" : ratio;
 }
 
+export function getAgentImageModelOptionKey(option: AgentImageModelOption) {
+  return `${option.providerId ?? "legacy"}:${option.model}`;
+}
+
+export function getAgentImageSettingsModelKey(settings: Pick<AgentImageGenerationSettings, "model" | "providerId">) {
+  return `${settings.providerId ?? "legacy"}:${settings.model ?? ""}`;
+}
+
 export function normalizeAgentImageGenerationSettings(
   value?: AgentImageGenerationSettings
 ): CompleteAgentImageGenerationSettings {
   const model = typeof value?.model === "string" && value.model.trim() ? value.model.trim() : DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS.model;
+  const providerId = typeof value?.providerId === "string" && value.providerId.trim() ? value.providerId.trim() : undefined;
   const aspectRatio =
     typeof value?.aspectRatio === "string" && aspectRatios.includes(value.aspectRatio as (typeof aspectRatios)[number])
       ? value.aspectRatio
@@ -65,6 +78,7 @@ export function normalizeAgentImageGenerationSettings(
 
   return {
     model,
+    ...(providerId ? { providerId } : {}),
     aspectRatio,
     quality,
     resolution,
@@ -74,18 +88,23 @@ export function normalizeAgentImageGenerationSettings(
 
 type AgentImageSettingsPopoverProps = {
   value: AgentImageGenerationSettings;
+  modelOptions?: AgentImageModelOption[];
   onChange: (settings: AgentImageGenerationSettings) => void;
 };
 
 export default function AgentImageSettingsPopover({
   value,
+  modelOptions = fallbackAgentImageModelOptions,
   onChange,
 }: AgentImageSettingsPopoverProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const settings = normalizeAgentImageGenerationSettings(value);
+  const selectedModelKey = getAgentImageSettingsModelKey(settings);
   const selectedImageModelLabel =
-    agentImageModelOptions.find((option) => option.value === settings.model)?.label ?? settings.model;
+    modelOptions.find((option) => getAgentImageModelOptionKey(option) === selectedModelKey)?.label ??
+    modelOptions.find((option) => option.model === settings.model)?.label ??
+    settings.model;
   const qualityLabel = qualityOptions.find((option) => option.value === settings.quality)?.label ?? "中";
   const countLabel = imageCountOptions.find((option) => option.value === settings.multiplier)?.label ?? "1张";
 
@@ -145,21 +164,25 @@ export default function AgentImageSettingsPopover({
             <div>
               <div className="mb-1.5 text-[11px] font-medium text-zinc-400">模型</div>
               <div className="grid gap-1.5">
-                {agentImageModelOptions.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => updateSettings({ model: option.value })}
-                    className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-xs transition ${
-                      settings.model === option.value
-                        ? "border-white/60 bg-white/12 text-white"
-                        : "border-white/10 bg-white/[0.03] text-zinc-500 hover:bg-white/8 hover:text-zinc-200"
-                    }`}
-                  >
-                    <span className="min-w-0 truncate font-semibold">{option.label}</span>
-                    {settings.model === option.value ? <span className="shrink-0 text-[10px] text-[#52ffd5]">当前</span> : null}
-                  </button>
-                ))}
+                {modelOptions.map((option) => {
+                  const optionKey = getAgentImageModelOptionKey(option);
+                  const selected = selectedModelKey === optionKey;
+                  return (
+                    <button
+                      key={optionKey}
+                      type="button"
+                      onClick={() => updateSettings({ model: option.model, providerId: option.providerId })}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-xs transition ${
+                        selected
+                          ? "border-white/60 bg-white/12 text-white"
+                          : "border-white/10 bg-white/[0.03] text-zinc-500 hover:bg-white/8 hover:text-zinc-200"
+                      }`}
+                    >
+                      <span className="min-w-0 truncate font-semibold">{option.label}</span>
+                      {selected ? <span className="shrink-0 text-[10px] text-[#52ffd5]">当前</span> : null}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

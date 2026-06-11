@@ -1,96 +1,87 @@
-import type { StableWorkflowImageUploadResult } from "../canvas-interactions/canvas-image-input-helpers";
+import type { ImageGenerationSuccessPayload } from "../generation/image-generation-operation";
 import type { WorkflowArtifact, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 import {
-  getStableWorkflowImageDimension,
   updateNodeOutputArtifacts,
   upsertNodeArtifact,
   upsertNodeHistoryEntry,
 } from "./workflow-node-result-helpers";
 
-export type CodexApiImageGeneratedResult = {
-  sourceUrl: string;
-  displayUrl: string;
-  imageName: string;
-  imageArtifactId: string;
-  dimensions: { width?: number; height?: number };
-  artifact: WorkflowArtifact;
-  stableImage: StableWorkflowImageUploadResult | null;
-};
-
-export function buildCodexApiImageGeneratedResult(input: {
-  dimensions: { width?: number; height?: number };
-  displayUrl: string;
-  imageName: string;
-  index: number;
+export function addCodexApiImageMetadataToSuccessPayload(input: {
+  payload: ImageGenerationSuccessPayload;
   modelName: string;
   placeholderId: string;
   prompt: string;
-  sourceUrl: string;
-  stableImage: StableWorkflowImageUploadResult | null;
-  storedArtifactId?: string;
-  totalCount: number;
-}): CodexApiImageGeneratedResult {
-  const imageWidth = getStableWorkflowImageDimension(input.stableImage, input.dimensions, "width");
-  const imageHeight = getStableWorkflowImageDimension(input.stableImage, input.dimensions, "height");
-  const imageArtifactId = input.storedArtifactId || `artifact-${input.placeholderId}-api-image-${input.index + 1}`;
-  const artifact: WorkflowArtifact = {
-    id: imageArtifactId,
-    kind: "image",
-    label: input.imageName,
-    createdAt: new Date().toISOString(),
+  historyParams: Record<string, unknown>;
+}): ImageGenerationSuccessPayload {
+  const artifacts = input.payload.artifacts.map((artifact, index): WorkflowArtifact => ({
+    ...artifact,
     sourceNodeId: input.placeholderId,
-    sourceOutputId: "image",
-    url: input.displayUrl,
-    width: imageWidth,
-    height: imageHeight,
     metadata: {
-      storage: input.stableImage?.mediaRef ? "asset-media" : input.storedArtifactId ? "indexeddb" : "url",
-      ...(input.stableImage?.mediaRef ? { mediaRef: input.stableImage.mediaRef } : {}),
-      ...(input.stableImage?.thumbnailUrl ? { thumbnailUrl: input.stableImage.thumbnailUrl } : {}),
-      ...(input.stableImage?.thumbnailRef ? { thumbnailRef: input.stableImage.thumbnailRef } : {}),
-      ...(input.stableImage?.previewUrl ? { previewUrl: input.stableImage.previewUrl } : {}),
-      ...(input.stableImage?.mimeType ? { mimeType: input.stableImage.mimeType } : {}),
-      ...(input.stableImage?.sizeBytes ? { sizeBytes: input.stableImage.sizeBytes } : {}),
+      ...(artifact.metadata ?? {}),
       sourceKind: "generated",
       sourcePrompt: input.prompt,
       sourceModelName: input.modelName,
       codexPlaceholderId: input.placeholderId,
       apiImageMode: true,
-      batchIndex: input.index + 1,
-      batchCount: input.totalCount,
+      batchIndex: index + 1,
+      batchCount: input.payload.generatedImageCount,
     },
-  };
+  }));
+  const artifactIds = artifacts.map((artifact) => artifact.id);
+  const historyItemPayloads = input.payload.historyItemPayloads.map((entry, index) => {
+    const artifact = artifacts[index] ?? artifacts[0];
+    const title = input.payload.generatedImageCount > 1 && artifact?.label
+      ? `${artifact.label} ${entry.batchIndex}`
+      : artifact?.label ?? entry.createPayload.title;
+
+    return {
+      ...entry,
+      patch: {
+        ...entry.patch,
+        title,
+      },
+      createPayload: {
+        ...entry.createPayload,
+        title,
+        params: {
+          ...input.historyParams,
+          resultNodeId: input.payload.targetNodeId,
+          outputArtifactId: artifact?.id,
+          codexPlaceholderId: input.placeholderId,
+        },
+      },
+    };
+  });
 
   return {
-    sourceUrl: input.sourceUrl,
-    displayUrl: input.displayUrl,
-    imageName: input.imageName,
-    imageArtifactId,
-    dimensions: { width: imageWidth, height: imageHeight },
-    artifact,
-    stableImage: input.stableImage,
+    ...input.payload,
+    artifacts,
+    artifactIds,
+    historyItemPayloads,
   };
 }
 
 export function buildCodexApiImageCanvasPayload(input: {
   aspectRatio: string;
-  generatedResults: CodexApiImageGeneratedResult[];
   modelName: string;
   multiplier: string;
   placeholderId: string;
   placeholderNode: WorkflowCanvasNode;
   prompt: string;
+  providerId?: string;
   quality: WorkflowImageParams["quality"];
   resolution: WorkflowImageParams["resolution"];
   runId: string;
+  successPayload: ImageGenerationSuccessPayload;
 }): {
   nextNode: WorkflowCanvasNode;
 } {
-  const firstGeneratedResult = input.generatedResults[0];
+  const firstGeneratedResult = input.successPayload.primaryResult;
+  const firstArtifactId = input.successPayload.artifactIds[0] ?? firstGeneratedResult.imageArtifactId;
   if (!firstGeneratedResult) throw new Error("API 出图没有返回可用图片。");
 
   const now = new Date().toISOString();
-  const outputArtifactIds = input.generatedResults.map((result) => result.artifact.id);
+  const outputArtifactIds = input.successPayload.artifactIds;
   const nextNode: WorkflowCanvasNode = {
     ...input.placeholderNode,
     selected: true,
@@ -101,7 +92,7 @@ export function buildCodexApiImageCanvasPayload(input: {
       status: "success",
       runningStartedAt: undefined,
       canCancelGeneration: false,
-      thumbnailUrl: firstGeneratedResult.stableImage?.thumbnailUrl ?? input.placeholderNode.data.thumbnailUrl,
+      thumbnailUrl: input.placeholderNode.data.thumbnailUrl,
       params: {
         ...(input.placeholderNode.data.params as WorkflowImageParams),
         sourceKind: "generated",
@@ -111,10 +102,11 @@ export function buildCodexApiImageCanvasPayload(input: {
         sourceModelName: input.modelName,
         sourceImageUrl: firstGeneratedResult.displayUrl,
         sourceImageName: firstGeneratedResult.imageName,
-        sourceImageArtifactId: firstGeneratedResult.imageArtifactId,
+        sourceImageArtifactId: firstArtifactId,
         sourceImageWidth: firstGeneratedResult.dimensions.width,
         sourceImageHeight: firstGeneratedResult.dimensions.height,
         model: input.modelName,
+        ...(input.providerId ? { providerId: input.providerId } : {}),
         aspectRatio: input.aspectRatio,
         quality: input.quality,
         resolution: input.resolution,
@@ -122,8 +114,8 @@ export function buildCodexApiImageCanvasPayload(input: {
         displayImageWidth: undefined,
         displayImageHeight: undefined,
       },
-      artifacts: input.generatedResults.reduce(
-        (artifacts, result) => upsertNodeArtifact(artifacts, result.artifact),
+      artifacts: input.successPayload.artifacts.reduce(
+        (artifacts, artifact) => upsertNodeArtifact(artifacts, artifact),
         input.placeholderNode.data.artifacts ?? []
       ),
       history: upsertNodeHistoryEntry(input.placeholderNode.data.history ?? [], {
@@ -137,8 +129,8 @@ export function buildCodexApiImageCanvasPayload(input: {
         inputArtifactIds: [],
         outputArtifactIds,
         message:
-          input.generatedResults.length > 1
-            ? `API 出图完成，共 ${input.generatedResults.length} 张`
+          input.successPayload.generatedImageCount > 1
+            ? `API 出图完成，共 ${input.successPayload.generatedImageCount} 张`
             : "API 出图完成",
       }),
       outputs: updateNodeOutputArtifacts(input.placeholderNode.data.outputs, "image", outputArtifactIds),

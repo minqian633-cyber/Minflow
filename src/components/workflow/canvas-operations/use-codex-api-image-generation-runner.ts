@@ -3,20 +3,25 @@ import { logCodexDiagnostic, logCodexDiagnosticDuration } from "@/lib/codex-side
 import { historyService } from "../asset-history-service";
 import type { CodexApiImageGenerationRequest } from "../agent/use-codex-sidecar-agent";
 import type { CanvasSelectionSnapshot, CanvasSnapshot } from "../canvas-history";
-import { readImageDimensions, uploadWorkflowStableImageSource, type StableWorkflowImageUploadResult } from "../canvas-interactions/canvas-image-input-helpers";
-import { createWorkflowAssetObjectUrl, storeWorkflowImageUrl } from "../workflow-storage";
+import { readImageDimensions } from "../canvas-interactions/canvas-image-input-helpers";
+import {
+  buildImageGenerationCommandRequestParams,
+  buildImageGenerationCommandSuccessHistoryWriteRequests,
+  executeImageGenerationCommand,
+} from "../generation/image-generation-command-executor";
+import { buildImageGenerationSuccessPayload } from "../generation/image-generation-operation";
 import type {
   WorkflowCanvasAssetRef,
   WorkflowCanvasEdge,
   WorkflowCanvasGroup,
   WorkflowCanvasNode,
+  WorkflowImageParams,
   WorkflowModal,
 } from "../workflow-types";
 import {
+  addCodexApiImageMetadataToSuccessPayload,
   buildCodexApiImageCanvasPayload,
-  buildCodexApiImageGeneratedResult,
 } from "./codex-api-image-payload-helpers";
-import { getImageCountForRequest } from "./image-generation-request-helpers";
 import {
   findCodexPlaceholderNode,
   getCodexPlaceholderIdFromNode,
@@ -54,6 +59,10 @@ type UseCodexApiImageGenerationRunnerOptions = {
   showNotice: (message: string) => void;
   trackAssetObjectUrl: (url: string) => string;
 };
+
+function getCodexApiImageAspectRatio(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : "1:1";
+}
 
 export function useCodexApiImageGenerationRunner({
   activeCanvasId,
@@ -95,10 +104,13 @@ export function useCodexApiImageGenerationRunner({
       try {
         const settings = request.imageGenerationSettings ?? {};
         const modelName = typeof settings.model === "string" && settings.model.trim() ? settings.model.trim() : "gpt-image-2";
-        const aspectRatio = typeof settings.aspectRatio === "string" && settings.aspectRatio.includes(":") ? settings.aspectRatio : "1:1";
+        const providerId = typeof settings.providerId === "string" && settings.providerId.trim() ? settings.providerId.trim() : undefined;
+        const requestModel = providerId ? modelName : getImageModelId(modelName);
+        const requestModelConfigId = providerId ? undefined : getImageModelConfigId(modelName);
+        const aspectRatio = getCodexApiImageAspectRatio(settings.aspectRatio);
         const resolution = settings.resolution ?? "1k";
         const quality = settings.quality ?? "medium";
-        const count = getImageCountForRequest(settings.multiplier ?? "1x");
+        const multiplier = settings.multiplier ?? "1x";
         const imageAttachments = (request.attachments ?? []).filter((attachment) => attachment.type === "image");
         const selectedAttachments =
           request.referenceImageIndexes && request.referenceImageIndexes.length > 0
@@ -107,110 +119,131 @@ export function useCodexApiImageGenerationRunner({
         const referenceImageUrls = selectedAttachments
           .map((attachment) => (typeof attachment.imageUrl === "string" ? attachment.imageUrl.trim() : ""))
           .filter((url): url is string => Boolean(url));
-        const modelImageUrls = await Promise.all(referenceImageUrls.map((url) => resolveModelImageUrl(url)));
+
+        const beforeRequest = getCurrentCanvasSnapshot();
+        const requestPlaceholderNode = findCodexPlaceholderNode(beforeRequest, request.placeholderId);
+        if (!requestPlaceholderNode || requestPlaceholderNode.data.kind !== "image") {
+          throw new Error("API 出图占位节点已不存在。");
+        }
+
+        const imageParams: WorkflowImageParams = {
+          ...(requestPlaceholderNode.data.params as WorkflowImageParams),
+          prompt,
+          model: modelName,
+          ...(providerId ? { providerId } : {}),
+          aspectRatio,
+          quality,
+          resolution,
+          multiplier,
+        };
+        const { requestParams } = buildImageGenerationCommandRequestParams({
+          imageParams,
+          model: requestModel,
+          providerId,
+          modelConfigId: requestModelConfigId,
+        });
+        const historySource = referenceImageUrls.length > 0 ? "image_to_image" : "text_to_image";
+        const historyParams: Record<string, unknown> = {
+          source: "codex-api-image",
+          aspectRatio: requestParams.ratio,
+          quality: requestParams.quality,
+          resolution: requestParams.resolution,
+          multiplier,
+          referenceCount: referenceImageUrls.length,
+          ...(providerId ? { providerId } : {}),
+          ...(requestModelConfigId ? { modelConfigId: requestModelConfigId } : {}),
+        };
+        let modelImageUrls: string[] = [];
+        let apiRespondedAt = Date.now();
         const requestPreparedAt = Date.now();
         logCodexDiagnosticDuration(request.diagnosticTraceId, "canvas.api_image.prepared", runStartedAt, {
           runId,
-          mode: modelImageUrls.length > 0 ? "image_to_image" : "text_to_image",
-          referenceImages: modelImageUrls.length,
-          count,
-          ratio: aspectRatio,
-          resolution,
-          model: getImageModelId(modelName),
+          mode: historySource,
+          referenceImages: referenceImageUrls.length,
+          count: requestParams.count,
+          ratio: requestParams.ratio,
+          resolution: requestParams.resolution,
+          model: requestModel,
+          providerId,
         });
         console.info("[codex-api-image] request prepared", {
           runId,
-          mode: modelImageUrls.length > 0 ? "image_to_image" : "text_to_image",
-          count,
-          ratio: aspectRatio,
-          resolution,
-          model: getImageModelId(modelName),
+          mode: historySource,
+          count: requestParams.count,
+          ratio: requestParams.ratio,
+          resolution: requestParams.resolution,
+          model: requestModel,
           prepareMs: requestPreparedAt - runStartedAt,
         });
 
-        const response = await fetch("/api/ai/image", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          signal: request.signal,
-          body: JSON.stringify({
-            prompt,
-            ratio: aspectRatio,
-            resolution,
-            quality,
-            count,
-            imageUrls: modelImageUrls,
-            model: getImageModelId(modelName),
-            modelConfigId: getImageModelConfigId(modelName),
-          }),
-        });
-        const apiRespondedAt = Date.now();
-        logCodexDiagnosticDuration(request.diagnosticTraceId, "canvas.api_image.api_responded", requestPreparedAt, {
+        const { successPayload } = await executeImageGenerationCommand({
+          activeCanvasId,
+          targetNode: requestPlaceholderNode,
+          imageParams,
+          prompt,
+          referenceImageUrls,
+          inputArtifactIds: [],
           runId,
-          ok: response.ok,
-          status: response.status,
-        });
-        const payload = (await response.json().catch(() => ({}))) as { images?: Array<{ url?: unknown; metadata?: unknown }>; error?: unknown };
-        if (!response.ok) {
-          throw new Error(typeof payload.error === "string" ? payload.error : "API 出图失败。");
-        }
-
-        const generatedImageUrls = Array.from(
-          new Set(
-            payload.images
-              ?.map((image) => image.url)
-              .filter((url): url is string => typeof url === "string" && url.trim().length > 0)
-              .map((url) => url.trim()) ?? []
-          )
-        );
-        if (generatedImageUrls.length === 0) throw new Error("API 出图没有返回可用图片。");
-
-        const generatedAt = Date.now();
-        const generatedResults = await Promise.all(
-          generatedImageUrls.map(async (url, index) => {
-            const imageName = generatedImageUrls.length > 1 ? `codex-api-${generatedAt}-${index + 1}.png` : `codex-api-${generatedAt}.png`;
-            const dimensions: { width?: number; height?: number } = await readImageDimensions(url).catch(() => ({}));
-            let displayUrl = url;
-            let artifactId: string | undefined;
-            let stableImage: StableWorkflowImageUploadResult | null = null;
-
-            try {
-              const generatedBlob = await fetch(url, { signal: request.signal }).then((blobResponse) => blobResponse.blob());
-              stableImage = await uploadWorkflowStableImageSource(generatedBlob, imageName);
-              displayUrl = stableImage.imageUrl;
-            } catch {
-              try {
-                const asset = await storeWorkflowImageUrl(url, imageName, dimensions, "generated");
-                displayUrl = trackAssetObjectUrl(createWorkflowAssetObjectUrl(asset));
-                artifactId = asset.id;
-              } catch {
-                displayUrl = url;
-              }
-            }
-
-            return buildCodexApiImageGeneratedResult({
-              dimensions,
-              displayUrl,
-              imageName,
-              index,
-              modelName,
-              placeholderId: request.placeholderId,
-              prompt,
-              sourceUrl: url,
-              stableImage,
-              storedArtifactId: artifactId,
-              totalCount: generatedImageUrls.length,
+          historySource,
+          historyParams,
+          ...requestParams,
+          abortSignal: request.signal,
+          throwIfCancelled: () => {
+            if (request.signal?.aborted) throw new Error("API 出图已取消。");
+          },
+          onModelImagesResolved: (resolvedModelImageUrls) => {
+            modelImageUrls = resolvedModelImageUrls;
+            console.info("[codex-api-image] resolved reference images", {
+              runId,
+              referenceImages: resolvedModelImageUrls.length,
             });
-          })
-        );
+          },
+          onApiResponse: (diagnostic) => {
+            apiRespondedAt = Date.now();
+            logCodexDiagnosticDuration(request.diagnosticTraceId, "canvas.api_image.api_responded", requestPreparedAt, {
+              runId,
+              ok: diagnostic.ok,
+              images: diagnostic.imagesCount,
+              hasFirstImage: diagnostic.hasFirstImage,
+            });
+          },
+          adapters: {
+            modelImageAdapter: {
+              kind: "model-image",
+              canResolveModelImages: true,
+              resolveModelImageUrl,
+            },
+            apiAdapter: {
+              kind: "image-generation-api",
+              canRequestImageGeneration: true,
+            },
+            resultAssetAdapter: {
+              kind: "result-asset",
+              canPrepareRemoteResultAsset: true,
+              readImageDimensions,
+              trackAssetObjectUrl,
+            },
+            successPayloadBuilderAdapter: {
+              kind: "success-payload-builder",
+              canBuildSuccessPayload: true,
+              buildSuccessPayload: (input) =>
+                addCodexApiImageMetadataToSuccessPayload({
+                  payload: buildImageGenerationSuccessPayload(input),
+                  modelName,
+                  placeholderId: request.placeholderId,
+                  prompt,
+                  historyParams,
+                }),
+            },
+          },
+        });
         const assetsReadyAt = Date.now();
         logCodexDiagnosticDuration(request.diagnosticTraceId, "canvas.api_image.assets_ready", apiRespondedAt, {
           runId,
-          images: generatedResults.length,
+          images: successPayload.generatedImageCount,
         });
 
-        const firstGeneratedResult = generatedResults[0];
+        const firstGeneratedResult = successPayload.primaryResult;
         if (!firstGeneratedResult) throw new Error("API 出图没有返回可用图片。");
 
         const before = getCurrentCanvasSnapshot();
@@ -220,16 +253,17 @@ export function useCodexApiImageGenerationRunner({
         }
 
         const { nextNode } = buildCodexApiImageCanvasPayload({
-          aspectRatio,
-          generatedResults,
+          aspectRatio: requestParams.ratio,
           modelName,
-          multiplier: settings.multiplier ?? "1x",
+          multiplier,
           placeholderId: request.placeholderId,
           placeholderNode,
           prompt,
-          quality,
-          resolution,
+          providerId,
+          quality: requestParams.quality,
+          resolution: requestParams.resolution,
           runId,
+          successPayload,
         });
         const nextNodes = before.nodes.map((currentNode): WorkflowCanvasNode =>
           currentNode.id === nextNode.id ? nextNode : { ...currentNode, selected: false }
@@ -247,36 +281,15 @@ export function useCodexApiImageGenerationRunner({
           historyBefore
         );
 
+        const { requests: successHistoryWriteRequests } = buildImageGenerationCommandSuccessHistoryWriteRequests({
+          historyItemPayloads: successPayload.historyItemPayloads,
+          primaryHistoryId: null,
+        });
         await Promise.all(
-          generatedResults.map((result, index) =>
-            historyService.createHistoryItem({
-              canvasId: activeCanvasId,
-              mediaType: "image",
-              status: "success",
-              source: modelImageUrls.length > 0 ? "image_to_image" : "text_to_image",
-              title: generatedResults.length > 1 ? `${result.imageName} ${index + 1}` : result.imageName,
-              url: result.sourceUrl,
-              thumbnailUrl: result.sourceUrl,
-              previewUrl: result.sourceUrl,
-              nodeId: nextNode.id,
-              runId,
-              assetId: result.imageArtifactId ?? null,
-              prompt,
-              modelName,
-              params: {
-                source: "codex-api-image",
-                resultNodeId: nextNode.id,
-                outputArtifactId: result.artifact.id,
-                codexPlaceholderId: request.placeholderId,
-                aspectRatio,
-                quality,
-                resolution,
-                multiplier: settings.multiplier ?? "1x",
-                modelConfigId: getImageModelConfigId(modelName),
-              },
-              width: result.dimensions.width,
-              height: result.dimensions.height,
-            })
+          successHistoryWriteRequests.map((historyRequest) =>
+            historyRequest.kind === "update"
+              ? historyService.updateHistoryItem(historyRequest.historyId, historyRequest.patch)
+              : historyService.createHistoryItem(historyRequest.payload)
           )
         ).catch(() => undefined);
         clearHistoryListCache();
@@ -284,10 +297,11 @@ export function useCodexApiImageGenerationRunner({
         const canvasReadyAt = Date.now();
         logCodexDiagnosticDuration(request.diagnosticTraceId, "canvas.api_image.canvas_ready", runStartedAt, {
           runId,
-          images: generatedResults.length,
+          images: successPayload.generatedImageCount,
           apiElapsedMs: apiRespondedAt - requestPreparedAt,
           assetElapsedMs: assetsReadyAt - apiRespondedAt,
           canvasElapsedMs: canvasReadyAt - assetsReadyAt,
+          resolvedReferenceImages: modelImageUrls.length,
         });
 
         setAddMenuPosition(null);
@@ -305,7 +319,7 @@ export function useCodexApiImageGenerationRunner({
           assetMs: assetsReadyAt - apiRespondedAt,
           canvasMs: canvasReadyAt - assetsReadyAt,
           totalMs: canvasReadyAt - runStartedAt,
-          returnedCount: generatedResults.length,
+          returnedCount: successPayload.generatedImageCount,
         });
         return {
           imageUrl: firstGeneratedResult.displayUrl,

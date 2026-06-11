@@ -159,6 +159,7 @@ export type WorkflowAgentTemplateParams = {
 
 export type AgentImageGenerationSettings = {
   model?: string;
+  providerId?: string;
   aspectRatio?: string;
   quality?: "low" | "medium" | "high";
   resolution?: "1k" | "2k" | "4k";
