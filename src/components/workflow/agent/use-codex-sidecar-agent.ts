@@ -1324,6 +1324,60 @@ function appendAssistantProcessNote(
   );
 }
 
+function upsertAssistantProcessNote(
+  messages: AgentMessage[],
+  noteId: string,
+  level: "info" | "warn" | "error",
+  text: string,
+  targetMessageId?: string | null
+) {
+  const cleanText = trimCodexProcessText(text);
+  if (!noteId || !cleanText) return messages;
+  const next = [...messages];
+  const index = findAssistantMessageIndex(next, targetMessageId);
+  const block: AgentMessageProcessBlock = {
+    id: noteId,
+    type: "note",
+    level,
+    text: cleanText,
+  };
+  if (index < 0) return appendAssistantProcessBlock(messages, block, targetMessageId);
+
+  const message = next[index];
+  const blocks = message.processBlocks ?? [];
+  const existingIndex = blocks.findIndex((item) => item.type === "note" && item.id === noteId);
+  const processBlocks =
+    existingIndex >= 0
+      ? blocks.map((item, itemIndex) => (itemIndex === existingIndex ? block : item))
+      : [...blocks, block];
+  next[index] = withActiveProcessMeta({ ...message, processBlocks: boundedProcessBlocks(processBlocks) });
+  return next;
+}
+
+function formatCodexUsageNote(inputTokens: number, outputTokens: number) {
+  const input = Number.isFinite(inputTokens) ? Math.max(0, Math.round(inputTokens)) : 0;
+  const output = Number.isFinite(outputTokens) ? Math.max(0, Math.round(outputTokens)) : 0;
+  return `Token 用量：输入 ${input}，输出 ${output}`;
+}
+
+function formatCodexRateLimitNote(input: {
+  usedPercent: number;
+  resetsAt?: number | null;
+  secondaryUsedPercent?: number | null;
+  secondaryResetsAt?: number | null;
+  reached?: string | null;
+}) {
+  const primary = Number.isFinite(input.usedPercent) ? Math.round(input.usedPercent) : 0;
+  const secondary = typeof input.secondaryUsedPercent === "number" && Number.isFinite(input.secondaryUsedPercent)
+    ? `，次级 ${Math.round(input.secondaryUsedPercent)}%`
+    : "";
+  const reached = input.reached ? `，已触达 ${input.reached}` : "";
+  const resetAt = typeof input.resetsAt === "number" && Number.isFinite(input.resetsAt)
+    ? new Date(input.resetsAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })
+    : "";
+  return `Codex 限额：${primary}%${secondary}${reached}${resetAt ? `，${resetAt} 重置` : ""}`;
+}
+
 function appendAssistantPlanBlock(
   messages: AgentMessage[],
   explanation: string | null | undefined,
@@ -2422,6 +2476,45 @@ export function useCodexSidecarAgent({
                 next.messages,
                 envelope.event.explanation,
                 envelope.event.steps,
+                targetMessageId
+              )
+            );
+            break;
+          case "permissionRequest":
+            if (!targetMessageId) break;
+            next = syncActiveSession(
+              next,
+              upsertAssistantProcessNote(
+                next.messages,
+                "codex_permission_note",
+                "info",
+                `已自动批准 Codex 权限请求：${envelope.event.summary}`,
+                targetMessageId
+              )
+            );
+            break;
+          case "usage":
+            if (!targetMessageId) break;
+            next = syncActiveSession(
+              next,
+              upsertAssistantProcessNote(
+                next.messages,
+                "codex_usage_note",
+                "info",
+                formatCodexUsageNote(envelope.event.inputTokens, envelope.event.outputTokens),
+                targetMessageId
+              )
+            );
+            break;
+          case "rateLimits":
+            if (!targetMessageId) break;
+            next = syncActiveSession(
+              next,
+              upsertAssistantProcessNote(
+                next.messages,
+                "codex_rate_limit_note",
+                envelope.event.reached || envelope.event.usedPercent >= 90 ? "warn" : "info",
+                formatCodexRateLimitNote(envelope.event),
                 targetMessageId
               )
             );

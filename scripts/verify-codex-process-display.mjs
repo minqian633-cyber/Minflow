@@ -28,6 +28,7 @@ function assertBefore(source, beforeNeedle, afterNeedle, label) {
 
 const messageListSource = read("src/components/workflow/agent/agent-message-list.tsx");
 const runtimeSource = read("src/lib/codex-sidecar/codex-runtime.ts");
+const sidecarAgentSource = read("src/components/workflow/agent/use-codex-sidecar-agent.ts");
 
 assertIncludes(messageListSource, 'steps?: Array<{ step: string; status: string }>', "process row plan steps");
 assertIncludes(messageListSource, "function normalizePlanStepStatus", "plan step status normalizer");
@@ -57,11 +58,23 @@ assertIncludes(runtimeSource, '} else if (type === "plan") {\n        return;', 
 assertIncludes(runtimeSource, 'if (type === "reasoning") {\n      this.emit({ kind: "thinkingStop" });', "runtime stops thinking only for reasoning items");
 assertIncludes(runtimeSource, 'if (type === "plan") {\n      return;', "runtime ignores plan item completion for thinking lifecycle");
 assertIncludes(runtimeSource, 'if (method === "turn/plan/updated")', "runtime keeps structured plan update events");
+assertIncludes(runtimeSource, 'this.emit({ kind: "permissionRequest", requestId: id, summary: method });', "runtime emits permission request events");
+assertIncludes(runtimeSource, 'if (method === "thread/tokenUsage/updated")', "runtime maps token usage updates");
 assertBefore(
   runtimeSource,
   'if (method === "item/plan/delta")',
   'if (method === "item/started")',
   "runtime consumes plan deltas before item start handling"
 );
+
+assertIncludes(sidecarAgentSource, "function upsertAssistantProcessNote", "agent can update repeated process notes");
+assertIncludes(sidecarAgentSource, "function formatCodexUsageNote", "agent formats token usage notes");
+assertIncludes(sidecarAgentSource, "function formatCodexRateLimitNote", "agent formats rate-limit notes");
+assertIncludes(sidecarAgentSource, 'case "permissionRequest":', "agent handles permission request events");
+assertIncludes(sidecarAgentSource, 'case "usage":', "agent handles usage events");
+assertIncludes(sidecarAgentSource, 'case "rateLimits":', "agent handles rate-limit events");
+assertIncludes(sidecarAgentSource, '"codex_permission_note"', "permission process note is coalesced");
+assertIncludes(sidecarAgentSource, '"codex_usage_note"', "usage process note is coalesced");
+assertIncludes(sidecarAgentSource, '"codex_rate_limit_note"', "rate-limit process note is coalesced");
 
 console.log("Codex process display verification passed.");
