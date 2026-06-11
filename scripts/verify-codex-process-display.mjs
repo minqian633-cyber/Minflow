@@ -40,6 +40,10 @@ assertIncludes(messageListSource, '`计划 ${countCompletedPlanSteps(planSteps)}
 assertIncludes(messageListSource, "row.steps?.length", "process row renders plan step list");
 assertIncludes(messageListSource, "formatPlanStepStatus(step.status)", "plan step rows show normalized status");
 assertIncludes(messageListSource, "step.step", "plan step rows show step text");
+assertIncludes(messageListSource, "result?: string | null", "process row can carry full tool result");
+assertIncludes(messageListSource, "function cleanToolResult", "tool result cleaner");
+assertIncludes(messageListSource, "const result = cleanToolResult(block.name, block.result);", "tool rows retain full result separately");
+assertIncludes(messageListSource, "row.result", "process row renders expandable tool result");
 assertBefore(
   messageListSource,
   "const planRows = rows.filter",

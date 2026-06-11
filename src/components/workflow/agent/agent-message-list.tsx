@@ -41,6 +41,7 @@ type ProcessDisplayRow =
       status: "running" | "done" | "error";
       label: string;
       detail?: string | null;
+      result?: string | null;
       steps?: Array<{ step: string; status: string }>;
     }
   | {
@@ -581,6 +582,18 @@ function cleanToolDetail(name: string, detail: string | null | undefined) {
   return clean.length > 110 ? `${clean.slice(0, 110)}...` : clean;
 }
 
+function cleanToolResult(name: string, result: string | null | undefined) {
+  const clean = stripAnsiCodes(result ?? "");
+  if (!clean || isImageGenerationToolName(name) || isInternalCodexLog(clean)) return null;
+  return clean.length > 2000 ? `${clean.slice(0, 2000)}...` : clean;
+}
+
+function summarizeToolResult(result: string | null | undefined) {
+  const clean = stripAnsiCodes(result ?? "").replace(/\s+/g, " ");
+  if (!clean) return null;
+  return clean.length > 110 ? `${clean.slice(0, 110)}...` : clean;
+}
+
 function cleanToolName(name: string) {
   if (isImageGenerationToolName(name)) return "生成图片";
   if (name.toLowerCase() === "imageview") return "Read";
@@ -719,12 +732,15 @@ function buildProcessRows(blocks: AgentMessageProcessBlock[], now: number): Proc
     }
 
     if (block.type === "tool") {
+      const result = cleanToolResult(block.name, block.result);
+      const detail = cleanToolDetail(block.name, block.detail) ?? summarizeToolResult(result);
       rows.push({
         id: block.id,
         type: "row",
         status: block.status === "running" ? "running" : "done",
         label: cleanToolName(block.name),
-        detail: cleanToolDetail(block.name, block.result || block.detail),
+        detail,
+        result,
       });
       continue;
     }
@@ -951,8 +967,10 @@ function AgentProcessBlocks({ message, now }: { message: AgentMessage; now: numb
               );
             }
 
-            return (
-              <div key={row.id} className="flex max-w-full items-start gap-2 rounded-md px-1 py-1 text-xs text-zinc-600 dark:text-zinc-300">
+            const hasResult = Boolean(row.result?.trim());
+            const expanded = hasResult ? (expandedById[row.id] ?? false) : false;
+            const rowContent = (
+              <>
                 <ProcessStatusDot active={row.status === "running"} tone={row.status === "running" ? "success" : row.status === "error" ? "error" : "neutral"} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium text-zinc-700 dark:text-zinc-200">{row.label}</span>
@@ -968,6 +986,31 @@ function AgentProcessBlocks({ message, now }: { message: AgentMessage; now: numb
                     </span>
                   ) : null}
                 </span>
+                {hasResult ? (
+                  <span className="mt-0.5 shrink-0 text-zinc-400 dark:text-zinc-500">
+                    {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                  </span>
+                ) : null}
+              </>
+            );
+            return (
+              <div key={row.id} className="rounded-md px-1 py-1 text-xs text-zinc-600 dark:text-zinc-300">
+                {hasResult ? (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedById((current) => ({ ...current, [row.id]: !expanded }))}
+                    className="flex w-full items-start gap-2 rounded-md text-left"
+                  >
+                    {rowContent}
+                  </button>
+                ) : (
+                  <div className="flex w-full items-start gap-2 rounded-md text-left">{rowContent}</div>
+                )}
+                {expanded && row.result ? (
+                  <div className="ml-3.5 mt-1 border-l border-zinc-200 px-2 py-1.5 text-xs leading-5 text-zinc-600 [overflow-wrap:anywhere] dark:border-white/10 dark:text-zinc-300">
+                    <div className="max-h-40 overflow-y-auto whitespace-pre-wrap pr-1">{row.result}</div>
+                  </div>
+                ) : null}
               </div>
             );
           })}
