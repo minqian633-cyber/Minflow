@@ -32,7 +32,16 @@ export type CodexSidecarEvent =
   | { kind: "toolStart"; toolUseId: string; toolName: string; detail?: string | null }
   | { kind: "toolStop"; toolUseId: string }
   | { kind: "toolResult"; toolUseId: string; content: string }
-  | { kind: "generationStarted"; placeholderId: string; x: number; y: number; w: number; h: number; diagnosticTraceId?: string | null }
+  | {
+      kind: "generationStarted";
+      placeholderId: string;
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      referenceNodeIds?: string[];
+      diagnosticTraceId?: string | null;
+    }
   | {
       kind: "imageGenerated";
       savedPath?: string | null;

@@ -783,8 +783,10 @@ function pickStreamingPhrase(pool: readonly string[], seed: number) {
 }
 
 function countProcessImages(message: AgentMessage) {
-  const attachmentCount = message.attachments?.filter((attachment) => attachment.type === "image" && attachment.status !== "failed").length ?? 0;
-  if (attachmentCount > 0) return attachmentCount;
+  const imageAttachments = message.attachments?.filter((attachment) => attachment.type === "image") ?? [];
+  if (imageAttachments.length > 0) {
+    return imageAttachments.filter((attachment) => attachment.status !== "failed").length;
+  }
   return message.processBlocks?.filter((block) => block.type === "tool" && isImageGenerationToolName(block.name)).length ?? 0;
 }
 

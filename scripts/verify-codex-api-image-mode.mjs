@@ -1,0 +1,124 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+const repoRoot = process.cwd();
+
+function read(relativePath) {
+  const filePath = path.join(repoRoot, relativePath);
+  if (!existsSync(filePath)) {
+    throw new Error(`Missing required file: ${relativePath}`);
+  }
+
+  return readFileSync(filePath, "utf8");
+}
+
+function assertIncludes(source, needle, label) {
+  if (!source.includes(needle)) {
+    throw new Error(`${label} is missing: ${needle}`);
+  }
+}
+
+function assertNotIncludes(source, needle, label) {
+  if (source.includes(needle)) {
+    throw new Error(`${label} should not include: ${needle}`);
+  }
+}
+
+function assertBefore(source, beforeNeedle, afterNeedle, label) {
+  const beforeIndex = source.indexOf(beforeNeedle);
+  const afterIndex = source.indexOf(afterNeedle);
+  if (beforeIndex === -1 || afterIndex === -1 || beforeIndex >= afterIndex) {
+    throw new Error(`${label} order is invalid.`);
+  }
+}
+
+function assertNotMatches(source, pattern, label) {
+  if (pattern.test(source)) {
+    throw new Error(`${label} should not match ${pattern}`);
+  }
+}
+
+const agentSource = read("src/components/workflow/agent/use-codex-sidecar-agent.ts");
+const runtimeSource = read("src/lib/codex-sidecar/codex-runtime.ts");
+const eventSource = read("src/lib/codex-sidecar/codex-events.ts");
+const placeholderSource = read("src/components/workflow/canvas-operations/use-codex-image-placeholder-actions.ts");
+const messageListSource = read("src/components/workflow/agent/agent-message-list.tsx");
+
+assertIncludes(agentSource, "function hasCodexImageTroubleshootingIntent", "troubleshooting intent guard");
+assertIncludes(agentSource, 'if (hasCodexImageTroubleshootingIntent(normalized)) return "normal_chat";', "troubleshooting guard routing");
+assertIncludes(agentSource, '"\u4e3a\u4ec0\u4e48"', "why troubleshooting term");
+assertIncludes(agentSource, '"\u6ca1\u8fd4\u56de"', "API no-return troubleshooting term");
+assertIncludes(agentSource, '"\u751f\u6210\u56fe\u7247"', "image-generation troubleshooting context");
+assertIncludes(agentSource, "function shouldUseDirectCodexApiImageRequest", "direct API image helper");
+assertIncludes(agentSource, "return shouldExecuteCodexImageIntent(intent);", "direct API image helper routes executable image intents");
+assertIncludes(agentSource, "function shouldUseCodexApiReferenceImages", "API reference-image decision helper");
+assertIncludes(agentSource, "function getRecentCompletedCodexImageAttachments", "recent generated image fallback");
+assertIncludes(agentSource, "const useDirectApiImageRequest =", "direct API image decision");
+assertIncludes(agentSource, "client.turn.direct_api_image", "direct API image diagnostic");
+assertIncludes(agentSource, "client.turn.api_image_missing_reference", "missing reference diagnostic");
+assertIncludes(agentSource, "attachments: codexApiImageRequestAttachments", "direct API runner receives attachments");
+assertIncludes(agentSource, "request: { prompt: rawRequestText }", "direct API runner receives raw prompt");
+assertIncludes(agentSource, "activeApiImageTurnRef.current = null;", "API marker sidecar path disabled");
+assertNotIncludes(agentSource, "shouldUseDirectCodexApiTextToImageRequest", "old text-only API fast path");
+assertNotIncludes(agentSource, "client.turn.direct_api_text_to_image", "old direct text-to-image diagnostic");
+assertNotMatches(
+  agentSource,
+  /activeApiImageTurnRef\.current\s*=\s*imageExecutionMode\s*===\s*"api"/,
+  "old API sidecar marker turn assignment"
+);
+assertBefore(
+  agentSource,
+  "if (missingRequiredApiImageReferences)",
+  'await fetchJson("/api/codex-sidecar/send"',
+  "missing-reference response before sidecar send"
+);
+assertBefore(
+  agentSource,
+  "if (useDirectApiImageRequest)",
+  'await fetchJson("/api/codex-sidecar/send"',
+  "direct API runner before sidecar send"
+);
+
+assertIncludes(eventSource, "referenceNodeIds?: string[];", "generation-started reference node ids");
+assertIncludes(
+  placeholderSource,
+  "const referenceNodeIds = Array.isArray(event.referenceNodeIds) ? event.referenceNodeIds : pendingReferenceNodeIdsRef.current;",
+  "placeholder placement per-event reference ids"
+);
+
+assertIncludes(runtimeSource, 'private activeImageExecutionMode: "codex" | "api" = "codex";', "runtime active image execution mode");
+assertIncludes(runtimeSource, "this.activeImageExecutionMode = imageExecutionMode;", "runtime records image execution mode");
+assertIncludes(runtimeSource, "runtime.image_generation.ignored_api_mode", "runtime ignores native image generation in API mode");
+assertBefore(
+  runtimeSource,
+  'if (this.activeImageExecutionMode === "api")',
+  'this.emit({ kind: "toolStart", toolUseId: id, toolName: "ImageGeneration" });',
+  "runtime ignores API-mode native imageGeneration before toolStart"
+);
+assertBefore(
+  runtimeSource,
+  'if (this.activeImageExecutionMode === "api")',
+  'this.emit({ kind: "toolStop", toolUseId: id });',
+  "runtime ignores API-mode native imageGeneration before toolStop"
+);
+
+assertIncludes(messageListSource, "function countProcessImages(message: AgentMessage)", "process image-count summary helper");
+assertIncludes(
+  messageListSource,
+  'const imageAttachments = message.attachments?.filter((attachment) => attachment.type === "image") ?? [];',
+  "process image-count summary checks image attachments first"
+);
+assertIncludes(
+  messageListSource,
+  'return imageAttachments.filter((attachment) => attachment.status !== "failed").length;',
+  "process image-count summary excludes failed image attachments"
+);
+assertBefore(
+  messageListSource,
+  "if (imageAttachments.length > 0)",
+  'return message.processBlocks?.filter((block) => block.type === "tool" && isImageGenerationToolName(block.name)).length ?? 0;',
+  "process image-count summary only falls back to tool rows when no image attachments exist"
+);
+assertNotIncludes(messageListSource, "const attachmentCount =", "old process image-count fallback");
+
+console.log("Codex API image mode verification passed.");

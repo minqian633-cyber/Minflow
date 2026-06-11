@@ -138,7 +138,8 @@ export function useCodexImagePlaceholderActions({
         y: Math.max(160, window.innerHeight / 2 - 80),
       };
       const fallbackPosition = screenToFlowPosition(point);
-      const sourceNodeId = pendingReferenceNodeIdsRef.current.find((nodeId) => {
+      const referenceNodeIds = Array.isArray(event.referenceNodeIds) ? event.referenceNodeIds : pendingReferenceNodeIdsRef.current;
+      const sourceNodeId = referenceNodeIds.find((nodeId) => {
         const candidate = before.nodes.find((currentNode) => currentNode.id === nodeId);
         return candidate?.data.kind === "image";
       });

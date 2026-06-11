@@ -141,6 +141,7 @@ const workflowAgentRunRoute = read("src/app/api/workflow-agent/run/route.ts");
 const composer = read("src/components/workflow/agent/agent-composer.tsx");
 const settingsPopover = read("src/components/workflow/agent/agent-image-settings-popover.tsx");
 const canvas = read("src/components/workflow/WorkflowCanvas.tsx");
+const imageGenerationRunner = read("src/components/workflow/canvas-operations/use-image-generation-runner.ts");
 const agentChatStore = read("src/lib/canvas-project-agent-chat-store.ts");
 const workflowTypes = read("src/components/workflow/workflow-types.ts");
 const imageRoute = read("src/app/api/ai/image/route.ts");
@@ -245,7 +246,12 @@ assertIncludes(hook, "mergeAgentImageGenerationSettings", "agent image settings 
 assertIncludes(hook, "contextSettings: visualBriefInput.imageGenerationSettings", "visual brief requested count settings passthrough");
 assertIncludes(hook, "merged.model = composerModel", "agent composer image model overrides inherited context model");
 assertIncludes(composer, "imageGenerationSettings,", "agent composer submits image generation settings");
-assertIncludes(composer, "setImageGenerationSettings((current) => ({ ...current, model: option.value }))", "agent composer image model selector updates settings");
+assertIncludes(composer, "useApiSettingsModelOptions", "agent composer reads API panel image model options");
+assertIncludes(
+  composer,
+  "setImageGenerationSettings((current) => ({ ...current, model: option.model, providerId: option.providerId }))",
+  "agent composer image model selector updates provider-aware settings"
+);
 assertIncludes(hook, "sourceReferenceNodeIds", "visual brief correction original references");
 assertIncludes(hook, "nodeId !== targetResolution.targetNodeId", "frontend excludes task target from references");
 assertIncludes(visualTaskIr, "VisualTaskIR", "visual task ir type");
@@ -2469,8 +2475,12 @@ assertIncludes(hook, "label: `图${index + 1}`", "stable reference labels");
 assertIncludes(hook, "order: index + 1", "stable reference order");
 
 assertIncludes(canvas, "resolveModelImageUrl,", "canvas passes resolver to agent");
-assertIncludes(canvas, "generatedNodeIds,", "canvas returns generated node ids for task ledger completion");
-assertIncludes(canvas, "model: getImageModelId(imageParams.model)", "image node selected model is sent to image API");
+assertIncludes(hook, "generatedNodeIds: [createNodePatch.nodeId]", "agent task ledger records generated node ids");
+assertIncludes(
+  imageGenerationRunner,
+  "model: imageParams.providerId ? imageParams.model : getImageModelId(imageParams.model)",
+  "image node selected provider-aware model is sent to image API"
+);
 assertIncludes(canvas, "normalized === \"nano banana pro\"", "canvas image model resolver supports nano banana pro");
 assertIncludes(canvas, "normalized === \"nano banana 2\"", "canvas image model resolver supports nano banana 2");
 assertIncludes(workflowTypes, "visualBrief?: WorkflowVisualBriefMetadata", "workflow node metadata type");

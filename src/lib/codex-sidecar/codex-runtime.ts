@@ -561,6 +561,7 @@ class CodexSidecarSession {
   private emittedFinalImageKeys = new Set<string>();
   private anticipatedGenerationPlaceholderIds: string[] = [];
   private imageDeliveryMode: CodexImageDeliveryMode = "final-marker";
+  private activeImageExecutionMode: "codex" | "api" = "codex";
   private activeDiagnosticTraceId: string | null = null;
   private outputIndex = 0;
   private status: CodexSidecarStatus = "starting";
@@ -660,8 +661,10 @@ class CodexSidecarSession {
       imageReferencesRequired,
     });
     this.activeDiagnosticTraceId = diagnosticTraceId ?? null;
+    this.activeImageExecutionMode = imageExecutionMode;
     const input = await this.buildInput(text, referenceImages, imageExecutionMode, imageReferencesRequired, diagnosticTraceId).catch((error: Error) => {
       this.emit({ kind: "error", message: error.message });
+      this.activeImageExecutionMode = "codex";
       logCodexDiagnosticDuration(diagnosticTraceId, "runtime.input.failed", sendStartedAt, {
         error: error.message,
       });
@@ -925,6 +928,13 @@ class CodexSidecarSession {
       if (type === "reasoning" || type === "plan") {
         this.emit({ kind: "thinkingStart" });
       } else if (type === "imageGeneration") {
+        if (this.activeImageExecutionMode === "api") {
+          logCodexDiagnostic(this.activeDiagnosticTraceId, "runtime.image_generation.ignored_api_mode", {
+            itemId: id,
+            phase: "started",
+          });
+          return;
+        }
         this.emit({ kind: "toolStart", toolUseId: id, toolName: "ImageGeneration" });
         const placeholderId =
           this.anticipatedGenerationPlaceholderIds.shift() ??
@@ -1003,6 +1013,13 @@ class CodexSidecarSession {
     const type = stringField(item, "type");
     const id = stringField(item, "id");
     if (type === "imageGeneration") {
+      if (this.activeImageExecutionMode === "api") {
+        logCodexDiagnostic(this.activeDiagnosticTraceId, "runtime.image_generation.ignored_api_mode", {
+          itemId: id,
+          phase: "completed",
+        });
+        return;
+      }
       this.emit({ kind: "toolStop", toolUseId: id });
       const pending = this.generationByItem.get(id);
       this.generationByItem.delete(id);
@@ -1121,6 +1138,7 @@ class CodexSidecarSession {
     this.emittedFinalImageKeys.clear();
     this.anticipatedGenerationPlaceholderIds = [];
     this.imageDeliveryMode = "final-marker";
+    this.activeImageExecutionMode = "codex";
     this.activeDiagnosticTraceId = null;
   }
 
