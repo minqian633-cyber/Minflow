@@ -43,6 +43,7 @@ const runtimeSource = read("src/lib/codex-sidecar/codex-runtime.ts");
 const eventSource = read("src/lib/codex-sidecar/codex-events.ts");
 const placeholderSource = read("src/components/workflow/canvas-operations/use-codex-image-placeholder-actions.ts");
 const messageListSource = read("src/components/workflow/agent/agent-message-list.tsx");
+const runnerSource = read("src/components/workflow/canvas-operations/use-codex-api-image-generation-runner.ts");
 
 assertIncludes(agentSource, "function hasCodexImageTroubleshootingIntent", "troubleshooting intent guard");
 assertIncludes(agentSource, 'if (hasCodexImageTroubleshootingIntent(normalized)) return "normal_chat";', "troubleshooting guard routing");
@@ -120,5 +121,16 @@ assertBefore(
   "process image-count summary only falls back to tool rows when no image attachments exist"
 );
 assertNotIncludes(messageListSource, "const attachmentCount =", "old process image-count fallback");
+
+assertIncludes(
+  runnerSource,
+  "function getCodexApiImageMultiplier(count: number | undefined, fallback: string)",
+  "Codex API runner normalizes marker count into multiplier"
+);
+assertIncludes(
+  runnerSource,
+  'const multiplier = getCodexApiImageMultiplier(request.count, settings.multiplier ?? "1x");',
+  "Codex API runner lets marker count override composer multiplier"
+);
 
 console.log("Codex API image mode verification passed.");

@@ -64,6 +64,12 @@ function getCodexApiImageAspectRatio(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : "1:1";
 }
 
+function getCodexApiImageMultiplier(count: number | undefined, fallback: string) {
+  if (typeof count !== "number" || !Number.isFinite(count)) return fallback;
+  const normalizedCount = Math.min(8, Math.max(1, Math.floor(count)));
+  return `${normalizedCount}x`;
+}
+
 export function useCodexApiImageGenerationRunner({
   activeCanvasId,
   activeModal,
@@ -110,7 +116,7 @@ export function useCodexApiImageGenerationRunner({
         const aspectRatio = getCodexApiImageAspectRatio(settings.aspectRatio);
         const resolution = settings.resolution ?? "1k";
         const quality = settings.quality ?? "medium";
-        const multiplier = settings.multiplier ?? "1x";
+        const multiplier = getCodexApiImageMultiplier(request.count, settings.multiplier ?? "1x");
         const imageAttachments = (request.attachments ?? []).filter((attachment) => attachment.type === "image");
         const selectedAttachments =
           request.referenceImageIndexes && request.referenceImageIndexes.length > 0
