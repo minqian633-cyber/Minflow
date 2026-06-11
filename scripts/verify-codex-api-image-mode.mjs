@@ -44,6 +44,7 @@ const eventSource = read("src/lib/codex-sidecar/codex-events.ts");
 const placeholderSource = read("src/components/workflow/canvas-operations/use-codex-image-placeholder-actions.ts");
 const messageListSource = read("src/components/workflow/agent/agent-message-list.tsx");
 const runnerSource = read("src/components/workflow/canvas-operations/use-codex-api-image-generation-runner.ts");
+const assistantPanelSource = read("src/components/workflow/AssistantPanel.tsx");
 
 assertIncludes(agentSource, "function hasCodexImageTroubleshootingIntent", "troubleshooting intent guard");
 assertIncludes(agentSource, 'if (hasCodexImageTroubleshootingIntent(normalized)) return "normal_chat";', "troubleshooting guard routing");
@@ -131,6 +132,11 @@ assertIncludes(
   runnerSource,
   'const multiplier = getCodexApiImageMultiplier(request.count, settings.multiplier ?? "1x");',
   "Codex API runner lets marker count override composer multiplier"
+);
+assertIncludes(
+  assistantPanelSource,
+  "onStop={isCodexEngine ? codexAgent.interrupt : undefined}",
+  "Codex composer stop button should interrupt the active turn, including API image requests"
 );
 
 console.log("Codex API image mode verification passed.");
