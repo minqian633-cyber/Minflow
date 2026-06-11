@@ -41,6 +41,7 @@ type ProcessDisplayRow =
       status: "running" | "done" | "error";
       label: string;
       detail?: string | null;
+      steps?: Array<{ step: string; status: string }>;
     }
   | {
       id: string;
@@ -609,6 +610,38 @@ function appendInternalLogRow(rows: ProcessDisplayRow[], count: number) {
   void rows;
 }
 
+function normalizePlanStepStatus(status: string) {
+  const normalized = status.toLowerCase().replace(/[\s_-]+/g, "");
+  if (normalized.includes("completed") || normalized.includes("done") || normalized.includes("success")) return "completed";
+  if (normalized.includes("running") || normalized.includes("inprogress") || normalized.includes("active")) return "running";
+  if (normalized.includes("failed") || normalized.includes("error") || normalized.includes("blocked")) return "failed";
+  if (normalized.includes("skipped") || normalized.includes("cancelled")) return "skipped";
+  return "pending";
+}
+
+function formatPlanStepStatus(status: string) {
+  switch (normalizePlanStepStatus(status)) {
+    case "completed":
+      return "完成";
+    case "running":
+      return "进行中";
+    case "failed":
+      return "失败";
+    case "skipped":
+      return "跳过";
+    default:
+      return "等待";
+  }
+}
+
+function countCompletedPlanSteps(steps: Array<{ step: string; status: string }>) {
+  return steps.filter((step) => normalizePlanStepStatus(step.status) === "completed").length;
+}
+
+function isPlanProcessRow(row: ProcessDisplayRow): row is Extract<ProcessDisplayRow, { type: "row" }> {
+  return row.type === "row" && row.label === "计划更新";
+}
+
 function compactProcessRows(rows: ProcessDisplayRow[]) {
   if (rows.length <= MAX_PROCESS_VISIBLE_ROWS) return rows;
   const headCount = 4;
@@ -697,7 +730,7 @@ function buildProcessRows(blocks: AgentMessageProcessBlock[], now: number): Proc
     }
 
     if (block.type === "plan") {
-      const completed = block.steps.filter((step) => step.status === "completed").length;
+      const completed = countCompletedPlanSteps(block.steps);
       const total = block.steps.length;
       rows.push({
         id: block.id,
@@ -705,6 +738,7 @@ function buildProcessRows(blocks: AgentMessageProcessBlock[], now: number): Proc
         status: "done",
         label: "计划更新",
         detail: total > 0 ? `${completed}/${total}` : block.explanation ?? null,
+        steps: block.steps,
       });
       continue;
     }
@@ -799,12 +833,15 @@ function buildProcessSummary(message: AgentMessage, now: number) {
   const durationMs = Math.max(0, completedAt - startedAt);
   const parts = [active ? `处理中 ${formatProcessDuration(durationMs)}` : `已处理 ${formatProcessDuration(durationMs)}`];
   const thinkingCount = rows.filter((row) => row.type === "thinking").length;
+  const planRows = rows.filter(isPlanProcessRow);
+  const planSteps = planRows.flatMap((row) => row.steps ?? []);
   const toolCount = rows.filter((row) => row.type === "row" && !row.id.startsWith("reference-images") && row.label !== "生成图片" && row.label !== "计划更新").length;
   const imageCount = countProcessImages(message);
   const referenceRow = rows.find((row) => row.type === "row" && row.id.startsWith("reference-images"));
   const warningCount = rows.filter((row) => row.type === "note" && row.level !== "info").length;
 
   if (thinkingCount > 0) parts.push(`思考 ${thinkingCount} 次`);
+  if (planRows.length > 0) parts.push(planSteps.length > 0 ? `计划 ${countCompletedPlanSteps(planSteps)}/${planSteps.length}` : "计划已更新");
   if (referenceRow) parts.push(referenceRow.label);
   if (toolCount > 0) parts.push(`调用 ${toolCount} 个工具`);
   if (imageCount > 0) parts.push(`生成 ${imageCount} 张图`);
@@ -920,6 +957,16 @@ function AgentProcessBlocks({ message, now }: { message: AgentMessage; now: numb
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium text-zinc-700 dark:text-zinc-200">{row.label}</span>
                   {row.detail ? <span className="mt-0.5 block truncate text-zinc-500 dark:text-zinc-400">{row.detail}</span> : null}
+                  {row.steps?.length ? (
+                    <span className="mt-1 block space-y-0.5">
+                      {row.steps.map((step, stepIndex) => (
+                        <span key={`${row.id}_step_${stepIndex}`} className="flex min-w-0 gap-1.5 text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">
+                          <span className="shrink-0 tabular-nums">{formatPlanStepStatus(step.status)}</span>
+                          <span className="min-w-0 truncate">{step.step}</span>
+                        </span>
+                      ))}
+                    </span>
+                  ) : null}
                 </span>
               </div>
             );
