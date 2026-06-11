@@ -915,9 +915,13 @@ class CodexSidecarSession {
       return;
     }
 
-    if (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta" || method === "item/plan/delta") {
+    if (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") {
       const delta = stringField(params, "delta");
       if (delta) this.emit({ kind: "thinkingDelta", text: delta });
+      return;
+    }
+
+    if (method === "item/plan/delta") {
       return;
     }
 
@@ -925,8 +929,10 @@ class CodexSidecarSession {
       const item = asRecord(asRecord(params)?.item);
       const type = stringField(item, "type");
       const id = stringField(item, "id");
-      if (type === "reasoning" || type === "plan") {
+      if (type === "reasoning") {
         this.emit({ kind: "thinkingStart" });
+      } else if (type === "plan") {
+        return;
       } else if (type === "imageGeneration") {
         if (this.activeImageExecutionMode === "api") {
           logCodexDiagnostic(this.activeDiagnosticTraceId, "runtime.image_generation.ignored_api_mode", {
@@ -1062,8 +1068,12 @@ class CodexSidecarSession {
       return;
     }
 
-    if (type === "reasoning" || type === "plan") {
+    if (type === "reasoning") {
       this.emit({ kind: "thinkingStop" });
+      return;
+    }
+
+    if (type === "plan") {
       return;
     }
 

@@ -27,6 +27,7 @@ function assertBefore(source, beforeNeedle, afterNeedle, label) {
 }
 
 const messageListSource = read("src/components/workflow/agent/agent-message-list.tsx");
+const runtimeSource = read("src/lib/codex-sidecar/codex-runtime.ts");
 
 assertIncludes(messageListSource, 'steps?: Array<{ step: string; status: string }>', "process row plan steps");
 assertIncludes(messageListSource, "function normalizePlanStepStatus", "plan step status normalizer");
@@ -43,6 +44,24 @@ assertBefore(
   "const planRows = rows.filter",
   "const toolCount = rows.filter",
   "plan rows are separated before tool counting"
+);
+
+assertIncludes(
+  runtimeSource,
+  'if (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta")',
+  "runtime maps only reasoning deltas to thinking"
+);
+assertIncludes(runtimeSource, 'if (method === "item/plan/delta")', "runtime handles plan deltas separately");
+assertIncludes(runtimeSource, 'if (type === "reasoning") {\n        this.emit({ kind: "thinkingStart" });', "runtime starts thinking only for reasoning items");
+assertIncludes(runtimeSource, '} else if (type === "plan") {\n        return;', "runtime does not start thinking for plan items");
+assertIncludes(runtimeSource, 'if (type === "reasoning") {\n      this.emit({ kind: "thinkingStop" });', "runtime stops thinking only for reasoning items");
+assertIncludes(runtimeSource, 'if (type === "plan") {\n      return;', "runtime ignores plan item completion for thinking lifecycle");
+assertIncludes(runtimeSource, 'if (method === "turn/plan/updated")', "runtime keeps structured plan update events");
+assertBefore(
+  runtimeSource,
+  'if (method === "item/plan/delta")',
+  'if (method === "item/started")',
+  "runtime consumes plan deltas before item start handling"
 );
 
 console.log("Codex process display verification passed.");
