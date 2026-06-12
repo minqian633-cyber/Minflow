@@ -38,7 +38,7 @@ type ProcessDisplayRow =
   | {
       id: string;
       type: "row";
-      status: "running" | "done" | "error";
+      status: "running" | "done" | "error" | "cancelled";
       label: string;
       detail?: string | null;
       result?: string | null;
@@ -741,7 +741,14 @@ function buildProcessRows(
       rows.push({
         id: block.id,
         type: "row",
-        status: block.status === "running" ? "running" : block.status === "error" ? "error" : "done",
+        status:
+          block.status === "running"
+            ? "running"
+            : block.status === "error"
+              ? "error"
+              : block.status === "cancelled"
+                ? "cancelled"
+                : "done",
         label: cleanToolName(block.name),
         detail,
         result,
@@ -858,6 +865,7 @@ function buildProcessSummary(message: AgentMessage, now: number) {
   const toolCount = rows.filter((row) => row.type === "row" && !row.id.startsWith("reference-images") && row.label !== "生成图片" && row.label !== "计划更新").length;
   const imageCount = countProcessImages(message);
   const referenceRow = rows.find((row) => row.type === "row" && row.id.startsWith("reference-images"));
+  const cancelledCount = rows.filter((row) => row.type === "row" && row.status === "cancelled").length;
   const warningCount = rows.filter((row) => row.type === "note" && row.level !== "info").length;
 
   if (thinkingCount > 0) parts.push(`思考 ${thinkingCount} 次`);
@@ -865,6 +873,7 @@ function buildProcessSummary(message: AgentMessage, now: number) {
   if (referenceRow) parts.push(referenceRow.label);
   if (toolCount > 0) parts.push(`调用 ${toolCount} 个工具`);
   if (imageCount > 0) parts.push(`生成 ${imageCount} 张图`);
+  if (cancelledCount > 0) parts.push(`已取消 ${cancelledCount} 个工具`);
   if (warningCount > 0) parts.push(`提醒 ${warningCount} 条`);
   return parts.join(" · ");
 }
@@ -975,7 +984,10 @@ function AgentProcessBlocks({ message, now }: { message: AgentMessage; now: numb
             const expanded = hasResult ? (expandedById[row.id] ?? false) : false;
             const rowContent = (
               <>
-                <ProcessStatusDot active={row.status === "running"} tone={row.status === "running" ? "success" : row.status === "error" ? "error" : "neutral"} />
+                <ProcessStatusDot
+                  active={row.status === "running"}
+                  tone={row.status === "running" ? "success" : row.status === "error" ? "error" : row.status === "cancelled" ? "warn" : "neutral"}
+                />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium text-zinc-700 dark:text-zinc-200">{row.label}</span>
                   {row.detail ? <span className="mt-0.5 block truncate text-zinc-500 dark:text-zinc-400">{row.detail}</span> : null}

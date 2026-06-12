@@ -97,6 +97,7 @@ const MAX_CODEX_PROCESS_NOTE_LENGTH = 700;
 const CODEX_IMAGE_GENERATING_TEXT = "\n\n正在生成图片...";
 const CODEX_PRECREATE_IMAGE_PLACEHOLDERS: boolean = false;
 const CODEX_ATTACH_IMAGE_SETTINGS_HINT_EVERY_TURN: boolean = false;
+type CodexTerminalToolStatus = "done" | "error" | "cancelled";
 const CODEX_IMAGE_FIXED_RATIOS = ["1:1", "3:4", "4:3", "2:3", "3:2", "4:5", "5:4", "16:9", "9:16", "21:9", "9:21"] as const;
 const CODEX_IMAGE_SETTING_RATIOS = ["auto", ...CODEX_IMAGE_FIXED_RATIOS] as const;
 const CODEX_IMAGE_SETTING_RESOLUTIONS = ["1k", "2k", "4k"] as const;
@@ -1375,7 +1376,7 @@ function markAssistantToolDone(
   toolUseId: string,
   result?: string | null,
   targetMessageId?: string | null,
-  status: "done" | "error" = "done"
+  status: CodexTerminalToolStatus = "done"
 ) {
   if (!toolUseId) return messages;
   const next = [...messages];
@@ -1541,7 +1542,7 @@ function appendAssistantPlanBlock(
 function settleAssistantProcessBlocks(
   messages: AgentMessage[],
   targetMessageId?: string | null,
-  terminalToolStatus: "done" | "error" = "done"
+  terminalToolStatus: CodexTerminalToolStatus = "done"
 ) {
   const next = [...messages];
   const index = findAssistantMessageIndex(next, targetMessageId);
@@ -1586,7 +1587,7 @@ function findLatestActiveAssistantMessageId(messages: AgentMessage[]) {
   return null;
 }
 
-function settleAllActiveAssistantProcessBlocks(messages: AgentMessage[], terminalToolStatus: "done" | "error" = "done") {
+function settleAllActiveAssistantProcessBlocks(messages: AgentMessage[], terminalToolStatus: CodexTerminalToolStatus = "done") {
   return messages.reduce((nextMessages, message) => {
     if (message.role !== "assistant" || !hasActiveAssistantProcess(message)) return nextMessages;
     return settleAssistantProcessBlocks(nextMessages, message.id, terminalToolStatus);
@@ -1600,16 +1601,24 @@ function settleAssistantImageActivity(messages: AgentMessage[], targetMessageId?
 function settleAssistantTerminalProcess(
   messages: AgentMessage[],
   targetMessageId: string | null | undefined,
-  terminalToolStatus: "done" | "error",
+  terminalToolStatus: CodexTerminalToolStatus,
   errorMessage?: string | null
 ) {
-  const cleanError = terminalToolStatus === "error" ? trimCodexProcessText(errorMessage, MAX_CODEX_PROCESS_NOTE_LENGTH) : "";
-  const messagesWithError = cleanError
-    ? upsertAssistantProcessNote(messages, "codex_turn_terminal_note", "error", cleanError, targetMessageId)
-    : messages;
+  const terminalNoteLevel = terminalToolStatus === "error" ? "error" : terminalToolStatus === "cancelled" ? "warn" : null;
+  const cleanTerminalNote = terminalNoteLevel ? trimCodexProcessText(errorMessage, MAX_CODEX_PROCESS_NOTE_LENGTH) : "";
+  let messagesWithTerminalNote = messages;
+  if (terminalNoteLevel && cleanTerminalNote) {
+    messagesWithTerminalNote = upsertAssistantProcessNote(
+      messages,
+      "codex_turn_terminal_note",
+      terminalNoteLevel,
+      cleanTerminalNote,
+      targetMessageId
+    );
+  }
   return targetMessageId
-    ? settleAssistantProcessBlocks(messagesWithError, targetMessageId, terminalToolStatus)
-    : settleAllActiveAssistantProcessBlocks(messagesWithError, terminalToolStatus);
+    ? settleAssistantProcessBlocks(messagesWithTerminalNote, targetMessageId, terminalToolStatus)
+    : settleAllActiveAssistantProcessBlocks(messagesWithTerminalNote, terminalToolStatus);
 }
 
 function appendAssistantText(messages: AgentMessage[], text: string, targetMessageId?: string | null) {
@@ -2463,6 +2472,7 @@ export function useCodexSidecarAgent({
         assistantMessageIdByPlaceholderRef.current.delete(placeholderId);
         const cancelled = abortController.signal.aborted;
         const message = cancelled ? "API 出图已取消。" : imageError instanceof Error ? imageError.message : "API 出图失败。";
+        const toolStatus: CodexTerminalToolStatus = cancelled ? "cancelled" : "error";
         setChat((current) => {
           const next = syncActiveSession(
             current,
@@ -2473,7 +2483,7 @@ export function useCodexSidecarAgent({
                   toolUseId,
                   message,
                   targetMessageId,
-                  "error"
+                  toolStatus
                 ),
                 placeholderId,
                 targetMessageId
@@ -3355,7 +3365,9 @@ export function useCodexSidecarAgent({
     });
     setChat((current) => {
       if (!targetMessageId && pendingPlaceholderIds.length === 0) return current;
-      const settledMessages = targetMessageId ? settleAssistantProcessBlocks(current.messages, targetMessageId) : current.messages;
+      const settledMessages = targetMessageId
+        ? settleAssistantTerminalProcess(current.messages, targetMessageId, "cancelled", "Codex 已停止当前轮次。")
+        : current.messages;
       const messagesWithFailedPlaceholders = pendingPlaceholderIds.reduce((messages, placeholderId) => {
         return settlePendingAssistantImagePlaceholder(messages, placeholderId, placeholderTargets.get(placeholderId) ?? targetMessageId);
       }, settledMessages);

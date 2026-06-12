@@ -49,8 +49,8 @@ assertIncludes(messageListSource, "const result = cleanToolResult(block.name, bl
 assertIncludes(messageListSource, "row.result", "process row renders expandable tool result");
 assertIncludes(
   messageListSource,
-  'status: block.status === "running" ? "running" : block.status === "error" ? "error" : "done"',
-  "tool rows preserve failed status"
+  'block.status === "cancelled"',
+  "tool rows preserve cancelled status"
 );
 assertBefore(
   messageListSource,
@@ -59,11 +59,11 @@ assertBefore(
   "plan rows are separated before tool counting"
 );
 
-assertIncludes(agentTypesSource, 'status: "running" | "done" | "error";', "process tool blocks can represent errors");
+assertIncludes(agentTypesSource, 'status: "running" | "done" | "error" | "cancelled";', "process tool blocks can represent errors and cancellations");
 assertIncludes(
   chatStoreSource,
-  'record.status === "done" || record.status === "error" ? record.status : "running"',
-  "chat store preserves failed tool status"
+  'record.status === "cancelled"',
+  "chat store preserves cancelled tool status"
 );
 assertIncludes(
   eventSource,
@@ -104,14 +104,19 @@ assertBefore(
 assertIncludes(sidecarAgentSource, "function upsertAssistantProcessNote", "agent can update repeated process notes");
 assertIncludes(sidecarAgentSource, "function formatCodexUsageNote", "agent formats token usage notes");
 assertIncludes(sidecarAgentSource, "function formatCodexRateLimitNote", "agent formats rate-limit notes");
-assertIncludes(sidecarAgentSource, 'status: "done" | "error" = "done"', "agent can mark failed tool blocks");
+assertIncludes(sidecarAgentSource, 'type CodexTerminalToolStatus = "done" | "error" | "cancelled";', "agent has terminal tool status type");
+assertIncludes(sidecarAgentSource, 'status: CodexTerminalToolStatus = "done"', "agent can mark terminal tool blocks");
 assertIncludes(sidecarAgentSource, 'envelope.event.status ?? "done"', "agent consumes tool event status");
 assertIncludes(sidecarAgentSource, "function settleAssistantTerminalProcess", "agent settles terminal process states");
-assertIncludes(sidecarAgentSource, 'terminalToolStatus: "done" | "error" = "done"', "agent can settle running tools as failed");
+assertIncludes(sidecarAgentSource, 'terminalToolStatus: CodexTerminalToolStatus = "done"', "agent can settle running tools with terminal status");
 assertIncludes(sidecarAgentSource, '"codex_turn_terminal_note"', "terminal turn errors are coalesced into process notes");
 assertIncludes(sidecarAgentSource, 'const terminalToolStatus = envelope.event.status === "completed" ? "done" : "error";', "failed turn completion marks running tools failed");
 assertIncludes(sidecarAgentSource, 'settleAssistantTerminalProcess(next.messages, targetMessageId, "error", envelope.event.message)', "runtime error events mark running tools failed");
 assertIncludes(sidecarAgentSource, 'const terminalToolStatus = envelope.event.ok ? "done" : "error";', "failed session completion marks running tools failed");
+assertIncludes(sidecarAgentSource, 'const toolStatus: CodexTerminalToolStatus = cancelled ? "cancelled" : "error";', "cancelled API image requests mark process tools cancelled");
+assertIncludes(sidecarAgentSource, 'settleAssistantTerminalProcess(current.messages, targetMessageId, "cancelled", "Codex 已停止当前轮次。")', "manual interrupt marks running tools cancelled");
+assertIncludes(messageListSource, 'row.status === "cancelled" ? "warn"', "cancelled tool rows render with warning tone");
+assertIncludes(messageListSource, '已取消 ${cancelledCount} 个工具', "process summary counts cancelled tools");
 assertIncludes(sidecarAgentSource, 'case "permissionRequest":', "agent handles permission request events");
 assertIncludes(sidecarAgentSource, 'case "usage":', "agent handles usage events");
 assertIncludes(sidecarAgentSource, 'case "rateLimits":', "agent handles rate-limit events");

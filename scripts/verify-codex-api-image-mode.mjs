@@ -90,8 +90,13 @@ assertIncludes(
 );
 assertIncludes(
   agentSource,
-  "message,\n                  targetMessageId,\n                  \"error\"",
-  "direct API image rejection marks process tool failed"
+  'const toolStatus: CodexTerminalToolStatus = cancelled ? "cancelled" : "error";',
+  "direct API image rejection distinguishes cancellation from failure"
+);
+assertIncludes(
+  agentSource,
+  "message,\n                  targetMessageId,\n                  toolStatus",
+  "direct API image rejection applies terminal process status"
 );
 assertIncludes(agentSource, "function getRecentCompletedCodexImageAttachments", "recent generated image fallback");
 assertIncludes(agentSource, "const useDirectApiImageRequest =", "direct API image decision");
