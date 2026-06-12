@@ -97,6 +97,7 @@ export function useCodexApiImageGenerationRunner({
     async (request: CodexApiImageGenerationRequest) => {
       const prompt = request.prompt.trim();
       if (!prompt) throw new Error("Codex API 出图缺少提示词。");
+      request.throwIfCancelled?.();
       const runId = request.runId || `codex-api-${request.placeholderId}`;
       const runStartedAt = Date.now();
       logCodexDiagnostic(request.diagnosticTraceId, "canvas.api_image.start", {
@@ -127,6 +128,7 @@ export function useCodexApiImageGenerationRunner({
           .filter((url): url is string => Boolean(url));
 
         const beforeRequest = getCurrentCanvasSnapshot();
+        request.throwIfCancelled?.();
         const requestPlaceholderNode = findCodexPlaceholderNode(beforeRequest, request.placeholderId);
         if (!requestPlaceholderNode || requestPlaceholderNode.data.kind !== "image") {
           throw new Error("API 出图占位节点已不存在。");
@@ -195,6 +197,7 @@ export function useCodexApiImageGenerationRunner({
           ...requestParams,
           abortSignal: request.signal,
           throwIfCancelled: () => {
+            request.throwIfCancelled?.();
             if (request.signal?.aborted) throw new Error("API 出图已取消。");
           },
           onModelImagesResolved: (resolvedModelImageUrls) => {
@@ -251,8 +254,10 @@ export function useCodexApiImageGenerationRunner({
 
         const firstGeneratedResult = successPayload.primaryResult;
         if (!firstGeneratedResult) throw new Error("API 出图没有返回可用图片。");
+        request.throwIfCancelled?.();
 
         const before = getCurrentCanvasSnapshot();
+        request.throwIfCancelled?.();
         const placeholderNode = findCodexPlaceholderNode(before, request.placeholderId);
         if (!placeholderNode || placeholderNode.data.kind !== "image") {
           throw new Error("API 出图占位节点已不存在。");
@@ -275,8 +280,8 @@ export function useCodexApiImageGenerationRunner({
           currentNode.id === nextNode.id ? nextNode : { ...currentNode, selected: false }
         );
         const historyBefore = generationBeforeSnapshotByPlaceholderRef.current.get(request.placeholderId) ?? before;
+        request.throwIfCancelled?.();
         generationBeforeSnapshotByPlaceholderRef.current.delete(request.placeholderId);
-
         applyCanvasStateChange(
           "Codex API 出图",
           createCanvasSnapshotRef.current(nextNodes, before.edges, {

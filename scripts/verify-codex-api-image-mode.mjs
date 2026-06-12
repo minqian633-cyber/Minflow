@@ -72,6 +72,14 @@ assertIncludes(
 );
 assertIncludes(agentSource, "function formatCodexApiImageToolDetail", "direct API image tool detail formatter");
 assertIncludes(agentSource, "const toolUseId = codexApiImageToolUseId(placeholderId);", "direct API image process tool id");
+assertIncludes(agentSource, "const activeApiImageRunIdRef = useRef<string | null>(null);", "direct API image tracks active run id");
+assertIncludes(agentSource, "const cancelledApiImageRunIdsRef = useRef<Set<string>>(new Set());", "direct API image tracks cancelled run ids");
+assertIncludes(agentSource, "const cancelledTurnTraceIdsRef = useRef<Set<string>>(new Set());", "direct API image tracks cancelled turn ids");
+assertIncludes(agentSource, "if (diagnosticTraceId && cancelledTurnTraceIdsRef.current.has(diagnosticTraceId))", "direct API image does not start after turn cancellation");
+assertIncludes(agentSource, "const isApiImageRunCancelled = () =>", "direct API image has run cancellation guard");
+assertIncludes(agentSource, "throwIfCancelled: throwIfApiImageRunCancelled", "direct API image passes cancellation guard to canvas runner");
+assertIncludes(agentSource, "if (isApiImageRunCancelled())", "direct API image success path checks cancellation before marking success");
+assertIncludes(agentSource, "cancelledApiImageRunIdsRef.current.add(activeApiImageRunId)", "interrupt marks active API image run cancelled");
 assertIncludes(
   agentSource,
   'appendAssistantToolStart(messagesWithImageActivity, toolUseId, "Minflow API Image", apiImageToolDetail, targetMessageId)',
@@ -179,6 +187,19 @@ assertIncludes(
   runnerSource,
   'const multiplier = getCodexApiImageMultiplier(request.count, settings.multiplier ?? "1x");',
   "Codex API runner lets marker count override composer multiplier"
+);
+assertIncludes(runnerSource, "request.throwIfCancelled?.();", "Codex API runner checks cancellation");
+assertBefore(
+  runnerSource,
+  "request.throwIfCancelled?.();\n        const requestPlaceholderNode",
+  "await executeImageGenerationCommand({",
+  "Codex API runner checks cancellation before API execution"
+);
+assertBefore(
+  runnerSource,
+  "request.throwIfCancelled?.();\n        generationBeforeSnapshotByPlaceholderRef.current.delete(request.placeholderId);",
+  "applyCanvasStateChange(",
+  "Codex API runner checks cancellation before canvas commit"
 );
 assertIncludes(
   assistantPanelSource,

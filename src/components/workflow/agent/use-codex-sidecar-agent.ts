@@ -40,6 +40,7 @@ export type CodexApiImageGenerationRequest = CodexApiImageRequest & {
   attachments?: AgentMessage["attachments"];
   imageGenerationSettings?: AgentImageGenerationSettings;
   signal?: AbortSignal;
+  throwIfCancelled?: () => void;
   diagnosticTraceId?: string;
 };
 
@@ -2123,6 +2124,9 @@ export function useCodexSidecarAgent({
     handled: boolean;
   } | null>(null);
   const activeApiImageAbortControllerRef = useRef<AbortController | null>(null);
+  const activeApiImageRunIdRef = useRef<string | null>(null);
+  const cancelledApiImageRunIdsRef = useRef<Set<string>>(new Set());
+  const cancelledTurnTraceIdsRef = useRef<Set<string>>(new Set());
   const turnSubmittedRef = useRef(false);
 
   useEffect(() => {
@@ -2327,6 +2331,10 @@ export function useCodexSidecarAgent({
     const runId = `codex-api-${placeholderId}`;
     const toolUseId = codexApiImageToolUseId(placeholderId);
     const launchedAt = Date.now();
+    const diagnosticTraceId = input.diagnosticTraceId ?? null;
+    if (diagnosticTraceId && cancelledTurnTraceIdsRef.current.has(diagnosticTraceId)) {
+      return false;
+    }
     const placeholderSize = codexPlaceholderSizeForSettings(input.imageGenerationSettings);
     const referenceNodeIds = getCodexImageReferenceNodeIds(input.attachments);
     const apiImageToolDetail = formatCodexApiImageToolDetail(
@@ -2342,10 +2350,19 @@ export function useCodexSidecarAgent({
       w: placeholderSize.w,
       h: placeholderSize.h,
       referenceNodeIds,
-      diagnosticTraceId: input.diagnosticTraceId ?? null,
+      diagnosticTraceId,
     };
     const abortController = new AbortController();
+    const isApiImageRunCancelled = () =>
+      abortController.signal.aborted ||
+      cancelledApiImageRunIdsRef.current.has(runId) ||
+      Boolean(diagnosticTraceId && cancelledTurnTraceIdsRef.current.has(diagnosticTraceId));
+    const throwIfApiImageRunCancelled = () => {
+      if (isApiImageRunCancelled()) throw new Error("API 出图已取消。");
+    };
     activeApiImageAbortControllerRef.current = abortController;
+    activeApiImageRunIdRef.current = runId;
+    cancelledApiImageRunIdsRef.current.delete(runId);
     assistantMessageIdByPlaceholderRef.current.set(placeholderId, targetMessageId ?? "");
     pendingImagePlaceholderIdsRef.current.add(placeholderId);
 
@@ -2403,6 +2420,9 @@ export function useCodexSidecarAgent({
       });
       pendingImagePlaceholderIdsRef.current.delete(placeholderId);
       assistantMessageIdByPlaceholderRef.current.delete(placeholderId);
+      cancelledApiImageRunIdsRef.current.delete(runId);
+      if (diagnosticTraceId) cancelledTurnTraceIdsRef.current.delete(diagnosticTraceId);
+      if (activeApiImageRunIdRef.current === runId) activeApiImageRunIdRef.current = null;
       activeApiImageTurnRef.current = null;
       activeApiImageAbortControllerRef.current = null;
       activeAssistantMessageIdRef.current = null;
@@ -2422,12 +2442,66 @@ export function useCodexSidecarAgent({
         attachments: input.attachments,
         imageGenerationSettings: input.imageGenerationSettings,
         signal: abortController.signal,
-        diagnosticTraceId: input.diagnosticTraceId ?? undefined,
+        throwIfCancelled: throwIfApiImageRunCancelled,
+        diagnosticTraceId: diagnosticTraceId ?? undefined,
       })
     ).then(
       (placement) => {
+        if (isApiImageRunCancelled()) {
+          const message = "API 出图已取消。";
+          pendingImagePlaceholderIdsRef.current.delete(placeholderId);
+          assistantMessageIdByPlaceholderRef.current.delete(placeholderId);
+          cancelledApiImageRunIdsRef.current.delete(runId);
+          if (diagnosticTraceId) cancelledTurnTraceIdsRef.current.delete(diagnosticTraceId);
+          if (activeApiImageRunIdRef.current === runId) activeApiImageRunIdRef.current = null;
+          setChat((current) => {
+            const messagesWithCancelText = replaceAssistantMessageContent(current.messages, targetMessageId, message);
+            const next = syncActiveSession(
+              current,
+              settleAssistantImageActivity(
+                markAssistantGeneratedImageFailed(
+                  markAssistantToolDone(
+                    messagesWithCancelText,
+                    toolUseId,
+                    message,
+                    targetMessageId,
+                    "cancelled"
+                  ),
+                  placeholderId,
+                  targetMessageId
+                ),
+                targetMessageId
+              )
+            );
+            chatRef.current = next;
+            return next;
+          });
+          activeApiImageTurnRef.current = null;
+          activeApiImageAbortControllerRef.current = null;
+          activeAssistantMessageIdRef.current = null;
+          activeDiagnosticTraceIdRef.current = null;
+          activeDiagnosticStartedAtRef.current = 0;
+          turnSubmittedRef.current = false;
+          setIsSending(false);
+          setStatus("stopped");
+          setError(null);
+          console.info("[codex-api-image] ended", {
+            runId,
+            status: "cancelled",
+            elapsedMs: Date.now() - launchedAt,
+          });
+          logCodexDiagnosticDuration(diagnosticTraceId, "client.api_image.ended", launchedAt, {
+            runId,
+            status: "cancelled",
+            error: message,
+          });
+          return;
+        }
         pendingImagePlaceholderIdsRef.current.delete(placeholderId);
         assistantMessageIdByPlaceholderRef.current.delete(placeholderId);
+        cancelledApiImageRunIdsRef.current.delete(runId);
+        if (diagnosticTraceId) cancelledTurnTraceIdsRef.current.delete(diagnosticTraceId);
+        if (activeApiImageRunIdRef.current === runId) activeApiImageRunIdRef.current = null;
         const eventId = codexApiImageEventIdRef.current++;
         setChat((current) => {
           const next = syncActiveSession(
@@ -2470,16 +2544,22 @@ export function useCodexSidecarAgent({
       (imageError) => {
         pendingImagePlaceholderIdsRef.current.delete(placeholderId);
         assistantMessageIdByPlaceholderRef.current.delete(placeholderId);
-        const cancelled = abortController.signal.aborted;
+        const cancelled = isApiImageRunCancelled();
+        cancelledApiImageRunIdsRef.current.delete(runId);
+        if (diagnosticTraceId) cancelledTurnTraceIdsRef.current.delete(diagnosticTraceId);
+        if (activeApiImageRunIdRef.current === runId) activeApiImageRunIdRef.current = null;
         const message = cancelled ? "API 出图已取消。" : imageError instanceof Error ? imageError.message : "API 出图失败。";
         const toolStatus: CodexTerminalToolStatus = cancelled ? "cancelled" : "error";
         setChat((current) => {
+          const messagesWithTerminalText = cancelled
+            ? replaceAssistantMessageContent(current.messages, targetMessageId, message)
+            : appendAssistantText(current.messages, `\n\n${message}`, targetMessageId);
           const next = syncActiveSession(
             current,
             settleAssistantImageActivity(
               markAssistantGeneratedImageFailed(
                 markAssistantToolDone(
-                  appendAssistantText(current.messages, `\n\n${message}`, targetMessageId),
+                  messagesWithTerminalText,
                   toolUseId,
                   message,
                   targetMessageId,
@@ -3081,6 +3161,7 @@ export function useCodexSidecarAgent({
       const rawRequestText = options?.requestMessage?.trim() || displayMessage.trim();
       if (!rawRequestText || !activeSession) return;
       const diagnosticTraceId = createCodexDiagnosticTraceId("codex_turn");
+      cancelledTurnTraceIdsRef.current.delete(diagnosticTraceId);
       const sendStartedAt = codexDiagnosticNow();
       const codexImageIntent = classifyCodexImageIntent(rawRequestText, options?.attachments);
       const likelyImageGenerationRequest = shouldExecuteCodexImageIntent(codexImageIntent);
@@ -3317,6 +3398,7 @@ export function useCodexSidecarAgent({
         activeDiagnosticStartedAtRef.current = 0;
         activeApiImageTurnRef.current = null;
         activeApiImageAbortControllerRef.current = null;
+        activeApiImageRunIdRef.current = null;
         if (anticipatedImagePlaceholderId) {
           pendingImagePlaceholderIdsRef.current.delete(anticipatedImagePlaceholderId);
           assistantMessageIdByPlaceholderRef.current.delete(anticipatedImagePlaceholderId);
@@ -3343,6 +3425,9 @@ export function useCodexSidecarAgent({
   const interrupt = useCallback(async () => {
     const diagnosticTraceId = activeDiagnosticTraceIdRef.current;
     const diagnosticStartedAt = activeDiagnosticStartedAtRef.current;
+    if (diagnosticTraceId) cancelledTurnTraceIdsRef.current.add(diagnosticTraceId);
+    const activeApiImageRunId = activeApiImageRunIdRef.current;
+    if (activeApiImageRunId) cancelledApiImageRunIdsRef.current.add(activeApiImageRunId);
     activeApiImageAbortControllerRef.current?.abort();
     const targetMessageId = activeAssistantMessageIdRef.current ?? findLatestActiveAssistantMessageId(chatRef.current.messages);
     const pendingPlaceholderIds = Array.from(pendingImagePlaceholderIdsRef.current);
@@ -3354,6 +3439,7 @@ export function useCodexSidecarAgent({
     activeDiagnosticStartedAtRef.current = 0;
     activeApiImageTurnRef.current = null;
     activeApiImageAbortControllerRef.current = null;
+    activeApiImageRunIdRef.current = null;
     startKeyRef.current = "";
     autoDetectKeyRef.current = "";
     pendingImagePlaceholderIdsRef.current.clear();
@@ -3387,10 +3473,14 @@ export function useCodexSidecarAgent({
   const stopSession = useCallback(async () => {
     const diagnosticTraceId = activeDiagnosticTraceIdRef.current;
     const diagnosticStartedAt = activeDiagnosticStartedAtRef.current;
+    if (diagnosticTraceId) cancelledTurnTraceIdsRef.current.add(diagnosticTraceId);
+    const activeApiImageRunId = activeApiImageRunIdRef.current;
+    if (activeApiImageRunId) cancelledApiImageRunIdsRef.current.add(activeApiImageRunId);
     setIsSending(false);
     turnSubmittedRef.current = false;
     activeApiImageAbortControllerRef.current?.abort();
     activeApiImageAbortControllerRef.current = null;
+    activeApiImageRunIdRef.current = null;
     activeApiImageTurnRef.current = null;
     activeDiagnosticTraceIdRef.current = null;
     activeDiagnosticStartedAtRef.current = 0;
