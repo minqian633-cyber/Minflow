@@ -260,6 +260,85 @@ function hasCodexImageTroubleshootingIntent(normalized: string) {
   ].some((pattern) => pattern.test(normalized));
 }
 
+function hasCodexImageGenerationNegationIntent(normalized: string) {
+  if (!normalized) return false;
+  const hasAny = (terms: readonly string[]) => terms.some((term) => normalized.includes(term));
+  const hasGenerationTerm = hasAny([
+    "生成图片",
+    "生成新图",
+    "重新生成",
+    "生图",
+    "出图",
+    "画图",
+    "做图",
+    "生成 image",
+    "generate image",
+    "generate an image",
+    "create image",
+    "create an image",
+    "draw image",
+    "image generation",
+  ]);
+  if (!hasGenerationTerm) return false;
+
+  if (
+    hasAny([
+      "不要生成图片",
+      "别生成图片",
+      "不用生成图片",
+      "不需要生成图片",
+      "不要重新生成",
+      "别重新生成",
+      "不要生图",
+      "别生图",
+      "不用生图",
+      "不要出图",
+      "别出图",
+      "不用出图",
+      "不要画图",
+      "别画图",
+      "不要做图",
+      "别做图",
+      "不要调用生图",
+      "不要走生图",
+      "不要用生图",
+      "不要生成 image",
+      "do not generate image",
+      "don't generate image",
+      "dont generate image",
+      "do not generate an image",
+      "don't generate an image",
+      "dont generate an image",
+      "no image generation",
+      "without generating an image",
+    ])
+  ) {
+    return true;
+  }
+
+  const answerOnlyTerms = [
+    "只回答",
+    "只分析",
+    "只解释",
+    "只说明",
+    "只判断",
+    "只描述",
+    "只看",
+    "只告诉我",
+    "不要执行",
+    "不要调用工具",
+    "不要操作画布",
+    "不要创建节点",
+    "answer only",
+    "only answer",
+    "analyze only",
+    "explain only",
+    "just answer",
+    "just analyze",
+  ];
+  return hasAny(answerOnlyTerms);
+}
+
 function classifyCodexImageIntent(text: string, attachments?: AgentMessage["attachments"]): CodexImageIntent {
   const normalized = normalizeCodexIntentText(text);
   if (!normalized) return "normal_chat";
@@ -657,6 +736,7 @@ function classifyCodexImageIntent(text: string, attachments?: AgentMessage["atta
   const hasPromptOnlyIntent = !hasPromptToImageIntent && (includesAny(promptOnlyPhrases) || hasPromptTerm);
   if (hasPromptOnlyIntent) return "prompt_only";
   if (hasCodexImageTroubleshootingIntent(normalized)) return "normal_chat";
+  if (hasCodexImageGenerationNegationIntent(normalized)) return "normal_chat";
 
   const hasExplicitImageGeneration = includesAny(explicitImageGenerationTerms) || hasPromptToImageIntent;
   if (hasExplicitImageGeneration) return "image_generation";

@@ -47,11 +47,16 @@ const runnerSource = read("src/components/workflow/canvas-operations/use-codex-a
 const assistantPanelSource = read("src/components/workflow/AssistantPanel.tsx");
 
 assertIncludes(agentSource, "function hasCodexImageTroubleshootingIntent", "troubleshooting intent guard");
+assertIncludes(agentSource, "function hasCodexImageGenerationNegationIntent", "image generation negation intent guard");
 assertIncludes(agentSource, "function hasCodexNumberedImageReference", "numbered image reference helper");
 assertIncludes(agentSource, 'if (hasCodexImageTroubleshootingIntent(normalized)) return "normal_chat";', "troubleshooting guard routing");
+assertIncludes(agentSource, 'if (hasCodexImageGenerationNegationIntent(normalized)) return "normal_chat";', "image generation negation guard routing");
 assertIncludes(agentSource, '"\u4e3a\u4ec0\u4e48"', "why troubleshooting term");
 assertIncludes(agentSource, '"\u6ca1\u8fd4\u56de"', "API no-return troubleshooting term");
 assertIncludes(agentSource, '"\u751f\u6210\u56fe\u7247"', "image-generation troubleshooting context");
+assertIncludes(agentSource, '"\u4e0d\u8981\u751f\u6210\u56fe\u7247"', "Chinese no-image-generation guard term");
+assertIncludes(agentSource, '"\u53ea\u5206\u6790"', "Chinese analyze-only guard term");
+assertIncludes(agentSource, '"do not generate image"', "English no-image-generation guard term");
 assertIncludes(agentSource, "function shouldUseDirectCodexApiImageRequest", "direct API image helper");
 assertIncludes(agentSource, "return shouldExecuteCodexImageIntent(intent);", "direct API image helper routes executable image intents");
 assertIncludes(agentSource, "function shouldUseCodexApiReferenceImages", "API reference-image decision helper");
