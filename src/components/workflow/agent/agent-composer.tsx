@@ -394,7 +394,7 @@ export default function AgentComposer({
         </div>
 
         <div className="mt-2 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5 text-[10px] text-[#9aa0aa]">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-[10px] text-[#9aa0aa]">
             <button
               type="button"
               onClick={() => setSkillsOpen((current) => !current)}
@@ -430,7 +430,7 @@ export default function AgentComposer({
                 <span className="mf-agent-web-mode-knob h-[9px] w-[9px] rounded-full bg-zinc-400 shadow-[0_1px_3px_rgba(0,0,0,0.28)] transition" />
               </span>
             </button>
-            <div ref={imageModelRef} className="relative shrink-0">
+            <div ref={imageModelRef} className="relative min-w-0 flex-1 overflow-hidden">
               <button
                 type="button"
                 onClick={() => {
@@ -440,7 +440,7 @@ export default function AgentComposer({
                 }}
                 disabled={imageModelDisabled}
                 className={[
-                  "mf-agent-image-model inline-flex h-[22px] max-w-[150px] items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2 text-zinc-200 transition hover:bg-white/[0.08] hover:text-white",
+                  "mf-agent-image-model inline-flex h-[22px] w-full min-w-0 max-w-[150px] items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2 text-zinc-200 transition hover:bg-white/[0.08] hover:text-white",
                   imageModelDisabled ? "cursor-not-allowed opacity-45 hover:bg-white/[0.04] hover:text-zinc-200" : "",
                 ].join(" ")}
                 aria-haspopup="listbox"
