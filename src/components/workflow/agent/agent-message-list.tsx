@@ -25,6 +25,14 @@ type AgentMessageListProps = {
   onImageAttachmentClick?: (attachment: NonNullable<AgentMessage["attachments"]>[number]) => void;
 };
 
+type MessageFeedback = "up" | "down";
+type MessageActionKind = "adjust" | MessageFeedback;
+type MessageActionNotice = {
+  messageId: string;
+  kind: MessageActionKind;
+  text: string;
+};
+
 type ProcessDisplayRow =
   | {
       id: string;
@@ -1149,6 +1157,8 @@ function cleanAssistantDisplayContent(content: string, isCodexProcessMessage: bo
 
 function AgentMessageList({ messages, isSending, onImageAttachmentClick }: AgentMessageListProps) {
   const endRef = useRef<HTMLDivElement | null>(null);
+  const [messageFeedbackById, setMessageFeedbackById] = useState<Record<string, MessageFeedback>>({});
+  const [messageActionNotice, setMessageActionNotice] = useState<MessageActionNotice | null>(null);
   const safeMessages = Array.isArray(messages)
     ? messages.filter((message): message is AgentMessage => Boolean(message) && typeof message === "object")
     : [];
@@ -1179,6 +1189,25 @@ function AgentMessageList({ messages, isSending, onImageAttachmentClick }: Agent
     return () => window.clearInterval(intervalId);
   }, [shouldTickProcessNow]);
 
+  useEffect(() => {
+    if (!messageActionNotice) return;
+    const timeoutId = window.setTimeout(() => setMessageActionNotice(null), 2400);
+    return () => window.clearTimeout(timeoutId);
+  }, [messageActionNotice]);
+
+  const showMessageActionNotice = (messageId: string, kind: MessageActionKind) => {
+    const text =
+      kind === "adjust"
+        ? "这条回复暂不支持调整"
+        : kind === "up"
+          ? "已标记为有帮助"
+          : "已标记为需要改进";
+    setMessageActionNotice({ messageId, kind, text });
+    if (kind === "up" || kind === "down") {
+      setMessageFeedbackById((current) => ({ ...current, [messageId]: kind }));
+    }
+  };
+
   if (visibleMessages.length === 0 && !isSending) {
     return <div className="h-full" aria-hidden="true" />;
   }
@@ -1196,6 +1225,8 @@ function AgentMessageList({ messages, isSending, onImageAttachmentClick }: Agent
           const hasRenderableContent = typeof displayContent === "string" && displayContent.trim();
           const content = hasRenderableContent ? displayContent : "这条消息暂时没有内容。";
           const createdAt = formatMessageTime(message.createdAt);
+          const messageFeedback = messageFeedbackById[message.id];
+          const activeActionNotice = messageActionNotice?.messageId === message.id ? messageActionNotice : null;
 
           if (!isAssistant) {
             return (
@@ -1263,19 +1294,45 @@ function AgentMessageList({ messages, isSending, onImageAttachmentClick }: Agent
                   <AssistantMessageContent content={content} />
                 ) : null}
                 <AgentImageAttachmentCards attachments={attachments} onImageAttachmentClick={onImageAttachmentClick} />
-                <div className="mt-2 flex items-center gap-2.5 text-zinc-700">
+                <div className="relative mt-2 flex items-center gap-2.5 text-zinc-700">
+                  {activeActionNotice ? (
+                    <div
+                      role="status"
+                      className="absolute bottom-full left-0 mb-1 max-w-[220px] rounded-md border border-white/10 bg-zinc-950/95 px-2 py-1 text-[11px] leading-4 text-zinc-200 shadow-lg"
+                    >
+                      {activeActionNotice.text}
+                    </div>
+                  ) : null}
                   <CopyTextButton
                     text={displayContent}
                     ariaLabel="复制消息"
                     className="mf-agent-message-action inline-flex h-4 w-4 items-center justify-center transition"
                   />
-                  <button type="button" className="hover:text-zinc-400" aria-label="调整消息">
+                  <button
+                    type="button"
+                    onClick={() => showMessageActionNotice(message.id, "adjust")}
+                    className={`hover:text-zinc-400 ${activeActionNotice?.kind === "adjust" ? "text-zinc-400" : ""}`}
+                    aria-label="调整消息"
+                    aria-pressed={activeActionNotice?.kind === "adjust"}
+                  >
                     <SlidersHorizontal className="h-3 w-3" />
                   </button>
-                  <button type="button" className="hover:text-zinc-400" aria-label="赞">
+                  <button
+                    type="button"
+                    onClick={() => showMessageActionNotice(message.id, "up")}
+                    className={`hover:text-zinc-400 ${messageFeedback === "up" ? "text-[#9aff75]" : ""}`}
+                    aria-label="赞"
+                    aria-pressed={messageFeedback === "up"}
+                  >
                     <ThumbsUp className="h-3 w-3" />
                   </button>
-                  <button type="button" className="hover:text-zinc-400" aria-label="踩">
+                  <button
+                    type="button"
+                    onClick={() => showMessageActionNotice(message.id, "down")}
+                    className={`hover:text-zinc-400 ${messageFeedback === "down" ? "text-amber-300" : ""}`}
+                    aria-label="踩"
+                    aria-pressed={messageFeedback === "down"}
+                  >
                     <ThumbsDown className="h-3 w-3" />
                   </button>
                   {createdAt ? <span className="ml-auto pr-1 text-[10px] text-zinc-700">{createdAt}</span> : null}

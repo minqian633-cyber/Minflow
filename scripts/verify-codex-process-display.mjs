@@ -48,6 +48,24 @@ assertIncludes(
 );
 assertIncludes(messageListSource, "referencePaths.forEach((referencePath) =>", "process rows count multiple reference paths");
 assertIncludes(messageListSource, "id: `reference-images-${sequence}`", "reference rows use stable unique ids");
+assertIncludes(messageListSource, "type MessageActionNotice", "message actions have visible feedback state");
+assertIncludes(messageListSource, "function AgentMessageList", "message list component is present");
+assertIncludes(messageListSource, "const showMessageActionNotice =", "message action buttons share a feedback handler");
+assertIncludes(
+  messageListSource,
+  'onClick={() => showMessageActionNotice(message.id, "adjust")}',
+  "adjust message action is not an inert button"
+);
+assertIncludes(
+  messageListSource,
+  'onClick={() => showMessageActionNotice(message.id, "up")}',
+  "thumbs-up message action is not an inert button"
+);
+assertIncludes(
+  messageListSource,
+  'onClick={() => showMessageActionNotice(message.id, "down")}',
+  "thumbs-down message action is not an inert button"
+);
 assertIncludes(messageListSource, 'steps?: Array<{ step: string; status: string }>', "process row plan steps");
 assertIncludes(messageListSource, "function normalizePlanStepStatus", "plan step status normalizer");
 assertIncludes(messageListSource, "function formatPlanStepStatus", "plan step status formatter");
