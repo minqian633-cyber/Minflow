@@ -18,6 +18,12 @@ function assertIncludes(source, needle, label) {
   }
 }
 
+function assertNotIncludes(source, needle, label) {
+  if (source.includes(needle)) {
+    throw new Error(`${label} should not include: ${needle}`);
+  }
+}
+
 function assertBefore(source, beforeNeedle, afterNeedle, label) {
   const beforeIndex = source.indexOf(beforeNeedle);
   const afterIndex = source.indexOf(afterNeedle);
@@ -84,6 +90,21 @@ assertIncludes(messageListSource, "result?: string | null", "process row can car
 assertIncludes(messageListSource, "function cleanToolResult", "tool result cleaner");
 assertIncludes(messageListSource, "const result = cleanToolResult(block.name, block.result);", "tool rows retain full result separately");
 assertIncludes(messageListSource, "row.result", "process row renders expandable tool result");
+assertIncludes(
+  messageListSource,
+  "mf-agent-process mb-2 max-w-[95%] text-xs text-zinc-400",
+  "process summary container uses dark panel text styling"
+);
+assertIncludes(
+  messageListSource,
+  "border border-white/10 bg-white/[0.045] px-2 py-1 text-[11px] leading-none text-zinc-400",
+  "process summary pill uses dark panel chip styling"
+);
+assertNotIncludes(
+  messageListSource,
+  "border-zinc-200 bg-white/70 px-2 py-1 text-[11px] leading-none text-zinc-600",
+  "process summary pill should not use light-mode chip styling in the dark agent panel"
+);
 assertIncludes(
   messageListSource,
   'block.status === "cancelled"',

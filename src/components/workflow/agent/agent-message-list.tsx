@@ -921,9 +921,9 @@ function AgentProcessBlocks({ message, now }: { message: AgentMessage; now: numb
   if (rows.length === 0 && !hasProcessMeta) return null;
 
   return (
-    <div className="mf-agent-process mb-2 max-w-[95%] text-xs text-zinc-500 dark:text-zinc-400">
+    <div className="mf-agent-process mb-2 max-w-[95%] text-xs text-zinc-400">
       {rows.length === 0 ? (
-        <span className="mb-1 inline-flex max-w-full items-center gap-1.5 rounded-full border border-zinc-200 bg-white/70 px-2 py-1 text-[11px] leading-none text-zinc-600 dark:border-white/10 dark:bg-white/[0.035] dark:text-zinc-400">
+        <span className="mb-1 inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.045] px-2 py-1 text-[11px] leading-none text-zinc-400">
           <ProcessStatusDot active={active} tone={active ? "success" : "neutral"} />
           <span className="truncate">{summary}</span>
         </span>
@@ -937,7 +937,7 @@ function AgentProcessBlocks({ message, now }: { message: AgentMessage; now: numb
               value: !(current?.key === collapseKey ? current.value : defaultCollapsed),
             }))
           }
-          className="mb-1 inline-flex max-w-full items-center gap-1.5 rounded-full border border-zinc-200 bg-white/70 px-2 py-1 text-[11px] leading-none text-zinc-600 transition hover:border-zinc-300 hover:bg-zinc-50 dark:border-white/10 dark:bg-white/[0.035] dark:text-zinc-400 dark:hover:border-white/15 dark:hover:bg-white/[0.055]"
+          className="mb-1 inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.045] px-2 py-1 text-[11px] leading-none text-zinc-400 transition hover:border-white/15 hover:bg-white/[0.07] hover:text-zinc-300"
         >
           <span className="truncate">{summary}</span>
           {collapsed ? <ChevronRight className="h-3 w-3 shrink-0" /> : <ChevronDown className="h-3 w-3 shrink-0" />}
