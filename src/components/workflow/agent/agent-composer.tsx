@@ -32,6 +32,7 @@ type AgentComposerProps = {
   quickActions: string[];
   templateActions?: AgentComposerTemplateAction[];
   imageReferences?: AgentComposerImageReference[];
+  implicitImageReferences?: AgentComposerImageReference[];
   onEditWithImageReferences?: () => void;
   onClearImageReferences?: () => void;
   onRemoveImageReference?: (nodeId: string) => void;
@@ -93,12 +94,61 @@ function stripProviderFromImageSettings(settings: AgentImageGenerationSettings):
   };
 }
 
+function normalizeImplicitImageReferenceIntent(text: string) {
+  return text
+    .toLowerCase()
+    .replace(/[，。！？、；：]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function shouldAttachImplicitImageReferences(text: string) {
+  const normalized = normalizeImplicitImageReferenceIntent(text);
+  if (!normalized) return false;
+
+  const terms = [
+    "这张图",
+    "这张图片",
+    "这张照片",
+    "这个图",
+    "当前图",
+    "当前图片",
+    "选中图",
+    "选中的图",
+    "选中图片",
+    "引用图",
+    "参考图",
+    "原图",
+    "把这张",
+    "按这张",
+    "参考这张",
+    "根据这张",
+    "图生图",
+    "改图",
+    "修图",
+    "重绘",
+    "换背景",
+    "去背景",
+    "this image",
+    "this picture",
+    "selected image",
+    "current image",
+    "reference image",
+    "edit this image",
+    "change this image",
+    "use this image",
+  ];
+
+  return terms.some((term) => normalized.includes(term));
+}
+
 export default function AgentComposer({
   engine = "minflow",
   isSending,
   quickActions,
   templateActions = [],
   imageReferences = [],
+  implicitImageReferences = [],
   onEditWithImageReferences,
   onClearImageReferences,
   onRemoveImageReference,
@@ -235,11 +285,17 @@ export default function AgentComposer({
 
   const submit = async (message: string) => {
     const trimmed = message.trim();
-    const hasImageReferences = imageReferences.length > 0;
-    if ((!trimmed && !selectedSkill && !hasImageReferences) || isSending) return;
     const requestMessage = selectedSkill
       ? `${selectedSkill.prompt}${trimmed ? `\n\n用户补充：${trimmed}` : ""}`
       : trimmed || "请根据我引用的图片继续处理。";
+    const effectiveImageReferences =
+      imageReferences.length > 0
+        ? imageReferences
+        : shouldAttachImplicitImageReferences(requestMessage)
+          ? implicitImageReferences
+          : [];
+    const hasImageReferences = effectiveImageReferences.length > 0;
+    if ((!trimmed && !selectedSkill && !hasImageReferences) || isSending) return;
     const displayMessage = trimmed || (selectedSkill ? `使用 ${selectedSkill.title}` : "请根据我引用的图片继续处理。");
     const attachments: AgentMessageAttachment[] = [
       ...(selectedSkill
@@ -251,7 +307,7 @@ export default function AgentComposer({
             },
           ]
         : []),
-      ...imageReferences.map((reference) => ({
+      ...effectiveImageReferences.map((reference) => ({
         id: reference.nodeId,
         type: "image" as const,
         label: reference.title || "Image",

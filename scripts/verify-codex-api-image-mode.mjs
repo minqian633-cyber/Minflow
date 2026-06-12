@@ -45,6 +45,9 @@ const placeholderSource = read("src/components/workflow/canvas-operations/use-co
 const messageListSource = read("src/components/workflow/agent/agent-message-list.tsx");
 const runnerSource = read("src/components/workflow/canvas-operations/use-codex-api-image-generation-runner.ts");
 const assistantPanelSource = read("src/components/workflow/AssistantPanel.tsx");
+const composerSource = read("src/components/workflow/agent/agent-composer.tsx");
+const canvasReferencesSource = read("src/components/workflow/canvas-operations/use-canvas-agent-image-references.ts");
+const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
 
 assertIncludes(agentSource, "function hasCodexImageTroubleshootingIntent", "troubleshooting intent guard");
 assertIncludes(agentSource, "function hasCodexImageGenerationNegationIntent", "image generation negation intent guard");
@@ -227,6 +230,36 @@ assertIncludes(
   assistantPanelSource,
   "onStop={isCodexEngine ? codexAgent.interrupt : undefined}",
   "Codex composer stop button should interrupt the active turn, including API image requests"
+);
+assertIncludes(
+  canvasReferencesSource,
+  "selectedAgentImageReferences",
+  "canvas selected image references are exposed for implicit agent image turns"
+);
+assertIncludes(
+  workflowCanvasSource,
+  "implicitImageReferences: selectedAgentImageReferences",
+  "WorkflowCanvas passes selected image references into the agent panel"
+);
+assertIncludes(
+  assistantPanelSource,
+  "implicitImageReferences={implicitImageReferences}",
+  "AssistantPanel passes implicit image references to the composer"
+);
+assertIncludes(
+  composerSource,
+  "function shouldAttachImplicitImageReferences",
+  "Agent composer has an implicit selected-image intent guard"
+);
+assertIncludes(
+  composerSource,
+  "shouldAttachImplicitImageReferences(requestMessage)",
+  "Agent composer only attaches implicit selected images for image-reference turns"
+);
+assertIncludes(
+  composerSource,
+  "effectiveImageReferences.map((reference) => ({",
+  "Agent composer submits effective explicit or implicit image references"
 );
 
 console.log("Codex API image mode verification passed.");

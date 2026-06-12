@@ -25,6 +25,23 @@ type UseCanvasAgentImageReferencesParams = {
   setSelectedGroupId: Dispatch<SetStateAction<string | null>>;
 };
 
+const MAX_AGENT_SELECTED_IMAGE_REFERENCES = 6;
+
+function buildAgentImageReference(node: WorkflowCanvasNode): AgentComposerImageReference | null {
+  if (node.data.kind !== "image") return null;
+  const usableImage = resolveAgentUsableImage(node);
+  return {
+    nodeId: node.id,
+    title: node.data.title || "Image",
+    imageUrl: usableImage?.imageUrl,
+    artifactId:
+      usableImage?.artifactId ||
+      ((node.data.params ?? {}) as Partial<WorkflowImageParams>).sourceImageArtifactId ||
+      (node.data.artifacts ?? []).find((artifact) => artifact.kind === "image")?.id ||
+      (node.data.outputs ?? []).find((output) => output.kind === "image" && output.artifactIds.length > 0)?.artifactIds[0],
+  };
+}
+
 export function useCanvasAgentImageReferences({
   nodes,
   selectedNodeId,
@@ -58,22 +75,24 @@ export function useCanvasAgentImageReferences({
 
     return validAgentImageReferenceNodeIds.flatMap((nodeId) => {
       const node = nodes.find((item) => item.id === nodeId);
-      if (!node || node.data.kind !== "image") return [];
-      const usableImage = resolveAgentUsableImage(node);
-      return [
-        {
-          nodeId: node.id,
-          title: node.data.title || "Image",
-          imageUrl: usableImage?.imageUrl,
-          artifactId:
-            usableImage?.artifactId ||
-            ((node.data.params ?? {}) as Partial<WorkflowImageParams>).sourceImageArtifactId ||
-            (node.data.artifacts ?? []).find((artifact) => artifact.kind === "image")?.id ||
-            (node.data.outputs ?? []).find((output) => output.kind === "image" && output.artifactIds.length > 0)?.artifactIds[0],
-        },
-      ];
+      const reference = node ? buildAgentImageReference(node) : null;
+      return reference ? [reference] : [];
     });
   }, [nodes, validAgentImageReferenceNodeIds]);
+
+  const selectedAgentImageReferences = useMemo<AgentComposerImageReference[]>(() => {
+    if (!assistantOpen) return [];
+    const selectedIds = Array.from(new Set([selectedNodeId, ...selectedNodeIds].filter((nodeId): nodeId is string => Boolean(nodeId))));
+    if (selectedIds.length === 0) return [];
+
+    return selectedIds
+      .flatMap((nodeId) => {
+        const node = nodes.find((item) => item.id === nodeId);
+        const reference = node ? buildAgentImageReference(node) : null;
+        return reference ? [reference] : [];
+      })
+      .slice(0, MAX_AGENT_SELECTED_IMAGE_REFERENCES);
+  }, [assistantOpen, nodes, selectedNodeId, selectedNodeIds]);
 
   const agentContextSelectedNodeIds = useMemo(() => {
     if (validAgentImageReferenceNodeIds.length === 0) return selectedNodeIds;
@@ -223,6 +242,7 @@ export function useCanvasAgentImageReferences({
   return {
     assistantOpen,
     agentImageReferences,
+    selectedAgentImageReferences,
     agentContextSelectedNodeIds,
     agentContextFocusedNodeId,
     agentImageReferencesPinned,

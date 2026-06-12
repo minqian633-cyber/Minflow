@@ -52,6 +52,7 @@ type AssistantPanelProps = {
   projectId?: string;
   agent: WorkflowAgentController;
   imageReferences?: AgentComposerImageReference[];
+  implicitImageReferences?: AgentComposerImageReference[];
   onEditWithImageReferences?: () => void;
   onClearImageReferences?: () => void;
   onRemoveImageReference?: (nodeId: string) => void;
@@ -921,6 +922,7 @@ export default function AssistantPanel({
   projectId,
   agent,
   imageReferences = [],
+  implicitImageReferences = [],
   onEditWithImageReferences,
   onClearImageReferences,
   onRemoveImageReference,
@@ -1300,6 +1302,7 @@ export default function AssistantPanel({
           quickActions={quickActions}
           templateActions={activeTemplateActions}
           imageReferences={imageReferences}
+          implicitImageReferences={implicitImageReferences}
           onEditWithImageReferences={onEditWithImageReferences}
           onClearImageReferences={onClearImageReferences}
           onRemoveImageReference={onRemoveImageReference}

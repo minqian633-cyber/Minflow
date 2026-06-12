@@ -247,6 +247,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const {
     assistantOpen,
     agentImageReferences,
+    selectedAgentImageReferences,
     agentContextSelectedNodeIds,
     agentContextFocusedNodeId,
     agentImageReferencesPinned,
@@ -1164,6 +1165,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
           projectId,
           agent,
           imageReferences: agentImageReferences,
+          implicitImageReferences: selectedAgentImageReferences,
           onCodexSubmitImageReferences: (nodeIds) => {
             pendingCodexReferenceNodeIdsRef.current = nodeIds;
           },
