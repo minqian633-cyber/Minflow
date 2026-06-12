@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowUp, BookOpen, Box, ChevronDown, Globe2, Image as ImageIcon, LoaderCircle, Sparkles, Square, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useApiSettingsModelOptions } from "../api-settings/use-api-settings-model-options";
 import AgentImageSettingsPopover, {
   DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS,
@@ -36,6 +36,8 @@ type AgentComposerProps = {
   onEditWithImageReferences?: () => void;
   onClearImageReferences?: () => void;
   onRemoveImageReference?: (nodeId: string) => void;
+  imageGenerationSettings?: AgentImageGenerationSettings;
+  onImageGenerationSettingsChange?: (settings: AgentImageGenerationSettings) => void;
   onStop?: () => Promise<void> | void;
   onSubmit: (
     message: string,
@@ -67,6 +69,9 @@ type ComposerSkill = {
   prompt: string;
   icon: "template" | "quick";
 };
+type AgentImageGenerationSettingsUpdate =
+  | AgentImageGenerationSettings
+  | ((current: AgentImageGenerationSettings) => AgentImageGenerationSettings);
 
 const skillCategories = ["Video", "Social Media", "E-Commerce", "Branding"] as const;
 const TEXTAREA_MIN_HEIGHT = 36;
@@ -152,6 +157,8 @@ export default function AgentComposer({
   onEditWithImageReferences,
   onClearImageReferences,
   onRemoveImageReference,
+  imageGenerationSettings: controlledImageGenerationSettings,
+  onImageGenerationSettingsChange,
   onStop,
   onSubmit,
 }: AgentComposerProps) {
@@ -175,8 +182,20 @@ export default function AgentComposer({
       return false;
     }
   });
-  const [imageGenerationSettings, setImageGenerationSettings] = useState<AgentImageGenerationSettings>(
+  const [uncontrolledImageGenerationSettings, setUncontrolledImageGenerationSettings] = useState<AgentImageGenerationSettings>(
     DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS
+  );
+  const imageGenerationSettings = controlledImageGenerationSettings ?? uncontrolledImageGenerationSettings;
+  const updateImageGenerationSettings = useCallback(
+    (next: AgentImageGenerationSettingsUpdate) => {
+      const resolved = typeof next === "function" ? next(imageGenerationSettings) : next;
+      if (onImageGenerationSettingsChange) {
+        onImageGenerationSettingsChange(resolved);
+        return;
+      }
+      setUncontrolledImageGenerationSettings(resolved);
+    },
+    [imageGenerationSettings, onImageGenerationSettingsChange]
   );
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const imageModelRef = useRef<HTMLDivElement | null>(null);
@@ -463,7 +482,7 @@ export default function AgentComposer({
             <AgentImageSettingsPopover
               value={effectiveImageGenerationSettings}
               modelOptions={imageModelOptions}
-              onChange={setImageGenerationSettings}
+              onChange={updateImageGenerationSettings}
             />
             <button
               type="button"
@@ -520,7 +539,7 @@ export default function AgentComposer({
                         key={optionKey}
                         type="button"
                         onClick={() => {
-                          setImageGenerationSettings((current) => ({ ...current, model: option.model, providerId: option.providerId }));
+                          updateImageGenerationSettings((current) => ({ ...current, model: option.model, providerId: option.providerId }));
                           setImageModelOpen(false);
                         }}
                         className={[

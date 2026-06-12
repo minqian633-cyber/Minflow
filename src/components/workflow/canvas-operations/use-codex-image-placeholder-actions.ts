@@ -3,7 +3,7 @@ import { useCallback, type MutableRefObject } from "react";
 import type { CodexSidecarGenerationStartedEvent } from "@/lib/codex-sidecar/codex-events";
 import type { CanvasSelectionSnapshot, CanvasSnapshot } from "../canvas-history";
 import { createWorkflowNode } from "../workflow-data";
-import { ensureReferenceForEdge } from "../workflow-reference-sync";
+import { syncNodeReferencesWithEdges } from "../workflow-reference-sync";
 import type { NodeSnapInput } from "../node-snapping";
 import type {
   WorkflowCanvasAssetRef,
@@ -139,11 +139,13 @@ export function useCodexImagePlaceholderActions({
       };
       const fallbackPosition = screenToFlowPosition(point);
       const referenceNodeIds = Array.isArray(event.referenceNodeIds) ? event.referenceNodeIds : pendingReferenceNodeIdsRef.current;
-      const sourceNodeId = referenceNodeIds.find((nodeId) => {
+      const sourceNodes = referenceNodeIds.reduce<WorkflowCanvasNode[]>((nodes, nodeId) => {
+        if (nodes.some((node) => node.id === nodeId)) return nodes;
         const candidate = before.nodes.find((currentNode) => currentNode.id === nodeId);
-        return candidate?.data.kind === "image";
-      });
-      const sourceNode = sourceNodeId ? before.nodes.find((currentNode) => currentNode.id === sourceNodeId) : undefined;
+        if (candidate?.data.kind === "image") nodes.push(candidate);
+        return nodes;
+      }, []);
+      const sourceNode = sourceNodes[0];
       const position = getCodexResultNodePosition({
         sourceNode,
         fallbackPosition,
@@ -189,24 +191,19 @@ export function useCodexImagePlaceholderActions({
           error: undefined,
         },
       };
-      const edge: WorkflowCanvasEdge | null = sourceNode
-        ? {
-            id: `edge-${sourceNode.id}-${runningNode.id}-${Date.now()}`,
-            source: sourceNode.id,
-            sourceHandle: "right",
-            target: runningNode.id,
-            targetHandle: "left",
-            type: "workflow",
-            animated: false,
-          }
-        : null;
-      const nextEdges = edge ? addEdge(edge, before.edges) : before.edges;
-      const nextNodes = edge
-        ? ensureReferenceForEdge(
-            [...before.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })), runningNode],
-            edge
-          )
-        : [...before.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })), runningNode];
+      const edgeTimestamp = Date.now();
+      const referenceEdges: WorkflowCanvasEdge[] = sourceNodes.map((currentSourceNode, index) => ({
+        id: `edge-${currentSourceNode.id}-${runningNode.id}-${edgeTimestamp}-${index}`,
+        source: currentSourceNode.id,
+        sourceHandle: "right",
+        target: runningNode.id,
+        targetHandle: "left",
+        type: "workflow",
+        animated: false,
+      }));
+      const nextEdges = referenceEdges.reduce((edges, edge) => addEdge(edge, edges), before.edges);
+      const baseNextNodes = [...before.nodes.map((currentNode): WorkflowCanvasNode => ({ ...currentNode, selected: false })), runningNode];
+      const nextNodes = referenceEdges.length > 0 ? syncNodeReferencesWithEdges(baseNextNodes, referenceEdges) : baseNextNodes;
 
       generationBeforeSnapshotByPlaceholderRef.current.set(event.placeholderId, before);
       applyCanvasSnapshot(

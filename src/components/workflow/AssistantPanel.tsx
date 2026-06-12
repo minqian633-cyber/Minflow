@@ -19,8 +19,9 @@ import {
 } from "lucide-react";
 import AgentComposer, { type AgentComposerImageReference } from "./agent/agent-composer";
 import AgentErrorBoundary from "./agent/agent-error-boundary";
+import { DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS } from "./agent/agent-image-settings-popover";
 import AgentMessageList from "./agent/agent-message-list";
-import type { AgentMessageAttachment } from "./agent/agent-types";
+import type { AgentImageGenerationSettings, AgentMessageAttachment } from "./agent/agent-types";
 import { useCodexSidecarAgent, type CodexApiImageGenerationRequest } from "./agent/use-codex-sidecar-agent";
 import type { WorkflowAgentController } from "./agent/use-workflow-agent";
 import type {
@@ -936,6 +937,9 @@ export default function AssistantPanel({
   const [panelWidth, setPanelWidth] = useState(AGENT_PANEL_MIN_WIDTH);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [selectedEngineId, setSelectedEngineId] = useState<AgentEngineId>("minflow");
+  const [composerImageGenerationSettings, setComposerImageGenerationSettings] = useState<AgentImageGenerationSettings>(
+    DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS
+  );
   const engineStorageKey = useMemo(() => agentEngineStorageKey(projectId), [projectId]);
   const isCodexEngine = selectedEngineId === "codex";
   const codexAgent = useCodexSidecarAgent({
@@ -1306,6 +1310,8 @@ export default function AssistantPanel({
           onEditWithImageReferences={onEditWithImageReferences}
           onClearImageReferences={onClearImageReferences}
           onRemoveImageReference={onRemoveImageReference}
+          imageGenerationSettings={composerImageGenerationSettings}
+          onImageGenerationSettingsChange={setComposerImageGenerationSettings}
           onStop={isCodexEngine ? codexAgent.interrupt : undefined}
           onSubmit={handleSubmitMessage}
         />

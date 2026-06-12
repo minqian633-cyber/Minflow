@@ -877,8 +877,20 @@ function getCodexImageAttachments(attachments?: AgentMessage["attachments"]) {
   return (attachments ?? []).filter((attachment) => attachment.type === "image").slice(0, MAX_CODEX_REFERENCE_IMAGES);
 }
 
-function getCodexImageReferenceNodeIds(attachments?: AgentMessage["attachments"]) {
-  return getCodexImageAttachments(attachments)
+function getCodexSelectedImageAttachments(
+  attachments?: AgentMessage["attachments"],
+  referenceImageIndexes?: number[]
+) {
+  const imageAttachments = getCodexImageAttachments(attachments);
+  if (!referenceImageIndexes || referenceImageIndexes.length === 0) return imageAttachments;
+  return referenceImageIndexes.flatMap((index) => imageAttachments[index - 1] ?? []);
+}
+
+function getCodexImageReferenceNodeIds(
+  attachments?: AgentMessage["attachments"],
+  referenceImageIndexes?: number[]
+) {
+  return getCodexSelectedImageAttachments(attachments, referenceImageIndexes)
     .map((attachment) => attachment.nodeId || attachment.id)
     .filter((nodeId): nodeId is string => typeof nodeId === "string" && nodeId.trim().length > 0);
 }
@@ -2363,11 +2375,12 @@ export function useCodexSidecarAgent({
       return false;
     }
     const placeholderSize = codexPlaceholderSizeForSettings(input.imageGenerationSettings);
-    const referenceNodeIds = getCodexImageReferenceNodeIds(input.attachments);
+    const selectedImageAttachments = getCodexSelectedImageAttachments(input.attachments, input.request.referenceImageIndexes);
+    const referenceNodeIds = getCodexImageReferenceNodeIds(input.attachments, input.request.referenceImageIndexes);
     const apiImageToolDetail = formatCodexApiImageToolDetail(
       input.imageGenerationSettings,
       input.request.count,
-      getCodexImageAttachments(input.attachments).length
+      selectedImageAttachments.length
     );
     const startedEvent: CodexSidecarGenerationStartedEvent = {
       kind: "generationStarted",

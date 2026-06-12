@@ -116,10 +116,21 @@ assertIncludes(
 );
 assertIncludes(agentSource, "function getRecentCompletedCodexImageAttachments", "recent generated image fallback");
 assertIncludes(agentSource, "function getCodexApiReferenceImageIndexes", "direct API reference-image index helper");
+assertIncludes(agentSource, "function getCodexSelectedImageAttachments", "direct API selected reference attachment helper");
 assertIncludes(
   agentSource,
   "typeof attachment.artifactId === \"string\" && attachment.artifactId.trim().length > 0",
   "direct API reference usability accepts persisted image artifacts"
+);
+assertIncludes(
+  agentSource,
+  "const selectedImageAttachments = getCodexSelectedImageAttachments(input.attachments, input.request.referenceImageIndexes);",
+  "direct API tool detail uses selected reference images"
+);
+assertIncludes(
+  agentSource,
+  "const referenceNodeIds = getCodexImageReferenceNodeIds(input.attachments, input.request.referenceImageIndexes);",
+  "direct API placeholder references follow selected reference image indexes"
 );
 assertIncludes(
   agentSource,
@@ -157,6 +168,21 @@ assertIncludes(
   placeholderSource,
   "const referenceNodeIds = Array.isArray(event.referenceNodeIds) ? event.referenceNodeIds : pendingReferenceNodeIdsRef.current;",
   "placeholder placement per-event reference ids"
+);
+assertIncludes(
+  placeholderSource,
+  "const sourceNodes = referenceNodeIds.reduce<WorkflowCanvasNode[]>",
+  "placeholder keeps multiple image reference sources"
+);
+assertIncludes(
+  placeholderSource,
+  "const referenceEdges: WorkflowCanvasEdge[] = sourceNodes.map",
+  "placeholder creates an edge for each image reference source"
+);
+assertIncludes(
+  placeholderSource,
+  "syncNodeReferencesWithEdges(baseNextNodes, referenceEdges)",
+  "placeholder syncs references for all image reference edges"
 );
 
 assertIncludes(runtimeSource, 'private activeImageExecutionMode: "codex" | "api" = "codex";', "runtime active image execution mode");
@@ -230,6 +256,36 @@ assertIncludes(
   assistantPanelSource,
   "onStop={isCodexEngine ? codexAgent.interrupt : undefined}",
   "Codex composer stop button should interrupt the active turn, including API image requests"
+);
+assertIncludes(
+  composerSource,
+  "imageGenerationSettings?: AgentImageGenerationSettings;",
+  "Agent composer accepts controlled image generation settings"
+);
+assertIncludes(
+  composerSource,
+  "onImageGenerationSettingsChange?: (settings: AgentImageGenerationSettings) => void;",
+  "Agent composer reports controlled image generation settings changes"
+);
+assertIncludes(
+  composerSource,
+  "const imageGenerationSettings = controlledImageGenerationSettings ?? uncontrolledImageGenerationSettings;",
+  "Agent composer keeps uncontrolled fallback while accepting preserved image settings"
+);
+assertIncludes(
+  composerSource,
+  "updateImageGenerationSettings((current) => ({ ...current, model: option.model, providerId: option.providerId }))",
+  "Agent image model dropdown updates preserved image settings"
+);
+assertIncludes(
+  assistantPanelSource,
+  "const [composerImageGenerationSettings, setComposerImageGenerationSettings] = useState<AgentImageGenerationSettings>",
+  "AssistantPanel preserves composer image settings across panel close"
+);
+assertIncludes(
+  assistantPanelSource,
+  "imageGenerationSettings={composerImageGenerationSettings}",
+  "AssistantPanel passes preserved image settings to AgentComposer"
 );
 assertIncludes(
   canvasReferencesSource,
