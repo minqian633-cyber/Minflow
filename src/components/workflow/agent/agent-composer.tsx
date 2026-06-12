@@ -394,7 +394,7 @@ export default function AgentComposer({
         </div>
 
         <div className="mt-2 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-[10px] text-[#9aa0aa]">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[10px] text-[#9aa0aa]">
             <button
               type="button"
               onClick={() => setSkillsOpen((current) => !current)}
@@ -430,7 +430,7 @@ export default function AgentComposer({
                 <span className="mf-agent-web-mode-knob h-[9px] w-[9px] rounded-full bg-zinc-400 shadow-[0_1px_3px_rgba(0,0,0,0.28)] transition" />
               </span>
             </button>
-            <div ref={imageModelRef} className="relative min-w-0 flex-1 overflow-hidden">
+            <div ref={imageModelRef} className="relative min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => {
