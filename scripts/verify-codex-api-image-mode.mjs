@@ -130,6 +130,9 @@ assertBefore(
 );
 
 assertIncludes(messageListSource, "function countProcessImages(message: AgentMessage)", "process image-count summary helper");
+assertIncludes(messageListSource, "options?: { compact?: boolean }", "process rows can skip compaction for summary counts");
+assertIncludes(messageListSource, "return options?.compact === false ? rows : compactProcessRows(rows);", "process row compaction remains display-only");
+assertIncludes(messageListSource, "const rows = buildProcessRows(blocks, now, { compact: false });", "process summary counts full rows before compaction");
 assertIncludes(
   messageListSource,
   'const imageAttachments = message.attachments?.filter((attachment) => attachment.type === "image") ?? [];',

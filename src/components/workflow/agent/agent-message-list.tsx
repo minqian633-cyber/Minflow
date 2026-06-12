@@ -674,7 +674,11 @@ function compactProcessRows(rows: ProcessDisplayRow[]) {
   ];
 }
 
-function buildProcessRows(blocks: AgentMessageProcessBlock[], now: number): ProcessDisplayRow[] {
+function buildProcessRows(
+  blocks: AgentMessageProcessBlock[],
+  now: number,
+  options?: { compact?: boolean }
+): ProcessDisplayRow[] {
   const rows: ProcessDisplayRow[] = [];
   const referenceCounts = new Map<string, number>();
   const seenThinkingText = new Set<string>();
@@ -772,7 +776,7 @@ function buildProcessRows(blocks: AgentMessageProcessBlock[], now: number): Proc
 
   if (referenceCounts.size > 0) flushReferences();
   if (internalLogCount > 0) flushInternalLogs();
-  return compactProcessRows(rows);
+  return options?.compact === false ? rows : compactProcessRows(rows);
 }
 
 function isActiveProcessBlock(block: AgentMessageProcessBlock) {
@@ -842,7 +846,7 @@ function countProcessImages(message: AgentMessage) {
 
 function buildProcessSummary(message: AgentMessage, now: number) {
   const blocks = message.processBlocks ?? [];
-  const rows = buildProcessRows(blocks, now);
+  const rows = buildProcessRows(blocks, now, { compact: false });
   const active = messageHasActiveProcess(message);
   const startedAt = getProcessStartedAt(message, now);
   const completedAt = getProcessCompletedAt(message, now);
