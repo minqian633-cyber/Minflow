@@ -78,7 +78,21 @@ assertIncludes(
   "direct API image process tool starts"
 );
 assertIncludes(agentSource, "markAssistantToolDone(current.messages, toolUseId", "direct API image success marks process tool done");
-assertIncludes(agentSource, "markAssistantToolDone(appendAssistantText", "direct API image failure marks process tool done");
+assertIncludes(
+  agentSource,
+  "appendAssistantText(current.messages, `\\n\\n${message}`, targetMessageId)",
+  "direct API image failure appends visible failure message"
+);
+assertIncludes(
+  agentSource,
+  '"API image entry is not ready.",\n                targetMessageId,\n                "error"',
+  "direct API image missing runner marks process tool failed"
+);
+assertIncludes(
+  agentSource,
+  "message,\n                  targetMessageId,\n                  \"error\"",
+  "direct API image rejection marks process tool failed"
+);
 assertIncludes(agentSource, "function getRecentCompletedCodexImageAttachments", "recent generated image fallback");
 assertIncludes(agentSource, "const useDirectApiImageRequest =", "direct API image decision");
 assertIncludes(agentSource, "client.turn.direct_api_image", "direct API image diagnostic");
@@ -125,7 +139,7 @@ assertBefore(
 assertBefore(
   runtimeSource,
   'if (this.activeImageExecutionMode === "api")',
-  'this.emit({ kind: "toolStop", toolUseId: id });',
+  'this.emit({ kind: "toolStop", toolUseId: id, status: imageStatus });',
   "runtime ignores API-mode native imageGeneration before toolStop"
 );
 

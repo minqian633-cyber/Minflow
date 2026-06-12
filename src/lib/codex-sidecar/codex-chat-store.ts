@@ -86,7 +86,7 @@ function sanitizeProcessBlock(value: unknown, index: number): AgentMessageProces
     const toolUseId = sanitizeText(record.toolUseId, "");
     const name = sanitizeProcessText(record.name, 160);
     if (!toolUseId || !name) return null;
-    const status = record.status === "done" ? "done" : "running";
+    const status = record.status === "done" || record.status === "error" ? record.status : "running";
     const detail = sanitizeProcessText(record.detail, MAX_PROCESS_FIELD_LENGTH);
     const result = sanitizeProcessText(record.result, MAX_PROCESS_FIELD_LENGTH);
     return {

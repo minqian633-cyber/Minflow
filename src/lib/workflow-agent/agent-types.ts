@@ -70,7 +70,7 @@ export type AgentMessageProcessBlock =
       type: "tool";
       toolUseId: string;
       name: string;
-      status: "running" | "done";
+      status: "running" | "done" | "error";
       detail?: string | null;
       result?: string | null;
     }

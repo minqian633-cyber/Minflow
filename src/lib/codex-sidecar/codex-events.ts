@@ -30,8 +30,8 @@ export type CodexSidecarEvent =
   | { kind: "thinkingDelta"; text: string }
   | { kind: "thinkingStop" }
   | { kind: "toolStart"; toolUseId: string; toolName: string; detail?: string | null }
-  | { kind: "toolStop"; toolUseId: string }
-  | { kind: "toolResult"; toolUseId: string; content: string }
+  | { kind: "toolStop"; toolUseId: string; status?: "done" | "error" }
+  | { kind: "toolResult"; toolUseId: string; content: string; status?: "done" | "error" }
   | {
       kind: "generationStarted";
       placeholderId: string;

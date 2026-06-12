@@ -1011,7 +1011,7 @@ class CodexSidecarSession {
     }
 
     if (method === "error" || method === "warning" || method === "guardianWarning" || method === "configWarning") {
-      this.emit({ kind: "log", level: method === "error" ? "warn" : "warn", message: extractNoticeMessage(params) });
+      this.emit({ kind: "log", level: method === "error" ? "error" : "warn", message: extractNoticeMessage(params) });
     }
   }
 
@@ -1026,7 +1026,13 @@ class CodexSidecarSession {
         });
         return;
       }
-      this.emit({ kind: "toolStop", toolUseId: id });
+      const imageErrorMessage = nestedString(item, ["error", "message"]);
+      const imageStatus = imageErrorMessage ? "error" : "done";
+      this.emit({ kind: "toolStop", toolUseId: id, status: imageStatus });
+      if (imageErrorMessage) {
+        this.emit({ kind: "toolResult", toolUseId: id, content: imageErrorMessage, status: "error" });
+        return;
+      }
       const pending = this.generationByItem.get(id);
       this.generationByItem.delete(id);
       const savedPath = stringField(item, "savedPath") || null;
@@ -1078,9 +1084,11 @@ class CodexSidecarSession {
     }
 
     if (id && type) {
-      this.emit({ kind: "toolStop", toolUseId: id });
-      const content = stringField(item, "aggregatedOutput") || nestedString(item, ["error", "message"]);
-      if (content) this.emit({ kind: "toolResult", toolUseId: id, content });
+      const errorMessage = nestedString(item, ["error", "message"]);
+      const status = errorMessage ? "error" : "done";
+      this.emit({ kind: "toolStop", toolUseId: id, status });
+      const content = stringField(item, "aggregatedOutput") || errorMessage;
+      if (content) this.emit({ kind: "toolResult", toolUseId: id, content, status });
     }
   }
 

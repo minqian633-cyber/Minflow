@@ -1374,7 +1374,8 @@ function markAssistantToolDone(
   messages: AgentMessage[],
   toolUseId: string,
   result?: string | null,
-  targetMessageId?: string | null
+  targetMessageId?: string | null,
+  status: "done" | "error" = "done"
 ) {
   if (!toolUseId) return messages;
   const next = [...messages];
@@ -1386,7 +1387,7 @@ function markAssistantToolDone(
     block.type === "tool" && block.toolUseId === toolUseId
       ? {
           ...block,
-          status: "done" as const,
+          status,
           ...(cleanResult ? { result: cleanResult } : {}),
         }
       : block
@@ -2360,7 +2361,8 @@ export function useCodexSidecarAgent({
                 appendAssistantText(current.messages, "\n\nAPI 出图入口还没有准备好。", targetMessageId),
                 toolUseId,
                 "API image entry is not ready.",
-                targetMessageId
+                targetMessageId,
+                "error"
               ),
               placeholderId,
               targetMessageId
@@ -2447,7 +2449,13 @@ export function useCodexSidecarAgent({
             current,
             settleAssistantImageActivity(
               markAssistantGeneratedImageFailed(
-                markAssistantToolDone(appendAssistantText(current.messages, `\n\n${message}`, targetMessageId), toolUseId, message, targetMessageId),
+                markAssistantToolDone(
+                  appendAssistantText(current.messages, `\n\n${message}`, targetMessageId),
+                  toolUseId,
+                  message,
+                  targetMessageId,
+                  "error"
+                ),
                 placeholderId,
                 targetMessageId
               ),
@@ -2592,13 +2600,22 @@ export function useCodexSidecarAgent({
             break;
           case "toolStop":
             if (!targetMessageId) break;
-            next = syncActiveSession(next, markAssistantToolDone(next.messages, envelope.event.toolUseId, null, targetMessageId));
+            next = syncActiveSession(
+              next,
+              markAssistantToolDone(next.messages, envelope.event.toolUseId, null, targetMessageId, envelope.event.status ?? "done")
+            );
             break;
           case "toolResult":
             if (!targetMessageId) break;
             next = syncActiveSession(
               next,
-              markAssistantToolDone(next.messages, envelope.event.toolUseId, envelope.event.content, targetMessageId)
+              markAssistantToolDone(
+                next.messages,
+                envelope.event.toolUseId,
+                envelope.event.content,
+                targetMessageId,
+                envelope.event.status ?? "done"
+              )
             );
             break;
           case "planUpdated":

@@ -741,7 +741,7 @@ function buildProcessRows(
       rows.push({
         id: block.id,
         type: "row",
-        status: block.status === "running" ? "running" : "done",
+        status: block.status === "running" ? "running" : block.status === "error" ? "error" : "done",
         label: cleanToolName(block.name),
         detail,
         result,

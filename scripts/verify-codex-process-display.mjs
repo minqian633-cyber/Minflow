@@ -29,6 +29,9 @@ function assertBefore(source, beforeNeedle, afterNeedle, label) {
 const messageListSource = read("src/components/workflow/agent/agent-message-list.tsx");
 const runtimeSource = read("src/lib/codex-sidecar/codex-runtime.ts");
 const sidecarAgentSource = read("src/components/workflow/agent/use-codex-sidecar-agent.ts");
+const eventSource = read("src/lib/codex-sidecar/codex-events.ts");
+const agentTypesSource = read("src/lib/workflow-agent/agent-types.ts");
+const chatStoreSource = read("src/lib/codex-sidecar/codex-chat-store.ts");
 
 assertIncludes(messageListSource, 'steps?: Array<{ step: string; status: string }>', "process row plan steps");
 assertIncludes(messageListSource, "function normalizePlanStepStatus", "plan step status normalizer");
@@ -44,11 +47,33 @@ assertIncludes(messageListSource, "result?: string | null", "process row can car
 assertIncludes(messageListSource, "function cleanToolResult", "tool result cleaner");
 assertIncludes(messageListSource, "const result = cleanToolResult(block.name, block.result);", "tool rows retain full result separately");
 assertIncludes(messageListSource, "row.result", "process row renders expandable tool result");
+assertIncludes(
+  messageListSource,
+  'status: block.status === "running" ? "running" : block.status === "error" ? "error" : "done"',
+  "tool rows preserve failed status"
+);
 assertBefore(
   messageListSource,
   "const planRows = rows.filter",
   "const toolCount = rows.filter",
   "plan rows are separated before tool counting"
+);
+
+assertIncludes(agentTypesSource, 'status: "running" | "done" | "error";', "process tool blocks can represent errors");
+assertIncludes(
+  chatStoreSource,
+  'record.status === "done" || record.status === "error" ? record.status : "running"',
+  "chat store preserves failed tool status"
+);
+assertIncludes(
+  eventSource,
+  '{ kind: "toolStop"; toolUseId: string; status?: "done" | "error" }',
+  "tool stop events carry failed status"
+);
+assertIncludes(
+  eventSource,
+  '{ kind: "toolResult"; toolUseId: string; content: string; status?: "done" | "error" }',
+  "tool result events carry failed status"
 );
 
 assertIncludes(
@@ -64,6 +89,11 @@ assertIncludes(runtimeSource, 'if (type === "plan") {\n      return;', "runtime 
 assertIncludes(runtimeSource, 'if (method === "turn/plan/updated")', "runtime keeps structured plan update events");
 assertIncludes(runtimeSource, 'this.emit({ kind: "permissionRequest", requestId: id, summary: method });', "runtime emits permission request events");
 assertIncludes(runtimeSource, 'if (method === "thread/tokenUsage/updated")', "runtime maps token usage updates");
+assertIncludes(runtimeSource, 'level: method === "error" ? "error" : "warn"', "runtime keeps error notices as errors");
+assertIncludes(runtimeSource, 'const imageErrorMessage = nestedString(item, ["error", "message"]);', "runtime detects image tool errors");
+assertIncludes(runtimeSource, 'const errorMessage = nestedString(item, ["error", "message"]);', "runtime detects generic tool errors");
+assertIncludes(runtimeSource, 'this.emit({ kind: "toolStop", toolUseId: id, status });', "runtime emits generic tool completion status");
+assertIncludes(runtimeSource, 'this.emit({ kind: "toolResult", toolUseId: id, content, status });', "runtime emits generic tool result status");
 assertBefore(
   runtimeSource,
   'if (method === "item/plan/delta")',
@@ -74,6 +104,8 @@ assertBefore(
 assertIncludes(sidecarAgentSource, "function upsertAssistantProcessNote", "agent can update repeated process notes");
 assertIncludes(sidecarAgentSource, "function formatCodexUsageNote", "agent formats token usage notes");
 assertIncludes(sidecarAgentSource, "function formatCodexRateLimitNote", "agent formats rate-limit notes");
+assertIncludes(sidecarAgentSource, 'status: "done" | "error" = "done"', "agent can mark failed tool blocks");
+assertIncludes(sidecarAgentSource, 'envelope.event.status ?? "done"', "agent consumes tool event status");
 assertIncludes(sidecarAgentSource, 'case "permissionRequest":', "agent handles permission request events");
 assertIncludes(sidecarAgentSource, 'case "usage":', "agent handles usage events");
 assertIncludes(sidecarAgentSource, 'case "rateLimits":', "agent handles rate-limit events");
