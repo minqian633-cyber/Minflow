@@ -51,6 +51,10 @@ assertIncludes(messageListSource, "id: `reference-images-${sequence}`", "referen
 assertIncludes(messageListSource, "type MessageActionNotice", "message actions have visible feedback state");
 assertIncludes(messageListSource, "function AgentMessageList", "message list component is present");
 assertIncludes(messageListSource, "const showMessageActionNotice =", "message action buttons share a feedback handler");
+assertIncludes(messageListSource, "已本地标记为有帮助", "thumbs-up feedback is clearly local-only");
+assertIncludes(messageListSource, "已本地标记为需要改进", "thumbs-down feedback is clearly local-only");
+assertIncludes(messageListSource, "border border-zinc-200 bg-white", "message action notice adapts to light mode");
+assertIncludes(messageListSource, "dark:bg-zinc-950/95", "message action notice keeps dark-mode styling");
 assertIncludes(
   messageListSource,
   'onClick={() => showMessageActionNotice(message.id, "adjust")}',

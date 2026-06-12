@@ -1200,8 +1200,8 @@ function AgentMessageList({ messages, isSending, onImageAttachmentClick }: Agent
       kind === "adjust"
         ? "这条回复暂不支持调整"
         : kind === "up"
-          ? "已标记为有帮助"
-          : "已标记为需要改进";
+          ? "已本地标记为有帮助"
+          : "已本地标记为需要改进";
     setMessageActionNotice({ messageId, kind, text });
     if (kind === "up" || kind === "down") {
       setMessageFeedbackById((current) => ({ ...current, [messageId]: kind }));
@@ -1298,7 +1298,7 @@ function AgentMessageList({ messages, isSending, onImageAttachmentClick }: Agent
                   {activeActionNotice ? (
                     <div
                       role="status"
-                      className="absolute bottom-full left-0 mb-1 max-w-[220px] rounded-md border border-white/10 bg-zinc-950/95 px-2 py-1 text-[11px] leading-4 text-zinc-200 shadow-lg"
+                      className="pointer-events-none absolute bottom-full left-0 z-10 mb-1 max-w-[220px] rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] leading-4 text-zinc-700 shadow-lg shadow-zinc-200/70 dark:border-white/10 dark:bg-zinc-950/95 dark:text-zinc-200 dark:shadow-black/30"
                     >
                       {activeActionNotice.text}
                     </div>
@@ -1320,7 +1320,7 @@ function AgentMessageList({ messages, isSending, onImageAttachmentClick }: Agent
                   <button
                     type="button"
                     onClick={() => showMessageActionNotice(message.id, "up")}
-                    className={`hover:text-zinc-400 ${messageFeedback === "up" ? "text-[#9aff75]" : ""}`}
+                    className={`hover:text-zinc-400 ${messageFeedback === "up" ? "text-emerald-600 dark:text-[#9aff75]" : ""}`}
                     aria-label="赞"
                     aria-pressed={messageFeedback === "up"}
                   >
@@ -1329,7 +1329,7 @@ function AgentMessageList({ messages, isSending, onImageAttachmentClick }: Agent
                   <button
                     type="button"
                     onClick={() => showMessageActionNotice(message.id, "down")}
-                    className={`hover:text-zinc-400 ${messageFeedback === "down" ? "text-amber-300" : ""}`}
+                    className={`hover:text-zinc-400 ${messageFeedback === "down" ? "text-amber-600 dark:text-amber-300" : ""}`}
                     aria-label="踩"
                     aria-pressed={messageFeedback === "down"}
                   >
