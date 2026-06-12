@@ -106,6 +106,12 @@ assertIncludes(sidecarAgentSource, "function formatCodexUsageNote", "agent forma
 assertIncludes(sidecarAgentSource, "function formatCodexRateLimitNote", "agent formats rate-limit notes");
 assertIncludes(sidecarAgentSource, 'status: "done" | "error" = "done"', "agent can mark failed tool blocks");
 assertIncludes(sidecarAgentSource, 'envelope.event.status ?? "done"', "agent consumes tool event status");
+assertIncludes(sidecarAgentSource, "function settleAssistantTerminalProcess", "agent settles terminal process states");
+assertIncludes(sidecarAgentSource, 'terminalToolStatus: "done" | "error" = "done"', "agent can settle running tools as failed");
+assertIncludes(sidecarAgentSource, '"codex_turn_terminal_note"', "terminal turn errors are coalesced into process notes");
+assertIncludes(sidecarAgentSource, 'const terminalToolStatus = envelope.event.status === "completed" ? "done" : "error";', "failed turn completion marks running tools failed");
+assertIncludes(sidecarAgentSource, 'settleAssistantTerminalProcess(next.messages, targetMessageId, "error", envelope.event.message)', "runtime error events mark running tools failed");
+assertIncludes(sidecarAgentSource, 'const terminalToolStatus = envelope.event.ok ? "done" : "error";', "failed session completion marks running tools failed");
 assertIncludes(sidecarAgentSource, 'case "permissionRequest":', "agent handles permission request events");
 assertIncludes(sidecarAgentSource, 'case "usage":', "agent handles usage events");
 assertIncludes(sidecarAgentSource, 'case "rateLimits":', "agent handles rate-limit events");

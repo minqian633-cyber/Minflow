@@ -1538,7 +1538,11 @@ function appendAssistantPlanBlock(
   return next;
 }
 
-function settleAssistantProcessBlocks(messages: AgentMessage[], targetMessageId?: string | null) {
+function settleAssistantProcessBlocks(
+  messages: AgentMessage[],
+  targetMessageId?: string | null,
+  terminalToolStatus: "done" | "error" = "done"
+) {
   const next = [...messages];
   const index = findAssistantMessageIndex(next, targetMessageId);
   if (index < 0) return messages;
@@ -1555,7 +1559,7 @@ function settleAssistantProcessBlocks(messages: AgentMessage[], targetMessageId?
       };
     }
     if (block.type === "tool" && block.status === "running") {
-      return { ...block, status: "done" as const };
+      return { ...block, status: terminalToolStatus };
     }
     return block;
   });
@@ -1582,15 +1586,30 @@ function findLatestActiveAssistantMessageId(messages: AgentMessage[]) {
   return null;
 }
 
-function settleAllActiveAssistantProcessBlocks(messages: AgentMessage[]) {
+function settleAllActiveAssistantProcessBlocks(messages: AgentMessage[], terminalToolStatus: "done" | "error" = "done") {
   return messages.reduce((nextMessages, message) => {
     if (message.role !== "assistant" || !hasActiveAssistantProcess(message)) return nextMessages;
-    return settleAssistantProcessBlocks(nextMessages, message.id);
+    return settleAssistantProcessBlocks(nextMessages, message.id, terminalToolStatus);
   }, messages);
 }
 
 function settleAssistantImageActivity(messages: AgentMessage[], targetMessageId?: string | null) {
   return targetMessageId ? settleAssistantProcessBlocks(messages, targetMessageId) : settleAllActiveAssistantProcessBlocks(messages);
+}
+
+function settleAssistantTerminalProcess(
+  messages: AgentMessage[],
+  targetMessageId: string | null | undefined,
+  terminalToolStatus: "done" | "error",
+  errorMessage?: string | null
+) {
+  const cleanError = terminalToolStatus === "error" ? trimCodexProcessText(errorMessage, MAX_CODEX_PROCESS_NOTE_LENGTH) : "";
+  const messagesWithError = cleanError
+    ? upsertAssistantProcessNote(messages, "codex_turn_terminal_note", "error", cleanError, targetMessageId)
+    : messages;
+  return targetMessageId
+    ? settleAssistantProcessBlocks(messagesWithError, targetMessageId, terminalToolStatus)
+    : settleAllActiveAssistantProcessBlocks(messagesWithError, terminalToolStatus);
 }
 
 function appendAssistantText(messages: AgentMessage[], text: string, targetMessageId?: string | null) {
@@ -2683,14 +2702,28 @@ export function useCodexSidecarAgent({
               );
             }
             break;
-          case "turnComplete":
-          case "error":
-          case "sessionComplete":
+          case "turnComplete": {
+            const terminalToolStatus = envelope.event.status === "completed" ? "done" : "error";
             next = syncActiveSession(
               next,
-              targetMessageId ? settleAssistantProcessBlocks(next.messages, targetMessageId) : settleAllActiveAssistantProcessBlocks(next.messages)
+              settleAssistantTerminalProcess(next.messages, targetMessageId, terminalToolStatus, envelope.event.error)
             );
             break;
+          }
+          case "error":
+            next = syncActiveSession(
+              next,
+              settleAssistantTerminalProcess(next.messages, targetMessageId, "error", envelope.event.message)
+            );
+            break;
+          case "sessionComplete": {
+            const terminalToolStatus = envelope.event.ok ? "done" : "error";
+            next = syncActiveSession(
+              next,
+              settleAssistantTerminalProcess(next.messages, targetMessageId, terminalToolStatus, envelope.event.ok ? null : envelope.event.message)
+            );
+            break;
+          }
           default:
             break;
         }
