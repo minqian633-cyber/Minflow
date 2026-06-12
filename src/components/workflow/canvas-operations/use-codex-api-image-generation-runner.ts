@@ -18,6 +18,7 @@ import type {
   WorkflowImageParams,
   WorkflowModal,
 } from "../workflow-types";
+import { loadWorkflowAssetObjectUrl } from "../workflow-storage";
 import {
   addCodexApiImageMetadataToSuccessPayload,
   buildCodexApiImageCanvasPayload,
@@ -68,6 +69,20 @@ function getCodexApiImageMultiplier(count: number | undefined, fallback: string)
   if (typeof count !== "number" || !Number.isFinite(count)) return fallback;
   const normalizedCount = Math.min(8, Math.max(1, Math.floor(count)));
   return `${normalizedCount}x`;
+}
+
+async function getCodexApiAttachmentImageUrl(
+  attachment: NonNullable<CodexApiImageGenerationRequest["attachments"]>[number],
+  trackAssetObjectUrl: (url: string) => string
+) {
+  const imageUrl = typeof attachment.imageUrl === "string" ? attachment.imageUrl.trim() : "";
+  if (imageUrl) return imageUrl;
+
+  const artifactId = typeof attachment.artifactId === "string" ? attachment.artifactId.trim() : "";
+  if (!artifactId) return "";
+
+  const assetObjectUrl = await loadWorkflowAssetObjectUrl(artifactId).catch(() => null);
+  return assetObjectUrl ? trackAssetObjectUrl(assetObjectUrl.url) : "";
 }
 
 export function useCodexApiImageGenerationRunner({
@@ -123,9 +138,9 @@ export function useCodexApiImageGenerationRunner({
           request.referenceImageIndexes && request.referenceImageIndexes.length > 0
             ? request.referenceImageIndexes.flatMap((index) => imageAttachments[index - 1] ?? [])
             : imageAttachments;
-        const referenceImageUrls = selectedAttachments
-          .map((attachment) => (typeof attachment.imageUrl === "string" ? attachment.imageUrl.trim() : ""))
-          .filter((url): url is string => Boolean(url));
+        const referenceImageUrls = (
+          await Promise.all(selectedAttachments.map((attachment) => getCodexApiAttachmentImageUrl(attachment, trackAssetObjectUrl)))
+        ).filter((url): url is string => Boolean(url));
 
         const beforeRequest = getCurrentCanvasSnapshot();
         request.throwIfCancelled?.();

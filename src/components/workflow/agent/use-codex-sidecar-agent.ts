@@ -196,8 +196,25 @@ function normalizeCodexIntentText(text: string) {
     .trim();
 }
 
+function getCodexNumberedImageReferenceIndexes(normalized: string) {
+  const indexes = new Set<number>();
+  const collect = (pattern: RegExp) => {
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(normalized)) !== null) {
+      const index = Number.parseInt(match[1] ?? "", 10);
+      if (Number.isFinite(index) && index >= 1 && index <= MAX_CODEX_REFERENCE_IMAGES) {
+        indexes.add(index);
+      }
+    }
+  };
+  collect(/图\s*(\d+)/g);
+  collect(/\bimage\s*(\d+)\b/g);
+  return Array.from(indexes);
+}
+
 function hasCodexNumberedImageReference(normalized: string) {
-  return /图\s*\d+/.test(normalized) || /\bimage\s*\d+\b/.test(normalized);
+  return getCodexNumberedImageReferenceIndexes(normalized).length > 0;
 }
 
 function hasCodexImageTroubleshootingIntent(normalized: string) {
@@ -868,8 +885,18 @@ function getCodexImageReferenceNodeIds(attachments?: AgentMessage["attachments"]
 
 function hasCodexApiUsableImageAttachment(attachments?: AgentMessage["attachments"]) {
   return getCodexImageAttachments(attachments).some(
-    (attachment) => typeof attachment.imageUrl === "string" && attachment.imageUrl.trim().length > 0
+    (attachment) =>
+      (typeof attachment.imageUrl === "string" && attachment.imageUrl.trim().length > 0) ||
+      (typeof attachment.artifactId === "string" && attachment.artifactId.trim().length > 0)
   );
+}
+
+function getCodexApiReferenceImageIndexes(text: string, attachments?: AgentMessage["attachments"]) {
+  const requestedIndexes = getCodexNumberedImageReferenceIndexes(normalizeCodexIntentText(text));
+  if (requestedIndexes.length === 0) return undefined;
+  const imageAttachments = getCodexImageAttachments(attachments);
+  const availableIndexes = requestedIndexes.filter((index) => index <= imageAttachments.length);
+  return availableIndexes.length > 0 ? availableIndexes : undefined;
 }
 
 function isLikelyCodexImageGenerationRequest(text: string, attachments?: AgentMessage["attachments"]) {
@@ -3179,6 +3206,9 @@ export function useCodexSidecarAgent({
             ? selectedApiImageAttachments
             : recentApiImageAttachments
           : undefined;
+      const codexApiImageReferenceIndexes = apiImageReferencesRequired
+        ? getCodexApiReferenceImageIndexes(rawRequestText, codexApiImageRequestAttachments)
+        : undefined;
       const missingRequiredApiImageReferences =
         apiImageReferencesRequired && !hasCodexApiUsableImageAttachment(codexApiImageRequestAttachments);
       const readableImageReferencesRequired = shouldRequireReadableCodexImageReferences(
@@ -3220,6 +3250,7 @@ export function useCodexSidecarAgent({
         directApiImage: useDirectApiImageRequest,
         apiImageReferencesRequired,
         apiImageReferenceCount: codexApiImageRequestAttachments?.filter((attachment) => attachment.type === "image").length ?? 0,
+        apiImageReferenceIndexes: codexApiImageReferenceIndexes?.length ?? 0,
         missingRequiredApiImageReferences,
         imageExecutionMode,
         imageDeliveryMode,
@@ -3332,9 +3363,13 @@ export function useCodexSidecarAgent({
           reason: "api-mode-direct-image-runner",
           intent: codexImageIntent,
           referenceImages: codexApiImageRequestAttachments?.filter((attachment) => attachment.type === "image").length ?? 0,
+          referenceImageIndexes: codexApiImageReferenceIndexes?.length ?? 0,
         });
         launchCodexApiImageRequest({
-          request: { prompt: rawRequestText },
+          request: {
+            prompt: rawRequestText,
+            ...(codexApiImageReferenceIndexes ? { referenceImageIndexes: codexApiImageReferenceIndexes } : {}),
+          },
           targetMessageId: assistantMessage.id,
           attachments: codexApiImageRequestAttachments,
           imageGenerationSettings: options?.imageGenerationSettings,

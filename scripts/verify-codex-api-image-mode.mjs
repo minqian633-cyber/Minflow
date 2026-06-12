@@ -62,6 +62,11 @@ assertIncludes(agentSource, "return shouldExecuteCodexImageIntent(intent);", "di
 assertIncludes(agentSource, "function shouldUseCodexApiReferenceImages", "API reference-image decision helper");
 assertIncludes(
   agentSource,
+  "function getCodexNumberedImageReferenceIndexes",
+  "numbered image references return concrete indexes"
+);
+assertIncludes(
+  agentSource,
   "const hasTextImageReference = includesAny(imageReferenceTerms) || hasCodexNumberedImageReference(normalized);",
   "numbered image references are protected as image analysis references"
 );
@@ -107,11 +112,22 @@ assertIncludes(
   "direct API image rejection applies terminal process status"
 );
 assertIncludes(agentSource, "function getRecentCompletedCodexImageAttachments", "recent generated image fallback");
+assertIncludes(agentSource, "function getCodexApiReferenceImageIndexes", "direct API reference-image index helper");
+assertIncludes(
+  agentSource,
+  "typeof attachment.artifactId === \"string\" && attachment.artifactId.trim().length > 0",
+  "direct API reference usability accepts persisted image artifacts"
+);
+assertIncludes(
+  agentSource,
+  "const codexApiImageReferenceIndexes = apiImageReferencesRequired",
+  "direct API route resolves numbered reference indexes"
+);
 assertIncludes(agentSource, "const useDirectApiImageRequest =", "direct API image decision");
 assertIncludes(agentSource, "client.turn.direct_api_image", "direct API image diagnostic");
 assertIncludes(agentSource, "client.turn.api_image_missing_reference", "missing reference diagnostic");
 assertIncludes(agentSource, "attachments: codexApiImageRequestAttachments", "direct API runner receives attachments");
-assertIncludes(agentSource, "request: { prompt: rawRequestText }", "direct API runner receives raw prompt");
+assertIncludes(agentSource, "referenceImageIndexes: codexApiImageReferenceIndexes", "direct API runner receives numbered reference indexes");
 assertIncludes(agentSource, "activeApiImageTurnRef.current = null;", "API marker sidecar path disabled");
 assertNotIncludes(agentSource, "shouldUseDirectCodexApiTextToImageRequest", "old text-only API fast path");
 assertNotIncludes(agentSource, "client.turn.direct_api_text_to_image", "old direct text-to-image diagnostic");
@@ -187,6 +203,12 @@ assertIncludes(
   runnerSource,
   'const multiplier = getCodexApiImageMultiplier(request.count, settings.multiplier ?? "1x");',
   "Codex API runner lets marker count override composer multiplier"
+);
+assertIncludes(runnerSource, "loadWorkflowAssetObjectUrl", "Codex API runner can restore artifact-backed reference images");
+assertIncludes(
+  runnerSource,
+  "getCodexApiAttachmentImageUrl(attachment, trackAssetObjectUrl)",
+  "Codex API runner resolves attachment reference URLs before image command execution"
 );
 assertIncludes(runnerSource, "request.throwIfCancelled?.();", "Codex API runner checks cancellation");
 assertBefore(
