@@ -154,6 +154,7 @@ export function CanvasStage({
         zoomOnDoubleClick={false}
         panOnScroll
         selectionKeyCode="Control"
+        multiSelectionKeyCode={["Control", "Meta", "Shift"]}
         selectionMode={SelectionMode.Partial}
         proOptions={{ hideAttribution: true }}
         className="h-full w-full workflow-canvas"

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent } from "react";
-import type { NodeChange, OnSelectionChangeParams } from "@xyflow/react";
+import type { NodeChange, NodeMouseHandler, OnSelectionChangeParams } from "@xyflow/react";
 import type { CanvasSelectionSnapshot } from "../canvas-history";
 import {
   createCanvasSelectionSnapshot,
@@ -377,6 +377,20 @@ export function useSelectionDrag({
     ]
   );
 
+  const onNodeClickSelection = useCallback<NodeMouseHandler<WorkflowCanvasNode>>(
+    (event, node) => {
+      if (!event.ctrlKey && !event.metaKey && !event.shiftKey) return;
+
+      const currentSelection = selectionRef.current;
+      const nextNodeIds = currentSelection.selectedNodeIds.includes(node.id)
+        ? currentSelection.selectedNodeIds.filter((nodeId) => nodeId !== node.id)
+        : Array.from(new Set([...currentSelection.selectedNodeIds, node.id]));
+
+      applyCanvasSelectionState(nextNodeIds, currentSelection.selectedEdgeIds);
+    },
+    [applyCanvasSelectionState, selectionRef]
+  );
+
   return {
     selectionDragActive,
     shouldIgnoreSelectionOnlyChanges,
@@ -387,5 +401,6 @@ export function useSelectionDrag({
     onWorkflowNodesChange,
     onSelectionChange,
     onSelectionEnd,
+    onNodeClickSelection,
   };
 }

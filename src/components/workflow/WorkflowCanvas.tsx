@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useState } from "react";
 import {
   ReactFlowProvider,
+  type NodeMouseHandler,
   useEdgesState,
   useNodesState,
   useReactFlow,
@@ -252,7 +253,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     agentContextFocusedNodeId,
     agentImageReferencesPinned,
     prepareAgentImageReferenceAttachments,
-    onNodeClick,
+    onNodeClick: onAgentImageReferenceNodeClick,
     toggleAssistantOpen,
     pinAgentImageReferences,
     clearAgentImageReferences,
@@ -685,6 +686,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     onWorkflowNodesChange,
     onSelectionChange,
     onSelectionEnd,
+    onNodeClickSelection,
   } = useSelectionDrag({
     activeImageEditNodeId: activeImageEditModeState.activeNodeId,
     nodesRef,
@@ -970,6 +972,14 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setActiveRedrawNodeId,
   });
 
+  const handleNodeClick = useCallback<NodeMouseHandler<WorkflowCanvasNode>>(
+    (event, node) => {
+      onNodeClickSelection(event, node);
+      onAgentImageReferenceNodeClick(event, node);
+    },
+    [onAgentImageReferenceNodeClick, onNodeClickSelection]
+  );
+
   return (
     <WorkflowRedrawProvider value={redrawContextValue}>
     <div
@@ -1000,7 +1010,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         onConnectEnd={onConnectEnd}
         onSelectionChange={onSelectionChange}
         onSelectionEnd={onSelectionEnd}
-        onNodeClick={onNodeClick}
+        onNodeClick={handleNodeClick}
         onEdgeDoubleClick={onEdgeDoubleClick}
         onNodeDragStart={onNodeDragStart}
         onNodeDrag={onNodeDrag}
