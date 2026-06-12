@@ -23,6 +23,9 @@ import {
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type UIEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Asset, AssetCategory, HistoryCounts, HistoryItem, HistoryMediaType } from "./asset-history-types";
+import type { WorkflowAssetCategory } from "./canvas-core/workflow-asset-snapshot";
+import { WorkflowAssetsPanel } from "./canvas-panels/WorkflowAssetsPanel";
+import type { WorkflowLibraryTab, WorkflowsPanelState } from "./canvas-panels/use-workflows-panel";
 import type { WorkflowModal } from "./workflow-types";
 
 type AssetState = {
@@ -85,8 +88,14 @@ type WorkflowModalsProps = {
   historyState: HistoryState;
   historyActions: HistoryActions;
   workflowActions?: {
-    hasSelectedImage: boolean;
-    onInsertOneClickDetailPage: () => void;
+    workflowState: WorkflowsPanelState;
+    onWorkflowTabChange: (tab: WorkflowLibraryTab) => void;
+    onWorkflowCategoryChange: (category: WorkflowAssetCategory) => void;
+    onWorkflowQueryChange: (query: string) => void;
+    onApplyWorkflowAsset: (asset: Asset) => void | Promise<void>;
+    onToggleWorkflowFavorite: (asset: Asset) => void | Promise<void>;
+    onDeleteWorkflowAsset: (asset: Asset) => void | Promise<void>;
+    onLoadMoreWorkflows: () => void;
   };
 };
 
@@ -998,7 +1007,7 @@ function HistoryPanel({
   return (
     <div
       data-testid="workflow-history-modal"
-      className="mf-modal-panel absolute left-1/2 top-1/2 z-40 flex h-[72vh] max-h-[760px] w-[72vw] max-w-[1120px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#262626] text-zinc-200 shadow-[0_34px_110px_rgba(0,0,0,0.62)] backdrop-blur-xl"
+      className="mf-modal-panel mf-history-panel absolute left-1/2 top-1/2 z-40 flex h-[72vh] max-h-[760px] w-[72vw] max-w-[1120px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#262626] text-zinc-200 shadow-[0_34px_110px_rgba(0,0,0,0.62)] backdrop-blur-xl"
     >
       <header className="flex items-center justify-between px-5 py-4">
         <div className="flex items-center gap-5">
@@ -1084,7 +1093,7 @@ function HistoryPanel({
           <div className="space-y-8">
             {groups.map((group) => (
               <section key={group.date}>
-                <h3 className="mb-3 text-sm font-semibold text-zinc-100">{group.date}</h3>
+                <h3 className="mf-history-date-title mb-3 text-sm font-semibold text-zinc-100">{group.date}</h3>
                 <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${cardWidth}px, ${cardWidth}px))` }}>
                   {group.items.map((item) => {
                     const selected = state.selectedIds.includes(item.id);
@@ -1093,7 +1102,7 @@ function HistoryPanel({
                         key={item.id}
                         data-testid="workflow-history-card"
                         onClick={() => (state.batchMode ? actions.onToggleSelected(item.id) : undefined)}
-                        className={cx("group relative overflow-hidden rounded-lg bg-[#1c1c1d]", state.batchMode ? "cursor-pointer" : "")}
+                        className={cx("mf-history-card group relative overflow-hidden rounded-lg bg-[#1c1c1d]", state.batchMode ? "cursor-pointer" : "")}
                         style={{ width: cardWidth, height: cardHeight }}
                       >
                         <HistoryThumb item={item} />
@@ -1115,18 +1124,18 @@ function HistoryPanel({
                                 event.stopPropagation();
                                 setPendingDeleteItem(item);
                               }}
-                              className="absolute right-2 top-2 z-20 rounded-md bg-black/60 p-1.5 text-zinc-200 opacity-0 transition hover:bg-red-500 focus:opacity-100 group-hover:opacity-100"
+                              className="mf-history-card-delete absolute right-2 top-2 z-20 rounded-md bg-black/60 p-1.5 text-zinc-200 opacity-0 transition hover:bg-red-500 focus:opacity-100 group-hover:opacity-100"
                               aria-label="删除历史"
                             >
                               <Trash2 className="h-4 w-4" />
                             </button>
-                            {item.isSavedToAsset ? <span className="absolute left-2 top-2 z-20 rounded bg-black/62 px-2 py-1 text-[11px] text-[#baff75]">已保存</span> : null}
-                            <div className="absolute inset-0 z-10 hidden items-center justify-center bg-black/52 group-hover:flex" style={{ gap: cardActionGap }}>
+                            {item.isSavedToAsset ? <span className="mf-history-card-badge absolute left-2 top-2 z-20 rounded bg-black/62 px-2 py-1 text-[11px] text-[#baff75]">已保存</span> : null}
+                            <div className="mf-history-card-overlay absolute inset-0 z-10 hidden items-center justify-center bg-black/52 group-hover:flex" style={{ gap: cardActionGap }}>
                               <button
                                 type="button"
                                 data-testid="workflow-history-preview-trigger"
                                 onClick={() => setPreviewItem(item)}
-                                className="whitespace-nowrap rounded-full bg-white font-semibold text-zinc-950 hover:bg-zinc-200"
+                                className="mf-history-card-primary-action whitespace-nowrap rounded-full bg-white font-semibold text-zinc-950 hover:bg-zinc-200"
                                 style={cardActionStyle}
                               >
                                 查看
@@ -1135,7 +1144,7 @@ function HistoryPanel({
                                 type="button"
                                 disabled={item.mediaType !== "image" || item.status !== "success" || !item.url}
                                 onClick={() => actions.onUse(item)}
-                                className="whitespace-nowrap rounded-full bg-black/60 font-semibold text-white ring-1 ring-white/18 hover:bg-black/80 disabled:cursor-not-allowed disabled:text-zinc-500"
+                                className="mf-history-card-secondary-action whitespace-nowrap rounded-full bg-black/60 font-semibold text-white ring-1 ring-white/18 hover:bg-black/80 disabled:cursor-not-allowed disabled:text-zinc-500"
                                 style={cardActionStyle}
                               >
                                 使用
@@ -1143,7 +1152,7 @@ function HistoryPanel({
                             </div>
                           </>
                         )}
-                        {item.durationMs ? <span className="absolute bottom-2 right-2 rounded bg-black/60 px-2 py-1 text-[11px] text-white">{formatDuration(item.durationMs)}</span> : null}
+                        {item.durationMs ? <span className="mf-history-card-duration absolute bottom-2 right-2 rounded bg-black/60 px-2 py-1 text-[11px] text-white">{formatDuration(item.durationMs)}</span> : null}
                       </article>
                     );
                   })}
@@ -1210,55 +1219,6 @@ function PlaceholderModal({ title, onClose }: { title: string; onClose: () => vo
   );
 }
 
-function WorkflowsPanel({
-  onClose,
-  hasSelectedImage,
-  onInsertOneClickDetailPage,
-}: {
-  onClose: () => void;
-  hasSelectedImage: boolean;
-  onInsertOneClickDetailPage: () => void;
-}) {
-  return (
-    <div className="mf-modal-panel absolute left-[116px] top-[14%] z-40 flex max-h-[76vh] w-[640px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#1f2022]/96 text-zinc-200 shadow-[0_30px_90px_rgba(0,0,0,0.55)] backdrop-blur-xl">
-      <header className="flex items-center justify-between border-b border-white/10 px-5 py-4">
-        <div>
-          <h2 className="text-xl font-bold text-white">我的工作流</h2>
-          <p className="mt-1 text-sm text-zinc-500">先把常用画布流程搭好，再保存成你的工作流。</p>
-        </div>
-        <button type="button" onClick={onClose} className="rounded-lg p-2 text-zinc-500 hover:bg-white/8 hover:text-white" aria-label="关闭工作流">
-          <X className="h-5 w-5" />
-        </button>
-      </header>
-
-      <main className="min-h-0 flex-1 overflow-y-auto p-5">
-        <button
-          type="button"
-          onClick={onInsertOneClickDetailPage}
-          className="group grid w-full grid-cols-[56px_minmax(0,1fr)_auto] items-start gap-4 rounded-xl border border-white/10 bg-white/[0.04] p-4 text-left transition hover:border-[#35e9c5]/35 hover:bg-[#35e9c5]/8"
-        >
-          <span className="flex h-14 w-14 items-center justify-center rounded-xl bg-[#35e9c5]/12 text-[#35e9c5]">
-            <FileText className="h-7 w-7" />
-          </span>
-          <span className="min-w-0">
-            <span className="block text-base font-semibold text-white">一键详情页</span>
-            <span className="mt-2 block text-sm leading-6 text-zinc-400">
-              插入“产品白底图 → 总策划 → 统一视觉系统 → 12 屏详情页 prompt / 出图节点”的完整画布骨架。
-            </span>
-            <span className="mt-3 inline-flex items-center gap-2 rounded-lg bg-black/24 px-3 py-1.5 text-xs text-zinc-400">
-              <ImageIcon className="h-3.5 w-3.5" />
-              {hasSelectedImage ? "会使用当前选中的图片节点作为产品图" : "未选中图片时会创建产品图占位节点"}
-            </span>
-          </span>
-          <span className="mt-1 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-white/8 text-zinc-300 transition group-hover:bg-[#35e9c5] group-hover:text-zinc-950">
-            <Plus className="h-5 w-5" />
-          </span>
-        </button>
-      </main>
-    </div>
-  );
-}
-
 export default function WorkflowModals({
   activeModal,
   onClose,
@@ -1289,10 +1249,18 @@ export default function WorkflowModals({
 
   if (activeModal === "workflows" && workflowActions) {
     return (
-      <WorkflowsPanel
+      <WorkflowAssetsPanel
         onClose={onClose}
-        hasSelectedImage={workflowActions.hasSelectedImage}
-        onInsertOneClickDetailPage={workflowActions.onInsertOneClickDetailPage}
+        state={workflowActions.workflowState}
+        actions={{
+          onTabChange: workflowActions.onWorkflowTabChange,
+          onCategoryChange: workflowActions.onWorkflowCategoryChange,
+          onQueryChange: workflowActions.onWorkflowQueryChange,
+          onApplyWorkflowAsset: workflowActions.onApplyWorkflowAsset,
+          onToggleFavorite: workflowActions.onToggleWorkflowFavorite,
+          onDeleteWorkflowAsset: workflowActions.onDeleteWorkflowAsset,
+          onLoadMore: workflowActions.onLoadMoreWorkflows,
+        }}
       />
     );
   }

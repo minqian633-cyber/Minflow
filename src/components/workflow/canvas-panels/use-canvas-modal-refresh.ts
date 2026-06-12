@@ -5,9 +5,10 @@ type UseCanvasModalRefreshOptions = {
   activeModal: WorkflowModal;
   refreshAssets: () => void | Promise<void>;
   refreshHistory: () => void | Promise<void>;
+  refreshWorkflows?: () => void | Promise<void>;
 };
 
-export function useCanvasModalRefresh({ activeModal, refreshAssets, refreshHistory }: UseCanvasModalRefreshOptions) {
+export function useCanvasModalRefresh({ activeModal, refreshAssets, refreshHistory, refreshWorkflows }: UseCanvasModalRefreshOptions) {
   useEffect(() => {
     if (activeModal !== "assets") return;
     void refreshAssets();
@@ -17,4 +18,9 @@ export function useCanvasModalRefresh({ activeModal, refreshAssets, refreshHisto
     if (activeModal !== "history") return;
     void refreshHistory();
   }, [activeModal, refreshHistory]);
+
+  useEffect(() => {
+    if (activeModal !== "workflows" || !refreshWorkflows) return;
+    void refreshWorkflows();
+  }, [activeModal, refreshWorkflows]);
 }

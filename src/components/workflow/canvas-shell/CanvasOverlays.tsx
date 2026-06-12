@@ -6,6 +6,7 @@ import AddNodeMenu, { type AddNodeMenuAction } from "../AddNodeMenu";
 import LeftDock from "../LeftDock";
 import ProjectHome from "../ProjectHome";
 import { AddCanvasAssetsDialog } from "../canvas-panels/AddCanvasAssetsDialog";
+import { CreateWorkflowDialog } from "../canvas-panels/CreateWorkflowDialog";
 import type { ImageContextMenuState } from "../canvas-interactions/use-image-context-menu-actions";
 import type { NodeImagePreviewState } from "../canvas-operations/use-node-image-actions";
 import WorkflowModals, { WorkflowImageLightbox } from "../WorkflowModals";
@@ -31,6 +32,8 @@ type CanvasOverlaysProps = {
   onAddImageNodeAsset: (nodeId: string) => Promise<void> | void;
   assetCreationDialogOpen: boolean;
   assetCreationDialogProps: ComponentProps<typeof AddCanvasAssetsDialog> | null;
+  workflowCreationDialogOpen: boolean;
+  workflowCreationDialogProps: ComponentProps<typeof CreateWorkflowDialog> | null;
   fileInputRef: RefObject<HTMLInputElement | null>;
   onWorkflowImportInputChange: ChangeEventHandler<HTMLInputElement>;
   imageInputRef: RefObject<HTMLInputElement | null>;
@@ -68,6 +71,8 @@ export function CanvasOverlays({
   onAddImageNodeAsset,
   assetCreationDialogOpen,
   assetCreationDialogProps,
+  workflowCreationDialogOpen,
+  workflowCreationDialogProps,
   fileInputRef,
   onWorkflowImportInputChange,
   imageInputRef,
@@ -119,6 +124,9 @@ export function CanvasOverlays({
       ) : null}
       {assetCreationDialogOpen && assetCreationDialogProps ? (
         <AddCanvasAssetsDialog {...assetCreationDialogProps} />
+      ) : null}
+      {workflowCreationDialogOpen && workflowCreationDialogProps ? (
+        <CreateWorkflowDialog {...workflowCreationDialogProps} />
       ) : null}
 
       <div

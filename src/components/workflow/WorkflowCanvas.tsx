@@ -15,8 +15,10 @@ import { useWorkflowDocumentBuilder } from "./canvas-persistence/use-workflow-do
 import { useCanvasProjectActions } from "./canvas-persistence/use-canvas-project-actions";
 import { useCanvasModalRefresh } from "./canvas-panels/use-canvas-modal-refresh";
 import { useAssetsPanel } from "./canvas-panels/use-assets-panel";
+import { useWorkflowsPanel } from "./canvas-panels/use-workflows-panel";
 import { useHistoryPanel } from "./canvas-panels/use-history-panel";
 import { useCanvasAssetHistoryActions } from "./canvas-panels/use-asset-history-actions";
+import { useWorkflowAssetCreationDialog } from "./canvas-panels/use-workflow-asset-creation-dialog";
 import { useCanvasHistoryActions } from "./canvas-state/use-canvas-history-actions";
 import { useCanvasSelectionActions } from "./canvas-state/use-canvas-selection-actions";
 import { useCanvasSnapshotAccessors } from "./canvas-state/use-canvas-snapshot-accessors";
@@ -52,10 +54,10 @@ import { useAddNodeActions } from "./canvas-operations/use-add-node-actions";
 import { useNodeParamActions } from "./canvas-operations/use-node-param-actions";
 import { useWorkflowNodeEventListeners } from "./canvas-operations/use-workflow-node-event-listeners";
 import { useCanvasImageInsertActions } from "./canvas-operations/use-canvas-image-insert-actions";
+import { useWorkflowAssetInsertActions } from "./canvas-operations/use-workflow-asset-insert-actions";
 import { useCodexApiImageGenerationRunner } from "./canvas-operations/use-codex-api-image-generation-runner";
 import { useCodexGeneratedImageInsertActions } from "./canvas-operations/use-codex-generated-image-insert-actions";
 import { useDetailPageGenerationRunner } from "./canvas-operations/use-detail-page-generation-runner";
-import { useDetailPageWorkflowActions } from "./canvas-operations/use-detail-page-workflow-actions";
 import { useCodexImagePlaceholderActions } from "./canvas-operations/use-codex-image-placeholder-actions";
 import { useNodeImageActions, type NodeImagePreviewState } from "./canvas-operations/use-node-image-actions";
 import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated-image-result-commit";
@@ -177,6 +179,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     refreshAssets,
     clearAssetListCache,
   } = useAssetsPanel();
+  const {
+    state: workflowLibraryState,
+    setActiveTab: setWorkflowLibraryTab,
+    setCategory: setWorkflowLibraryCategory,
+    setQuery: setWorkflowLibraryQuery,
+    refreshWorkflows,
+    clearWorkflowListCache,
+    toggleWorkflowFavorite,
+    deleteWorkflowAsset,
+  } = useWorkflowsPanel();
   const {
     state: historyState,
     items: historyItems,
@@ -432,6 +444,20 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     refreshAssets,
     showNotice,
   });
+  const {
+    workflowCreationDialog,
+    workflowCreationDialogProps,
+    openWorkflowAssetCreationDialog,
+  } = useWorkflowAssetCreationDialog({
+    activeCanvasId,
+    activeModal,
+    projectId,
+    selectedGroupId,
+    getCurrentCanvasSnapshot,
+    clearWorkflowListCache,
+    refreshWorkflows,
+    showNotice,
+  });
 
   const stabilizeWorkflowImageNodeSource = useWorkflowImageSourceStabilizer({ nodesRef, setNodes });
 
@@ -450,6 +476,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     stabilizeWorkflowImageNodeSource,
     trackAssetObjectUrl,
   });
+  const { applyWorkflowAssetToCanvas } = useWorkflowAssetInsertActions({
+    activeCanvasId,
+    getCurrentCanvasSnapshot,
+    applyCanvasStateChange,
+    screenToFlowPosition,
+    getNodeSnapInput: getWorkflowNodeSnapInput,
+    setSelectedGroupId,
+    setActiveModal,
+    showNotice,
+  });
 
   useNodeImageActions({
     nodesRef,
@@ -465,6 +501,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     activeModal,
     refreshAssets,
     refreshHistory,
+    refreshWorkflows,
   });
 
   const {
@@ -691,6 +728,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     activeImageEditNodeId: activeImageEditModeState.activeNodeId,
     nodesRef,
     edgesRef,
+    canvasGroupsRef,
     selectionRef,
     onNodesChange,
     applyCanvasSelectionState,
@@ -907,19 +945,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice,
   });
 
-  const { selectedImageNodeForWorkflow, insertOneClickDetailPageWorkflow } = useDetailPageWorkflowActions({
-    nodes,
-    selectedNodeId,
-    selectedNodeIds,
-    createCanvasSnapshotRef,
-    getCurrentCanvasSnapshot,
-    applyCanvasStateChange,
-    screenToFlowPosition,
-    setWorkflowName,
-    setActiveModal,
-    showNotice,
-  });
-
   const agent = useWorkflowAgent({
     projectId,
     workflowName,
@@ -1036,6 +1061,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         onStartGroupDrag={startCanvasGroupDrag}
         onLayoutGroup={layoutGroupNodes}
         onRunGroup={() => showNotice("整组执行入口已预留，本阶段不会执行 AI 逻辑。")}
+        onCreateGroupWorkflow={openWorkflowAssetCreationDialog}
         onRenameGroup={renameCanvasGroup}
         onToggleGroupHidden={toggleCanvasGroupHidden}
         onUngroup={ungroupCanvasGroup}
@@ -1067,6 +1093,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
               }
             : null
         }
+        workflowCreationDialogOpen={Boolean(workflowCreationDialog)}
+        workflowCreationDialogProps={workflowCreationDialogProps}
         fileInputRef={fileInputRef}
         onWorkflowImportInputChange={onWorkflowImportInputChange}
         imageInputRef={imageInputRef}
@@ -1165,8 +1193,16 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
             },
           },
           workflowActions: {
-            hasSelectedImage: Boolean(selectedImageNodeForWorkflow),
-            onInsertOneClickDetailPage: insertOneClickDetailPageWorkflow,
+            workflowState: workflowLibraryState,
+            onWorkflowTabChange: setWorkflowLibraryTab,
+            onWorkflowCategoryChange: setWorkflowLibraryCategory,
+            onWorkflowQueryChange: setWorkflowLibraryQuery,
+            onApplyWorkflowAsset: applyWorkflowAssetToCanvas,
+            onToggleWorkflowFavorite: toggleWorkflowFavorite,
+            onDeleteWorkflowAsset: deleteWorkflowAsset,
+            onLoadMoreWorkflows: () => {
+              void refreshWorkflows({ append: true });
+            },
           },
         }}
         assistantPanelProps={{

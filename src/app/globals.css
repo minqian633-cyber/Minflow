@@ -378,6 +378,260 @@ body {
   box-shadow: var(--mf-panel-shadow) !important;
 }
 
+.mf-workflow-library-card {
+  background: #202225;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #f8fafc;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+}
+
+.mf-workflow-library-card:hover {
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  box-shadow: 0 24px 62px rgba(0, 0, 0, 0.34);
+}
+
+.mf-workflow-poster {
+  color: #f8fafc;
+  background: linear-gradient(155deg, #282c2f 0%, #202426 58%, #17191b 100%);
+}
+
+.mf-workflow-poster-green {
+  background: linear-gradient(155deg, #28322f 0%, #202927 58%, #171b1b 100%);
+}
+
+.mf-workflow-poster-slate {
+  background: linear-gradient(155deg, #2b3035 0%, #23272c 58%, #17191d 100%);
+}
+
+.mf-workflow-poster-meta,
+.mf-workflow-poster-title,
+.mf-workflow-card-title {
+  color: currentColor;
+}
+
+.mf-workflow-poster-meta {
+  color: rgba(248, 250, 252, 0.56);
+}
+
+.mf-workflow-poster-line,
+.mf-workflow-poster-dot-accent {
+  background: #52ffd5;
+}
+
+.mf-workflow-poster-dot-strong {
+  background: rgba(248, 250, 252, 0.72);
+}
+
+.mf-workflow-poster-dot-soft {
+  background: rgba(248, 250, 252, 0.28);
+}
+
+.mf-workflow-card-footer {
+  background: linear-gradient(180deg, rgba(14, 15, 17, 0), rgba(14, 15, 17, 0.94) 32%, rgba(14, 15, 17, 0.98));
+  color: #f8fafc;
+}
+
+.mf-workflow-card-overlay {
+  background: rgba(3, 7, 12, 0.54);
+}
+
+.mf-workflow-card-apply {
+  background: #ffffff;
+  color: #111827;
+}
+
+.mf-workflow-card-apply:hover {
+  background: #e5e7eb;
+}
+
+.mf-workflow-card-delete,
+.mf-workflow-card-favorite,
+.mf-workflow-card-badge {
+  background: rgba(14, 15, 17, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+}
+
+.mf-workflow-card-delete:hover {
+  background: #ef4444;
+  border-color: rgba(248, 113, 113, 0.8);
+  color: #ffffff;
+}
+
+.mf-workflow-card-favorite:hover,
+.mf-workflow-card-badge {
+  background: rgba(20, 22, 25, 0.88);
+}
+
+.mf-workflow-card-favorite-active {
+  background: #52ffd5;
+  border-color: rgba(82, 255, 213, 0.72);
+  color: #062923;
+}
+
+.mf-history-card {
+  background: #1c1c1d;
+}
+
+.mf-history-card-delete {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-library-card {
+  background: #ffffff !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  color: #0f172a !important;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-library-card:hover {
+  border-color: rgba(15, 23, 42, 0.18) !important;
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.12) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-poster {
+  background: linear-gradient(155deg, #ffffff 0%, #f4f7fb 58%, #edf2f7 100%) !important;
+  color: #172033 !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-poster-green {
+  background: linear-gradient(155deg, #ffffff 0%, #effaf6 58%, #e6f4ef 100%) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-poster-slate {
+  background: linear-gradient(155deg, #ffffff 0%, #f5f7fa 58%, #edf2f7 100%) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-poster-meta {
+  color: rgba(71, 85, 105, 0.56) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-poster-line,
+.mf-theme-root[data-theme="light"] .mf-workflow-poster-dot-accent {
+  background: #14b8a6 !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-poster-dot-strong {
+  background: rgba(15, 23, 42, 0.28) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-poster-dot-soft {
+  background: rgba(100, 116, 139, 0.16) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-card-footer {
+  background: rgba(255, 255, 255, 0.9) !important;
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+  color: #111827 !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-card-overlay {
+  background: rgba(248, 250, 252, 0.72) !important;
+  backdrop-filter: blur(1px);
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-card-apply {
+  background: #111827 !important;
+  color: #ffffff !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-card-apply:hover {
+  background: #020617 !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-card-delete,
+.mf-theme-root[data-theme="light"] .mf-workflow-card-favorite,
+.mf-theme-root[data-theme="light"] .mf-workflow-card-badge {
+  background: rgba(255, 255, 255, 0.9) !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  color: #334155 !important;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.12) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-card-delete:hover {
+  background: #fee2e2 !important;
+  border-color: #fecaca !important;
+  color: #b91c1c !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-card-favorite:hover {
+  background: #ffffff !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-workflow-card-favorite-active {
+  background: #ccfbf1 !important;
+  border-color: #99f6e4 !important;
+  color: #0f766e !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-history-panel {
+  background: rgba(255, 255, 255, 0.96) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-history-date-title {
+  color: #334155 !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-history-card {
+  background: #f8fafc !important;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.06);
+}
+
+.mf-theme-root[data-theme="light"] .mf-history-card-delete {
+  background: rgba(255, 255, 255, 0.9) !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  color: #475569 !important;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+}
+
+.mf-theme-root[data-theme="light"] .mf-history-card-delete:hover {
+  background: #fee2e2 !important;
+  border-color: #fecaca !important;
+  color: #b91c1c !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-history-card-overlay {
+  background: rgba(248, 250, 252, 0.68) !important;
+  backdrop-filter: blur(1px);
+}
+
+.mf-theme-root[data-theme="light"] .mf-history-card-primary-action {
+  background: #111827 !important;
+  color: #ffffff !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-history-card-primary-action:hover {
+  background: #020617 !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-history-card-secondary-action {
+  background: rgba(255, 255, 255, 0.9) !important;
+  color: #334155 !important;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.1);
+}
+
+.mf-theme-root[data-theme="light"] .mf-history-card-secondary-action:hover {
+  background: #ffffff !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-history-card-secondary-action:disabled {
+  color: rgba(100, 116, 139, 0.58) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-history-card-badge {
+  background: #ecfdf5 !important;
+  border: 1px solid #a7f3d0;
+  color: #047857 !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-history-card-duration {
+  background: rgba(255, 255, 255, 0.9) !important;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  color: #334155 !important;
+}
+
 .mf-canvas-minimap .react-flow__minimap-svg {
   display: block;
   width: 100% !important;

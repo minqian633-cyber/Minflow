@@ -110,6 +110,11 @@ function normalizeQuery(value?: string) {
   return value?.trim().toLowerCase() ?? "";
 }
 
+function metadataText(metadata: Asset["metadata"], key: string) {
+  const value = metadata?.[key];
+  return typeof value === "string" ? value : "";
+}
+
 function assetMatchesQuery(asset: Asset, query: string) {
   if (!query) return true;
   const haystack = [
@@ -120,6 +125,7 @@ function assetMatchesQuery(asset: Asset, query: string) {
     asset.tags.join(" "),
     typeof asset.metadata?.prompt === "string" ? asset.metadata.prompt : "",
     typeof asset.metadata?.modelName === "string" ? asset.metadata.modelName : "",
+    metadataText(asset.metadata, "categoryLabel"),
   ]
     .filter(Boolean)
     .join(" ")
@@ -297,6 +303,29 @@ const localAssetService = {
           : asset
       )
     );
+  },
+
+  async updateAsset(assetId: string, patch: Partial<Asset>) {
+    const now = new Date().toISOString();
+    let updated: Asset | null = null;
+
+    writeJson(
+      ASSETS_KEY,
+      ensureAssets().map((asset) => {
+        if (asset.id !== assetId) return asset;
+        updated = {
+          ...asset,
+          ...patch,
+          id: asset.id,
+          userId: asset.userId,
+          createdAt: asset.createdAt,
+          updatedAt: now,
+        };
+        return updated;
+      })
+    );
+
+    return updated;
   },
 
   async recordUse(assetId: string, canvasId: string, action: UsageRecord["action"] = "click_use") {
@@ -580,6 +609,18 @@ export const assetService = {
       await apiRequest<{ ok: true }>(`/api/assets/${encodeURIComponent(assetId)}`, { method: "DELETE" });
     } catch {
       await localAssetService.deleteAsset(assetId);
+    }
+  },
+
+  async updateAsset(assetId: string, patch: Partial<Asset>) {
+    try {
+      const response = await apiRequest<{ item: Asset }>(`/api/assets/${encodeURIComponent(assetId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      });
+      return response.item;
+    } catch {
+      return localAssetService.updateAsset(assetId, patch);
     }
   },
 

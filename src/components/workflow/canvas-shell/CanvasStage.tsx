@@ -66,6 +66,7 @@ type CanvasStageProps = {
   onStartGroupDrag: (groupId: string, pointerId: number, clientX: number, clientY: number) => void;
   onLayoutGroup: (groupId: string, mode: CanvasLayoutMode) => void;
   onRunGroup: () => void;
+  onCreateGroupWorkflow: () => void | Promise<void>;
   onRenameGroup: (groupId: string, name: string) => void;
   onToggleGroupHidden: (groupId: string) => void;
   onUngroup: (groupId: string) => void;
@@ -113,6 +114,7 @@ export function CanvasStage({
   onStartGroupDrag,
   onLayoutGroup,
   onRunGroup,
+  onCreateGroupWorkflow,
   onRenameGroup,
   onToggleGroupHidden,
   onUngroup,
@@ -176,6 +178,8 @@ export function CanvasStage({
               }}
             />
           ))}
+        </div>
+        <div className="pointer-events-none absolute left-0 top-0 z-[5000]">
           {!selectionDragActive && selectedGroup && selectedGroupBounds ? (
             <CanvasGroupToolbar
               key={`${selectedGroup.id}-${selectedGroup.name}-${selectedGroup.hidden ? "hidden" : "visible"}`}
@@ -183,12 +187,13 @@ export function CanvasStage({
               bounds={selectedGroupBounds}
               onLayout={(mode) => onLayoutGroup(selectedGroup.id, mode)}
               onRunGroup={onRunGroup}
+              onCreateWorkflow={onCreateGroupWorkflow}
               onRename={(name) => onRenameGroup(selectedGroup.id, name)}
               onToggleHidden={() => onToggleGroupHidden(selectedGroup.id)}
               onUngroup={() => onUngroup(selectedGroup.id)}
             />
           ) : null}
-          {!selectionDragActive && selectedNodesBounds ? (
+          {!selectionDragActive && !selectedGroup && selectedNodesBounds ? (
             <CanvasMultiSelectToolbar
               bounds={selectedNodesBounds}
               onCreateAsset={() => void onCreateSelectionAsset()}

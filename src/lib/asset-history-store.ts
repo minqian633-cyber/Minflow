@@ -179,6 +179,11 @@ function normalizeQuery(value?: string | null) {
   return value?.trim().toLowerCase() ?? "";
 }
 
+function metadataText(metadata: Asset["metadata"], key: string) {
+  const value = metadata?.[key];
+  return typeof value === "string" ? value : "";
+}
+
 function assetMatchesQuery(asset: Asset, query: string) {
   if (!query) return true;
 
@@ -190,6 +195,7 @@ function assetMatchesQuery(asset: Asset, query: string) {
     asset.tags.join(" "),
     typeof asset.metadata?.prompt === "string" ? asset.metadata.prompt : "",
     typeof asset.metadata?.modelName === "string" ? asset.metadata.modelName : "",
+    metadataText(asset.metadata, "categoryLabel"),
   ]
     .filter(Boolean)
     .join(" ")

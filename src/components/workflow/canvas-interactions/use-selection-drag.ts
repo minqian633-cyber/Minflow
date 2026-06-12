@@ -6,7 +6,7 @@ import {
   shouldPreserveSelectionForActiveEditMode,
   shouldRestoreActiveEditSelectionOnEmptySelection,
 } from "../canvas-selection";
-import type { WorkflowCanvasEdge, WorkflowCanvasNode } from "../workflow-types";
+import type { WorkflowCanvasEdge, WorkflowCanvasGroup, WorkflowCanvasNode } from "../workflow-types";
 
 type SelectionScreenRect = {
   left: number;
@@ -44,6 +44,7 @@ type UseSelectionDragOptions = {
   activeImageEditNodeId: string | null;
   nodesRef: MutableRefObject<WorkflowCanvasNode[]>;
   edgesRef: MutableRefObject<WorkflowCanvasEdge[]>;
+  canvasGroupsRef: MutableRefObject<WorkflowCanvasGroup[]>;
   selectionRef: MutableRefObject<CanvasSelectionSnapshot>;
   onNodesChange: (changes: NodeChange<WorkflowCanvasNode>[]) => void;
   applyCanvasSelectionState: (nodeIds: string[], edgeIds: string[]) => void;
@@ -157,6 +158,13 @@ function getEdgeIdsConnectedToSelectedNodes(edges: WorkflowCanvasEdge[], selecte
   return edgeIds;
 }
 
+function findExactCanvasGroupIdForNodeSelection(groups: WorkflowCanvasGroup[], nodeIds: string[]) {
+  if (nodeIds.length < 2) return null;
+
+  const selectedNodeIds = new Set(nodeIds);
+  return groups.find((group) => group.nodeIds.length === selectedNodeIds.size && group.nodeIds.every((nodeId) => selectedNodeIds.has(nodeId)))?.id ?? null;
+}
+
 function areStringArraysEqual(first: readonly string[] | undefined, second: readonly string[] | undefined) {
   if (first === second) return true;
   if (!first || !second || first.length !== second.length) return false;
@@ -172,6 +180,7 @@ export function useSelectionDrag({
   activeImageEditNodeId,
   nodesRef,
   edgesRef,
+  canvasGroupsRef,
   selectionRef,
   onNodesChange,
   applyCanvasSelectionState,
@@ -364,10 +373,11 @@ export function useSelectionDrag({
       setSelectedNodeIds(nextSelection.selectedNodeIds);
       setSelectedEdgeIds(nextSelection.selectedEdgeIds);
       setSelectedNodeId(nextSelection.selectedNodeId);
-      setSelectedGroupId(null);
+      setSelectedGroupId(findExactCanvasGroupIdForNodeSelection(canvasGroupsRef.current, nextSelection.selectedNodeIds));
     },
     [
       activeImageEditNodeId,
+      canvasGroupsRef,
       getPreciseSelectionDragSnapshot,
       selectionRef,
       setSelectedEdgeIds,

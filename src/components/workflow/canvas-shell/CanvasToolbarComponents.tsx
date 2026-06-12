@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useReactFlow, useViewport, ViewportPortal } from "@xyflow/react";
-import { ChevronDown, Download, Eye, EyeOff, FileText, Grid3X3, Layers3, Map, Play, Redo2, Scan, Undo2, Ungroup, WandSparkles } from "lucide-react";
+import { ChevronDown, Download, Eye, EyeOff, FileText, FolderPlus, Grid3X3, Layers3, Map, Play, Redo2, Scan, Undo2, Ungroup, WandSparkles } from "lucide-react";
 import type { CanvasGroupBounds, CanvasLayoutMode } from "../canvas-groups";
 import type { NodeSnapGuide } from "../node-snapping";
 import type { WorkflowCanvasGroup } from "../workflow-types";
@@ -159,16 +160,76 @@ const layoutModeOptions: Array<{ mode: CanvasLayoutMode; label: string }> = [
 
 function CanvasLayoutMenuButton({ onLayout, size = "default" }: { onLayout: (mode: CanvasLayoutMode) => void; size?: "default" | "large" }) {
   const [open, setOpen] = useState(false);
+  const [menuPosition, setMenuPosition] = useState<{ left: number; top: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const isLarge = size === "large";
+  const updateMenuPosition = useCallback(() => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect || typeof window === "undefined") {
+      setMenuPosition(null);
+      return;
+    }
+
+    const menuWidth = 144;
+    setMenuPosition({
+      left: Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - menuWidth - 8)),
+      top: rect.bottom + 8,
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updateMenuPosition();
+
+    window.addEventListener("resize", updateMenuPosition);
+    return () => window.removeEventListener("resize", updateMenuPosition);
+  }, [open, updateMenuPosition]);
+
+  const portalTarget =
+    typeof document === "undefined"
+      ? null
+      : document.querySelector<HTMLElement>(".mf-theme-root") ?? document.body;
+  const menu =
+    open && menuPosition && portalTarget
+      ? createPortal(
+          <div
+            className="mf-canvas-layout-menu nodrag nopan nokey fixed z-[10000] w-36 overflow-hidden rounded-xl border border-white/10 bg-[#242426]/98 p-1.5 text-xs text-zinc-200 shadow-[0_18px_48px_rgba(0,0,0,0.45)] backdrop-blur-xl"
+            style={{ left: menuPosition.left, top: menuPosition.top }}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {layoutModeOptions.map((option) => (
+              <button
+                key={option.mode}
+                type="button"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setOpen(false);
+                  onLayout(option.mode);
+                }}
+                className="mf-canvas-layout-menu-item block w-full rounded-lg px-3 py-2.5 text-left transition hover:bg-white/10 hover:text-white"
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>,
+          portalTarget
+        )
+      : null;
 
   return (
     <div className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onPointerDown={(event) => event.stopPropagation()}
         onClick={(event) => {
           event.stopPropagation();
-          setOpen((current) => !current);
+          setOpen((current) => {
+            if (!current) updateMenuPosition();
+            return !current;
+          });
         }}
         className={`mf-canvas-layout-trigger ${isLarge ? "h-10 px-4 text-sm" : "h-8 px-3"} flex items-center gap-2 rounded-full text-zinc-200 transition hover:bg-white/10 hover:text-white`}
       >
@@ -176,25 +237,7 @@ function CanvasLayoutMenuButton({ onLayout, size = "default" }: { onLayout: (mod
         <span>布局</span>
         <ChevronDown className={`${isLarge ? "h-4 w-4" : "h-3.5 w-3.5"} text-zinc-500`} />
       </button>
-      {open ? (
-        <div className="mf-canvas-layout-menu absolute left-0 top-[calc(100%+8px)] z-50 w-36 overflow-hidden rounded-xl border border-white/10 bg-[#242426]/98 p-1.5 text-xs text-zinc-200 shadow-[0_18px_48px_rgba(0,0,0,0.45)] backdrop-blur-xl">
-          {layoutModeOptions.map((option) => (
-            <button
-              key={option.mode}
-              type="button"
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                setOpen(false);
-                onLayout(option.mode);
-              }}
-              className="mf-canvas-layout-menu-item block w-full rounded-lg px-3 py-2.5 text-left transition hover:bg-white/10 hover:text-white"
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
+      {menu}
     </div>
   );
 }
@@ -217,7 +260,7 @@ function CanvasFloatingToolbar({
   return (
     <div
       className={[
-        "mf-canvas-floating-toolbar nodrag nopan pointer-events-auto absolute z-[1200] flex w-max items-center border border-white/12 bg-[#202123]/96 font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl",
+        "mf-canvas-floating-toolbar nodrag nopan pointer-events-auto absolute z-[5000] flex w-max items-center border border-white/12 bg-[#202123]/96 font-semibold text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl",
         size === "large" ? "gap-2 rounded-[22px] px-4 py-2.5 text-sm" : "gap-1 rounded-[18px] px-3 py-2 text-[13px]",
       ].join(" ")}
       style={{
@@ -380,6 +423,7 @@ export function CanvasGroupToolbar({
   bounds,
   onLayout,
   onRunGroup,
+  onCreateWorkflow,
   onRename,
   onToggleHidden,
   onUngroup,
@@ -388,6 +432,7 @@ export function CanvasGroupToolbar({
   bounds: CanvasGroupBounds;
   onLayout: (mode: CanvasLayoutMode) => void;
   onRunGroup: () => void;
+  onCreateWorkflow: () => void | Promise<void>;
   onRename: (name: string) => void;
   onToggleHidden: () => void;
   onUngroup: () => void;
@@ -407,6 +452,10 @@ export function CanvasGroupToolbar({
       <button type="button" onClick={onRunGroup} className="mf-canvas-group-run-button flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm text-[#67ffd8] transition hover:bg-[#67ffd8]/10 hover:text-[#a7ffe9]">
         <Play className="h-[18px] w-[18px]" />
         <span>整组执行</span>
+      </button>
+      <button type="button" onClick={() => void onCreateWorkflow()} className="mf-canvas-toolbar-button flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm text-zinc-200 transition hover:bg-white/10 hover:text-white">
+        <FolderPlus className="h-[18px] w-[18px]" />
+        <span>创建工作流</span>
       </button>
       <button
         type="button"
