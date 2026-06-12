@@ -164,6 +164,7 @@ export default function AgentComposer({
 }: AgentComposerProps) {
   const [draft, setDraft] = useState("");
   const [skillsOpen, setSkillsOpen] = useState(false);
+  const [selectedSkillCategory, setSelectedSkillCategory] = useState<string | null>(null);
   const [selectedSkill, setSelectedSkill] = useState<ComposerSkill | null>(null);
   const [imageModelOpen, setImageModelOpen] = useState(false);
   const [webSearchEnabled, setWebSearchEnabled] = useState(() => {
@@ -239,6 +240,10 @@ export default function AgentComposer({
 
     return [...templateSkills, ...quickSkills];
   }, [safeQuickActions, safeTemplateActions]);
+  const visibleSkills = useMemo(
+    () => (selectedSkillCategory ? skills.filter((skill) => skill.category === selectedSkillCategory) : skills),
+    [selectedSkillCategory, skills]
+  );
   const isCodexEngine = engine === "codex";
   const imageModelOptions = useMemo(
     () => (isCodexEngine ? apiModelOptions.imageModels : fallbackAgentImageModelOptions),
@@ -362,7 +367,14 @@ export default function AgentComposer({
                 <button
                   key={category}
                   type="button"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] text-zinc-300 transition hover:border-white/18 hover:bg-white/[0.08] hover:text-white"
+                  onClick={() => setSelectedSkillCategory((current) => (current === category ? null : category))}
+                  className={[
+                    "inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition",
+                    selectedSkillCategory === category
+                      ? "border-white/30 bg-white/[0.14] text-white"
+                      : "border-white/10 bg-white/[0.04] text-zinc-300 hover:border-white/18 hover:bg-white/[0.08] hover:text-white",
+                  ].join(" ")}
+                  aria-pressed={selectedSkillCategory === category}
                 >
                   {category === "Video" ? <Box className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
                   {category}
@@ -372,7 +384,7 @@ export default function AgentComposer({
           </div>
 
           <div className="mt-2 max-h-[216px] overflow-y-auto px-2.5 pb-2.5">
-            {skills.map((skill) => (
+            {visibleSkills.map((skill) => (
               <button
                 key={skill.id}
                 type="button"
@@ -392,7 +404,7 @@ export default function AgentComposer({
                 </span>
               </button>
             ))}
-            {skills.length === 0 ? <div className="px-3 py-6 text-center text-xs text-zinc-500">暂无可用 Skills。</div> : null}
+            {visibleSkills.length === 0 ? <div className="px-3 py-6 text-center text-xs text-zinc-500">暂无可用 Skills。</div> : null}
           </div>
         </div>
       ) : null}

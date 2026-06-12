@@ -311,6 +311,26 @@ assertIncludes(
   "Agent image model dropdown updates preserved image settings"
 );
 assertIncludes(
+  composerSource,
+  "const [selectedSkillCategory, setSelectedSkillCategory] = useState<string | null>(null);",
+  "Agent skill category chips track selected category"
+);
+assertIncludes(
+  composerSource,
+  "const visibleSkills = useMemo(",
+  "Agent skill category chips filter visible skills"
+);
+assertIncludes(
+  composerSource,
+  "skills.filter((skill) => skill.category === selectedSkillCategory)",
+  "Agent skill category chips apply category filter"
+);
+assertIncludes(
+  composerSource,
+  "onClick={() => setSelectedSkillCategory((current) => (current === category ? null : category))}",
+  "Agent skill category chips are not inert buttons"
+);
+assertIncludes(
   assistantPanelSource,
   "const [composerImageGenerationSettings, setComposerImageGenerationSettings] = useState<AgentImageGenerationSettings>",
   "AssistantPanel preserves composer image settings across panel close"
