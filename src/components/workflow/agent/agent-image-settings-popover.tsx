@@ -2,13 +2,17 @@
 
 import { ChevronDown, Images, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { WorkflowApiModelOption } from "../api-settings/use-api-settings-model-options";
 import type { AgentImageGenerationSettings } from "./agent-types";
 
 type CompleteAgentImageGenerationSettings = Omit<Required<AgentImageGenerationSettings>, "providerId"> & {
   providerId?: string;
 };
-export type AgentImageModelOption = Pick<WorkflowApiModelOption, "providerId" | "providerName" | "model" | "label">;
+export type AgentImageModelOption = {
+  providerId?: string;
+  providerName?: string;
+  model: string;
+  label: string;
+};
 
 export const DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS: CompleteAgentImageGenerationSettings = {
   model: "gpt-image-2",
@@ -47,6 +51,11 @@ function getRatioIconClass(ratio: string) {
 
 function getRatioLabel(ratio: string) {
   return ratio === "auto" ? "自适应" : ratio;
+}
+
+function isGptImage2Model(model: string) {
+  const normalized = model.trim().toLowerCase().replace(/\s+/g, "-");
+  return normalized === "gpt-image-2" || normalized.startsWith("gpt-image-2-") || normalized.startsWith("gpt-image-2_");
 }
 
 export function getAgentImageModelOptionKey(option: AgentImageModelOption) {
@@ -88,23 +97,17 @@ export function normalizeAgentImageGenerationSettings(
 
 type AgentImageSettingsPopoverProps = {
   value: AgentImageGenerationSettings;
-  modelOptions?: AgentImageModelOption[];
   onChange: (settings: AgentImageGenerationSettings) => void;
 };
 
 export default function AgentImageSettingsPopover({
   value,
-  modelOptions = fallbackAgentImageModelOptions,
   onChange,
 }: AgentImageSettingsPopoverProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const settings = normalizeAgentImageGenerationSettings(value);
-  const selectedModelKey = getAgentImageSettingsModelKey(settings);
-  const selectedImageModelLabel =
-    modelOptions.find((option) => getAgentImageModelOptionKey(option) === selectedModelKey)?.label ??
-    modelOptions.find((option) => option.model === settings.model)?.label ??
-    settings.model;
+  const supportsImageQualityControl = isGptImage2Model(settings.model);
   const qualityLabel = qualityOptions.find((option) => option.value === settings.quality)?.label ?? "中";
   const countLabel = imageCountOptions.find((option) => option.value === settings.multiplier)?.label ?? "1张";
 
@@ -140,7 +143,7 @@ export default function AgentImageSettingsPopover({
         }}
         aria-expanded={open}
         aria-label="出图设置"
-        title={`出图设置：${selectedImageModelLabel} · ${getRatioLabel(settings.aspectRatio)} · ${settings.resolution.toUpperCase()} · ${qualityLabel} · ${countLabel}`}
+        title={`出图设置：${getRatioLabel(settings.aspectRatio)} · ${settings.resolution.toUpperCase()} · ${qualityLabel} · ${countLabel}`}
         className="inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 text-zinc-200 transition hover:bg-white/[0.08] hover:text-white"
       >
         <SlidersHorizontal className="h-3 w-3 text-[#52ffd5]" />
@@ -162,31 +165,6 @@ export default function AgentImageSettingsPopover({
 
           <div className="overflow-y-auto px-3 py-3" style={{ maxHeight: "min(420px, calc(100vh - 120px))" }}>
             <div>
-              <div className="mb-1.5 text-[11px] font-medium text-zinc-400">模型</div>
-              <div className="grid gap-1.5">
-                {modelOptions.map((option) => {
-                  const optionKey = getAgentImageModelOptionKey(option);
-                  const selected = selectedModelKey === optionKey;
-                  return (
-                    <button
-                      key={optionKey}
-                      type="button"
-                      onClick={() => updateSettings({ model: option.model, providerId: option.providerId })}
-                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-xs transition ${
-                        selected
-                          ? "border-white/60 bg-white/12 text-white"
-                          : "border-white/10 bg-white/[0.03] text-zinc-500 hover:bg-white/8 hover:text-zinc-200"
-                      }`}
-                    >
-                      <span className="min-w-0 truncate font-semibold">{option.label}</span>
-                      {selected ? <span className="shrink-0 text-[10px] text-[#52ffd5]">当前</span> : null}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="mt-3">
               <div className="mb-1.5 text-[11px] font-medium text-zinc-400">尺寸</div>
               <div className="grid grid-cols-3 gap-1.5">
                 {resolutions.map((resolution) => (
@@ -229,17 +207,23 @@ export default function AgentImageSettingsPopover({
 
             <div className="mt-3 grid grid-cols-2 gap-3">
               <div>
-                <div className="mb-1.5 text-[11px] font-medium text-zinc-400">质量</div>
-                <div className="grid grid-cols-3 gap-1">
+                <div className={`mb-1.5 text-[11px] font-medium ${supportsImageQualityControl ? "text-zinc-400" : "text-zinc-600"}`}>质量</div>
+                <div className={`grid grid-cols-3 gap-1 ${supportsImageQualityControl ? "" : "opacity-60"}`}>
                   {qualityOptions.map((option) => (
                     <button
                       key={option.value}
                       type="button"
+                      disabled={!supportsImageQualityControl}
+                      title={supportsImageQualityControl ? undefined : "当前模型不使用图像质量参数"}
                       onClick={() => updateSettings({ quality: option.value })}
                       className={`rounded-md border px-2 py-1.5 text-xs font-semibold transition ${
-                        settings.quality === option.value
-                          ? "border-white/60 bg-white/12 text-white"
-                          : "border-white/10 bg-white/[0.03] text-zinc-500 hover:bg-white/8 hover:text-zinc-200"
+                        !supportsImageQualityControl
+                          ? settings.quality === option.value
+                            ? "cursor-not-allowed border-white/15 bg-white/[0.04] text-zinc-500"
+                            : "cursor-not-allowed border-white/8 bg-white/[0.02] text-zinc-600"
+                          : settings.quality === option.value
+                            ? "border-white/60 bg-white/12 text-white"
+                            : "border-white/10 bg-white/[0.03] text-zinc-500 hover:bg-white/8 hover:text-zinc-200"
                       }`}
                     >
                       {option.label}

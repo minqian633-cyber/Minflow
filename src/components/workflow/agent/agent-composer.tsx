@@ -493,7 +493,6 @@ export default function AgentComposer({
             </button>
             <AgentImageSettingsPopover
               value={effectiveImageGenerationSettings}
-              modelOptions={imageModelOptions}
               onChange={updateImageGenerationSettings}
             />
             <button

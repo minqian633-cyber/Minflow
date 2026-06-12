@@ -59,6 +59,7 @@ const messageListSource = read("src/components/workflow/agent/agent-message-list
 const runnerSource = read("src/components/workflow/canvas-operations/use-codex-api-image-generation-runner.ts");
 const assistantPanelSource = read("src/components/workflow/AssistantPanel.tsx");
 const composerSource = read("src/components/workflow/agent/agent-composer.tsx");
+const imageSettingsPopoverSource = read("src/components/workflow/agent/agent-image-settings-popover.tsx");
 const canvasReferencesSource = read("src/components/workflow/canvas-operations/use-canvas-agent-image-references.ts");
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
 
@@ -309,6 +310,36 @@ assertIncludes(
   composerSource,
   "updateImageGenerationSettings((current) => ({ ...current, model: option.model, providerId: option.providerId }))",
   "Agent image model dropdown updates preserved image settings"
+);
+assertNotIncludes(
+  composerSource,
+  "modelOptions={imageModelOptions}",
+  "Agent image settings popover should not duplicate the image model selector"
+);
+assertNotIncludes(
+  imageSettingsPopoverSource,
+  "onClick={() => updateSettings({ model: option.model, providerId: option.providerId })}",
+  "Agent image settings popover should not update image model selection"
+);
+assertIncludes(
+  imageSettingsPopoverSource,
+  "function isGptImage2Model",
+  "Agent image settings popover gates image quality controls like image nodes"
+);
+assertIncludes(
+  imageSettingsPopoverSource,
+  "const supportsImageQualityControl = isGptImage2Model(settings.model);",
+  "Agent image settings popover derives image quality support from selected model"
+);
+assertIncludes(
+  imageSettingsPopoverSource,
+  "disabled={!supportsImageQualityControl}",
+  "Agent image settings popover disables quality controls for non-GPT Image 2 models"
+);
+assertIncludes(
+  imageSettingsPopoverSource,
+  "当前模型不使用图像质量参数",
+  "Agent image settings popover explains disabled quality controls"
 );
 assertIncludes(
   composerSource,
