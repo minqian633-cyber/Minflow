@@ -2347,6 +2347,7 @@ export function useCodexSidecarAgent({
       status: payload.session.status,
       returnedThreadId: Boolean(payload.session.threadId),
     });
+    cursorRef.current = -1;
     startKeyRef.current = `${effectiveProjectId}:${activeSession.id}:${mode}:${payload.session.threadId}`;
     setStatus(payload.session.status === "running" ? "running" : "ready");
     setChat((current) =>
@@ -3058,13 +3059,24 @@ export function useCodexSidecarAgent({
         turnSubmittedRef.current = false;
         const targetMessageId = activeAssistantMessageIdRef.current;
         activeAssistantMessageIdRef.current = null;
+        activeDiagnosticTraceIdRef.current = null;
+        activeDiagnosticStartedAtRef.current = 0;
+        activeApiImageTurnRef.current = null;
         setStatus(snapshotStatus ?? "stopped");
-        setChat((current) => syncActiveSession(current, removeEmptyAssistantMessage(current.messages, targetMessageId)));
+        setChat((current) =>
+          syncActiveSession(
+            current,
+            appendAssistantText(current.messages, "\n\nCodex 这轮已经结束，但没有返回可显示内容。请重新连接后再试。", targetMessageId)
+          )
+        );
       } else if (snapshotStatus === "error") {
         setIsSending(false);
         turnSubmittedRef.current = false;
         const targetMessageId = activeAssistantMessageIdRef.current;
         activeAssistantMessageIdRef.current = null;
+        activeDiagnosticTraceIdRef.current = null;
+        activeDiagnosticStartedAtRef.current = 0;
+        activeApiImageTurnRef.current = null;
         setStatus("error");
         setChat((current) =>
           syncActiveSession(
@@ -3534,6 +3546,7 @@ export function useCodexSidecarAgent({
     activeDiagnosticStartedAtRef.current = 0;
     startKeyRef.current = "";
     autoDetectKeyRef.current = "";
+    cursorRef.current = -1;
     await fetchJson("/api/codex-sidecar/session", {
       method: "DELETE",
       body: JSON.stringify({ projectId: effectiveProjectId }),

@@ -38,6 +38,19 @@ function assertNotMatches(source, pattern, label) {
   }
 }
 
+function assertNotBetween(source, startNeedle, endNeedle, forbiddenNeedle, label) {
+  const startIndex = source.indexOf(startNeedle);
+  const endIndex = startIndex >= 0 ? source.indexOf(endNeedle, startIndex) : -1;
+  if (startIndex === -1 || endIndex === -1 || endIndex <= startIndex) {
+    throw new Error(`${label} boundary is invalid.`);
+  }
+
+  const segment = source.slice(startIndex, endIndex);
+  if (segment.includes(forbiddenNeedle)) {
+    throw new Error(`${label} should not include: ${forbiddenNeedle}`);
+  }
+}
+
 const agentSource = read("src/components/workflow/agent/use-codex-sidecar-agent.ts");
 const runtimeSource = read("src/lib/codex-sidecar/codex-runtime.ts");
 const eventSource = read("src/lib/codex-sidecar/codex-events.ts");
@@ -143,6 +156,26 @@ assertIncludes(agentSource, "client.turn.api_image_missing_reference", "missing 
 assertIncludes(agentSource, "attachments: codexApiImageRequestAttachments", "direct API runner receives attachments");
 assertIncludes(agentSource, "referenceImageIndexes: codexApiImageReferenceIndexes", "direct API runner receives numbered reference indexes");
 assertIncludes(agentSource, "activeApiImageTurnRef.current = null;", "API marker sidecar path disabled");
+assertIncludes(agentSource, "cursorRef.current = -1;\n    startKeyRef.current =", "session start resets event cursor");
+assertIncludes(agentSource, "cursorRef.current = -1;\n    await fetchJson(\"/api/codex-sidecar/session\"", "session stop resets event cursor");
+assertBefore(
+  agentSource,
+  "await primeEventCursor();",
+  'await fetchJson("/api/codex-sidecar/send"',
+  "sidecar event cursor is primed before sending"
+);
+assertIncludes(
+  agentSource,
+  "Codex \u8fd9\u8f6e\u5df2\u7ecf\u7ed3\u675f\uff0c\u4f46\u6ca1\u6709\u8fd4\u56de\u53ef\u663e\u793a\u5185\u5bb9\u3002\u8bf7\u91cd\u65b0\u8fde\u63a5\u540e\u518d\u8bd5\u3002",
+  "settled no-content turn remains visible"
+);
+assertNotBetween(
+  agentSource,
+  "if (payload.events.length === 0 && isSending && turnSubmittedRef.current",
+  "}, [effectiveProjectId, handleEvents, isSending]);",
+  "removeEmptyAssistantMessage(",
+  "settled empty polling branch"
+);
 assertNotIncludes(agentSource, "shouldUseDirectCodexApiTextToImageRequest", "old text-only API fast path");
 assertNotIncludes(agentSource, "client.turn.direct_api_text_to_image", "old direct text-to-image diagnostic");
 assertNotMatches(

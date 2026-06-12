@@ -546,17 +546,20 @@ function shortPath(value: string) {
 }
 
 function extractReferencePath(value: string | null | undefined) {
-  if (!value) return null;
+  return extractReferencePaths(value)[0] ?? null;
+}
+
+function extractReferencePaths(value: string | null | undefined): string[] {
+  if (!value) return [];
   const normalized = stripAnsiCodes(value).replace(/\\/g, "/");
-  const match = normalized.match(/references\/[^\s'",)]+/i);
-  return match ? match[0] : null;
+  return normalized.match(/references\/[^\s'",)]+/gi) ?? [];
 }
 
 function isReferenceReadBlock(block: AgentMessageProcessBlock) {
-  if (block.type === "note") return extractReferencePath(block.text);
-  if (block.type !== "tool") return null;
-  if (block.name.toLowerCase() !== "read" && block.name.toLowerCase() !== "imageview") return null;
-  return extractReferencePath(block.detail || block.result || "");
+  if (block.type === "note") return extractReferencePaths(block.text);
+  if (block.type !== "tool") return [];
+  if (block.name.toLowerCase() !== "read" && block.name.toLowerCase() !== "imageview") return [];
+  return extractReferencePaths(block.detail || block.result || "");
 }
 
 function isInternalCodexLog(text: string) {
@@ -600,7 +603,7 @@ function cleanToolName(name: string) {
   return name || "Tool";
 }
 
-function appendReferenceRow(rows: ProcessDisplayRow[], referenceCounts: Map<string, number>) {
+function appendReferenceRow(rows: ProcessDisplayRow[], referenceCounts: Map<string, number>, sequence: number) {
   if (referenceCounts.size === 0) return;
   const entries = Array.from(referenceCounts.entries());
   const totalReads = entries.reduce((sum, [, count]) => sum + count, 0);
@@ -610,7 +613,7 @@ function appendReferenceRow(rows: ProcessDisplayRow[], referenceCounts: Map<stri
       ? `${shortPath(entries[0][0])}${totalReads > 1 ? ` · 读取 ${totalReads} 次` : ""}`
       : `共读取 ${totalReads} 次`;
   rows.push({
-    id: rows.some((row) => row.id === "reference-images") ? `reference-images-${rows.length}` : "reference-images",
+    id: `reference-images-${sequence}`,
     type: "row",
     status: "done",
     label,
@@ -683,11 +686,13 @@ function buildProcessRows(
   const referenceCounts = new Map<string, number>();
   const seenThinkingText = new Set<string>();
   let referenceInserted = false;
+  let referenceRowSequence = 0;
   let internalLogCount = 0;
   let internalLogInserted = false;
 
   const flushReferences = () => {
-    appendReferenceRow(rows, referenceCounts);
+    appendReferenceRow(rows, referenceCounts, referenceRowSequence);
+    referenceRowSequence += 1;
     referenceCounts.clear();
   };
   const flushInternalLogs = () => {
@@ -696,9 +701,11 @@ function buildProcessRows(
   };
 
   for (const block of blocks) {
-    const referencePath = isReferenceReadBlock(block);
-    if (referencePath) {
-      referenceCounts.set(referencePath, (referenceCounts.get(referencePath) ?? 0) + 1);
+    const referencePaths = isReferenceReadBlock(block);
+    if (referencePaths?.length) {
+      referencePaths.forEach((referencePath) => {
+        referenceCounts.set(referencePath, (referenceCounts.get(referencePath) ?? 0) + 1);
+      });
       referenceInserted = true;
       continue;
     }

@@ -33,6 +33,21 @@ const eventSource = read("src/lib/codex-sidecar/codex-events.ts");
 const agentTypesSource = read("src/lib/workflow-agent/agent-types.ts");
 const chatStoreSource = read("src/lib/codex-sidecar/codex-chat-store.ts");
 
+assertIncludes(messageListSource, "function extractReferencePaths", "reference path list extractor");
+assertIncludes(messageListSource, "if (!value) return [];", "reference path extractor always returns an array");
+assertIncludes(
+  messageListSource,
+  "normalized.match(/references\\/[^\\s'\",)]+/gi) ?? [];",
+  "reference path extractor captures every reference path"
+);
+assertIncludes(messageListSource, "return extractReferencePaths(block.text);", "reference note rows keep all reference paths");
+assertIncludes(
+  messageListSource,
+  'return extractReferencePaths(block.detail || block.result || "");',
+  "reference tool rows keep all reference paths"
+);
+assertIncludes(messageListSource, "referencePaths.forEach((referencePath) =>", "process rows count multiple reference paths");
+assertIncludes(messageListSource, "id: `reference-images-${sequence}`", "reference rows use stable unique ids");
 assertIncludes(messageListSource, 'steps?: Array<{ step: string; status: string }>', "process row plan steps");
 assertIncludes(messageListSource, "function normalizePlanStepStatus", "plan step status normalizer");
 assertIncludes(messageListSource, "function formatPlanStepStatus", "plan step status formatter");
