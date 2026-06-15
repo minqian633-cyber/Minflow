@@ -97,6 +97,9 @@ function resolveProductionDataRoot() {
   const portableFile = process.env.PORTABLE_EXECUTABLE_FILE?.trim();
   if (portableFile) return path.join(path.dirname(portableFile), "data");
 
+  const adjacentDataRoot = path.join(path.dirname(process.execPath), "data");
+  if (fs.existsSync(adjacentDataRoot)) return adjacentDataRoot;
+
   return path.join(app.getPath("userData"), "data");
 }
 

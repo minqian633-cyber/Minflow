@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -15,48 +15,33 @@ function toAbsolute(inputPath) {
   return path.isAbsolute(inputPath) ? inputPath : path.join(repoRoot, inputPath);
 }
 
-async function findPortableExe() {
+async function findUnpackedAppDir() {
   const sourceArg = getArgValue("--source");
   if (sourceArg) {
     const sourcePath = toAbsolute(sourceArg);
     if (!existsSync(sourcePath)) {
-      throw new Error(`Portable exe not found: ${sourcePath}`);
+      throw new Error(`Unpacked app folder not found: ${sourcePath}`);
+    }
+    if (!statSync(sourcePath).isDirectory()) {
+      throw new Error(`Expected an unpacked app folder, not a file: ${sourcePath}`);
+    }
+    if (!existsSync(path.join(sourcePath, "Minflow.exe"))) {
+      throw new Error(`Unpacked app folder is missing Minflow.exe: ${sourcePath}`);
     }
 
     return sourcePath;
   }
 
-  const candidates = [];
-  const roots = ["release", "dist-electron"].map((item) => path.join(repoRoot, item));
+  const candidates = ["release", "dist-electron"]
+    .map((item) => path.join(repoRoot, item, "win-unpacked"))
+    .filter((candidate) => existsSync(path.join(candidate, "Minflow.exe")));
 
-  async function walk(dir) {
-    if (!existsSync(dir)) return;
+  const unpackedCandidate = candidates
+    .sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs)[0];
 
-    const entries = await readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const entryPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        await walk(entryPath);
-        continue;
-      }
+  if (unpackedCandidate) return unpackedCandidate;
 
-      if (entry.isFile() && entry.name.toLowerCase().endsWith(".exe")) {
-        candidates.push(entryPath);
-      }
-    }
-  }
-
-  for (const root of roots) {
-    await walk(root);
-  }
-
-  const portableCandidates = candidates
-    .filter((candidate) => path.basename(candidate).toLowerCase().includes("portable"))
-    .sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs);
-
-  if (portableCandidates[0]) return portableCandidates[0];
-
-  throw new Error("No portable exe found. Run `npm run desktop:dist` first, or pass `--source <exe>`.");
+  throw new Error("No unpacked app folder found. Run `npm run desktop:pack` first, or pass `--source <win-unpacked>`.");
 }
 
 async function assertEmptyProjectsDir(projectsDir) {
@@ -101,12 +86,11 @@ function zipPortableFolder(portableRoot) {
 const portableRoot = toAbsolute(getArgValue("--out") || "Minflow-portable");
 const projectsDir = path.join(portableRoot, "data", "projects");
 const readmePath = path.join(portableRoot, "README-使用说明.txt");
-const exeTargetPath = path.join(portableRoot, "Minflow.exe");
-const exeSourcePath = await findPortableExe();
+const sourceAppDir = await findUnpackedAppDir();
 
 await mkdir(portableRoot, { recursive: true });
 await assertEmptyProjectsDir(projectsDir);
-await copyFile(exeSourcePath, exeTargetPath);
+await cp(sourceAppDir, portableRoot, { recursive: true, force: true });
 
 await writeFile(
   readmePath,
@@ -125,7 +109,7 @@ await writeFile(
 );
 
 console.log(`Portable folder ready: ${portableRoot}`);
-console.log(`Copied exe from: ${exeSourcePath}`);
+console.log(`Copied unpacked app from: ${sourceAppDir}`);
 
 if (args.has("--zip")) {
   const zipPath = zipPortableFolder(portableRoot);

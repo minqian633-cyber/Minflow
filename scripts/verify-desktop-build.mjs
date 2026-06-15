@@ -44,7 +44,7 @@ const standaloneSanitizer = read("scripts/sanitize-next-standalone.mjs");
 assert(existsSync(path.join(repoRoot, "electron", "main.cjs")), "electron/main.cjs is missing.");
 assert(existsSync(path.join(repoRoot, "electron", "preload.cjs")), "electron/preload.cjs is missing.");
 
-for (const scriptName of ["desktop:dev", "desktop:build", "desktop:dist", "desktop:pack", "verify:desktop"]) {
+for (const scriptName of ["desktop:dev", "desktop:build", "desktop:dist", "desktop:pack", "dist:win:folder", "verify:desktop"]) {
   assert(packageJson.scripts?.[scriptName], `package.json script is missing: ${scriptName}`);
 }
 assertIncludes(packageJson.scripts.build, "sanitize-next-standalone.mjs", "build standalone sanitization");
@@ -126,6 +126,8 @@ for (const [label, source] of [
   assertNotIncludes(source, "apiKey:", label);
   assertNotIncludes(source, "token:", label);
 }
+assertIncludes(electronMain, 'path.dirname(process.execPath), "data"', "electron adjacent portable data root");
+assertIncludes(electronMain, "fs.existsSync(adjacentDataRoot)", "electron adjacent data root guard");
 
 for (const [label, source] of [
   ["electron main", electronMain],
@@ -140,6 +142,8 @@ for (const [label, source] of [
 
 assertIncludes(portableScript, "data\", \"projects", "portable empty projects directory");
 assertIncludes(portableScript, "Refusing to package existing project data", "portable data safety guard");
+assertIncludes(portableScript, "win-unpacked", "portable folder package source");
+assertIncludes(portableScript, "Copied unpacked app from", "portable folder package log");
 assertNotIncludes(portableScript, 'path.join(repoRoot, ".minflow-data"', "portable script development data copy");
 assertIncludes(standaloneSanitizer, ".next\", \"standalone", "standalone sanitizer target root");
 assertIncludes(standaloneSanitizer, ".minflow-data", "standalone sanitizer runtime data exclusion");
