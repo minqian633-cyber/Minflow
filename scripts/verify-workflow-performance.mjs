@@ -340,6 +340,7 @@ function createFixtureImageWorkflowNode(index) {
   const assetIndex = index % CANVAS_STRESS_ASSET_COUNT;
   const suffix = String(assetIndex + 1).padStart(2, "0");
   const imageUrl = `/api/asset-media/assets/originals/perf-asset-${suffix}.png`;
+  const thumbnailUrl = `/api/asset-media/assets/thumbnails/perf-asset-${suffix}.png`;
   const imageName = `Perf Image ${index + 1}.png`;
   const artifactId = `artifact-${nodeId}-image-current`;
   const columns = Math.max(1, CANVAS_STRESS_COLUMNS);
@@ -358,6 +359,7 @@ function createFixtureImageWorkflowNode(index) {
       title: `Perf Image ${index + 1}`,
       eyebrow: "Image",
       status: "idle",
+      thumbnailUrl,
       params: {
         prompt: `workflow performance image node ${index + 1}`,
         model: "gpt-image-2",
@@ -399,6 +401,10 @@ function createFixtureImageWorkflowNode(index) {
           mimeType: "image/png",
           width: 640,
           height: 640,
+          metadata: {
+            thumbnailUrl,
+            thumbnailRef: `assets/thumbnails/perf-asset-${suffix}.png`,
+          },
         },
       ],
       history: [],
@@ -1861,6 +1867,7 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
           imageElementDelta: action.domDelta?.imageElementDelta ?? null,
           visibleImageElementDelta: action.domDelta?.visibleImageElementDelta ?? null,
           originalImageElementDelta: action.domDelta?.originalImageElementDelta ?? null,
+          thumbnailImageElementDelta: action.domDelta?.thumbnailImageElementDelta ?? null,
           backgroundImageElementDelta: action.domDelta?.backgroundImageElementDelta ?? null,
           skipped: action.skipped,
           skipReason: action.skipReason,
@@ -1875,11 +1882,13 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
       closedVisibleNodes: canvasStress.closedAgent?.beforeStats?.visibleRenderedNodeCount ?? null,
       closedImageElements: canvasStress.closedAgent?.beforeStats?.imageElementCount ?? null,
       closedOriginalImageElements: canvasStress.closedAgent?.beforeStats?.imageSourceCounts?.original ?? null,
+      closedThumbnailImageElements: canvasStress.closedAgent?.beforeStats?.imageSourceCounts?.thumbnail ?? null,
       closedBackgroundImageElements: canvasStress.closedAgent?.beforeStats?.backgroundImageElementCount ?? null,
       openRenderedNodes: canvasStress.openAgent?.beforeStats?.allRenderedNodeCount ?? null,
       openVisibleNodes: canvasStress.openAgent?.beforeStats?.visibleRenderedNodeCount ?? null,
       openImageElements: canvasStress.openAgent?.beforeStats?.imageElementCount ?? null,
       openOriginalImageElements: canvasStress.openAgent?.beforeStats?.imageSourceCounts?.original ?? null,
+      openThumbnailImageElements: canvasStress.openAgent?.beforeStats?.imageSourceCounts?.thumbnail ?? null,
       openBackgroundImageElements: canvasStress.openAgent?.beforeStats?.backgroundImageElementCount ?? null,
       agentOpenMs: canvasStress.agentOpenMs,
       initialCanvasReady: canvasStress.initialCanvasReady?.ok ?? null,
@@ -1892,6 +1901,35 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
         name: action?.name ?? "missing-action",
         error: action?.error ?? "missing-action",
       })),
+    });
+  }
+
+  const closedOriginalImageElements = canvasStress?.closedAgent?.beforeStats?.imageSourceCounts?.original ?? 0;
+  const closedThumbnailImageElements = canvasStress?.closedAgent?.beforeStats?.imageSourceCounts?.thumbnail ?? 0;
+  const openOriginalImageElements = canvasStress?.openAgent?.beforeStats?.imageSourceCounts?.original ?? 0;
+  const openThumbnailImageElements = canvasStress?.openAgent?.beforeStats?.imageSourceCounts?.thumbnail ?? 0;
+  if (
+    canvasStress &&
+    closedThumbnailImageElements > 0 &&
+    openThumbnailImageElements > 0 &&
+    closedOriginalImageElements === 0 &&
+    openOriginalImageElements === 0
+  ) {
+    recorder.pass("canvas-ui:node-thumbnail-display", {
+      closedThumbnailImageElements,
+      closedOriginalImageElements,
+      openThumbnailImageElements,
+      openOriginalImageElements,
+    });
+  } else {
+    recorder.fail("canvas-ui:node-thumbnail-display", {
+      hasCanvasStress: Boolean(canvasStress),
+      closedThumbnailImageElements,
+      closedOriginalImageElements,
+      openThumbnailImageElements,
+      openOriginalImageElements,
+      closedImageSamples: canvasStress?.closedAgent?.beforeStats?.imageSamples ?? null,
+      openImageSamples: canvasStress?.openAgent?.beforeStats?.imageSamples ?? null,
     });
   }
 

@@ -94,6 +94,41 @@ function LazyWorkflowImage({
   );
 }
 
+function readImageDisplayString(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function readNestedImageDisplayString(value: unknown, path: readonly string[]) {
+  let current = value;
+  for (const key of path) {
+    if (!current || typeof current !== "object") return undefined;
+    current = (current as Record<string, unknown>)[key];
+  }
+  return readImageDisplayString(current);
+}
+
+function isStableWorkflowThumbnailUrl(candidate?: string, source?: string) {
+  if (!candidate || candidate === source) return false;
+  if (candidate.startsWith("blob:") || candidate.startsWith("data:")) return false;
+  const pathname = candidate.replace(/^https?:\/\/[^/]+/i, "");
+  return (
+    (pathname.startsWith("/api/asset-media/") || pathname.startsWith("/api/history-media/")) &&
+    pathname.includes("/thumbnails/")
+  );
+}
+
+function getWorkflowNodeDisplayImageUrl(data: WorkflowCanvasNode["data"], sourceImageUrl?: string) {
+  const thumbnailUrl =
+    readImageDisplayString(data.thumbnailUrl) ??
+    readNestedImageDisplayString(data, ["asset", "thumbnailUrl"]);
+  return isStableWorkflowThumbnailUrl(thumbnailUrl, sourceImageUrl) ? thumbnailUrl : sourceImageUrl;
+}
+
+function getWorkflowArtifactDisplayImageUrl(artifact: WorkflowArtifact & { url: string }) {
+  const thumbnailUrl = readNestedImageDisplayString(artifact.metadata, ["thumbnailUrl"]);
+  return thumbnailUrl && isStableWorkflowThumbnailUrl(thumbnailUrl, artifact.url) ? thumbnailUrl : artifact.url;
+}
+
 function getAspectRatioValue(aspectRatio?: string) {
   const match = aspectRatio?.match(/^\s*(\d+)\s*:\s*(\d+)\s*$/);
   if (!match) return 1;
@@ -331,6 +366,7 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
   const textParams = data.kind === "text" ? (data.params as WorkflowTextParams) : null;
   const imageParams = data.kind === "image" ? (data.params as WorkflowImageParams) : null;
   const sourceImageUrl = imageParams?.sourceImageUrl;
+  const displayImageUrl = data.kind === "image" ? getWorkflowNodeDisplayImageUrl(data, sourceImageUrl) : undefined;
   const sourceImageName = imageParams?.sourceImageName;
   const hasImageReference = data.references?.some((reference) => reference.sourceNodeKind === "image") ?? false;
   const isLongImageStitchNode = data.kind === "image" && data.workflowRole === DETAIL_PAGE_STITCH_WORKFLOW_ROLE;
@@ -903,7 +939,7 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                             isPrimaryArtifact ? "ring-2 ring-[#52ffd5]/80" : "",
                           ].join(" ")}
                         >
-                          <LazyWorkflowImage src={artifact.url} alt={artifact.label || data.title} />
+                          <LazyWorkflowImage src={getWorkflowArtifactDisplayImageUrl(artifact)} alt={artifact.label || data.title} />
                           {isPrimaryArtifact ? (
                             <button
                               type="button"
@@ -938,7 +974,7 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                     })}
                   </div>
                 ) : (
-                  <LazyWorkflowImage src={sourceImageUrl} alt={sourceImageName || data.title} className="rounded-[17px] bg-zinc-950/70" />
+                  <LazyWorkflowImage src={displayImageUrl ?? sourceImageUrl} alt={sourceImageName || data.title} className="rounded-[17px] bg-zinc-950/70" />
                 )}
                 {!isImageBatchExpanded ? (
                   <button
@@ -953,7 +989,7 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                 ) : null}
               </>
             ) : (
-              <LazyWorkflowImage src={sourceImageUrl} alt={sourceImageName || data.title} className="rounded-[17px] bg-zinc-950/70" />
+              <LazyWorkflowImage src={displayImageUrl ?? sourceImageUrl} alt={sourceImageName || data.title} className="rounded-[17px] bg-zinc-950/70" />
             )}
             {isRedrawActive && imageFrameSize && sourceImageWidth && sourceImageHeight && imageParams ? (
               <ImageRedrawOverlay
