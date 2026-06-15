@@ -99,6 +99,7 @@ import { useCanvasRuntimeRefs, useCanvasRuntimeRefSync } from "./canvas-shell/us
 import { useCanvasShellUiActions } from "./canvas-shell/use-canvas-shell-ui-actions";
 import { useCanvasViewPreferences } from "./canvas-shell/use-canvas-view-preferences";
 import { useCanvasViewportActions } from "./canvas-shell/use-canvas-viewport-actions";
+import { useCanvasInteractionMode } from "./canvas-shell/use-canvas-interaction-mode";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
 import { useWorkflowAgent } from "./agent/use-workflow-agent";
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsTab } from "@/lib/api-settings-defaults";
@@ -215,6 +216,12 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   const [projectHomeOpen, setProjectHomeOpen] = useState(false);
   const [activeStudioSidebarItem, setActiveStudioSidebarItem] = useState<CanvasStudioSidebarItemId>("canvas");
   const { notice, showNotice } = useCanvasNotice();
+  const {
+    viewportInteractionActive,
+    startViewportInteraction,
+    continueViewportInteraction,
+    stopViewportInteraction,
+  } = useCanvasInteractionMode();
   const {
     canvasRootRef, workflowIdRef, pendingCodexReferenceNodeIdsRef, codexGenerationBeforeSnapshotByPlaceholderRef,
     nodesRef, edgesRef, canvasGroupsRef, canvasAssetRefsRef,
@@ -1323,6 +1330,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
 
   const assistantPanelProps = assistantOpen ? openAssistantPanelProps : closedAssistantPanelProps;
   const overlaySelectedNode = nodeDragActive ? null : selectedNode;
+  const canvasInteractionActive = viewportInteractionActive || nodeDragActive || selectionDragActive;
 
   return (
     <WorkflowRedrawProvider value={redrawContextValue}>
@@ -1332,6 +1340,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       data-theme={theme}
       data-multi-node-selected={selectedNodeIds.length > 1 ? "true" : undefined}
       data-selection-drag-active={selectionDragActive ? "true" : undefined}
+      data-canvas-interacting={canvasInteractionActive ? "true" : undefined}
       className="mf-theme-root mf-workflow-canvas fixed inset-0 z-[100] overflow-hidden bg-black text-white"
       onDragOver={onCanvasDragOver}
       onDrop={onCanvasDrop}
@@ -1359,6 +1368,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         onNodeDragStart={onNodeDragStart}
         onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
+        onMoveStart={startViewportInteraction}
+        onMove={continueViewportInteraction}
+        onMoveEnd={stopViewportInteraction}
         onDragOver={onCanvasDragOver}
         onDrop={onCanvasDrop}
         onPaneClick={handlePaneClick}

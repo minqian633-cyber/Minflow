@@ -1211,6 +1211,17 @@ function diffCanvasDomStats(after, before) {
   };
 }
 
+async function readCanvasInteractionMode(page) {
+  return page.evaluate(() => document.querySelector('[data-testid="workflow-canvas-root"]')?.getAttribute("data-canvas-interacting") === "true");
+}
+
+async function addCanvasInteractionModeSample(page, samples, phase) {
+  samples.push({
+    phase,
+    active: await readCanvasInteractionMode(page),
+  });
+}
+
 async function measureCanvasInteraction(page, name, action, readNetworkSnapshot) {
   const beforeNetwork = readNetworkSnapshot();
   const beforeDomStats = await collectCanvasDomStats(page);
@@ -1223,6 +1234,7 @@ async function measureCanvasInteraction(page, name, action, readNetworkSnapshot)
     const actionDetails = (await action(markPhase)) || {};
     await markPhase("measure:post-action-wait");
     await page.waitForTimeout(250);
+    const interactionModeAfterSettled = await readCanvasInteractionMode(page);
     const frameProbe = await endCanvasFrameProbe(page);
     const afterNetwork = readNetworkSnapshot();
     const afterDomStats = await collectCanvasDomStats(page);
@@ -1236,6 +1248,7 @@ async function measureCanvasInteraction(page, name, action, readNetworkSnapshot)
       domBefore: beforeDomStats,
       domAfter: afterDomStats,
       domDelta: diffCanvasDomStats(afterDomStats, beforeDomStats),
+      interactionModeAfterSettled,
       ...actionDetails,
     };
   } catch (error) {
@@ -1252,6 +1265,7 @@ async function measureCanvasInteraction(page, name, action, readNetworkSnapshot)
       domBefore: beforeDomStats,
       domAfter: afterDomStats,
       domDelta: afterDomStats ? diffCanvasDomStats(afterDomStats, beforeDomStats) : null,
+      interactionModeAfterSettled: await readCanvasInteractionMode(page).catch(() => null),
     };
   }
 }
@@ -1265,6 +1279,7 @@ async function runCanvasInteractionSuite(page, label, readNetworkSnapshot) {
     page,
     `${label}:pan`,
     async (markPhase) => {
+      const interactionModeSamples = [];
       const start = await pickCanvasPanePoint(page);
       const paneBox = await pane.boundingBox();
       if (!paneBox) throw new Error("react-flow pane is not measurable");
@@ -1279,12 +1294,13 @@ async function runCanvasInteractionSuite(page, label, readNetworkSnapshot) {
       await markPhase("pan:move");
       for (let step = 1; step <= 12; step += 1) {
         await page.mouse.move(start.x + ((end.x - start.x) * step) / 12, start.y + ((end.y - start.y) * step) / 12);
+        if (step === 6) await addCanvasInteractionModeSample(page, interactionModeSamples, "pan:move");
       }
       await markPhase("pan:stop");
       await page.mouse.up();
       await markPhase("pan:post-stop");
 
-      return { start, end };
+      return { start, end, interactionModeSamples };
     },
     readNetworkSnapshot
   );
@@ -1293,16 +1309,19 @@ async function runCanvasInteractionSuite(page, label, readNetworkSnapshot) {
     page,
     `${label}:zoom`,
     async (markPhase) => {
+      const interactionModeSamples = [];
       const point = await pickCanvasPanePoint(page);
       await page.mouse.move(point.x, point.y);
       await markPhase("zoom:first-wheel");
       await page.mouse.wheel(0, -520);
+      await addCanvasInteractionModeSample(page, interactionModeSamples, "zoom:first-wheel");
       await markPhase("zoom:between-wheels");
       await page.waitForTimeout(80);
       await markPhase("zoom:second-wheel");
       await page.mouse.wheel(0, 360);
+      await addCanvasInteractionModeSample(page, interactionModeSamples, "zoom:second-wheel");
       await markPhase("zoom:post-wheel");
-      return { point };
+      return { point, interactionModeSamples };
     },
     readNetworkSnapshot
   );
@@ -1311,6 +1330,7 @@ async function runCanvasInteractionSuite(page, label, readNetworkSnapshot) {
     page,
     `${label}:drag-node`,
     async (markPhase) => {
+      const interactionModeSamples = [];
       const start = await pickVisibleCanvasNodePoint(page);
       if (!start) {
         return { skipped: true, skipReason: "no-visible-canvas-node" };
@@ -1327,12 +1347,13 @@ async function runCanvasInteractionSuite(page, label, readNetworkSnapshot) {
       await markPhase("drag:move");
       for (let step = 1; step <= 12; step += 1) {
         await page.mouse.move(start.x + ((end.x - start.x) * step) / 12, start.y + ((end.y - start.y) * step) / 12);
+        if (step === 6) await addCanvasInteractionModeSample(page, interactionModeSamples, "drag:move");
       }
       await markPhase("drag:stop");
       await page.mouse.up();
       await markPhase("drag:post-stop");
 
-      return { start, end, nodeId: start.nodeId };
+      return { start, end, nodeId: start.nodeId, interactionModeSamples };
     },
     readNetworkSnapshot
   );
@@ -1869,6 +1890,9 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
           originalImageElementDelta: action.domDelta?.originalImageElementDelta ?? null,
           thumbnailImageElementDelta: action.domDelta?.thumbnailImageElementDelta ?? null,
           backgroundImageElementDelta: action.domDelta?.backgroundImageElementDelta ?? null,
+          interactionModeActivated: Boolean(action.interactionModeSamples?.some((sample) => sample.active)),
+          interactionModeAfterSettled: action.interactionModeAfterSettled ?? null,
+          interactionModeSamples: action.interactionModeSamples ?? null,
           skipped: action.skipped,
           skipReason: action.skipReason,
           error: action.error,
@@ -1930,6 +1954,27 @@ async function runBrowserVerificationFromMain(baseUrl, apiSummary, recorder) {
       openOriginalImageElements,
       closedImageSamples: canvasStress?.closedAgent?.beforeStats?.imageSamples ?? null,
       openImageSamples: canvasStress?.openAgent?.beforeStats?.imageSamples ?? null,
+    });
+  }
+
+  const canvasInteractionModeActions = requiredCanvasActions.filter((action) => action && !action.skipped);
+  const failedInteractionModeActions = canvasInteractionModeActions.filter(
+    (action) => !action.interactionModeSamples?.some((sample) => sample.active) || action.interactionModeAfterSettled !== false
+  );
+  if (canvasStress && canvasInteractionModeActions.length > 0 && failedInteractionModeActions.length === 0) {
+    recorder.pass("canvas-ui:interaction-mode", {
+      checkedActions: canvasInteractionModeActions.map((action) => action.name),
+      activatedActions: canvasInteractionModeActions.filter((action) => action.interactionModeSamples?.some((sample) => sample.active)).length,
+    });
+  } else {
+    recorder.fail("canvas-ui:interaction-mode", {
+      hasCanvasStress: Boolean(canvasStress),
+      checkedActions: canvasInteractionModeActions.map((action) => action.name),
+      failedActions: failedInteractionModeActions.map((action) => ({
+        name: action.name,
+        samples: action.interactionModeSamples ?? null,
+        afterSettled: action.interactionModeAfterSettled ?? null,
+      })),
     });
   }
 
