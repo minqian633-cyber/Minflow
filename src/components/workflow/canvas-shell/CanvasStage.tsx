@@ -12,7 +12,7 @@ import {
   type ReactFlowProps,
   type Viewport,
 } from "@xyflow/react";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import { memo, type PointerEvent as ReactPointerEvent } from "react";
 import type { CanvasGroupBounds, CanvasLayoutMode } from "../canvas-groups";
 import type { NodeSnapGuide } from "../node-snapping";
 import type { WorkflowCanvasEdge, WorkflowCanvasGroup, WorkflowCanvasNode } from "../workflow-types";
@@ -76,7 +76,11 @@ type CanvasStageProps = {
   onLayoutSelection: (mode: CanvasLayoutMode) => void;
 };
 
-export function CanvasStage({
+const workflowFitViewOptions = { padding: 0.25 };
+const workflowProOptions = { hideAttribution: true };
+const workflowMultiSelectionKeyCode = ["Control", "Meta", "Shift"];
+
+function CanvasStageComponent({
   nodes,
   edges,
   nodeTypes,
@@ -149,16 +153,16 @@ export function CanvasStage({
         onDrop={onDrop}
         onPaneClick={onPaneClick}
         defaultViewport={defaultViewport}
-        fitViewOptions={{ padding: 0.25 }}
+        fitViewOptions={workflowFitViewOptions}
         minZoom={CANVAS_MIN_ZOOM}
         maxZoom={CANVAS_MAX_ZOOM}
         onlyRenderVisibleElements
         zoomOnDoubleClick={false}
         panOnScroll
         selectionKeyCode="Control"
-        multiSelectionKeyCode={["Control", "Meta", "Shift"]}
+        multiSelectionKeyCode={workflowMultiSelectionKeyCode}
         selectionMode={SelectionMode.Partial}
-        proOptions={{ hideAttribution: true }}
+        proOptions={workflowProOptions}
         className="h-full w-full workflow-canvas"
       >
       <ViewportPortal>
@@ -219,3 +223,5 @@ export function CanvasStage({
     </div>
   );
 }
+
+export const CanvasStage = memo(CanvasStageComponent);

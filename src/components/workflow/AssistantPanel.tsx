@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Bot,
@@ -917,7 +917,7 @@ function AgentSessionHistoryDrawer({
   );
 }
 
-export default function AssistantPanel({
+function AssistantPanel({
   open,
   onToggle,
   projectId,
@@ -1319,3 +1319,12 @@ export default function AssistantPanel({
     </aside>
   );
 }
+
+function areAssistantPanelPropsEqual(previous: AssistantPanelProps, next: AssistantPanelProps) {
+  if (!previous.open && !next.open) {
+    return previous.onToggle === next.onToggle && previous.projectId === next.projectId;
+  }
+  return false;
+}
+
+export default memo(AssistantPanel, areAssistantPanelPropsEqual);

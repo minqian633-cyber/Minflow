@@ -20,7 +20,7 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type UIEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type UIEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Asset, AssetCategory, HistoryCounts, HistoryItem, HistoryMediaType } from "./asset-history-types";
 import type { WorkflowAssetCategory } from "./canvas-core/workflow-asset-snapshot";
@@ -1219,7 +1219,7 @@ function PlaceholderModal({ title, onClose }: { title: string; onClose: () => vo
   );
 }
 
-export default function WorkflowModals({
+function WorkflowModals({
   activeModal,
   onClose,
   assetState,
@@ -1271,3 +1271,12 @@ export default function WorkflowModals({
 
   return null;
 }
+
+function areWorkflowModalsPropsEqual(previous: WorkflowModalsProps, next: WorkflowModalsProps) {
+  if (!previous.activeModal && !next.activeModal) {
+    return previous.onClose === next.onClose;
+  }
+  return false;
+}
+
+export default memo(WorkflowModals, areWorkflowModalsPropsEqual);

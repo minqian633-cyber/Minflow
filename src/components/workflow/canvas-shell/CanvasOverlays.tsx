@@ -1,6 +1,6 @@
 "use client";
 
-import type { ChangeEventHandler, ComponentProps, RefObject } from "react";
+import { memo, type ChangeEventHandler, type ComponentProps, type RefObject } from "react";
 import AssistantPanel from "../AssistantPanel";
 import AddNodeMenu, { type AddNodeMenuAction } from "../AddNodeMenu";
 import LeftDock from "../LeftDock";
@@ -63,7 +63,7 @@ type CanvasOverlaysProps = {
   onCloseProjectHome: () => void;
 };
 
-export function CanvasOverlays({
+function CanvasOverlaysComponent({
   imageContextMenu,
   imageContextMenuNode,
   onToggleImageNodeHighlight,
@@ -179,3 +179,64 @@ export function CanvasOverlays({
     </>
   );
 }
+
+function areWorkflowModalsPropsEqual(
+  previous: CanvasOverlaysProps["workflowModalsProps"],
+  next: CanvasOverlaysProps["workflowModalsProps"]
+) {
+  if (!previous.activeModal && !next.activeModal) return previous.onClose === next.onClose;
+  return previous === next;
+}
+
+function areAssistantPanelPropsEqual(
+  previous: CanvasOverlaysProps["assistantPanelProps"],
+  next: CanvasOverlaysProps["assistantPanelProps"]
+) {
+  if (!previous.open && !next.open) {
+    return previous.onToggle === next.onToggle && previous.projectId === next.projectId;
+  }
+  return previous === next;
+}
+
+function areCanvasOverlaysPropsEqual(previous: CanvasOverlaysProps, next: CanvasOverlaysProps) {
+  return (
+    previous.imageContextMenu === next.imageContextMenu &&
+    previous.imageContextMenuNode === next.imageContextMenuNode &&
+    previous.onToggleImageNodeHighlight === next.onToggleImageNodeHighlight &&
+    previous.onSendImageNodeToCanvas === next.onSendImageNodeToCanvas &&
+    previous.onAddImageNodeAsset === next.onAddImageNodeAsset &&
+    previous.assetCreationDialogOpen === next.assetCreationDialogOpen &&
+    previous.assetCreationDialogProps === next.assetCreationDialogProps &&
+    previous.workflowCreationDialogOpen === next.workflowCreationDialogOpen &&
+    previous.workflowCreationDialogProps === next.workflowCreationDialogProps &&
+    previous.fileInputRef === next.fileInputRef &&
+    previous.onWorkflowImportInputChange === next.onWorkflowImportInputChange &&
+    previous.imageInputRef === next.imageInputRef &&
+    previous.onImageInputChange === next.onImageInputChange &&
+    previous.topBarProps === next.topBarProps &&
+    previous.leftDockProps === next.leftDockProps &&
+    previous.studioSidebarProps === next.studioSidebarProps &&
+    previous.controlsProps === next.controlsProps &&
+    previous.nodesCount === next.nodesCount &&
+    previous.addMenuPosition === next.addMenuPosition &&
+    previous.referenceMenu === next.referenceMenu &&
+    previous.onAddNodeAtScreenPoint === next.onAddNodeAtScreenPoint &&
+    previous.selectionDragActive === next.selectionDragActive &&
+    previous.nodeDragActive === next.nodeDragActive &&
+    previous.hasMultipleSelectedNodes === next.hasMultipleSelectedNodes &&
+    previous.selectedNode === next.selectedNode &&
+    previous.activeRedrawNodeId === next.activeRedrawNodeId &&
+    previous.activeExpandNodeId === next.activeExpandNodeId &&
+    previous.activeCropNodeId === next.activeCropNodeId &&
+    previous.promptPanelProps === next.promptPanelProps &&
+    previous.notice === next.notice &&
+    previous.nodeImagePreview === next.nodeImagePreview &&
+    previous.onCloseNodeImagePreview === next.onCloseNodeImagePreview &&
+    previous.projectHomeOpen === next.projectHomeOpen &&
+    previous.onCloseProjectHome === next.onCloseProjectHome &&
+    areWorkflowModalsPropsEqual(previous.workflowModalsProps, next.workflowModalsProps) &&
+    areAssistantPanelPropsEqual(previous.assistantPanelProps, next.assistantPanelProps)
+  );
+}
+
+export const CanvasOverlays = memo(CanvasOverlaysComponent, areCanvasOverlaysPropsEqual);

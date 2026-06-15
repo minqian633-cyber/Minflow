@@ -1005,6 +1005,325 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [onAgentImageReferenceNodeClick, onNodeClickSelection]
   );
 
+  const handleRunGroup = useCallback(() => {
+    showNotice("整组执行入口已预留，本阶段不会执行 AI 逻辑。");
+  }, [showNotice]);
+
+  const handleBatchDownloadSelection = useCallback(() => {
+    showNotice("批量下载入口已预留，本阶段不会写入文件。");
+  }, [showNotice]);
+
+  const handleAddImageNodeAsset = useCallback(
+    (nodeId: string) => {
+      setImageContextMenu(null);
+      void openCanvasAssetCreationDialog([nodeId]);
+    },
+    [openCanvasAssetCreationDialog]
+  );
+
+  const handleConfirmCanvasAssetCreation = useCallback(() => {
+    void confirmCanvasAssetCreation();
+  }, [confirmCanvasAssetCreation]);
+
+  const handleLoadMoreAssets = useCallback(() => {
+    void refreshAssets({ append: true });
+  }, [refreshAssets]);
+
+  const handleLoadMoreHistory = useCallback(() => {
+    void refreshHistory({ append: true });
+  }, [refreshHistory]);
+
+  const handleLoadMoreWorkflows = useCallback(() => {
+    void refreshWorkflows({ append: true });
+  }, [refreshWorkflows]);
+
+  const handleCloseProjectHome = useCallback(() => {
+    setProjectHomeOpen(false);
+  }, []);
+
+  const handleCodexSubmitImageReferences = useCallback((nodeIds: string[]) => {
+    pendingCodexReferenceNodeIdsRef.current = nodeIds;
+  }, [pendingCodexReferenceNodeIdsRef]);
+
+  const assetCreationDialogProps = useMemo(
+    () =>
+      assetCreationStats
+        ? {
+            group: assetCreationGroup,
+            stats: assetCreationStats,
+            saving: assetCreationSaving,
+            onGroupChange: setAssetCreationGroup,
+            onClose: closeCanvasAssetCreationDialog,
+            onConfirm: handleConfirmCanvasAssetCreation,
+          }
+        : null,
+    [
+      assetCreationGroup,
+      assetCreationSaving,
+      assetCreationStats,
+      closeCanvasAssetCreationDialog,
+      handleConfirmCanvasAssetCreation,
+      setAssetCreationGroup,
+    ]
+  );
+
+  const topBarProps = useMemo(
+    () => ({
+      workflowName,
+      lastSavedAt,
+      onNameChange: setWorkflowName,
+      onToggleAssistant: toggleAssistantOpen,
+      onOpenProjects: openProjectHomePanel,
+      onCreateProject: createNewProjectFromCanvas,
+      onDeleteProject: deleteCurrentProject,
+      canDeleteProject: Boolean(projectId),
+      apiSettingsOpen,
+      onCloseApiSettings: closeApiSettings,
+    }),
+    [
+      apiSettingsOpen,
+      closeApiSettings,
+      createNewProjectFromCanvas,
+      deleteCurrentProject,
+      lastSavedAt,
+      openProjectHomePanel,
+      projectId,
+      setWorkflowName,
+      toggleAssistantOpen,
+      workflowName,
+    ]
+  );
+
+  const leftDockProps = useMemo(
+    () => ({
+      activeModal,
+      onAddClick: openAddNodeMenu,
+      onOpenModal: toggleWorkflowModal,
+    }),
+    [activeModal, openAddNodeMenu, toggleWorkflowModal]
+  );
+
+  const studioSidebarProps = useMemo(
+    () => ({
+      theme,
+      activeItem: activeStudioSidebarItem,
+      onToggleTheme: toggleTheme,
+      onSelectItem: selectStudioSidebarItem,
+    }),
+    [activeStudioSidebarItem, selectStudioSidebarItem, theme, toggleTheme]
+  );
+
+  const controlsProps = useMemo(
+    () => ({
+      edgeFlowEnabled,
+      minimapVisible,
+      canUndo: canvasHistory.undoStack.length > 0,
+      canRedo: canvasHistory.redoStack.length > 0,
+      undoShortcutLabel: historyShortcutLabels.undo,
+      redoShortcutLabel: historyShortcutLabels.redo,
+      onToggleEdgeFlow: toggleEdgeFlow,
+      onToggleMinimap: toggleMinimap,
+      onUndo: undoCanvasAction,
+      onRedo: redoCanvasAction,
+    }),
+    [
+      canvasHistory.redoStack.length,
+      canvasHistory.undoStack.length,
+      edgeFlowEnabled,
+      historyShortcutLabels.redo,
+      historyShortcutLabels.undo,
+      minimapVisible,
+      redoCanvasAction,
+      toggleEdgeFlow,
+      toggleMinimap,
+      undoCanvasAction,
+    ]
+  );
+
+  const promptPanelProps = useMemo(
+    () => ({
+      onUpdateParams: updateSelectedNodeParams,
+      onRunCheck: runWorkflowCheck,
+      onPickImage: openSelectedImagePicker,
+      onRemoveReference: removeSelectedNodeReference,
+      onUpdatePromptHeight: updateSelectedImagePromptBoxHeight,
+    }),
+    [
+      openSelectedImagePicker,
+      removeSelectedNodeReference,
+      runWorkflowCheck,
+      updateSelectedImagePromptBoxHeight,
+      updateSelectedNodeParams,
+    ]
+  );
+
+  const assetActions = useMemo(
+    () => ({
+      onCategoryChange: setAssetCategory,
+      onQueryChange: setAssetQuery,
+      onUse: useAssetOnCanvas,
+      onDelete: deleteAsset,
+      onUpload: uploadAsset,
+      onDragStart: startAssetDrag,
+      onLoadMore: handleLoadMoreAssets,
+    }),
+    [
+      deleteAsset,
+      handleLoadMoreAssets,
+      setAssetCategory,
+      setAssetQuery,
+      startAssetDrag,
+      uploadAsset,
+      useAssetOnCanvas,
+    ]
+  );
+
+  const historyActions = useMemo(
+    () => ({
+      onMediaTypeChange: setHistoryMediaType,
+      onZoomChange: setHistoryZoomLevel,
+      onSortChange: setHistorySort,
+      onToggleBatchMode: toggleHistoryBatchMode,
+      onSelectAll: selectAllVisibleHistory,
+      onInvertSelected: invertVisibleHistorySelection,
+      onToggleSelected: toggleHistorySelected,
+      onClearSelected: clearSelectedHistory,
+      onUse: useHistoryItemOnCanvas,
+      onDelete: deleteHistoryItem,
+      onBatchDelete: batchDeleteHistory,
+      onBatchDownload: batchDownloadHistory,
+      onSaveToAsset: saveHistoryItemToAsset,
+      onBatchSaveToAssets: batchSaveHistoryToAssets,
+      onLoadMore: handleLoadMoreHistory,
+    }),
+    [
+      batchDeleteHistory,
+      batchDownloadHistory,
+      batchSaveHistoryToAssets,
+      clearSelectedHistory,
+      deleteHistoryItem,
+      handleLoadMoreHistory,
+      invertVisibleHistorySelection,
+      saveHistoryItemToAsset,
+      selectAllVisibleHistory,
+      setHistoryMediaType,
+      setHistorySort,
+      setHistoryZoomLevel,
+      toggleHistoryBatchMode,
+      toggleHistorySelected,
+      useHistoryItemOnCanvas,
+    ]
+  );
+
+  const workflowActions = useMemo(
+    () => ({
+      workflowState: workflowLibraryState,
+      onWorkflowTabChange: setWorkflowLibraryTab,
+      onWorkflowCategoryChange: setWorkflowLibraryCategory,
+      onWorkflowQueryChange: setWorkflowLibraryQuery,
+      onApplyWorkflowAsset: applyWorkflowAssetToCanvas,
+      onToggleWorkflowFavorite: toggleWorkflowFavorite,
+      onDeleteWorkflowAsset: deleteWorkflowAsset,
+      onLoadMoreWorkflows: handleLoadMoreWorkflows,
+    }),
+    [
+      applyWorkflowAssetToCanvas,
+      deleteWorkflowAsset,
+      handleLoadMoreWorkflows,
+      setWorkflowLibraryCategory,
+      setWorkflowLibraryQuery,
+      setWorkflowLibraryTab,
+      toggleWorkflowFavorite,
+      workflowLibraryState,
+    ]
+  );
+
+  const workflowModalsProps = useMemo(
+    () => ({
+      activeModal,
+      onClose: closeActiveModal,
+      assetState,
+      assetActions,
+      historyState,
+      historyActions,
+      workflowActions,
+    }),
+    [activeModal, assetActions, assetState, closeActiveModal, historyActions, historyState, workflowActions]
+  );
+
+  const openAssistantPanelProps = useMemo(
+    () => ({
+      open: true,
+      onToggle: toggleAssistantOpen,
+      projectId,
+      agent,
+      imageReferences: agentImageReferences,
+      implicitImageReferences: selectedAgentImageReferences,
+      onCodexSubmitImageReferences: handleCodexSubmitImageReferences,
+      onCodexImageGenerationStarted: createCodexGeneratingImagePlaceholder,
+      onCodexImageGenerated: insertCodexGeneratedImageToCanvas,
+      onCodexApiImageRequest: runCodexApiImageGeneration,
+      onImageAttachmentClick: focusAgentImageAttachmentOnCanvas,
+      onEditWithImageReferences: pinAgentImageReferences,
+      onClearImageReferences: clearAgentImageReferences,
+      onRemoveImageReference: removeAgentImageReference,
+      onPrepareImageReferenceAttachments: prepareAgentImageReferenceAttachments,
+    }),
+    [
+      agent,
+      agentImageReferences,
+      clearAgentImageReferences,
+      createCodexGeneratingImagePlaceholder,
+      focusAgentImageAttachmentOnCanvas,
+      handleCodexSubmitImageReferences,
+      insertCodexGeneratedImageToCanvas,
+      pinAgentImageReferences,
+      prepareAgentImageReferenceAttachments,
+      projectId,
+      removeAgentImageReference,
+      runCodexApiImageGeneration,
+      selectedAgentImageReferences,
+      toggleAssistantOpen,
+    ]
+  );
+
+  const closedAssistantPanelProps = useMemo(
+    () => ({
+      open: false,
+      onToggle: toggleAssistantOpen,
+      projectId,
+      agent,
+      imageReferences: [],
+      implicitImageReferences: [],
+      onCodexSubmitImageReferences: handleCodexSubmitImageReferences,
+      onCodexImageGenerationStarted: createCodexGeneratingImagePlaceholder,
+      onCodexImageGenerated: insertCodexGeneratedImageToCanvas,
+      onCodexApiImageRequest: runCodexApiImageGeneration,
+      onImageAttachmentClick: focusAgentImageAttachmentOnCanvas,
+      onEditWithImageReferences: pinAgentImageReferences,
+      onClearImageReferences: clearAgentImageReferences,
+      onRemoveImageReference: removeAgentImageReference,
+      onPrepareImageReferenceAttachments: prepareAgentImageReferenceAttachments,
+    }),
+    [
+      clearAgentImageReferences,
+      agent,
+      createCodexGeneratingImagePlaceholder,
+      focusAgentImageAttachmentOnCanvas,
+      handleCodexSubmitImageReferences,
+      insertCodexGeneratedImageToCanvas,
+      pinAgentImageReferences,
+      prepareAgentImageReferenceAttachments,
+      projectId,
+      removeAgentImageReference,
+      runCodexApiImageGeneration,
+      toggleAssistantOpen,
+    ]
+  );
+
+  const assistantPanelProps = assistantOpen ? openAssistantPanelProps : closedAssistantPanelProps;
+  const overlaySelectedNode = nodeDragActive ? null : selectedNode;
+
   return (
     <WorkflowRedrawProvider value={redrawContextValue}>
     <div
@@ -1060,14 +1379,14 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         onSelectGroup={selectCanvasGroup}
         onStartGroupDrag={startCanvasGroupDrag}
         onLayoutGroup={layoutGroupNodes}
-        onRunGroup={() => showNotice("整组执行入口已预留，本阶段不会执行 AI 逻辑。")}
+        onRunGroup={handleRunGroup}
         onCreateGroupWorkflow={openWorkflowAssetCreationDialog}
         onRenameGroup={renameCanvasGroup}
         onToggleGroupHidden={toggleCanvasGroupHidden}
         onUngroup={ungroupCanvasGroup}
         onCreateSelectionAsset={openCanvasAssetCreationDialog}
         onCreateSelectionGroup={createGroupFromSelection}
-        onBatchDownloadSelection={() => showNotice("批量下载入口已预留，本阶段不会写入文件。")}
+        onBatchDownloadSelection={handleBatchDownloadSelection}
         onLayoutSelection={layoutSelectedNodes}
       />
 
@@ -1076,64 +1395,19 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         imageContextMenuNode={imageContextMenuNode}
         onToggleImageNodeHighlight={toggleImageNodeHighlight}
         onSendImageNodeToCanvas={sendImageNodeToCanvas}
-        onAddImageNodeAsset={(nodeId) => {
-          setImageContextMenu(null);
-          void openCanvasAssetCreationDialog([nodeId]);
-        }}
+        onAddImageNodeAsset={handleAddImageNodeAsset}
         assetCreationDialogOpen={Boolean(assetCreationDialog)}
-        assetCreationDialogProps={
-          assetCreationStats
-            ? {
-                group: assetCreationGroup,
-                stats: assetCreationStats,
-                saving: assetCreationSaving,
-                onGroupChange: setAssetCreationGroup,
-                onClose: closeCanvasAssetCreationDialog,
-                onConfirm: () => void confirmCanvasAssetCreation(),
-              }
-            : null
-        }
+        assetCreationDialogProps={assetCreationDialogProps}
         workflowCreationDialogOpen={Boolean(workflowCreationDialog)}
         workflowCreationDialogProps={workflowCreationDialogProps}
         fileInputRef={fileInputRef}
         onWorkflowImportInputChange={onWorkflowImportInputChange}
         imageInputRef={imageInputRef}
         onImageInputChange={onImageInputChange}
-        topBarProps={{
-          workflowName,
-          lastSavedAt,
-          onNameChange: setWorkflowName,
-          onToggleAssistant: toggleAssistantOpen,
-          onOpenProjects: openProjectHomePanel,
-          onCreateProject: createNewProjectFromCanvas,
-          onDeleteProject: deleteCurrentProject,
-          canDeleteProject: Boolean(projectId),
-          apiSettingsOpen,
-          onCloseApiSettings: closeApiSettings,
-        }}
-        leftDockProps={{
-          activeModal,
-          onAddClick: openAddNodeMenu,
-          onOpenModal: toggleWorkflowModal,
-        }}
-        studioSidebarProps={{
-          theme,
-          activeItem: activeStudioSidebarItem,
-          onToggleTheme: toggleTheme,
-          onSelectItem: selectStudioSidebarItem,
-        }}
-        controlsProps={{
-          edgeFlowEnabled,
-          minimapVisible,
-          canUndo: canvasHistory.undoStack.length > 0,
-          canRedo: canvasHistory.redoStack.length > 0,
-          undoShortcutLabel: historyShortcutLabels.undo,
-          redoShortcutLabel: historyShortcutLabels.redo,
-          onToggleEdgeFlow: toggleEdgeFlow,
-          onToggleMinimap: toggleMinimap,
-          onUndo: undoCanvasAction,
-          onRedo: redoCanvasAction,
-        }}
+        topBarProps={topBarProps}
+        leftDockProps={leftDockProps}
+        studioSidebarProps={studioSidebarProps}
+        controlsProps={controlsProps}
         nodesCount={nodes.length}
         addMenuPosition={addMenuPosition}
         referenceMenu={referenceMenu}
@@ -1141,89 +1415,18 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         selectionDragActive={selectionDragActive}
         nodeDragActive={nodeDragActive}
         hasMultipleSelectedNodes={selectedNodeIds.length > 1}
-        selectedNode={selectedNode}
+        selectedNode={overlaySelectedNode}
         activeRedrawNodeId={activeRedrawNodeId}
         activeExpandNodeId={activeExpandNodeId}
         activeCropNodeId={activeCropNodeId}
-        promptPanelProps={{
-          onUpdateParams: updateSelectedNodeParams,
-          onRunCheck: runWorkflowCheck,
-          onPickImage: openSelectedImagePicker,
-          onRemoveReference: removeSelectedNodeReference,
-          onUpdatePromptHeight: updateSelectedImagePromptBoxHeight,
-        }}
+        promptPanelProps={promptPanelProps}
         notice={notice}
         nodeImagePreview={nodeImagePreview}
         onCloseNodeImagePreview={closeNodeImagePreview}
         projectHomeOpen={projectHomeOpen}
-        onCloseProjectHome={() => setProjectHomeOpen(false)}
-        workflowModalsProps={{
-          activeModal,
-          onClose: closeActiveModal,
-          assetState,
-          assetActions: {
-            onCategoryChange: setAssetCategory,
-            onQueryChange: setAssetQuery,
-            onUse: useAssetOnCanvas,
-            onDelete: deleteAsset,
-            onUpload: uploadAsset,
-            onDragStart: startAssetDrag,
-            onLoadMore: () => {
-              void refreshAssets({ append: true });
-            },
-          },
-          historyState,
-          historyActions: {
-            onMediaTypeChange: setHistoryMediaType,
-            onZoomChange: setHistoryZoomLevel,
-            onSortChange: setHistorySort,
-            onToggleBatchMode: toggleHistoryBatchMode,
-            onSelectAll: selectAllVisibleHistory,
-            onInvertSelected: invertVisibleHistorySelection,
-            onToggleSelected: toggleHistorySelected,
-            onClearSelected: clearSelectedHistory,
-            onUse: useHistoryItemOnCanvas,
-            onDelete: deleteHistoryItem,
-            onBatchDelete: batchDeleteHistory,
-            onBatchDownload: batchDownloadHistory,
-            onSaveToAsset: saveHistoryItemToAsset,
-            onBatchSaveToAssets: batchSaveHistoryToAssets,
-            onLoadMore: () => {
-              void refreshHistory({ append: true });
-            },
-          },
-          workflowActions: {
-            workflowState: workflowLibraryState,
-            onWorkflowTabChange: setWorkflowLibraryTab,
-            onWorkflowCategoryChange: setWorkflowLibraryCategory,
-            onWorkflowQueryChange: setWorkflowLibraryQuery,
-            onApplyWorkflowAsset: applyWorkflowAssetToCanvas,
-            onToggleWorkflowFavorite: toggleWorkflowFavorite,
-            onDeleteWorkflowAsset: deleteWorkflowAsset,
-            onLoadMoreWorkflows: () => {
-              void refreshWorkflows({ append: true });
-            },
-          },
-        }}
-        assistantPanelProps={{
-          open: assistantOpen,
-          onToggle: toggleAssistantOpen,
-          projectId,
-          agent,
-          imageReferences: agentImageReferences,
-          implicitImageReferences: selectedAgentImageReferences,
-          onCodexSubmitImageReferences: (nodeIds) => {
-            pendingCodexReferenceNodeIdsRef.current = nodeIds;
-          },
-          onCodexImageGenerationStarted: createCodexGeneratingImagePlaceholder,
-          onCodexImageGenerated: insertCodexGeneratedImageToCanvas,
-          onCodexApiImageRequest: runCodexApiImageGeneration,
-          onImageAttachmentClick: focusAgentImageAttachmentOnCanvas,
-          onEditWithImageReferences: pinAgentImageReferences,
-          onClearImageReferences: clearAgentImageReferences,
-          onRemoveImageReference: removeAgentImageReference,
-          onPrepareImageReferenceAttachments: prepareAgentImageReferenceAttachments,
-        }}
+        onCloseProjectHome={handleCloseProjectHome}
+        workflowModalsProps={workflowModalsProps}
+        assistantPanelProps={assistantPanelProps}
       />
     </div>
     </WorkflowRedrawProvider>
