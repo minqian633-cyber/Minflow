@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const CANVAS_INTERACTION_RESTORE_DELAY_MS = 120;
-const CANVAS_INTERACTION_MOVE_IDLE_DELAY_MS = 180;
+const CANVAS_INTERACTION_MOVE_IDLE_DELAY_MS = 100;
 
 type CanvasViewportInteractionEvent = MouseEvent | TouchEvent | WheelEvent | null;
 
@@ -15,6 +15,12 @@ function isActiveViewportInteractionEvent(event?: CanvasViewportInteractionEvent
   if (!event) return false;
   if (event.type === "mousemove" && "buttons" in event) return event.buttons > 0;
   return true;
+}
+
+function isPointerDragViewportInteractionEvent(event?: CanvasViewportInteractionEvent) {
+  if (!event || isWheelViewportInteractionEvent(event)) return false;
+  if ("touches" in event) return event.touches.length > 0;
+  return "buttons" in event && event.buttons > 0;
 }
 
 export function useCanvasInteractionMode() {
@@ -54,13 +60,12 @@ export function useCanvasInteractionMode() {
   const startViewportInteraction = useCallback(
     (event?: CanvasViewportInteractionEvent) => {
       if (!isActiveViewportInteractionEvent(event)) return;
-      if (isWheelViewportInteractionEvent(event)) {
-        activateViewportInteraction();
-        scheduleViewportInteractionRestore(CANVAS_INTERACTION_MOVE_IDLE_DELAY_MS);
-        return;
-      }
-      clearRestoreTimer();
       activateViewportInteraction();
+      if (isPointerDragViewportInteractionEvent(event)) {
+        clearRestoreTimer();
+      } else {
+        scheduleViewportInteractionRestore(CANVAS_INTERACTION_MOVE_IDLE_DELAY_MS);
+      }
     },
     [activateViewportInteraction, clearRestoreTimer, scheduleViewportInteractionRestore]
   );
