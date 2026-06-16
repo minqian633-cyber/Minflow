@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +16,7 @@ const DEFAULT_HISTORY_PATH = `/api/canvases/${DEFAULT_HISTORY_CANVAS_ID}/history
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const scriptPath = fileURLToPath(import.meta.url);
 const fixtureMode = process.argv.includes("--fixture") || process.env.MINFLOW_VERIFY_WORKFLOW_FIXTURE === "1";
+const standaloneFixtureMode = hasArg("--standalone") || process.env.MINFLOW_VERIFY_WORKFLOW_STANDALONE === "1";
 const minimapVisibleOverride = getOptionalBooleanArg("--minimap-visible", "MINFLOW_VERIFY_MINIMAP_VISIBLE");
 const CANVAS_STRESS_IMAGE_NODE_COUNT = readPositiveIntegerEnv("MINFLOW_VERIFY_CANVAS_IMAGE_NODE_COUNT", 80);
 const CANVAS_STRESS_ASSET_COUNT = Math.max(12, Math.min(CANVAS_STRESS_IMAGE_NODE_COUNT, 120));
@@ -148,6 +149,15 @@ function spawnCommand(command, args, options = {}) {
     ...options,
     shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(command),
   });
+}
+
+function assertInsideDirectory(root, targetPath) {
+  const resolvedRoot = path.resolve(root);
+  const resolvedTarget = path.resolve(targetPath);
+  if (resolvedTarget !== resolvedRoot && !resolvedTarget.startsWith(`${resolvedRoot}${path.sep}`)) {
+    throw new Error(`Refusing to write outside ${resolvedRoot}: ${resolvedTarget}`);
+  }
+  return resolvedTarget;
 }
 
 function hasLocalPlaywright() {
@@ -461,6 +471,47 @@ function startFixtureServer(port, dataRoot, fixtureImageRoot) {
   });
 }
 
+async function ensureStandaloneRuntimeAssets() {
+  const standaloneRoot = path.join(appRoot, ".next", "standalone");
+  const standaloneServerPath = path.join(standaloneRoot, "server.js");
+  const nextStaticSource = path.join(appRoot, ".next", "static");
+  const nextStaticTarget = assertInsideDirectory(standaloneRoot, path.join(standaloneRoot, ".next", "static"));
+  const copied = [];
+
+  if (!existsSync(standaloneServerPath)) {
+    throw new Error("Missing .next/standalone/server.js. Run `npm run build` before standalone workflow verification.");
+  }
+  if (!existsSync(nextStaticSource)) {
+    throw new Error("Missing .next/static. Run `npm run build` before standalone workflow verification.");
+  }
+
+  await mkdir(path.dirname(nextStaticTarget), { recursive: true });
+  await cp(nextStaticSource, nextStaticTarget, { recursive: true, force: true });
+  copied.push(".next/static");
+
+  return { standaloneRoot, standaloneServerPath, copied };
+}
+
+function startStandaloneFixtureServer(port, dataRoot, fixtureImageRoot, standaloneRuntime) {
+  return spawnCommand(process.execPath, [standaloneRuntime.standaloneServerPath], {
+    cwd: standaloneRuntime.standaloneRoot,
+    env: {
+      ...process.env,
+      NEXT_TELEMETRY_DISABLED: "1",
+      NODE_ENV: "production",
+      HOSTNAME: "127.0.0.1",
+      PORT: String(port),
+      MINFLOW_ASSET_HISTORY_ROOT: dataRoot,
+      MINFLOW_PROJECT_STORE_DIR: path.join(dataRoot, "projects"),
+      MINFLOW_IMAGE_ROOT: fixtureImageRoot,
+      MINFLOW_HISTORY_MEDIA_ROOT: fixtureImageRoot,
+      MINFLOW_ASSET_MEDIA_ROOT: fixtureImageRoot,
+    },
+    stdio: "pipe",
+    windowsHide: true,
+  });
+}
+
 function collectChildLogs(child) {
   const lines = [];
   const collect = (chunk) => {
@@ -486,17 +537,21 @@ async function waitForFixtureServer(fixtureBaseUrl, getServerLog, timeoutMs = 90
       const assetsPayload = assetsResponse.ok ? await assetsResponse.json() : null;
       const historyResponse = await fetch(`${fixtureBaseUrl}/api/canvases/canvas_001/history?mediaType=image&sort=desc&limit=1`);
       const historyPayload = historyResponse.ok ? await historyResponse.json() : null;
+      const projectResponse = await fetch(`${fixtureBaseUrl}/api/canvas-projects/${DEFAULT_WORKFLOW_PROJECT_ID}`);
+      const projectPayload = projectResponse.ok ? await projectResponse.json() : null;
       if (
         assetsResponse.status < 500 &&
         assetsPayload?.total === CANVAS_STRESS_ASSET_COUNT &&
         historyResponse.status < 500 &&
-        historyPayload?.total === 36
+        historyPayload?.total === 36 &&
+        projectResponse.status < 500 &&
+        projectPayload?.document?.nodes?.length === CANVAS_STRESS_IMAGE_NODE_COUNT
       ) {
         return;
       }
       lastError = `assets=${assetsResponse.status}/${assetsPayload?.total ?? "unknown"} history=${historyResponse.status}/${
         historyPayload?.total ?? "unknown"
-      }`;
+      } project=${projectResponse.status}/${projectPayload?.document?.nodes?.length ?? "unknown"}`;
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
     }
@@ -517,12 +572,21 @@ async function runFixtureMode() {
   const fixtureImageRoot = path.join(tempRoot, "images");
   const port = await findFreePort();
   const fixtureBaseUrl = `http://127.0.0.1:${port}`;
+  let standaloneRuntime = null;
   let server = null;
 
   try {
     await writeFixtureStore(dataRoot, fixtureImageRoot);
     await writeFixtureProject(dataRoot);
-    server = startFixtureServer(port, dataRoot, fixtureImageRoot);
+    if (standaloneFixtureMode) {
+      standaloneRuntime = await ensureStandaloneRuntimeAssets();
+      if (standaloneRuntime.copied.length > 0) {
+        console.log(`Prepared standalone runtime assets: ${standaloneRuntime.copied.join(", ")}`);
+      }
+    }
+    server = standaloneFixtureMode
+      ? startStandaloneFixtureServer(port, dataRoot, fixtureImageRoot, standaloneRuntime)
+      : startFixtureServer(port, dataRoot, fixtureImageRoot);
     const getServerLog = collectChildLogs(server);
     await waitForFixtureServer(fixtureBaseUrl, getServerLog);
 
@@ -538,6 +602,7 @@ async function runFixtureMode() {
         MINFLOW_VERIFY_WORKFLOW_PROJECT_ID: DEFAULT_WORKFLOW_PROJECT_ID,
         MINFLOW_VERIFY_WORKFLOW_PATH: getWorkflowProjectPath(DEFAULT_WORKFLOW_PROJECT_ID),
         MINFLOW_VERIFY_WORKFLOW_FIXTURE: "0",
+        MINFLOW_VERIFY_WORKFLOW_STANDALONE: "0",
         ...(typeof minimapVisibleOverride === "boolean" ? { MINFLOW_VERIFY_MINIMAP_VISIBLE: String(minimapVisibleOverride) } : {}),
       },
       stdio: "inherit",
