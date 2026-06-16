@@ -5,7 +5,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const CANVAS_INTERACTION_RESTORE_DELAY_MS = 120;
 const CANVAS_INTERACTION_MOVE_IDLE_DELAY_MS = 180;
 
-type CanvasViewportInteractionEvent = MouseEvent | TouchEvent | null;
+type CanvasViewportInteractionEvent = MouseEvent | TouchEvent | WheelEvent | null;
+
+function isWheelViewportInteractionEvent(event?: CanvasViewportInteractionEvent): event is WheelEvent {
+  return event?.type === "wheel";
+}
 
 function isActiveViewportInteractionEvent(event?: CanvasViewportInteractionEvent) {
   if (!event) return false;
@@ -50,10 +54,15 @@ export function useCanvasInteractionMode() {
   const startViewportInteraction = useCallback(
     (event?: CanvasViewportInteractionEvent) => {
       if (!isActiveViewportInteractionEvent(event)) return;
+      if (isWheelViewportInteractionEvent(event)) {
+        activateViewportInteraction();
+        scheduleViewportInteractionRestore(CANVAS_INTERACTION_MOVE_IDLE_DELAY_MS);
+        return;
+      }
       clearRestoreTimer();
       activateViewportInteraction();
     },
-    [activateViewportInteraction, clearRestoreTimer]
+    [activateViewportInteraction, clearRestoreTimer, scheduleViewportInteractionRestore]
   );
 
   const continueViewportInteraction = useCallback(

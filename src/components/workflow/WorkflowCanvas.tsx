@@ -337,8 +337,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     showNotice,
   });
 
-  const { imageContextMenuNode, selectedNode } = useCanvasNodeViewState({ imageContextMenu, nodes, selectedNodeId });
-
   const { createDocument } = useWorkflowDocumentBuilder({
     projectId,
     workflowIdRef,
@@ -590,8 +588,8 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     onCanvasPointerMove,
   } = useCanvasImageInputActions({
     activeModal,
-    selectedNode,
-    nodes,
+    selectedNodeId,
+    nodesRef,
     screenToFlowPosition,
     createCanvasSnapshotRef,
     getCurrentCanvasSnapshot,
@@ -793,6 +791,13 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setSelectedEdgeIds,
     clearNodeDragMenus,
     showNotice,
+  });
+
+  const { imageContextMenuNode, selectedNode } = useCanvasNodeViewState({
+    imageContextMenu,
+    nodes,
+    selectedNodeId,
+    selectedNodeLookupPaused: nodeDragActive,
   });
 
   const { updateSelectedNodeParams, updateSelectedImagePromptBoxHeight } = useNodeParamActions({

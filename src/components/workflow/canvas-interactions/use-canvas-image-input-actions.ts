@@ -48,8 +48,8 @@ type UpdateNodeOutputArtifacts = (
 
 type UseCanvasImageInputActionsParams = {
   activeModal: WorkflowModal | null;
-  selectedNode: WorkflowCanvasNode | null;
-  nodes: WorkflowCanvasNode[];
+  selectedNodeId: string | null;
+  nodesRef: MutableRefObject<WorkflowCanvasNode[]>;
   screenToFlowPosition: (point: CanvasPoint) => CanvasPoint;
   createCanvasSnapshotRef: MutableRefObject<CreateCanvasSnapshot>;
   getCurrentCanvasSnapshot: () => CanvasSnapshot;
@@ -68,8 +68,8 @@ function getNodeIdFromEventTarget(target: EventTarget | null): string | null {
 
 export function useCanvasImageInputActions({
   activeModal,
-  selectedNode,
-  nodes,
+  selectedNodeId,
+  nodesRef,
   screenToFlowPosition,
   createCanvasSnapshotRef,
   getCurrentCanvasSnapshot,
@@ -314,7 +314,7 @@ export function useCanvasImageInputActions({
 
       try {
         const image = await readImageFile(file);
-        const targetNode = targetNodeId ? nodes.find((node) => node.id === targetNodeId) : null;
+        const targetNode = targetNodeId ? nodesRef.current.find((node) => node.id === targetNodeId) : null;
 
         if (targetNode?.data.kind === "image") {
           applyImageToNode(targetNode.id, image);
@@ -327,14 +327,15 @@ export function useCanvasImageInputActions({
         showNotice("图片读取失败，请换一张图片再试。");
       }
     },
-    [addImageNodeFromUpload, applyImageToNode, nodes, showNotice]
+    [addImageNodeFromUpload, applyImageToNode, nodesRef, showNotice]
   );
 
   const openSelectedImagePicker = useCallback(() => {
+    const selectedNode = selectedNodeId ? nodesRef.current.find((node) => node.id === selectedNodeId) : null;
     if (!selectedNode || selectedNode.data.kind !== "image") return;
     pendingImageTargetRef.current = selectedNode.id;
     imageInputRef.current?.click();
-  }, [selectedNode]);
+  }, [nodesRef, selectedNodeId]);
 
   const onImageInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {

@@ -8,16 +8,18 @@ type UseCanvasNodeViewStateParams = {
   imageContextMenu: ImageContextMenuState | null;
   nodes: WorkflowCanvasNode[];
   selectedNodeId: string | null;
+  selectedNodeLookupPaused?: boolean;
 };
 
 export function useCanvasNodeViewState({
   imageContextMenu,
   nodes,
   selectedNodeId,
+  selectedNodeLookupPaused = false,
 }: UseCanvasNodeViewStateParams) {
   const selectedNode = useMemo(
-    () => nodes.find((node) => node.id === selectedNodeId) ?? null,
-    [nodes, selectedNodeId]
+    () => (selectedNodeLookupPaused ? null : nodes.find((node) => node.id === selectedNodeId) ?? null),
+    [nodes, selectedNodeId, selectedNodeLookupPaused]
   );
 
   const imageContextMenuNode = useMemo(() => {
