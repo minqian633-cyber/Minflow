@@ -34,6 +34,7 @@ type AltDragDuplicateSnapshot = {
 
 type NodeSnapDragContext = {
   activeNodeId: string;
+  movingNodeInput: NodeSnapInput;
   targetBounds: NodeSnapBounds[];
   lastSnappedPosition?: NodeSnapPosition;
   lastGuideSignature?: string;
@@ -102,6 +103,25 @@ function getNodeSnapGuideSignature(guides: NodeSnapGuide[]) {
   return guides.map((guide) => `${guide.orientation}:${guide.position}:${guide.start}:${guide.end}`).join("|");
 }
 
+function areNodePositionsEqual(first: NodeSnapPosition, second: NodeSnapPosition) {
+  return Math.abs(first.x - second.x) < 0.01 && Math.abs(first.y - second.y) < 0.01;
+}
+
+function updateSingleNodePosition(nodes: WorkflowCanvasNode[], nodeId: string, position: NodeSnapPosition) {
+  const nodeIndex = nodes.findIndex((currentNode) => currentNode.id === nodeId);
+  if (nodeIndex < 0) return nodes;
+
+  const currentNode = nodes[nodeIndex];
+  if (areNodePositionsEqual(currentNode.position, position)) return nodes;
+
+  const nextNodes = nodes.slice();
+  nextNodes[nodeIndex] = {
+    ...currentNode,
+    position,
+  };
+  return nextNodes;
+}
+
 export function useNodeDragging({
   selectedNodeIds,
   nodesRef,
@@ -139,12 +159,13 @@ export function useNodeDragging({
           : [node.id];
 
         if (draggedNodeIds.length === 1) {
+          const draggedNodeIdSet = new Set(draggedNodeIds);
+          const snapInputs = beforeSnapshot.nodes.map(getWorkflowNodeSnapInput);
+          const movingNodeInput = snapInputs.find((snapInput) => snapInput.id === node.id) ?? getWorkflowNodeSnapInput(node);
           nodeSnapDragRef.current = {
             activeNodeId: node.id,
-            targetBounds: createNodeSnapTargets(
-              beforeSnapshot.nodes.map(getWorkflowNodeSnapInput),
-              new Set(draggedNodeIds)
-            ),
+            movingNodeInput,
+            targetBounds: createNodeSnapTargets(snapInputs, draggedNodeIdSet),
           };
         } else {
           nodeSnapDragRef.current = null;
@@ -257,12 +278,11 @@ export function useNodeDragging({
           return;
         }
 
-        const currentNode = nodesRef.current.find((current) => current.id === node.id) ?? node;
         const snapResult = calculateNodeSnap(
-          getWorkflowNodeSnapInput({
-            ...currentNode,
+          {
+            ...snapContext.movingNodeInput,
             position: node.position,
-          }),
+          },
           snapContext.targetBounds,
           viewportZoom
         );
@@ -276,14 +296,8 @@ export function useNodeDragging({
         if (Math.abs(snapResult.offset.x) < 0.01 && Math.abs(snapResult.offset.y) < 0.01) return;
 
         setNodes((current) => {
-          const nextNodes = current.map((currentNode) =>
-            currentNode.id === node.id
-              ? {
-                  ...currentNode,
-                  position: snapResult.position,
-                }
-              : currentNode
-          );
+          const nextNodes = updateSingleNodePosition(current, node.id, snapResult.position);
+          if (nextNodes === current) return current;
           nodesRef.current = nextNodes;
           return nextNodes;
         });
@@ -324,7 +338,7 @@ export function useNodeDragging({
         })
       );
     },
-    [getWorkflowNodeSnapInput, nodesRef, setNodes, viewportZoom]
+    [nodesRef, setNodes, viewportZoom]
   );
 
   const onNodeDragStop = useCallback<OnNodeDrag<WorkflowCanvasNode>>(
