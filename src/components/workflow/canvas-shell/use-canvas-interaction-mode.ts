@@ -5,6 +5,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const CANVAS_INTERACTION_RESTORE_DELAY_MS = 120;
 const CANVAS_INTERACTION_MOVE_IDLE_DELAY_MS = 180;
 
+type CanvasViewportInteractionEvent = MouseEvent | TouchEvent | null;
+
+function isActiveViewportInteractionEvent(event?: CanvasViewportInteractionEvent) {
+  if (!event) return false;
+  if (event.type === "mousemove" && "buttons" in event) return event.buttons > 0;
+  return true;
+}
+
 export function useCanvasInteractionMode() {
   const [viewportInteractionActive, setViewportInteractionActive] = useState(false);
   const viewportInteractionActiveRef = useRef(false);
@@ -39,15 +47,23 @@ export function useCanvasInteractionMode() {
     [clearRestoreTimer, setViewportInteractionState]
   );
 
-  const startViewportInteraction = useCallback(() => {
-    clearRestoreTimer();
-    activateViewportInteraction();
-  }, [activateViewportInteraction, clearRestoreTimer]);
+  const startViewportInteraction = useCallback(
+    (event?: CanvasViewportInteractionEvent) => {
+      if (!isActiveViewportInteractionEvent(event)) return;
+      clearRestoreTimer();
+      activateViewportInteraction();
+    },
+    [activateViewportInteraction, clearRestoreTimer]
+  );
 
-  const continueViewportInteraction = useCallback(() => {
-    activateViewportInteraction();
-    scheduleViewportInteractionRestore(CANVAS_INTERACTION_MOVE_IDLE_DELAY_MS);
-  }, [activateViewportInteraction, scheduleViewportInteractionRestore]);
+  const continueViewportInteraction = useCallback(
+    (event?: CanvasViewportInteractionEvent) => {
+      if (!isActiveViewportInteractionEvent(event)) return;
+      activateViewportInteraction();
+      scheduleViewportInteractionRestore(CANVAS_INTERACTION_MOVE_IDLE_DELAY_MS);
+    },
+    [activateViewportInteraction, scheduleViewportInteractionRestore]
+  );
 
   const stopViewportInteraction = useCallback(() => {
     clearRestoreTimer();

@@ -46,7 +46,6 @@ type CanvasStageProps = {
   onNodeDrag: WorkflowReactFlowHandler<"onNodeDrag">;
   onNodeDragStop: WorkflowReactFlowHandler<"onNodeDragStop">;
   onMoveStart: WorkflowReactFlowHandler<"onMoveStart">;
-  onMove: WorkflowReactFlowHandler<"onMove">;
   onMoveEnd: WorkflowReactFlowHandler<"onMoveEnd">;
   onDragOver: WorkflowReactFlowHandler<"onDragOver">;
   onDrop: WorkflowReactFlowHandler<"onDrop">;
@@ -101,7 +100,6 @@ function CanvasStageComponent({
   onNodeDrag,
   onNodeDragStop,
   onMoveStart,
-  onMove,
   onMoveEnd,
   onDragOver,
   onDrop,
@@ -156,7 +154,6 @@ function CanvasStageComponent({
         onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
         onMoveStart={onMoveStart}
-        onMove={onMove}
         onMoveEnd={onMoveEnd}
         onDragOver={onDragOver}
         onDrop={onDrop}

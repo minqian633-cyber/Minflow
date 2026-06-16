@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import {
   ReactFlowProvider,
   type NodeMouseHandler,
@@ -1012,6 +1012,29 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     [onAgentImageReferenceNodeClick, onNodeClickSelection]
   );
 
+  const handleCanvasPointerUpCapture = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      handleSelectionPointerUpCapture(event);
+      stopViewportInteraction();
+    },
+    [handleSelectionPointerUpCapture, stopViewportInteraction]
+  );
+
+  const handleCanvasPointerCancelCapture = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      handleSelectionPointerCancelCapture(event);
+      stopViewportInteraction();
+    },
+    [handleSelectionPointerCancelCapture, stopViewportInteraction]
+  );
+
+  const handleCanvasWheelCapture = useCallback(
+    (event: ReactWheelEvent<HTMLDivElement>) => {
+      continueViewportInteraction(event.nativeEvent);
+    },
+    [continueViewportInteraction]
+  );
+
   const handleRunGroup = useCallback(() => {
     showNotice("整组执行入口已预留，本阶段不会执行 AI 逻辑。");
   }, [showNotice]);
@@ -1347,8 +1370,9 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
       onPointerMove={onCanvasPointerMove}
       onPointerDownCapture={handleSelectionPointerDownCapture}
       onPointerMoveCapture={handleSelectionPointerMoveCapture}
-      onPointerUpCapture={handleSelectionPointerUpCapture}
-      onPointerCancelCapture={handleSelectionPointerCancelCapture}
+      onPointerUpCapture={handleCanvasPointerUpCapture}
+      onPointerCancelCapture={handleCanvasPointerCancelCapture}
+      onWheelCapture={handleCanvasWheelCapture}
       onContextMenuCapture={handleCanvasContextMenu}
     >
       <CanvasStage
@@ -1369,7 +1393,6 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
         onMoveStart={startViewportInteraction}
-        onMove={continueViewportInteraction}
         onMoveEnd={stopViewportInteraction}
         onDragOver={onCanvasDragOver}
         onDrop={onCanvasDrop}
@@ -1381,7 +1404,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         selectedGroupBounds={selectedGroupBounds}
         selectedNodesBounds={selectedNodesBounds}
         selectionDragActive={selectionDragActive}
-        minimapDragPaused={assistantOpen && nodeDragActive}
+        minimapDragPaused={canvasInteractionActive}
         snapGuides={snapGuides}
         viewportZoom={viewport.zoom}
         minimapVisible={minimapVisible}
