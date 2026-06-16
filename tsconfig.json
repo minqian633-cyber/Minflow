@@ -30,5 +30,23 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules"]
+  "exclude": [
+    "node_modules",
+    ".codex-runlogs",
+    ".minflow-data",
+    ".playwright-cli",
+    "Minflow-portable",
+    "build",
+    "coverage",
+    "data",
+    "dist-electron",
+    "logs",
+    "out",
+    "release",
+    "public/minflow-assets",
+    "public/minflow-detail-reference-slices",
+    "public/minflow-detail-results",
+    "public/minflow-detail-longpages",
+    "public/minflow-jobs"
+  ]
 }
