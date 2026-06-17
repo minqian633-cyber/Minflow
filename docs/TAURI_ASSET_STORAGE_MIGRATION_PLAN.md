@@ -121,16 +121,50 @@ git diff --check
 
 目标：生图、改图、裁剪、扩图、Codex 图片结果在 Tauri 下也能写入本地 asset/history 文件。
 
-白名单需单独确认，因为会触碰高风险执行链：
+状态：2O-A 只读审计已完成。结论是不要直接大范围接入所有生成结果；先补项目 `mediaRef` 保存/加载 contract，再分批接远程生成结果、本地裁剪结果和 Codex sidecar 历史记录。详见 `docs/TAURI_GENERATED_RESULT_ASSET_AUDIT.md`。
+
+拆分后的建议顺序：
+
+- Phase 2O-B：项目 `mediaRef` 保存 / 加载保护。
+- Phase 2O-C：远程生成结果资产化，包括生图、扩图、重绘、Codex API 出图。
+- Phase 2O-D：裁剪结果资产化。
+- Phase 2O-E：Codex sidecar 图片历史去 data URL。
+
+这个 Phase 不应和 2M / 2N 混在一次提交里。每个子 Phase 都必须单独确认白名单、单独验证、单独提交。
+
+Phase 2O-B 建议白名单：
+
+- `src/components/workflow/workflow-data.ts`
+- `src/components/workflow/project-storage.ts`
+- `src/components/workflow/canvas-persistence/workflow-document-hydration.ts`
+- `src/components/workflow/desktop-asset-storage.ts`
+- `scripts/verify-tauri-project-media-ref-hydration.mjs`
+- `package.json`
+
+Phase 2O-C 建议白名单：
 
 - `src/components/workflow/image-result-asset.ts`
-- `src/components/workflow/generation/`
-- `src/components/workflow/crop/`
-- `src/components/workflow/expand/`
-- `src/components/workflow/redraw/`
-- `src/components/workflow/canvas-operations/use-generated-image-result-commit.ts`
+- `src/components/workflow/generation/image-generation-operation.ts`
+- `src/components/workflow/expand/outpaint-operation.ts`
+- `src/components/workflow/redraw/redraw-operation.ts`
+- `src/components/workflow/canvas-operations/codex-api-image-payload-helpers.ts`
+- `scripts/verify-tauri-generated-result-assets.mjs`
+- `package.json`
 
-这个 Phase 不应和 2M / 2N 混在一次提交里。
+Phase 2O-D 建议白名单：
+
+- `src/components/workflow/crop/crop-command-executor.ts`
+- `src/components/workflow/crop/crop-operation.ts`
+- `src/components/workflow/canvas-operations/use-image-crop-runner.ts`
+- `scripts/verify-tauri-crop-result-assets.mjs`
+- `package.json`
+
+Phase 2O-E 建议白名单：
+
+- `src/components/workflow/canvas-operations/use-codex-generated-image-insert-actions.ts`
+- `src/components/workflow/canvas-operations/codex-generated-image-payload-helpers.ts`
+- `scripts/verify-tauri-codex-generated-image-history.mjs`
+- `package.json`
 
 ## 明确不做
 
