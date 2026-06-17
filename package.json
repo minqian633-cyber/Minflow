@@ -40,6 +40,7 @@
     "verify:tauri-project-storage": "node scripts/verify-tauri-project-storage-adapter.mjs",
     "verify:tauri-navigation": "node scripts/verify-tauri-navigation-adapter.mjs",
     "verify:tauri-project-home": "node scripts/verify-tauri-project-home-probe.mjs",
+    "verify:tauri-workflow-canvas": "node scripts/verify-tauri-workflow-canvas-probe.mjs",
     "verify:desktop": "node scripts/verify-desktop-build.mjs"
   },
   "dependencies": {
