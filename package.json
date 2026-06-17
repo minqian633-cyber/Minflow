@@ -41,6 +41,7 @@
     "verify:tauri-navigation": "node scripts/verify-tauri-navigation-adapter.mjs",
     "verify:tauri-project-home": "node scripts/verify-tauri-project-home-probe.mjs",
     "verify:tauri-workflow-canvas": "node scripts/verify-tauri-workflow-canvas-probe.mjs",
+    "verify:tauri-workflow-route": "node scripts/verify-tauri-workflow-canvas-route.mjs",
     "verify:desktop": "node scripts/verify-desktop-build.mjs"
   },
   "dependencies": {

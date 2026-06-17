@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import "./styles.css";
+import DesktopWorkflowCanvasShell from "./DesktopWorkflowCanvasShell";
 import SharedProjectHomeProbe from "./SharedProjectHomeProbe";
 import {
   createDesktopProject,
@@ -21,7 +21,7 @@ import {
 } from "./tauri";
 
 type CommandState = "idle" | "loading" | "ready" | "error";
-type ShellView = "diagnostics" | "project-home";
+type ShellView = "diagnostics" | "project-home" | "workflow-canvas";
 
 const fallbackText = "Minflow Tauri spike write test";
 const sampleProjectName = "Phase 1 data-layer project";
@@ -55,7 +55,26 @@ function projectLabel(project: CanvasProjectMeta): string {
   return `${project.name} (${project.id})`;
 }
 
+function parseCanvasProjectHref(href: string): string | null {
+  try {
+    const url = new URL(href, window.location.origin);
+    const match = url.pathname.match(/^\/canvas\/project\/([^/]+)$/);
+    return match ? decodeURIComponent(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function getInitialCanvasProjectId(): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+
+  return parseCanvasProjectHref(window.location.href);
+}
+
 export default function App() {
+  const initialCanvasProjectId = useMemo(() => getInitialCanvasProjectId(), []);
   const [probe, setProbe] = useState<DesktopProbe | null>(null);
   const [document, setDocument] = useState<ProbeDocument | null>(null);
   const [projects, setProjects] = useState<DesktopProjectList | null>(null);
@@ -63,7 +82,8 @@ export default function App() {
   const [apiSettings, setApiSettings] = useState<DesktopApiSettingsStatus | null>(null);
   const [draft, setDraft] = useState(fallbackText);
   const [projectNote, setProjectNote] = useState("Phase 1 command write check");
-  const [shellView, setShellView] = useState<ShellView>("diagnostics");
+  const [shellView, setShellView] = useState<ShellView>(initialCanvasProjectId ? "workflow-canvas" : "diagnostics");
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(initialCanvasProjectId);
   const [capturedProjectRoute, setCapturedProjectRoute] = useState<string | null>(null);
   const [state, setState] = useState<CommandState>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -221,9 +241,27 @@ export default function App() {
     setShellView("diagnostics");
   }
 
-  function handleProjectHomeNavigation(href: string) {
+  function openWorkflowProjectRoute(href: string) {
+    const projectId = parseCanvasProjectHref(href);
     setCapturedProjectRoute(href);
-    setShellView("diagnostics");
+
+    if (!projectId) {
+      setShellView("diagnostics");
+      return;
+    }
+
+    window.history.pushState(null, "", href);
+    setActiveProjectId(projectId);
+    setShellView("workflow-canvas");
+  }
+
+  function handleProjectHomeNavigation(href: string) {
+    openWorkflowProjectRoute(href);
+  }
+
+  function closeWorkflowCanvas() {
+    window.history.pushState(null, "", "/canvas/projects");
+    setShellView("project-home");
   }
 
   if (shellView === "project-home") {
@@ -237,15 +275,26 @@ export default function App() {
     );
   }
 
+  if (shellView === "workflow-canvas" && activeProjectId) {
+    return (
+      <DesktopWorkflowCanvasShell
+        key={activeProjectId}
+        projectId={activeProjectId}
+        onBackToProjects={closeWorkflowCanvas}
+        onOpenProjectRoute={openWorkflowProjectRoute}
+      />
+    );
+  }
+
   return (
     <main className="app-shell">
       <section className="workspace">
         <div className="masthead">
-          <p className="eyebrow">Phase 2D</p>
+          <p className="eyebrow">Phase 2F</p>
           <h1>Minflow Tauri Data Layer</h1>
           <p className="summary">
             Verifies WebView2, Rust commands, project JSON storage, redacted API settings status, and the shared
-            ProjectHome shell without touching the existing Next.js canvas runtime.
+            ProjectHome and WorkflowCanvas shells without touching the existing Next.js canvas runtime.
           </p>
         </div>
 
@@ -382,7 +431,7 @@ export default function App() {
             <h2>Shared ProjectHome Shell</h2>
             <p>
               Opens the real Minflow ProjectHome component from the Tauri/Vite shell. Project route clicks are captured
-              until the full desktop canvas route is wired in a later phase.
+              and routed into the desktop WorkflowCanvas shell.
             </p>
             {capturedProjectRoute ? (
               <p className="note">Captured ProjectHome route: {capturedProjectRoute}</p>

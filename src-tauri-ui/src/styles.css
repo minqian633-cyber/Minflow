@@ -27,16 +27,16 @@ textarea {
   padding: 40px;
 }
 
-.workspace {
+.app-shell .workspace {
   width: min(1120px, 100%);
   margin: 0 auto;
 }
 
-.masthead {
+.app-shell .masthead {
   margin-bottom: 28px;
 }
 
-.eyebrow {
+.app-shell .eyebrow {
   margin: 0 0 8px;
   color: #42655d;
   font-size: 13px;
@@ -45,32 +45,32 @@ textarea {
   text-transform: uppercase;
 }
 
-h1,
-h2,
-p {
+.app-shell h1,
+.app-shell h2,
+.app-shell p {
   margin-top: 0;
 }
 
-h1 {
+.app-shell h1 {
   margin-bottom: 10px;
   color: #111827;
   font-size: 34px;
   line-height: 1.15;
 }
 
-h2 {
+.app-shell h2 {
   margin-bottom: 0;
   color: #182236;
   font-size: 17px;
 }
 
-h3 {
+.app-shell h3 {
   margin: 0 0 12px;
   color: #182236;
   font-size: 15px;
 }
 
-.summary {
+.app-shell .summary {
   max-width: 720px;
   margin-bottom: 0;
   color: #4d5a6b;
@@ -78,18 +78,18 @@ h3 {
   line-height: 1.65;
 }
 
-.grid {
+.app-shell .grid {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(320px, 0.9fr);
   gap: 18px;
 }
 
-.wide {
+.app-shell .wide {
   grid-column: 1 / -1;
 }
 
-.panel,
-.policy {
+.app-shell .panel,
+.app-shell .policy {
   border: 1px solid rgba(23, 32, 51, 0.12);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.88);
@@ -97,7 +97,7 @@ h3 {
   padding: 22px;
 }
 
-.panel-heading {
+.app-shell .panel-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -105,7 +105,7 @@ h3 {
   margin-bottom: 18px;
 }
 
-.status {
+.app-shell .status {
   display: inline-flex;
   align-items: center;
   border-radius: 999px;
@@ -115,47 +115,47 @@ h3 {
   font-weight: 700;
 }
 
-.status-idle {
+.app-shell .status-idle {
   background: #667085;
 }
 
-.status-loading {
+.app-shell .status-loading {
   background: #a15c17;
 }
 
-.status-ready {
+.app-shell .status-ready {
   background: #26725d;
 }
 
-.status-error {
+.app-shell .status-error {
   background: #b42318;
 }
 
-.count {
+.app-shell .count {
   color: #657385;
   font-size: 13px;
   font-weight: 700;
 }
 
-.facts {
+.app-shell .facts {
   display: grid;
   gap: 14px;
   margin: 0;
 }
 
-.facts div {
+.app-shell .facts div {
   display: grid;
   gap: 5px;
 }
 
-.facts dt {
+.app-shell .facts dt {
   color: #657385;
   font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
 }
 
-.facts dd {
+.app-shell .facts dd {
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
@@ -163,12 +163,12 @@ h3 {
   line-height: 1.5;
 }
 
-.facts.compact {
+.app-shell .facts.compact {
   gap: 10px;
   margin-bottom: 16px;
 }
 
-textarea {
+.app-shell textarea {
   width: 100%;
   min-height: 210px;
   margin-bottom: 14px;
@@ -181,12 +181,12 @@ textarea {
   resize: vertical;
 }
 
-textarea:focus {
+.app-shell textarea:focus {
   border-color: #2d6f84;
   outline: 3px solid rgba(45, 111, 132, 0.16);
 }
 
-button {
+.app-shell button {
   width: 100%;
   border: 0;
   border-radius: 8px;
@@ -197,35 +197,35 @@ button {
   padding: 13px 16px;
 }
 
-button:disabled {
+.app-shell button:disabled {
   background: #9aa5b1;
   cursor: not-allowed;
 }
 
-button.secondary {
+.app-shell button.secondary {
   border: 1px solid rgba(39, 54, 76, 0.22);
   background: #fff;
   color: #27364c;
 }
 
-button.danger {
+.app-shell button.danger {
   background: #9f2f24;
 }
 
-.actions {
+.app-shell .actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 14px;
 }
 
-.project-list {
+.app-shell .project-list {
   display: grid;
   gap: 10px;
   margin-top: 14px;
 }
 
-.project-button {
+.app-shell .project-button {
   display: grid;
   gap: 4px;
   justify-items: start;
@@ -235,30 +235,30 @@ button.danger {
   text-align: left;
 }
 
-.project-button.selected {
+.app-shell .project-button.selected {
   border-color: #2d6f84;
   background: #eef8f6;
 }
 
-.project-button small {
+.app-shell .project-button small {
   color: #657385;
   font-size: 12px;
 }
 
-.selected-project {
+.app-shell .selected-project {
   margin-top: 18px;
   border-top: 1px solid rgba(23, 32, 51, 0.12);
   padding-top: 18px;
 }
 
-.empty,
-.note {
+.app-shell .empty,
+.app-shell .note {
   margin: 10px 0 0;
   color: #657385;
   line-height: 1.55;
 }
 
-.error {
+.app-shell .error {
   margin: 18px 0 0;
   border-radius: 8px;
   background: #fff1f0;
@@ -267,11 +267,11 @@ button.danger {
   padding: 12px;
 }
 
-.policy {
+.app-shell .policy {
   margin-top: 18px;
 }
 
-.policy p {
+.app-shell .policy p {
   margin: 10px 0 0;
   color: #4d5a6b;
   line-height: 1.6;
@@ -282,7 +282,7 @@ button.danger {
     padding: 22px;
   }
 
-  .grid {
+  .app-shell .grid {
     grid-template-columns: 1fr;
   }
 }

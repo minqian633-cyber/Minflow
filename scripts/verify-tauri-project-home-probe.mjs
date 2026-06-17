@@ -39,7 +39,7 @@ assertIncludes(probeSource, "variant = \"canvas-overlay\"", "ProjectHome probe d
 assertIncludes(probeSource, "variant={variant}", "ProjectHome probe passes variant through");
 assertIncludes(probeSource, "if (!open)", "ProjectHome probe is closed by default");
 assertIncludes(appSource, "SharedProjectHomeProbe", "Tauri App includes shared ProjectHome probe");
-assertIncludes(appSource, "type ShellView = \"diagnostics\" | \"project-home\"", "Tauri App has explicit shell view states");
+assertIncludes(appSource, "type ShellView = \"diagnostics\" | \"project-home\" | \"workflow-canvas\"", "Tauri App has explicit shell view states");
 assertIncludes(appSource, "setShellView(\"project-home\")", "Tauri App can open shared ProjectHome shell");
 assertIncludes(appSource, "onNavigateToProject={handleProjectHomeNavigation}", "Tauri App captures unfinished canvas routes");
 assertIncludes(appSource, "Open real ProjectHome shell", "Tauri App exposes real ProjectHome shell action");
