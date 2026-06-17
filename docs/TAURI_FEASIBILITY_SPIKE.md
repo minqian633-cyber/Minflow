@@ -159,3 +159,29 @@ Phase 1 明确不做：
 - 不读取 `.env.local`。
 - 不把真实 API key 暴露给前端。
 - 不接生图、扩图、重绘或 Agent。
+
+## Phase 2A：项目存储运行时适配层
+
+Phase 2A 开始把真实画布保存链路和 Tauri 桌面数据层接起来，但切入点只放在 `project-storage.ts` 的 facade 层。
+
+新增能力：
+
+- Web / Electron 继续使用现有 `/api/canvas-projects/**`。
+- Tauri WebView2 运行时通过 `__TAURI_INTERNALS__` 检测，自动改走 Rust commands。
+- Tauri commands 只通过动态 `import("@tauri-apps/api/core")` 加载，避免普通 Web 构建顶层依赖桌面 API。
+- 真实画布保存仍先经过 `buildServerWorkflowDocument`，保留服务端历史裁剪和轻量化语义。
+- `WorkflowCanvas.tsx` 不直接 import Tauri API，也不直接感知桌面存储。
+
+本阶段明确不做：
+
+- 不改项目首页 UI。
+- 不改画布 UI、history、selection、overlay、notice 行为。
+- 不改 `/api/canvas-projects/**` 返回结构。
+- 不接 Agent、生图、扩图、重绘或 provider/model mapping。
+- 不读取 `.env.local` 或真实 API Key。
+
+专项验证：
+
+```bash
+npm.cmd run verify:tauri-project-storage
+```

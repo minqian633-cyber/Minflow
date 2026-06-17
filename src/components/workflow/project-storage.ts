@@ -11,6 +11,13 @@ import {
   type AgentChatSession,
   type ProjectAgentChatState,
 } from "@/lib/workflow-agent/agent-chat-sessions";
+import {
+  canUseDesktopProjectStorage,
+  deleteDesktopCanvasProject,
+  readDesktopCanvasProject,
+  readDesktopCanvasProjects,
+  writeDesktopCanvasProject,
+} from "./desktop-project-storage";
 
 export type CanvasProjectMeta = {
   id: string;
@@ -432,12 +439,29 @@ function normalizeProjectAgentChatFromPayload(projectId: string, value: unknown)
 }
 
 export async function readCanvasProjectsFromServer(): Promise<CanvasProjectMeta[]> {
+  if (canUseDesktopProjectStorage()) {
+    return readDesktopCanvasProjects();
+  }
+
   const response = await fetch("/api/canvas-projects", { cache: "no-store" });
   const payload = await readProjectApiJson(response);
   return normalizeProjectMetas(payload.projects ?? []);
 }
 
 export async function readProjectDocumentFromServer(projectId: string): Promise<WorkflowDocument | null> {
+  if (canUseDesktopProjectStorage()) {
+    const project = await readDesktopCanvasProject(projectId);
+    if (!project) return null;
+
+    try {
+      saveProjectDocument(projectId, project.document);
+    } catch (error) {
+      console.warn("[canvas-projects] failed to save desktop project backup", error);
+    }
+    upsertCanvasProjectMeta(project.meta);
+    return project.document;
+  }
+
   const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}`, { cache: "no-store" });
   if (response.status === 404) return null;
 
@@ -461,6 +485,17 @@ export async function saveProjectDocumentToServer(
   options?: { serverDocument?: WorkflowDocument }
 ): Promise<CanvasProjectMeta> {
   const serverDocument = options?.serverDocument ?? buildServerWorkflowDocument(document);
+  if (canUseDesktopProjectStorage()) {
+    const storedProject = await writeDesktopCanvasProject({
+      projectId,
+      document: serverDocument,
+      meta: project,
+    });
+
+    upsertCanvasProjectMeta(storedProject.meta);
+    return storedProject.meta;
+  }
+
   const requestBody = JSON.stringify({
     document: serverDocument,
     ...(project ? { project } : {}),
@@ -516,6 +551,28 @@ async function updateProjectMetaOnServer(
   projectId: string,
   project: Partial<CanvasProjectMeta>
 ): Promise<CanvasProjectMeta> {
+  if (canUseDesktopProjectStorage()) {
+    const existingDesktopProject = await readDesktopCanvasProject(projectId);
+    const document = existingDesktopProject?.document ?? readProjectDocument(projectId);
+    if (!document) {
+      throw new Error("Canvas project document is required.");
+    }
+
+    const storedProject = await writeDesktopCanvasProject({
+      projectId,
+      document,
+      meta: project,
+    });
+
+    try {
+      saveProjectDocument(projectId, storedProject.document);
+    } catch (error) {
+      console.warn("[canvas-projects] failed to save desktop project backup", error);
+    }
+    upsertCanvasProjectMeta(storedProject.meta);
+    return storedProject.meta;
+  }
+
   const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}`, {
     method: "PUT",
     headers: {
@@ -610,6 +667,12 @@ export async function duplicateCanvasProjectWithServer(projectId: string) {
 }
 
 export async function deleteCanvasProjectFromServer(projectId: string) {
+  if (canUseDesktopProjectStorage()) {
+    await deleteDesktopCanvasProject(projectId);
+    deleteCanvasProject(projectId);
+    return;
+  }
+
   const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}`, {
     method: "DELETE",
   });
