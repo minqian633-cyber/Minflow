@@ -39,6 +39,7 @@
     "verify:node-snapping": "node scripts/verify-node-snapping.mjs",
     "verify:tauri-project-storage": "node scripts/verify-tauri-project-storage-adapter.mjs",
     "verify:tauri-navigation": "node scripts/verify-tauri-navigation-adapter.mjs",
+    "verify:tauri-project-home": "node scripts/verify-tauri-project-home-probe.mjs",
     "verify:desktop": "node scripts/verify-desktop-build.mjs"
   },
   "dependencies": {

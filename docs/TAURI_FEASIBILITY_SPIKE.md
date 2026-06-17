@@ -208,3 +208,27 @@ Phase 2B 把 Next.js Router 依赖推回 `src/app/canvas/**` 页面边界，避�
 ```bash
 npm.cmd run verify:tauri-navigation
 ```
+
+## Phase 2C：Tauri/Vite 真实 ProjectHome 编译探针
+
+Phase 2C 让 Tauri/Vite Spike 壳可以编译引用真实 `ProjectHome`，验证共享项目首页已经脱离 Next Router。
+
+新增能力：
+
+- `vite.tauri.config.ts` 增加 `@` alias，指向主项目 `src`。
+- Tauri/Vite dev server 允许读取当前 workspace，方便静态壳逐步复用共享组件。
+- `src-tauri-ui` 新增默认关闭的 `SharedProjectHomeProbe`。
+- Spike 默认仍显示数据层验证界面，不直接替换为真实项目首页。
+
+本阶段明确不做：
+
+- 不把完整 `WorkflowCanvas` 接进 Tauri/Vite。
+- 不改现有 Next 项目首页默认行为。
+- 不读取 `.env.local`、真实 API Key 或 `.minflow-data`。
+- 不接 Agent、生图、扩图、重绘或 provider/model mapping。
+
+专项验证：
+
+```bash
+npm.cmd run verify:tauri-project-home
+```

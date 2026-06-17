@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import "./styles.css";
+import SharedProjectHomeProbe from "./SharedProjectHomeProbe";
 import {
   createDesktopProject,
   deleteDesktopProject,
@@ -61,6 +62,7 @@ export default function App() {
   const [apiSettings, setApiSettings] = useState<DesktopApiSettingsStatus | null>(null);
   const [draft, setDraft] = useState(fallbackText);
   const [projectNote, setProjectNote] = useState("Phase 1 command write check");
+  const [sharedProjectHomeOpen, setSharedProjectHomeOpen] = useState(false);
   const [state, setState] = useState<CommandState>("idle");
   const [error, setError] = useState<string | null>(null);
 
@@ -212,7 +214,7 @@ export default function App() {
     <main className="app-shell">
       <section className="workspace">
         <div className="masthead">
-          <p className="eyebrow">Phase 1</p>
+          <p className="eyebrow">Phase 2C</p>
           <h1>Minflow Tauri Data Layer</h1>
           <p className="summary">
             Verifies WebView2, Rust commands, project JSON storage, and redacted API settings status without touching the
@@ -348,8 +350,20 @@ export default function App() {
               Ensure empty settings file
             </button>
           </section>
+
+          <section className="policy">
+            <h2>Shared ProjectHome Probe</h2>
+            <p>
+              Keeps the real Minflow ProjectHome component compiling inside the Tauri/Vite shell while the spike data
+              layer remains the default screen.
+            </p>
+            <button type="button" onClick={() => setSharedProjectHomeOpen(true)}>
+              Open shared ProjectHome probe
+            </button>
+          </section>
         </div>
       </section>
+      <SharedProjectHomeProbe open={sharedProjectHomeOpen} onClose={() => setSharedProjectHomeOpen(false)} />
     </main>
   );
 }
