@@ -10,6 +10,7 @@ const DATA_DIR_NAME: &str = "MinflowTauriSpike";
 
 pub const PROJECTS_DIR_NAME: &str = "projects";
 pub const SETTINGS_DIR_NAME: &str = "settings";
+pub const ASSETS_DIR_NAME: &str = "assets";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

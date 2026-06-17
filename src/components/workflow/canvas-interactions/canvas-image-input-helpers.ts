@@ -1,4 +1,5 @@
 import type { WorkflowArtifact, WorkflowCanvasNode } from "../workflow-types";
+import { canUseDesktopAssetStorage, storeDesktopWorkflowImageSource } from "../desktop-asset-storage";
 
 export type UploadedWorkflowImage = {
   sourceImageUrl: string;
@@ -146,8 +147,26 @@ function safeWorkflowImageFileName(fileName: string | undefined, mimeType?: stri
 export async function uploadWorkflowStableImageSource(blob: Blob, fileName: string): Promise<StableWorkflowImageUploadResult> {
   const mimeType = blob.type || "image/png";
   const uploadBlob = blob.type ? blob : blob.slice(0, blob.size, mimeType);
+  const safeFileName = safeWorkflowImageFileName(fileName, mimeType);
+
+  if (canUseDesktopAssetStorage()) {
+    const uploaded = await storeDesktopWorkflowImageSource(uploadBlob, safeFileName, mimeType);
+    const dimensions: { width?: number; height?: number } = await readImageDimensions(uploaded.imageUrl).catch(() => ({}));
+
+    return {
+      imageUrl: uploaded.imageUrl,
+      width: dimensions.width,
+      height: dimensions.height,
+      mimeType: uploaded.mimeType,
+      sizeBytes: uploaded.sizeBytes,
+      mediaRef: uploaded.mediaRef,
+      thumbnailUrl: uploaded.thumbnailUrl,
+      previewUrl: uploaded.previewUrl,
+    };
+  }
+
   const formData = new FormData();
-  formData.set("file", uploadBlob, safeWorkflowImageFileName(fileName, mimeType));
+  formData.set("file", uploadBlob, safeFileName);
 
   const response = await fetch("/api/workflow/stable-image-source", {
     method: "POST",

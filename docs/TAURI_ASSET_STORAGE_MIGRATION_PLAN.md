@@ -48,6 +48,8 @@ history/thumbnails/<sha256>.webp
 
 目标：让上传、拖入、粘贴图片在 Tauri 下能落到本地文件，并返回和现有 API 一致的字段。
 
+状态：已实现。Tauri 下 `uploadWorkflowStableImageSource` 会改走 `desktop-asset-storage.ts`，通过 `store_desktop_image_source` 写入本地 AppData，并用 `convertFileSrc` 生成 WebView 可读 URL。非 Tauri runtime 仍继续走 `/api/workflow/stable-image-source`。
+
 白名单文件建议：
 
 - `src-tauri/src/assets.rs`

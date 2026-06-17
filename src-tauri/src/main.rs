@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api_settings;
+mod assets;
 mod projects;
 mod storage;
 
@@ -108,6 +109,7 @@ fn main() {
             projects::read_desktop_project,
             projects::write_desktop_project,
             projects::delete_desktop_project,
+            assets::store_desktop_image_source,
             api_settings::read_desktop_api_settings_status,
             api_settings::ensure_desktop_api_settings_file
         ])

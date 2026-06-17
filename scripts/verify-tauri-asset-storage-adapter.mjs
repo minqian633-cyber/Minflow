@@ -1,0 +1,83 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+const repoRoot = process.cwd();
+
+function readSource(relativePath) {
+  const filePath = path.join(repoRoot, relativePath);
+  if (!existsSync(filePath)) {
+    throw new Error(`Missing required file: ${relativePath}`);
+  }
+
+  return readFileSync(filePath, "utf8");
+}
+
+function assert(condition, message) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+function assertIncludes(source, needle, label) {
+  assert(source.includes(needle), `${label} is missing: ${needle}`);
+}
+
+function assertNotIncludes(source, needle, label) {
+  assert(!source.includes(needle), `${label} should not include: ${needle}`);
+}
+
+const packageJson = JSON.parse(readSource("package.json"));
+const tauriConfig = JSON.parse(readSource("src-tauri/tauri.conf.json"));
+const cargoToml = readSource("src-tauri/Cargo.toml");
+const canvasImageInputSource = readSource("src/components/workflow/canvas-interactions/canvas-image-input-helpers.ts");
+const desktopAssetStorageSource = readSource("src/components/workflow/desktop-asset-storage.ts");
+const tauriMainSource = readSource("src-tauri/src/main.rs");
+const tauriStorageSource = readSource("src-tauri/src/storage.rs");
+const tauriAssetsSource = readSource("src-tauri/src/assets.rs");
+const workflowCanvasSource = readSource("src/components/workflow/WorkflowCanvas.tsx");
+
+assert(
+  packageJson.scripts["verify:tauri-asset-storage"] === "node scripts/verify-tauri-asset-storage-adapter.mjs",
+  "verify:tauri-asset-storage script is missing."
+);
+
+assertIncludes(canvasImageInputSource, "canUseDesktopAssetStorage", "canvas image input desktop runtime guard");
+assertIncludes(canvasImageInputSource, "storeDesktopWorkflowImageSource", "canvas image input desktop store call");
+assertIncludes(canvasImageInputSource, "fetch(\"/api/workflow/stable-image-source\"", "web stable image source API fallback");
+assert(
+  canvasImageInputSource.indexOf("if (canUseDesktopAssetStorage())") <
+    canvasImageInputSource.indexOf("fetch(\"/api/workflow/stable-image-source\""),
+  "Desktop image source branch must run before the web API fallback."
+);
+
+assertIncludes(desktopAssetStorageSource, "import(\"@tauri-apps/api/core\")", "desktop asset storage dynamic Tauri import");
+assertIncludes(desktopAssetStorageSource, "convertFileSrc", "desktop asset storage converts file paths");
+assertIncludes(desktopAssetStorageSource, "\"store_desktop_image_source\"", "desktop asset storage invoke command");
+assertIncludes(desktopAssetStorageSource, "Array.from(new Uint8Array", "desktop asset storage sends bytes");
+assertNotIncludes(
+  desktopAssetStorageSource,
+  "import { invoke",
+  "desktop asset storage should not use top-level Tauri imports"
+);
+
+assertIncludes(tauriMainSource, "mod assets;", "Tauri assets module registration");
+assertIncludes(tauriMainSource, "assets::store_desktop_image_source", "Tauri asset command registration");
+assertIncludes(tauriStorageSource, "ASSETS_DIR_NAME", "Tauri storage asset directory constant");
+assertIncludes(tauriAssetsSource, "MAX_DESKTOP_IMAGE_SOURCE_BYTES", "Tauri asset upload size guard");
+assertIncludes(tauriAssetsSource, "store_desktop_image_source", "Tauri asset store command");
+assertIncludes(tauriAssetsSource, "assets/originals", "Tauri asset mediaRef shape");
+assertIncludes(tauriAssetsSource, "fnv1a_64", "Tauri asset stable file name hash");
+assertIncludes(tauriAssetsSource, "file_path", "Tauri asset command returns file path for convertFileSrc");
+
+assert(tauriConfig.app.security.assetProtocol?.enable === true, "Tauri asset protocol must be enabled.");
+assertIncludes(cargoToml, 'features = ["protocol-asset"]', "Tauri protocol asset Cargo feature");
+assert(
+  Array.isArray(tauriConfig.app.security.assetProtocol.scope) &&
+    tauriConfig.app.security.assetProtocol.scope.some((entry) => entry.includes("MinflowTauriSpike")),
+  "Tauri asset protocol scope must include the desktop data root."
+);
+
+assertNotIncludes(workflowCanvasSource, "desktop-asset-storage", "WorkflowCanvas must not import desktop asset storage directly");
+assertNotIncludes(workflowCanvasSource, "store_desktop_image_source", "WorkflowCanvas must not call Tauri asset commands directly");
+
+console.log("Tauri asset storage adapter verification passed.");
