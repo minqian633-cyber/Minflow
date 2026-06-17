@@ -7,6 +7,11 @@ type DesktopImageSourcePayload = {
   sizeBytes?: number;
 };
 
+type DesktopResolvedMediaRefPayload = {
+  mediaRef?: string;
+  filePath?: string;
+};
+
 export type DesktopStableImageSourceResult = {
   imageUrl: string;
   mimeType?: string;
@@ -30,6 +35,31 @@ function readPayloadString(value: unknown) {
 
 function readPayloadNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+export function isDesktopMediaRef(value?: string | null) {
+  if (!value) return false;
+  const normalized = value.replace(/^\/+/, "");
+  return /^(assets|history)\/(originals|thumbnails)\//.test(normalized);
+}
+
+export async function resolveDesktopMediaRefUrls(mediaRefs: readonly string[]) {
+  const urls = new Map<string, string>();
+  const refs = Array.from(new Set(mediaRefs.filter(isDesktopMediaRef)));
+  if (refs.length === 0 || !canUseDesktopAssetStorage()) return urls;
+
+  const { convertFileSrc, invoke } = await getTauriCore();
+  const resolved = await invoke<DesktopResolvedMediaRefPayload[]>("resolve_desktop_media_refs", {
+    input: { mediaRefs: refs },
+  });
+
+  for (const item of resolved) {
+    const mediaRef = readPayloadString(item.mediaRef);
+    const filePath = readPayloadString(item.filePath);
+    if (mediaRef && filePath) urls.set(mediaRef, convertFileSrc(filePath));
+  }
+
+  return urls;
 }
 
 async function storeDesktopMedia(

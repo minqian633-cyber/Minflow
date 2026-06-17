@@ -1,7 +1,9 @@
 import {
   buildServerWorkflowDocument,
   buildWorkflowDocument,
+  getWorkflowArtifactMediaRef,
   normalizeWorkflowDocument,
+  shouldStripWorkflowAssetUrlForStorage,
 } from "./workflow-data";
 import type { WorkflowArtifact, WorkflowCanvasNode, WorkflowDocument, WorkflowImageParams } from "./workflow-types";
 import type { AgentMessage } from "./agent/agent-types";
@@ -50,6 +52,19 @@ function getNowIso() {
 
 function isLargeLocalWorkflowUrl(value: unknown) {
   return typeof value === "string" && (value.startsWith("data:") || value.startsWith("blob:"));
+}
+
+function collectLocalBackupArtifactMediaRefs(nodes: readonly WorkflowCanvasNode[]) {
+  const refs = new Map<string, string>();
+
+  for (const node of nodes) {
+    for (const artifact of node.data.artifacts ?? []) {
+      const mediaRef = getWorkflowArtifactMediaRef(artifact);
+      if (artifact.id && mediaRef) refs.set(artifact.id, mediaRef);
+    }
+  }
+
+  return refs;
 }
 
 function getUtf8ByteLength(value: string) {
@@ -104,18 +119,28 @@ function stripProjectCoverForLocalBackup(meta: CanvasProjectMeta): CanvasProject
 function sanitizeArtifactsForLocalBackup(artifacts: WorkflowArtifact[]) {
   return artifacts.map((artifact) => ({
     ...artifact,
-    url: isLargeLocalWorkflowUrl(artifact.url) ? undefined : artifact.url,
+    url: shouldStripWorkflowAssetUrlForStorage(artifact.url, Boolean(getWorkflowArtifactMediaRef(artifact)))
+      ? undefined
+      : artifact.url,
   }));
 }
 
-function sanitizeNodeForLocalBackup(node: WorkflowCanvasNode): WorkflowCanvasNode {
+function sanitizeNodeForLocalBackup(
+  node: WorkflowCanvasNode,
+  artifactMediaRefs: ReadonlyMap<string, string>
+): WorkflowCanvasNode {
   let params = node.data.params;
 
   if (node.data.kind === "image") {
     const imageParams = node.data.params as WorkflowImageParams;
+    const hasPersistentMediaRef = Boolean(
+      imageParams.sourceImageArtifactId && artifactMediaRefs.get(imageParams.sourceImageArtifactId)
+    );
     params = {
       ...imageParams,
-      sourceImageUrl: isLargeLocalWorkflowUrl(imageParams.sourceImageUrl) ? "" : imageParams.sourceImageUrl,
+      sourceImageUrl: shouldStripWorkflowAssetUrlForStorage(imageParams.sourceImageUrl, hasPersistentMediaRef)
+        ? ""
+        : imageParams.sourceImageUrl,
     };
   }
 
@@ -126,7 +151,12 @@ function sanitizeNodeForLocalBackup(node: WorkflowCanvasNode): WorkflowCanvasNod
       params,
       references: (node.data.references ?? []).map((reference) => ({
         ...reference,
-        imageUrl: isLargeLocalWorkflowUrl(reference.imageUrl) ? undefined : reference.imageUrl,
+        imageUrl: shouldStripWorkflowAssetUrlForStorage(
+          reference.imageUrl,
+          Boolean(reference.imageArtifactId && artifactMediaRefs.get(reference.imageArtifactId))
+        )
+          ? undefined
+          : reference.imageUrl,
       })),
       artifacts: sanitizeArtifactsForLocalBackup(node.data.artifacts ?? []),
     },
@@ -134,9 +164,11 @@ function sanitizeNodeForLocalBackup(node: WorkflowCanvasNode): WorkflowCanvasNod
 }
 
 export function stripVolatileHistoryForLocalStorage(document: WorkflowDocument): WorkflowDocument {
+  const artifactMediaRefs = collectLocalBackupArtifactMediaRefs(document.nodes);
+
   return {
     ...document,
-    nodes: document.nodes.map(sanitizeNodeForLocalBackup),
+    nodes: document.nodes.map((node) => sanitizeNodeForLocalBackup(node, artifactMediaRefs)),
     history: { undoStack: [], redoStack: [] },
   };
 }

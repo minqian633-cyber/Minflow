@@ -194,9 +194,41 @@ function mergeCurrentArtifact(artifacts: WorkflowArtifact[], currentArtifact: Wo
   if (!currentArtifact) return artifacts;
 
   const existingArtifact = artifacts.find((artifact) => artifact.id === currentArtifact.id);
-  const nextArtifact = existingArtifact ? { ...currentArtifact, createdAt: existingArtifact.createdAt } : currentArtifact;
+  const nextArtifact = existingArtifact
+    ? {
+        ...currentArtifact,
+        createdAt: existingArtifact.createdAt,
+        metadata: mergeWorkflowArtifactMetadata(existingArtifact.metadata, currentArtifact.metadata),
+      }
+    : currentArtifact;
 
   return [nextArtifact, ...artifacts.filter((artifact) => artifact.id !== currentArtifact.id)];
+}
+
+function mergeWorkflowArtifactMetadata(
+  existingMetadata: WorkflowArtifact["metadata"],
+  currentMetadata: WorkflowArtifact["metadata"]
+): WorkflowArtifact["metadata"] {
+  if (!existingMetadata) return currentMetadata;
+  if (!currentMetadata) return existingMetadata;
+
+  const merged = {
+    ...existingMetadata,
+    ...currentMetadata,
+  };
+
+  if (isWorkflowAssetMediaBackedMetadata(existingMetadata)) {
+    merged.storage = "asset-media";
+    merged.mediaRef = existingMetadata.mediaRef;
+    if (typeof existingMetadata.thumbnailRef === "string") merged.thumbnailRef = existingMetadata.thumbnailRef;
+    if (typeof existingMetadata.previewRef === "string") merged.previewRef = existingMetadata.previewRef;
+    if (typeof existingMetadata.thumbnailUrl === "string") merged.thumbnailUrl = existingMetadata.thumbnailUrl;
+    if (typeof existingMetadata.previewUrl === "string") merged.previewUrl = existingMetadata.previewUrl;
+    if (typeof existingMetadata.mimeType === "string") merged.mimeType = existingMetadata.mimeType;
+    if (typeof existingMetadata.sizeBytes === "number") merged.sizeBytes = existingMetadata.sizeBytes;
+  }
+
+  return merged;
 }
 
 function createNodeData(input: {
@@ -333,12 +365,66 @@ function normalizeNode(node: WorkflowCanvasNode): WorkflowCanvasNode {
   };
 }
 
-function isTransientWorkflowAssetUrl(url?: string | null) {
+export function isTransientWorkflowAssetUrl(url?: string | null) {
   return Boolean(url?.startsWith("blob:") || url?.startsWith("data:"));
 }
 
-function sanitizeWorkflowReferenceForStorage(reference: WorkflowNodeReference): WorkflowNodeReference {
-  if (!reference.imageArtifactId || !isTransientWorkflowAssetUrl(reference.imageUrl)) return reference;
+export function isWorkflowAssetMediaRef(value?: string | null) {
+  if (!value) return false;
+  const normalized = value.replace(/^\/+/, "");
+  return /^(assets|history)\/(originals|thumbnails)\//.test(normalized);
+}
+
+export function isWorkflowAssetMediaDisplayUrl(value?: string | null) {
+  return Boolean(value && (/^https?:\/\/asset\.localhost\//i.test(value) || /^asset:\/\/localhost\//i.test(value)));
+}
+
+export function shouldStripWorkflowAssetUrlForStorage(value: unknown, hasPersistentMediaRef = false) {
+  if (typeof value !== "string" || !value) return false;
+  if (isTransientWorkflowAssetUrl(value)) return true;
+  if (!hasPersistentMediaRef) return false;
+  return isWorkflowAssetMediaRef(value) || isWorkflowAssetMediaDisplayUrl(value);
+}
+
+function readWorkflowArtifactMetadataString(metadata: WorkflowArtifact["metadata"], key: string) {
+  if (!metadata) return undefined;
+  const value = metadata[key];
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function isWorkflowAssetMediaBackedMetadata(metadata: WorkflowArtifact["metadata"]) {
+  const mediaRef = readWorkflowArtifactMetadataString(metadata, "mediaRef");
+  return metadata?.storage === "asset-media" && isWorkflowAssetMediaRef(mediaRef);
+}
+
+export function getWorkflowArtifactMediaRef(artifact?: WorkflowArtifact | null) {
+  const mediaRef = readWorkflowArtifactMetadataString(artifact?.metadata, "mediaRef");
+  return isWorkflowAssetMediaRef(mediaRef) ? mediaRef : undefined;
+}
+
+export function isWorkflowArtifactMediaBacked(artifact?: WorkflowArtifact | null) {
+  return Boolean(getWorkflowArtifactMediaRef(artifact));
+}
+
+function collectWorkflowArtifactMediaRefs(nodes: readonly WorkflowCanvasNode[]) {
+  const refs = new globalThis.Map<string, string>();
+
+  for (const node of nodes) {
+    for (const artifact of node.data.artifacts ?? []) {
+      const mediaRef = getWorkflowArtifactMediaRef(artifact);
+      if (artifact.id && mediaRef) refs.set(artifact.id, mediaRef);
+    }
+  }
+
+  return refs;
+}
+
+function sanitizeWorkflowReferenceForStorage(
+  reference: WorkflowNodeReference,
+  artifactMediaRefs: ReadonlyMap<string, string>
+): WorkflowNodeReference {
+  const hasPersistentMediaRef = Boolean(reference.imageArtifactId && artifactMediaRefs.get(reference.imageArtifactId));
+  if (!reference.imageArtifactId || !shouldStripWorkflowAssetUrlForStorage(reference.imageUrl, hasPersistentMediaRef)) return reference;
 
   return {
     ...reference,
@@ -357,8 +443,16 @@ function sanitizeWorkflowArtifactForStorage(artifact: WorkflowArtifact, node: Wo
     }
   }
 
+  const hasPersistentMediaRef = isWorkflowArtifactMediaBacked(nextArtifact);
+  if (hasPersistentMediaRef && shouldStripWorkflowAssetUrlForStorage(nextArtifact.url, true)) {
+    return {
+      ...nextArtifact,
+      url: undefined,
+    };
+  }
+
   const isIndexedDbBacked = nextArtifact.metadata?.storage === "indexeddb";
-  if (!isIndexedDbBacked || !isTransientWorkflowAssetUrl(nextArtifact.url)) return nextArtifact;
+  if (!isIndexedDbBacked || !shouldStripWorkflowAssetUrlForStorage(nextArtifact.url)) return nextArtifact;
 
   return {
     ...nextArtifact,
@@ -368,13 +462,15 @@ function sanitizeWorkflowArtifactForStorage(artifact: WorkflowArtifact, node: Wo
 
 type WorkflowStorageSanitizeOptions = {
   preserveUiState?: boolean;
+  artifactMediaRefs?: ReadonlyMap<string, string>;
 };
 
 function sanitizeWorkflowNodeForStorage(
   node: WorkflowCanvasNode,
   options: WorkflowStorageSanitizeOptions = {}
 ): WorkflowCanvasNode {
-  const references = (node.data.references ?? []).map(sanitizeWorkflowReferenceForStorage);
+  const artifactMediaRefs = options.artifactMediaRefs ?? collectWorkflowArtifactMediaRefs([node]);
+  const references = (node.data.references ?? []).map((reference) => sanitizeWorkflowReferenceForStorage(reference, artifactMediaRefs));
   const artifacts = (node.data.artifacts ?? []).map((artifact) => sanitizeWorkflowArtifactForStorage(artifact, node));
   const nextNode = { ...node };
   let params = node.data.params;
@@ -388,7 +484,13 @@ function sanitizeWorkflowNodeForStorage(
 
   if (node.data.kind === "image") {
     const imageParams = node.data.params as WorkflowImageParams;
-    if (imageParams.sourceImageArtifactId && isTransientWorkflowAssetUrl(imageParams.sourceImageUrl)) {
+    const hasPersistentMediaRef = Boolean(
+      imageParams.sourceImageArtifactId && artifactMediaRefs.get(imageParams.sourceImageArtifactId)
+    );
+    if (
+      imageParams.sourceImageArtifactId &&
+      shouldStripWorkflowAssetUrlForStorage(imageParams.sourceImageUrl, hasPersistentMediaRef)
+    ) {
       params = {
         ...imageParams,
         sourceImageUrl: "",
@@ -427,7 +529,7 @@ function addWorkflowDocumentAsset(
   assets.set(asset.id, {
     ...current,
     ...asset,
-    url: asset.url && !isTransientWorkflowAssetUrl(asset.url) ? asset.url : current?.url,
+    url: asset.url && !shouldStripWorkflowAssetUrlForStorage(asset.url) ? asset.url : current?.url,
   });
 }
 
@@ -479,8 +581,12 @@ export function collectWorkflowDocumentAssets(nodes: WorkflowCanvasNode[]): Work
 }
 
 function sanitizeWorkflowDocumentSnapshot(snapshot: WorkflowDocumentSnapshot): WorkflowDocumentSnapshot {
+  const artifactMediaRefs = collectWorkflowArtifactMediaRefs(snapshot.nodes);
+
   return {
-    nodes: snapshot.nodes.map((node) => sanitizeWorkflowNodeForStorage(node, { preserveUiState: true })),
+    nodes: snapshot.nodes.map((node) =>
+      sanitizeWorkflowNodeForStorage(node, { preserveUiState: true, artifactMediaRefs })
+    ),
     edges: snapshot.edges.map((edge) => sanitizeWorkflowEdgeForStorage(edge, { preserveUiState: true })),
     canvasGroups: normalizeWorkflowCanvasGroups(snapshot.canvasGroups),
     canvasAssetRefs: normalizeCanvasAssetRefs(snapshot.canvasAssetRefs),
@@ -671,7 +777,8 @@ export function buildWorkflowDocument(input: {
   viewport: WorkflowDocument["viewport"];
   history?: WorkflowDocumentHistory;
 }): WorkflowDocument {
-  const sanitizedNodes = input.nodes.map((node) => sanitizeWorkflowNodeForStorage(node));
+  const artifactMediaRefs = collectWorkflowArtifactMediaRefs(input.nodes);
+  const sanitizedNodes = input.nodes.map((node) => sanitizeWorkflowNodeForStorage(node, { artifactMediaRefs }));
   const sanitizedEdges = input.edges.map((edge) => sanitizeWorkflowEdgeForStorage(edge));
   const nodeIds = sanitizedNodes.map((node) => node.id);
 

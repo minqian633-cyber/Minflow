@@ -354,7 +354,9 @@ assertIncludes(routeSource, "storeAssetOriginal", "stable source route should us
 assertIncludes(routeSource, "MAX_STABLE_IMAGE_SOURCE_BYTES", "stable source route should enforce a size limit");
 assertIncludes(routeSource, "imageUrl: stored.url", "stable source route should return a stable asset-media URL");
 
-assertIncludes(workflowDataSource, "if (imageParams.sourceImageArtifactId && isTransientWorkflowAssetUrl(imageParams.sourceImageUrl))", "project persistence should strip only transient source URLs");
+assertIncludes(workflowDataSource, "if (isTransientWorkflowAssetUrl(value)) return true", "project persistence should still strip transient source URLs");
+assertIncludes(workflowDataSource, "isWorkflowAssetMediaDisplayUrl(value)", "project persistence should strip Tauri display URLs only when mediaRef exists");
+assertIncludes(workflowDataSource, "shouldStripWorkflowAssetUrlForStorage(imageParams.sourceImageUrl, hasPersistentMediaRef)", "project persistence should use mediaRef-aware source URL stripping");
 assertIncludes(workflowDataSource, "url: params.sourceImageUrl", "project persistence should keep stable source URLs in document assets");
 assertIncludes(outpaintScriptSource, "outpaint API should reject blob URLs", "outpaint verification should continue to guard blob rejection");
 
