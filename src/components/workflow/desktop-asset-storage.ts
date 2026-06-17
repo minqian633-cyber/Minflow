@@ -32,14 +32,15 @@ function readPayloadNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
-export async function storeDesktopWorkflowImageSource(
+async function storeDesktopMedia(
+  command: "store_desktop_asset_media" | "store_desktop_image_source",
   blob: Blob,
   fileName: string,
   mimeType: string
 ): Promise<DesktopStableImageSourceResult> {
   const { convertFileSrc, invoke } = await getTauriCore();
   const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
-  const payload = await invoke<DesktopImageSourcePayload>("store_desktop_image_source", {
+  const payload = await invoke<DesktopImageSourcePayload>(command, {
     input: {
       bytes,
       fileName,
@@ -61,4 +62,20 @@ export async function storeDesktopWorkflowImageSource(
     previewUrl: imageUrl,
     thumbnailUrl: imageUrl,
   };
+}
+
+export async function storeDesktopWorkflowImageSource(
+  blob: Blob,
+  fileName: string,
+  mimeType: string
+): Promise<DesktopStableImageSourceResult> {
+  return storeDesktopMedia("store_desktop_image_source", blob, fileName, mimeType);
+}
+
+export async function storeDesktopAssetMedia(
+  blob: Blob,
+  fileName: string,
+  mimeType: string
+): Promise<DesktopStableImageSourceResult> {
+  return storeDesktopMedia("store_desktop_asset_media", blob, fileName, mimeType);
 }

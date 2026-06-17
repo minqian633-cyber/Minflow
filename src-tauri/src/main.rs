@@ -110,6 +110,10 @@ fn main() {
             projects::write_desktop_project,
             projects::delete_desktop_project,
             assets::store_desktop_image_source,
+            assets::store_desktop_asset_media,
+            assets::read_desktop_asset_history_store,
+            assets::write_desktop_asset_history_store,
+            assets::resolve_desktop_media_refs,
             api_settings::read_desktop_api_settings_status,
             api_settings::ensure_desktop_api_settings_file
         ])

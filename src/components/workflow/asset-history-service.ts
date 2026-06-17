@@ -1,4 +1,5 @@
 import { createMockAssets, createMockHistory } from "./asset-history-mock";
+import { canUseDesktopAssetHistory, desktopAssetService, desktopHistoryService } from "./desktop-asset-history-service";
 import type {
   Asset,
   AssetCategory,
@@ -569,6 +570,7 @@ const localHistoryService = {
 
 export const assetService = {
   async listAssets(params: AssetListParams = {}) {
+    if (canUseDesktopAssetHistory()) return desktopAssetService.listAssets(params);
     try {
       const query = createAssetQuery(params);
       return await apiRequest<AssetListResult>(`/api/assets${query ? `?${query}` : ""}`);
@@ -578,6 +580,7 @@ export const assetService = {
   },
 
   async createAsset(input: Partial<Asset> & Pick<Asset, "name" | "mediaType" | "url">) {
+    if (canUseDesktopAssetHistory()) return desktopAssetService.createAsset(input);
     try {
       const response = await apiRequest<{ item: Asset }>("/api/assets", {
         method: "POST",
@@ -590,6 +593,7 @@ export const assetService = {
   },
 
   async uploadAsset(file: File, category?: AssetCategory) {
+    if (canUseDesktopAssetHistory()) return desktopAssetService.uploadAsset(file, category);
     try {
       const formData = new FormData();
       formData.append("file", file);
@@ -605,6 +609,7 @@ export const assetService = {
   },
 
   async deleteAsset(assetId: string) {
+    if (canUseDesktopAssetHistory()) return desktopAssetService.deleteAsset(assetId);
     try {
       await apiRequest<{ ok: true }>(`/api/assets/${encodeURIComponent(assetId)}`, { method: "DELETE" });
     } catch {
@@ -613,6 +618,7 @@ export const assetService = {
   },
 
   async updateAsset(assetId: string, patch: Partial<Asset>) {
+    if (canUseDesktopAssetHistory()) return desktopAssetService.updateAsset(assetId, patch);
     try {
       const response = await apiRequest<{ item: Asset }>(`/api/assets/${encodeURIComponent(assetId)}`, {
         method: "PATCH",
@@ -625,6 +631,7 @@ export const assetService = {
   },
 
   async recordUse(assetId: string, canvasId: string, action: UsageRecord["action"] = "click_use") {
+    if (canUseDesktopAssetHistory()) return desktopAssetService.recordUse(assetId, canvasId, action);
     try {
       await apiRequest<{ item: UsageRecord }>(`/api/assets/${encodeURIComponent(assetId)}/use`, {
         method: "POST",
@@ -638,6 +645,7 @@ export const assetService = {
 
 export const historyService = {
   async listHistory(params: HistoryListParams) {
+    if (canUseDesktopAssetHistory()) return desktopHistoryService.listHistory(params);
     try {
       const query = createHistoryQuery(params);
       return await apiRequest<HistoryListResult>(`/api/canvases/${encodeURIComponent(params.canvasId)}/history?${query}`);
@@ -647,6 +655,7 @@ export const historyService = {
   },
 
   async createHistoryItem(input: Partial<HistoryItem> & Pick<HistoryItem, "canvasId" | "mediaType" | "status" | "source" | "title">) {
+    if (canUseDesktopAssetHistory()) return desktopHistoryService.createHistoryItem(input);
     try {
       const response = await apiRequest<{ item: HistoryItem }>(`/api/canvases/${encodeURIComponent(input.canvasId)}/history`, {
         method: "POST",
@@ -659,6 +668,7 @@ export const historyService = {
   },
 
   async deleteHistoryItem(historyId: string) {
+    if (canUseDesktopAssetHistory()) return desktopHistoryService.deleteHistoryItem(historyId);
     try {
       await apiRequest<{ ok: true }>(`/api/history/${encodeURIComponent(historyId)}`, { method: "DELETE" });
     } catch {
@@ -667,6 +677,7 @@ export const historyService = {
   },
 
   async updateHistoryItem(historyId: string, patch: HistoryUpdateInput) {
+    if (canUseDesktopAssetHistory()) return desktopHistoryService.updateHistoryItem(historyId, patch);
     try {
       const response = await apiRequest<{ item: HistoryItem }>(`/api/history/${encodeURIComponent(historyId)}`, {
         method: "PATCH",
@@ -679,6 +690,7 @@ export const historyService = {
   },
 
   async batchDelete(historyIds: string[]) {
+    if (canUseDesktopAssetHistory()) return desktopHistoryService.batchDelete(historyIds);
     try {
       await apiRequest<{ deleted: number }>("/api/history/batch-delete", {
         method: "POST",
@@ -690,6 +702,7 @@ export const historyService = {
   },
 
   async saveToAsset(historyId: string) {
+    if (canUseDesktopAssetHistory()) return desktopHistoryService.saveToAsset(historyId);
     try {
       const response = await apiRequest<{ item: Asset }>(`/api/history/${encodeURIComponent(historyId)}/save-to-asset`, {
         method: "POST",
@@ -701,6 +714,7 @@ export const historyService = {
   },
 
   async recordUse(historyId: string, canvasId: string) {
+    if (canUseDesktopAssetHistory()) return desktopHistoryService.recordUse(historyId, canvasId);
     try {
       await apiRequest<{ item: UsageRecord }>(`/api/history/${encodeURIComponent(historyId)}/use`, {
         method: "POST",
@@ -712,6 +726,7 @@ export const historyService = {
   },
 
   async batchSaveToAssets(historyIds: string[]) {
+    if (canUseDesktopAssetHistory()) return desktopHistoryService.batchSaveToAssets(historyIds);
     try {
       const response = await apiRequest<{ items: Asset[] }>("/api/history/batch-save-to-assets", {
         method: "POST",

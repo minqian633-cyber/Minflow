@@ -96,6 +96,8 @@ git diff --check
 
 目标：让资产库和历史记录在 Tauri 下使用文件存储，而不是 localStorage data URL fallback。
 
+状态：已实现。Tauri 下 `asset-history-service.ts` 会优先分流到 `desktop-asset-history-service.ts`，通过 Rust commands 读写 AppData 下的资产/历史 JSON，并通过 `store_desktop_asset_media` 写入本地媒体文件。Web / Next / Electron 仍继续走原有 `/api/assets`、`/api/canvases/:id/history` 路径和既有 fallback。
+
 白名单文件建议：
 
 - `src-tauri/src/assets.rs`
