@@ -1,7 +1,7 @@
 [package]
-name = "minflow-tauri-spike"
+name = "minflow"
 version = "0.1.0"
-description = "Minflow Tauri feasibility spike"
+description = "Minflow desktop application"
 authors = ["Minflow"]
 edition = "2021"
 

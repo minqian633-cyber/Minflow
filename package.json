@@ -21,6 +21,8 @@
     "tauri:dev": "tauri dev",
     "tauri:build:exe": "tauri build --no-bundle",
     "tauri:build": "tauri build",
+    "dist:win:tauri": "npm run tauri:build",
+    "dist:win:tauri:exe": "npm run tauri:build:exe",
     "tauri:check": "npm run tauri:frontend:build && cargo check --manifest-path src-tauri/Cargo.toml",
     "lint": "eslint",
     "check:media": "node scripts/check-media-integrity.mjs",
@@ -42,6 +44,7 @@
     "verify:tauri-project-home": "node scripts/verify-tauri-project-home-probe.mjs",
     "verify:tauri-workflow-canvas": "node scripts/verify-tauri-workflow-canvas-probe.mjs",
     "verify:tauri-workflow-route": "node scripts/verify-tauri-workflow-canvas-route.mjs",
+    "verify:tauri-desktop": "node scripts/verify-tauri-desktop-build.mjs",
     "verify:desktop": "node scripts/verify-desktop-build.mjs"
   },
   "dependencies": {

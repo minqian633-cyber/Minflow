@@ -1,12 +1,121 @@
 # Minflow Desktop Build
 
-本文档记录 Minflow Windows 桌面版的开发、打包和分发方式。当前桌面版采用 Electron + Next.js standalone，不使用 Next.js static export。
+本文档记录 Minflow 的 Windows 桌面版开发、验证和打包方式。
 
-## 架构说明
+当前保留两条桌面路线：
 
-Minflow 不是纯静态前端项目。项目包含 Next.js API Routes、本地项目保存、上传下载、图片处理和 AI API 代理能力，因此不能使用 `output: "export"`。
+- 推荐路线：Tauri + Vite + WebView2，输出较小的 Windows EXE / NSIS 安装包。
+- 兼容路线：Electron + Next.js standalone，保留原有 Web/Next server 能力。
 
-桌面版运行方式如下：
+Web 端运行方式不变：
+
+```bash
+npm.cmd run dev
+```
+
+默认页面仍然是：
+
+```text
+http://127.0.0.1:3020/studio/workflow
+```
+
+## 推荐：Tauri 桌面版
+
+Tauri 桌面版使用独立入口：
+
+```text
+src-tauri/
+src-tauri-ui/
+vite.tauri.config.ts
+```
+
+它不会改动现有 Next.js Web 入口，也不会读取或打包 `.env.local`。
+
+当前 Tauri 桌面壳已经接入：
+
+- 项目列表 / ProjectHome
+- 项目 JSON 存储 Rust commands
+- API settings 脱敏状态读取
+- 真实 `WorkflowCanvas` 桌面路由
+- 懒加载画布 chunk，减少默认启动入口体积
+
+当前仍未完成的高风险能力：
+
+- 生图、扩图、重绘等 provider/API 执行链的 Rust 化
+- 上传、素材、历史中涉及本地文件资产的完整迁移
+- Agent / Codex sidecar 的桌面化适配
+- 项目完整导出 / 导入包
+
+这些能力应继续按小 Phase 迁移，不要一次性重写。
+
+### Tauri 开发
+
+```bash
+npm.cmd run tauri:dev
+```
+
+该命令会启动 Vite 前端和 Tauri WebView2 窗口。
+
+只启动 Tauri 前端预览：
+
+```bash
+npm.cmd run tauri:frontend:dev
+```
+
+Tauri 前端构建输出目录：
+
+```text
+D:\AI\Suju\Minflow\dist\tauri
+```
+
+### Tauri 验证
+
+推荐在打包前运行：
+
+```bash
+npm.cmd run verify:tauri-desktop
+npm.cmd run verify:tauri-project-storage
+npm.cmd run verify:tauri-navigation
+npm.cmd run verify:tauri-project-home
+npm.cmd run verify:tauri-workflow-route
+npm.cmd run verify:tauri-workflow-canvas
+npx.cmd tsc --noEmit
+npm.cmd run lint
+npm.cmd run tauri:check
+git diff --check
+```
+
+### Tauri 打包裸 EXE
+
+```bash
+npm.cmd run dist:win:tauri:exe
+```
+
+输出通常在：
+
+```text
+D:\AI\Suju\Minflow\src-tauri\target\release\minflow.exe
+```
+
+这个 EXE 是主程序本体，不是安装包。适合快速验证当前构建能否启动。
+
+### Tauri 打包 Windows 安装包
+
+```bash
+npm.cmd run dist:win:tauri
+```
+
+输出通常在：
+
+```text
+D:\AI\Suju\Minflow\src-tauri\target\release\bundle\nsis\Minflow_0.1.0_x64-setup.exe
+```
+
+如果 `tauri build` 卡在下载 `nsis-*.zip`，通常是本机到 GitHub 的 Tauri bundler 工具下载问题。可以先运行 `dist:win:tauri:exe` 验证主程序，再单独处理 NSIS 工具缓存。
+
+## 兼容：Electron 桌面版
+
+Electron 路线仍保留，主要用于兼容当前完整 Next.js server 架构：
 
 ```text
 Minflow.exe
@@ -15,131 +124,54 @@ Minflow.exe
   -> 打开 http://127.0.0.1:<port>/canvas/projects
 ```
 
-Web 端运行方式保持不变，桌面端只是增加一条本地应用入口。
-
-## 开发桌面版
+开发：
 
 ```bash
 npm.cmd run dev:desktop
 ```
 
-该命令会同时启动：
-
-- Next.js dev server: `http://127.0.0.1:3020`
-- Electron 窗口: `http://127.0.0.1:3020/canvas/projects`
-
-如果只开发 Web 端，仍然使用：
-
-```bash
-npm.cmd run dev
-```
-
-## 构建 Web / standalone
+构建 Web / standalone：
 
 ```bash
 npm.cmd run build:web
 ```
 
-`build:web` 是现有 `npm run build` 的别名。构建会生成 `.next/standalone`，并运行 `scripts/sanitize-next-standalone.mjs` 清理不应进入桌面包的运行时数据引用。
-
-## 打包 Windows 桌面版
+推荐 Electron 文件夹版：
 
 ```bash
 npm.cmd run dist:win:folder
 ```
 
-该命令会执行：
-
-1. 设置 Electron 下载镜像源 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`
-2. `npm run desktop:build`
-3. `electron-builder --dir`
-4. `npm run portable:package`
-
-推荐输出目录：
+输出目录：
 
 ```text
 D:\AI\Suju\Minflow\Minflow-portable
 ```
 
-推荐分发整个 `Minflow-portable` 文件夹，而不是单个 portable EXE。文件夹版不需要每次启动时自解压，启动速度明显更稳定。
-
-如果确实需要单文件 portable EXE，可以运行：
+单文件 Electron portable EXE：
 
 ```bash
 npm.cmd run dist:win
 ```
 
-单文件输出目录：
+输出目录：
 
 ```text
 D:\AI\Suju\Minflow\release
 ```
 
-如果需要使用 Electron 官方下载源，可以直接运行：
+注意：Electron 单文件 portable EXE 每次启动会自解压，启动速度通常比文件夹版慢。
 
-```bash
-npm.cmd run desktop:dist
-```
+## 数据与密钥安全
 
-## 整理 portable 分发文件夹
-
-生成 `release\win-unpacked` 后，可以运行：
-
-```bash
-npm.cmd run portable:package
-```
-
-默认输出：
-
-```text
-D:\AI\Suju\Minflow\Minflow-portable
-```
-
-该脚本会把 `release\win-unpacked` 复制成：
-
-```text
-Minflow-portable\
-  Minflow.exe
-  resources\
-  locales\
-  *.dll
-  data\projects\
-```
-
-并创建空项目数据目录：
-
-```text
-Minflow-portable\data\projects
-```
-
-`portable:package` 不会自动复制开发环境里的 `.minflow-data/projects`。如需迁移项目，请手动复制经过确认的项目 JSON 文件。
-
-## 数据目录
-
-开发环境默认项目数据目录：
-
-```text
-D:\AI\Suju\Minflow\.minflow-data
-```
-
-folder portable 运行时默认数据目录：
-
-```text
-Minflow-portable\data
-```
-
-如果直接运行 `release\win-unpacked\Minflow.exe`，只有当同级存在 `data` 目录时才会使用同级数据目录；否则会回退到系统用户数据目录。推荐使用 `portable:package` 生成完整文件夹后再分发。
-
-## 不会打包的内容
-
-桌面包不应包含以下本地数据或私密内容：
+不要把以下内容打包、提交或发给别人：
 
 ```text
 .env.local
 .env*
 .minflow-data
-.next cache outside build output
-node_modules development tree
+.next
+node_modules
 .codex-runlogs
 .playwright-cli
 logs
@@ -148,60 +180,31 @@ public/minflow-*
 真实 API key / token / cookie
 ```
 
-`package.json` 的 `build.extraResources` 和 `next.config.ts` 的 tracing excludes 已经排除了这些运行时数据。
+Tauri 和 Electron 路线都不应该把真实 API key 写进前端代码、打包配置或提交历史。
 
-## API Key 注意事项
+API key 迁移建议：
 
-不要把 API key 写死进前端、Electron main process 或打包配置。
-
-推荐做法：
-
-- 开发机使用 `.env.local` 或设置页保存本地配置。
-- 分发给其他电脑时不携带 `.env.local`。
+- 自己电脑之间迁移时，可以手动复制确认过的本地 settings 文件。
+- 发给别人使用时，不要携带自己的 API key。
 - 新电脑首次运行后，在 Minflow 设置页重新填写 API 平台、模型和 API key。
-- 如果手动复制了 `data/settings/api-settings.json`，该文件可能包含真实 API key，只能用于自己的电脑迁移，不要直接发给别人。
 
-当前 API settings 接口返回给前端时会用占位值隐藏已保存 key，避免直接暴露真实 key。
+## 发布前人工检查
 
-## 建议验证命令
+建议在另一台干净 Windows 电脑上检查：
 
-打包前至少运行：
-
-```bash
-npm.cmd run verify:desktop
-npx.cmd tsc --noEmit
-npm.cmd run lint
-git diff --check
-```
-
-实际打包：
-
-```bash
-npm.cmd run dist:win:folder
-```
-
-打包后建议在另一台干净 Windows 电脑上检查：
-
+- 应用能启动。
 - 能打开项目列表。
 - 能新建、保存、重新打开画布项目。
-- 能上传或粘贴图片。
-- 能配置 API settings。
-- 生图、扩图、重绘等需要外部 API 的功能在填写 key 后可用。
+- API settings 不显示真实 key 明文。
+- 填写 key 后，依赖外部 API 的能力再单独验证。
+- 如项目引用本地图片或历史素材，需要确认素材迁移方案。
 
-## 常见问题
+## 当前建议
 
-### 为什么不使用 static export？
+短期继续推进 Tauri 路线，但不要删除 Electron 路线。
 
-Minflow 依赖服务端 API、本地文件读写和 `sharp` 图片处理。static export 会移除这些服务端能力，导致保存、上传、生图代理和媒体读取等功能不可用。
+下一步优先级：
 
-### 为什么不推荐单文件 portable EXE？
-
-electron-builder 的单文件 portable EXE 每次启动会先自解压 Electron 和应用资源。Minflow 包体较大时，启动会明显变慢。文件夹版已经提前解压好，双击 `Minflow-portable\Minflow.exe` 会更快。
-
-### 为什么 portable 包可能比普通网页大？
-
-Electron 会携带桌面运行环境。当前选择 Electron 是为了最小改动保留现有 Next.js 服务端能力。若后续追求更小体积，可单独评估 Tauri + 静态前端 + 本地后端重写方案。
-
-### 能不能把已有项目一起打包给别人？
-
-可以，但不建议自动打包全部本地数据。优先只复制确认要迁移的项目 JSON。若项目引用了本地图片或历史素材，后续应单独实现“项目完整导出 / 导入包”功能。
+1. 继续拆 Tauri 下的本地文件资产能力。
+2. 再迁移 API settings 的完整编辑与写入。
+3. 最后处理生图、改图、Agent 等高风险执行链。

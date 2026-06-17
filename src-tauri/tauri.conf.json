@@ -1,19 +1,19 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Minflow Tauri Spike",
+  "productName": "Minflow",
   "version": "0.1.0",
-  "identifier": "com.minflow.tauri-spike",
+  "identifier": "com.minflow.desktop",
   "build": {
     "beforeDevCommand": "npm run tauri:frontend:dev",
     "devUrl": "http://127.0.0.1:5174",
     "beforeBuildCommand": "npm run tauri:frontend:build",
-    "frontendDist": "../dist/tauri-spike"
+    "frontendDist": "../dist/tauri"
   },
   "app": {
     "windows": [
       {
         "label": "main",
-        "title": "Minflow Tauri Spike",
+        "title": "Minflow",
         "width": 1180,
         "height": 760,
         "minWidth": 900,

@@ -2,7 +2,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
 
-// Separate Vite config for the Tauri feasibility spike.
+// Separate Vite config for the Tauri desktop shell.
 // The existing Next.js and Electron entry points keep using their own build paths.
 export default defineConfig({
   root: "src-tauri-ui",
@@ -21,7 +21,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: "../dist/tauri-spike",
+    outDir: "../dist/tauri",
     emptyOutDir: true,
   },
 });

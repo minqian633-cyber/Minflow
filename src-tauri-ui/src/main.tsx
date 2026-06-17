@@ -5,7 +5,7 @@ import "../../src/app/globals.css";
 import "./styles.css";
 import App from "./App";
 
-// Tauri loads this static entry after Vite builds it into dist/tauri-spike.
+// Tauri loads this static entry after Vite builds it into dist/tauri.
 createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>
     <App />

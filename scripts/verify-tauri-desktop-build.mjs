@@ -1,0 +1,54 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+const repoRoot = process.cwd();
+
+function readSource(relativePath) {
+  const filePath = path.join(repoRoot, relativePath);
+  if (!existsSync(filePath)) {
+    throw new Error(`Missing required file: ${relativePath}`);
+  }
+
+  return readFileSync(filePath, "utf8");
+}
+
+function assert(condition, message) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+function assertIncludes(source, needle, label) {
+  assert(source.includes(needle), `${label} is missing: ${needle}`);
+}
+
+function assertNotIncludes(source, needle, label) {
+  assert(!source.includes(needle), `${label} should not include: ${needle}`);
+}
+
+const packageJson = JSON.parse(readSource("package.json"));
+const tauriConfig = JSON.parse(readSource("src-tauri/tauri.conf.json"));
+const cargoToml = readSource("src-tauri/Cargo.toml");
+const cargoLock = readSource("src-tauri/Cargo.lock");
+const viteConfig = readSource("vite.tauri.config.ts");
+const indexHtml = readSource("src-tauri-ui/index.html");
+const mainSource = readSource("src-tauri-ui/src/main.tsx");
+
+assert(packageJson.scripts["dist:win:tauri"] === "npm run tauri:build", "dist:win:tauri script must build the Tauri installer.");
+assert(packageJson.scripts["dist:win:tauri:exe"] === "npm run tauri:build:exe", "dist:win:tauri:exe script must build the raw Tauri exe.");
+assert(packageJson.scripts["dist:win"]?.includes("desktop:dist"), "Electron dist:win script should remain unchanged.");
+assert(tauriConfig.productName === "Minflow", "Tauri productName must be formalized.");
+assert(tauriConfig.identifier === "com.minflow.desktop", "Tauri identifier must be formalized.");
+assert(tauriConfig.build.frontendDist === "../dist/tauri", "Tauri frontendDist must point at dist/tauri.");
+assert(tauriConfig.app.windows[0].title === "Minflow", "Tauri main window title must be formalized.");
+assertIncludes(cargoToml, 'name = "minflow"', "Cargo package name");
+assertIncludes(cargoToml, 'description = "Minflow desktop application"', "Cargo package description");
+assertIncludes(cargoLock, 'name = "minflow"', "Cargo lock package name");
+assertIncludes(viteConfig, 'outDir: "../dist/tauri"', "Tauri Vite output directory");
+assertIncludes(indexHtml, "<title>Minflow</title>", "Tauri HTML title");
+assertIncludes(mainSource, "dist/tauri", "Tauri main comment");
+assertNotIncludes(tauriConfig.productName, "Spike", "Tauri product name");
+assertNotIncludes(tauriConfig.identifier, "spike", "Tauri identifier");
+assertNotIncludes(cargoToml, "minflow-tauri-spike", "Cargo package");
+
+console.log("Tauri desktop build metadata verification passed.");

@@ -24,7 +24,7 @@ type ShellView = "diagnostics" | "project-home" | "workflow-canvas";
 const DesktopWorkflowCanvasShell = lazy(() => import("./DesktopWorkflowCanvasShell"));
 const SharedProjectHomeProbe = lazy(() => import("./SharedProjectHomeProbe"));
 
-const fallbackText = "Minflow Tauri spike write test";
+const fallbackText = "Minflow Tauri desktop write test";
 const sampleProjectName = "Phase 1 data-layer project";
 
 function formatTime(value: number): string {
