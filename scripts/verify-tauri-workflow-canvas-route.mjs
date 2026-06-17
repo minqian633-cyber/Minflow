@@ -34,6 +34,11 @@ assertIncludes(mainSource, "@xyflow/react/dist/style.css", "Tauri main loads Rea
 assertIncludes(mainSource, "../../src/app/globals.css", "Tauri main loads shared Minflow styles");
 assertIncludes(mainSource, "./styles.css", "Tauri main loads scoped diagnostics styles");
 assertIncludes(appSource, "\"workflow-canvas\"", "Tauri App has workflow canvas shell state");
+assertIncludes(appSource, "lazy(() => import(\"./DesktopWorkflowCanvasShell\"))", "Tauri App lazily loads workflow canvas shell");
+assertIncludes(appSource, "lazy(() => import(\"./SharedProjectHomeProbe\"))", "Tauri App lazily loads ProjectHome shell");
+assertIncludes(appSource, "<Suspense fallback={<ShellLoadingFallback />}>", "Tauri App wraps lazy desktop shells in Suspense");
+assertNotIncludes(appSource, "import DesktopWorkflowCanvasShell from", "Tauri App should not statically import workflow canvas shell");
+assertNotIncludes(appSource, "import SharedProjectHomeProbe from", "Tauri App should not statically import ProjectHome shell");
 assertIncludes(appSource, "parseCanvasProjectHref", "Tauri App parses canvas project routes");
 assertIncludes(appSource, "decodeURIComponent", "Tauri App decodes project route IDs");
 assertIncludes(appSource, "DesktopWorkflowCanvasShell", "Tauri App renders desktop workflow shell");

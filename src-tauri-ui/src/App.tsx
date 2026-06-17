@@ -1,6 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
-import DesktopWorkflowCanvasShell from "./DesktopWorkflowCanvasShell";
-import SharedProjectHomeProbe from "./SharedProjectHomeProbe";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import {
   createDesktopProject,
   deleteDesktopProject,
@@ -22,6 +20,9 @@ import {
 
 type CommandState = "idle" | "loading" | "ready" | "error";
 type ShellView = "diagnostics" | "project-home" | "workflow-canvas";
+
+const DesktopWorkflowCanvasShell = lazy(() => import("./DesktopWorkflowCanvasShell"));
+const SharedProjectHomeProbe = lazy(() => import("./SharedProjectHomeProbe"));
 
 const fallbackText = "Minflow Tauri spike write test";
 const sampleProjectName = "Phase 1 data-layer project";
@@ -53,6 +54,20 @@ function statusText(value: boolean): string {
 
 function projectLabel(project: CanvasProjectMeta): string {
   return `${project.name} (${project.id})`;
+}
+
+function ShellLoadingFallback() {
+  return (
+    <main className="app-shell">
+      <section className="workspace">
+        <div className="masthead">
+          <p className="eyebrow">Loading</p>
+          <h1>Opening Minflow</h1>
+          <p className="summary">Loading the desktop canvas shell...</p>
+        </div>
+      </section>
+    </main>
+  );
 }
 
 function parseCanvasProjectHref(href: string): string | null {
@@ -266,23 +281,27 @@ export default function App() {
 
   if (shellView === "project-home") {
     return (
-      <SharedProjectHomeProbe
-        open={true}
-        variant="page"
-        onClose={closeProjectHomeShell}
-        onNavigateToProject={handleProjectHomeNavigation}
-      />
+      <Suspense fallback={<ShellLoadingFallback />}>
+        <SharedProjectHomeProbe
+          open={true}
+          variant="page"
+          onClose={closeProjectHomeShell}
+          onNavigateToProject={handleProjectHomeNavigation}
+        />
+      </Suspense>
     );
   }
 
   if (shellView === "workflow-canvas" && activeProjectId) {
     return (
-      <DesktopWorkflowCanvasShell
-        key={activeProjectId}
-        projectId={activeProjectId}
-        onBackToProjects={closeWorkflowCanvas}
-        onOpenProjectRoute={openWorkflowProjectRoute}
-      />
+      <Suspense fallback={<ShellLoadingFallback />}>
+        <DesktopWorkflowCanvasShell
+          key={activeProjectId}
+          projectId={activeProjectId}
+          onBackToProjects={closeWorkflowCanvas}
+          onOpenProjectRoute={openWorkflowProjectRoute}
+        />
+      </Suspense>
     );
   }
 
