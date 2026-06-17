@@ -3,11 +3,22 @@ import {
   storeWorkflowImageUrl,
   type WorkflowAssetDimensions,
 } from "./workflow-storage";
+import { canUseDesktopAssetStorage, storeDesktopAssetMedia } from "./desktop-asset-storage";
+
+export type PreparedRemoteImageResultStorage = "asset-media" | "indexeddb" | "url";
 
 export type PreparedRemoteImageResultAsset = {
   sourceUrl: string;
   displayUrl: string;
   assetId?: string;
+  mediaRef?: string;
+  thumbnailUrl?: string;
+  thumbnailRef?: string;
+  previewUrl?: string;
+  previewRef?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  storage: PreparedRemoteImageResultStorage;
   width?: number;
   height?: number;
   storageSucceeded: boolean;
@@ -33,6 +44,10 @@ type RemoteImageDimensionsResult = {
   dimensionsRead: boolean;
   dimensionsReadFailed: boolean;
 };
+
+function normalizeRemoteResultMimeType(blob: Blob) {
+  return blob.type || "image/png";
+}
 
 async function resolveRemoteImageDimensions(
   imageUrl: string,
@@ -71,6 +86,41 @@ export async function prepareRemoteImageResultAsset(
     input.readImageDimensions
   );
 
+  if (canUseDesktopAssetStorage()) {
+    try {
+      const response = await fetch(input.imageUrl);
+      if (!response.ok) throw new Error("desktop-remote-image-fetch-failed");
+      const blob = await response.blob();
+      const mimeType = normalizeRemoteResultMimeType(blob);
+      const storedMedia = await storeDesktopAssetMedia(blob.type ? blob : blob.slice(0, blob.size, mimeType), input.imageName, mimeType);
+
+      return {
+        sourceUrl: input.imageUrl,
+        displayUrl: storedMedia.imageUrl,
+        mediaRef: storedMedia.mediaRef,
+        thumbnailUrl: storedMedia.thumbnailUrl,
+        thumbnailRef: storedMedia.mediaRef,
+        previewUrl: storedMedia.previewUrl,
+        previewRef: storedMedia.mediaRef,
+        mimeType: storedMedia.mimeType,
+        sizeBytes: storedMedia.sizeBytes,
+        storage: "asset-media",
+        width: dimensions.width,
+        height: dimensions.height,
+        storageSucceeded: true,
+        fallbackUsed: false,
+        diagnostics: {
+          imageName: input.imageName,
+          dimensionsRead,
+          dimensionsReadFailed,
+          storageFailed: false,
+        },
+      };
+    } catch {
+      // Keep the Web/IndexedDB path as a resilience fallback when desktop media storage is unavailable.
+    }
+  }
+
   try {
     const generatedAsset = await storeWorkflowImageUrl(input.imageUrl, input.imageName, dimensions, "generated");
     const displayUrl = input.trackAssetObjectUrl(createWorkflowAssetObjectUrl(generatedAsset));
@@ -79,6 +129,7 @@ export async function prepareRemoteImageResultAsset(
       sourceUrl: input.imageUrl,
       displayUrl,
       assetId: generatedAsset.id,
+      storage: "indexeddb",
       width: dimensions.width,
       height: dimensions.height,
       storageSucceeded: true,
@@ -94,6 +145,7 @@ export async function prepareRemoteImageResultAsset(
     return {
       sourceUrl: input.imageUrl,
       displayUrl: input.imageUrl,
+      storage: "url",
       width: dimensions.width,
       height: dimensions.height,
       storageSucceeded: false,

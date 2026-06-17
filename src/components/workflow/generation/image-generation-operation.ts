@@ -15,6 +15,14 @@ export type ImageGenerationOperationImageInput = {
   displayUrl: string;
   imageName: string;
   imageArtifactId?: string;
+  mediaRef?: string;
+  thumbnailUrl?: string;
+  thumbnailRef?: string;
+  previewUrl?: string;
+  previewRef?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  storage?: "asset-media" | "indexeddb" | "url";
   dimensions: {
     width?: number;
     height?: number;
@@ -115,6 +123,40 @@ export type ImageGenerationSuccessOperationResult =
   | ImageGenerationSuccessOperationCommittedResult
   | ImageGenerationSuccessOperationDetachedResult;
 
+function buildImageResultStorageMetadata(result: ImageGenerationOperationImageInput) {
+  return {
+    ...(result.mediaRef
+      ? {
+          storage: "asset-media",
+          mediaRef: result.mediaRef,
+          thumbnailRef: result.thumbnailRef ?? result.mediaRef,
+          previewRef: result.previewRef ?? result.mediaRef,
+        }
+      : result.imageArtifactId
+        ? { storage: "indexeddb" }
+        : {}),
+    ...(result.thumbnailUrl ? { thumbnailUrl: result.thumbnailUrl } : {}),
+    ...(result.previewUrl ? { previewUrl: result.previewUrl } : {}),
+    ...(result.mimeType ? { mimeType: result.mimeType } : {}),
+    ...(result.sizeBytes ? { sizeBytes: result.sizeBytes } : {}),
+  };
+}
+
+function buildImageResultHistoryMediaFields(result: ImageGenerationOperationImageInput) {
+  const historyUrl = result.mediaRef ?? result.sourceUrl;
+
+  return {
+    url: historyUrl,
+    thumbnailUrl: result.thumbnailRef ?? result.mediaRef ?? result.thumbnailUrl ?? historyUrl,
+    previewUrl: result.previewRef ?? result.mediaRef ?? result.previewUrl ?? historyUrl,
+    ...(result.mediaRef ? { mediaRef: result.mediaRef } : {}),
+    ...(result.thumbnailRef || result.mediaRef ? { thumbnailRef: result.thumbnailRef ?? result.mediaRef } : {}),
+    ...(result.previewRef || result.mediaRef ? { previewRef: result.previewRef ?? result.mediaRef } : {}),
+    ...(result.mimeType ? { mimeType: result.mimeType } : {}),
+    ...(result.sizeBytes ? { sizeBytes: result.sizeBytes } : {}),
+  };
+}
+
 export function buildImageGenerationSuccessPayload(
   input: BuildImageGenerationSuccessPayloadInput
 ): ImageGenerationSuccessPayload {
@@ -123,14 +165,18 @@ export function buildImageGenerationSuccessPayload(
     throw new Error("图片生成接口没有返回可用图片。");
   }
 
-  const primaryResult = input.results[0];
+  const results = input.results.map((result, index) => ({
+    ...result,
+    imageArtifactId: result.imageArtifactId || `artifact-${input.targetNode.id}-image-${input.generatedAt}-${index + 1}`,
+  }));
+  const primaryResult = results[0];
   if (!primaryResult) {
     throw new Error("图片生成接口没有返回可用图片。");
   }
 
-  const artifacts = input.results.map((result, index): WorkflowArtifact => {
+  const artifacts = results.map((result, index): WorkflowArtifact => {
     return {
-      id: result.imageArtifactId || `artifact-${input.targetNode.id}-image-${input.generatedAt}-${index + 1}`,
+      id: result.imageArtifactId,
       kind: "image",
       label: result.imageName,
       createdAt: result.artifactCreatedAt,
@@ -140,7 +186,7 @@ export function buildImageGenerationSuccessPayload(
       width: result.dimensions.width,
       height: result.dimensions.height,
       metadata: {
-        ...(result.imageArtifactId ? { storage: "indexeddb" } : {}),
+        ...buildImageResultStorageMetadata(result),
         sourceKind: "generated",
         sourcePrompt: input.prompt,
         sourceModelName: input.imageParams.model,
@@ -150,15 +196,15 @@ export function buildImageGenerationSuccessPayload(
     };
   });
   const artifactIds = artifacts.map((artifact) => artifact.id);
-  const historyItemPayloads = input.results.map((result, index): ImageGenerationHistoryItemPayloadEntry => {
+  const historyItemPayloads = results.map((result, index): ImageGenerationHistoryItemPayloadEntry => {
+    const resultArtifactId = artifacts[index]?.id ?? result.imageArtifactId;
     const title = generatedImageCount > 1 ? `${input.targetNode.data.title} 结果 ${index + 1}` : result.imageName;
+    const historyMediaFields = buildImageResultHistoryMediaFields(result);
     const patch: HistoryUpdateInput = {
       status: "success",
       title,
-      url: result.sourceUrl,
-      thumbnailUrl: result.sourceUrl,
-      previewUrl: result.sourceUrl,
-      assetId: result.imageArtifactId ?? null,
+      ...historyMediaFields,
+      assetId: resultArtifactId,
       width: result.dimensions.width,
       height: result.dimensions.height,
     };
@@ -168,12 +214,10 @@ export function buildImageGenerationSuccessPayload(
       status: "success",
       source: input.historySource,
       title,
-      url: result.sourceUrl,
-      thumbnailUrl: result.sourceUrl,
-      previewUrl: result.sourceUrl,
+      ...historyMediaFields,
       nodeId: input.targetNode.id,
       runId: input.runId,
-      assetId: result.imageArtifactId ?? null,
+      assetId: resultArtifactId,
       prompt: input.prompt,
       modelName: input.imageParams.model,
       params: input.historyParams,
@@ -250,6 +294,7 @@ export function buildImageGenerationSuccessOperation(
   };
   let updatedTargetNode: WorkflowCanvasNode | undefined;
   const primaryResult = input.successPayload.primaryResult;
+  const primaryArtifactId = input.successPayload.artifactIds[0] ?? primaryResult.imageArtifactId;
   const generatedNodeIds = [input.targetNode.id];
   const nextNodes = input.currentSnapshot.nodes.map((currentNode): WorkflowCanvasNode => {
     if (currentNode.id === input.targetNode.id && currentNode.data.kind === "image") {
@@ -260,7 +305,7 @@ export function buildImageGenerationSuccessOperation(
         sourceModelName: input.imageParams.model,
         sourceImageUrl: primaryResult.displayUrl,
         sourceImageName: primaryResult.imageName,
-        sourceImageArtifactId: primaryResult.imageArtifactId,
+        sourceImageArtifactId: primaryArtifactId,
         sourceImageWidth: primaryResult.dimensions.width,
         sourceImageHeight: primaryResult.dimensions.height,
         displayImageWidth: undefined,
@@ -299,7 +344,7 @@ export function buildImageGenerationSuccessOperation(
         label: primaryResult.imageName,
         imageUrl: primaryResult.displayUrl,
         imageName: primaryResult.imageName,
-        imageArtifactId: primaryResult.imageArtifactId,
+        imageArtifactId: primaryArtifactId,
       };
     });
 

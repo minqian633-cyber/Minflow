@@ -17,6 +17,14 @@ export type OutpaintOperationImageInput = {
   displayUrl: string;
   imageName: string;
   imageArtifactId?: string;
+  mediaRef?: string;
+  thumbnailUrl?: string;
+  thumbnailRef?: string;
+  previewUrl?: string;
+  previewRef?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  storage?: "asset-media" | "indexeddb" | "url";
   width?: number;
   height?: number;
   sourceRectInOutput?: Record<string, unknown>;
@@ -90,6 +98,40 @@ function updateImageOutputArtifacts(
   return outputs.map((output) => (output.id === "image" ? { ...output, artifactIds } : output));
 }
 
+function buildOutpaintResultStorageMetadata(result: OutpaintOperationImageInput) {
+  return {
+    ...(result.mediaRef
+      ? {
+          storage: "asset-media",
+          mediaRef: result.mediaRef,
+          thumbnailRef: result.thumbnailRef ?? result.mediaRef,
+          previewRef: result.previewRef ?? result.mediaRef,
+        }
+      : result.imageArtifactId
+        ? { storage: "indexeddb" }
+        : {}),
+    ...(result.thumbnailUrl ? { thumbnailUrl: result.thumbnailUrl } : {}),
+    ...(result.previewUrl ? { previewUrl: result.previewUrl } : {}),
+    ...(result.mimeType ? { mimeType: result.mimeType } : {}),
+    ...(result.sizeBytes ? { sizeBytes: result.sizeBytes } : {}),
+  };
+}
+
+function buildOutpaintResultHistoryMediaFields(result: OutpaintOperationImageInput) {
+  const historyUrl = result.mediaRef ?? result.imageUrl;
+
+  return {
+    url: historyUrl,
+    thumbnailUrl: result.thumbnailRef ?? result.mediaRef ?? result.thumbnailUrl ?? historyUrl,
+    previewUrl: result.previewRef ?? result.mediaRef ?? result.previewUrl ?? historyUrl,
+    ...(result.mediaRef ? { mediaRef: result.mediaRef } : {}),
+    ...(result.thumbnailRef || result.mediaRef ? { thumbnailRef: result.thumbnailRef ?? result.mediaRef } : {}),
+    ...(result.previewRef || result.mediaRef ? { previewRef: result.previewRef ?? result.mediaRef } : {}),
+    ...(result.mimeType ? { mimeType: result.mimeType } : {}),
+    ...(result.sizeBytes ? { sizeBytes: result.sizeBytes } : {}),
+  };
+}
+
 export function buildImageOutpaintOperation(input: ImageOutpaintOperationInput): ImageOutpaintOperationResult {
   const actualResultCount = input.results.length;
   if (actualResultCount <= 0) {
@@ -123,8 +165,9 @@ export function buildImageOutpaintOperation(input: ImageOutpaintOperationInput):
       },
       input.beforeSnapshot.nodes.length + index
     );
+    const artifactId = generatedImage.imageArtifactId || `artifact-${resultNode.id}-outpaint-${input.generatedAt}-${index + 1}`;
     const artifact: WorkflowArtifact = {
-      id: generatedImage.imageArtifactId || `artifact-${resultNode.id}-outpaint-${input.generatedAt}-${index + 1}`,
+      id: artifactId,
       kind: "image",
       label: generatedImage.imageName,
       createdAt: generatedImage.completedAt,
@@ -134,8 +177,8 @@ export function buildImageOutpaintOperation(input: ImageOutpaintOperationInput):
       width: generatedImage.width,
       height: generatedImage.height,
       metadata: {
-        ...(generatedImage.imageArtifactId ? { storage: "indexeddb" } : {}),
         ...(generatedImage.metadata ?? {}),
+        ...buildOutpaintResultStorageMetadata(generatedImage),
         sourceKind: "generated",
         editMode: "outpaint",
         sourceNodeId: input.sourceNode.id,
@@ -174,7 +217,7 @@ export function buildImageOutpaintOperation(input: ImageOutpaintOperationInput):
       sourceModelName: input.model,
       sourceImageUrl: generatedImage.displayUrl,
       sourceImageName: generatedImage.imageName,
-      sourceImageArtifactId: generatedImage.imageArtifactId,
+      sourceImageArtifactId: artifact.id,
       sourceImageWidth: generatedImage.width,
       sourceImageHeight: generatedImage.height,
       aspectRatio: input.aspectRatio,
@@ -221,12 +264,10 @@ export function buildImageOutpaintOperation(input: ImageOutpaintOperationInput):
       status: "success",
       source: "image_to_image",
       title: actualResultCount > 1 ? `${input.sourceNode.data.title} 扩图结果 ${index + 1}` : generatedImage.imageName,
-      url: generatedImage.imageUrl,
-      thumbnailUrl: generatedImage.imageUrl,
-      previewUrl: generatedImage.imageUrl,
+      ...buildOutpaintResultHistoryMediaFields(generatedImage),
       nodeId: resultNode.id,
       runId: input.runId,
-      assetId: generatedImage.imageArtifactId ?? null,
+      assetId: artifact.id,
       prompt: input.displayPrompt,
       modelName: input.model,
       params: {

@@ -47,6 +47,7 @@
     "verify:tauri-asset-storage": "node scripts/verify-tauri-asset-storage-adapter.mjs",
     "verify:tauri-asset-history": "node scripts/verify-tauri-asset-history-adapter.mjs",
     "verify:tauri-project-media-ref": "node scripts/verify-tauri-project-media-ref-hydration.mjs",
+    "verify:tauri-generated-assets": "node scripts/verify-tauri-generated-result-assets.mjs",
     "verify:tauri-desktop": "node scripts/verify-tauri-desktop-build.mjs",
     "verify:tauri-release": "node scripts/verify-tauri-release-artifacts.mjs",
     "verify:desktop": "node scripts/verify-desktop-build.mjs"

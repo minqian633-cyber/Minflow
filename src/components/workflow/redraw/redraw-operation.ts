@@ -36,6 +36,14 @@ export type RedrawOperationImageInput = {
   displayUrl: string;
   imageName: string;
   imageArtifactId?: string;
+  mediaRef?: string;
+  thumbnailUrl?: string;
+  thumbnailRef?: string;
+  previewUrl?: string;
+  previewRef?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  storage?: "asset-media" | "indexeddb" | "url";
   dimensions: {
     width?: number;
     height?: number;
@@ -175,6 +183,40 @@ export type ImageRedrawFailurePatchResult = {
   };
 };
 
+function buildRedrawResultStorageMetadata(result: RedrawOperationImageInput) {
+  return {
+    ...(result.mediaRef
+      ? {
+          storage: "asset-media",
+          mediaRef: result.mediaRef,
+          thumbnailRef: result.thumbnailRef ?? result.mediaRef,
+          previewRef: result.previewRef ?? result.mediaRef,
+        }
+      : result.imageArtifactId
+        ? { storage: "indexeddb" }
+        : {}),
+    ...(result.thumbnailUrl ? { thumbnailUrl: result.thumbnailUrl } : {}),
+    ...(result.previewUrl ? { previewUrl: result.previewUrl } : {}),
+    ...(result.mimeType ? { mimeType: result.mimeType } : {}),
+    ...(result.sizeBytes ? { sizeBytes: result.sizeBytes } : {}),
+  };
+}
+
+function buildRedrawResultHistoryMediaFields(result: RedrawOperationImageInput) {
+  const historyUrl = result.mediaRef ?? result.sourceUrl;
+
+  return {
+    url: historyUrl,
+    thumbnailUrl: result.thumbnailRef ?? result.mediaRef ?? result.thumbnailUrl ?? historyUrl,
+    previewUrl: result.previewRef ?? result.mediaRef ?? result.previewUrl ?? historyUrl,
+    ...(result.mediaRef ? { mediaRef: result.mediaRef } : {}),
+    ...(result.thumbnailRef || result.mediaRef ? { thumbnailRef: result.thumbnailRef ?? result.mediaRef } : {}),
+    ...(result.previewRef || result.mediaRef ? { previewRef: result.previewRef ?? result.mediaRef } : {}),
+    ...(result.mimeType ? { mimeType: result.mimeType } : {}),
+    ...(result.sizeBytes ? { sizeBytes: result.sizeBytes } : {}),
+  };
+}
+
 export function buildImageRedrawRunningOperation(
   input: BuildImageRedrawRunningOperationInput
 ): ImageRedrawRunningOperationResult {
@@ -294,8 +336,9 @@ export function buildImageRedrawSuccessOperation(
   }
 
   const generatedResults = input.results.map((result, index) => {
+    const artifactId = result.imageArtifactId || `artifact-${input.resultBaseNode.id}-redraw-${input.generatedAt}-${index + 1}`;
     const artifact: WorkflowArtifact = {
-      id: result.imageArtifactId || `artifact-${input.resultBaseNode.id}-redraw-${input.generatedAt}-${index + 1}`,
+      id: artifactId,
       kind: "image",
       label: result.imageName,
       createdAt: result.artifactCreatedAt,
@@ -305,8 +348,8 @@ export function buildImageRedrawSuccessOperation(
       width: result.dimensions.width,
       height: result.dimensions.height,
       metadata: {
-        ...(result.imageArtifactId ? { storage: "indexeddb" } : {}),
         ...(result.metadata ?? {}),
+        ...buildRedrawResultStorageMetadata(result),
         sourceKind: "generated",
         editMode: "redraw",
         redrawProcessMode: input.redrawProcessMode,
@@ -356,7 +399,7 @@ export function buildImageRedrawSuccessOperation(
     sourceModelName: input.sourceImageParams.model,
     sourceImageUrl: firstGeneratedResult.displayUrl,
     sourceImageName: firstGeneratedResult.imageName,
-    sourceImageArtifactId: firstGeneratedResult.imageArtifactId,
+    sourceImageArtifactId: firstGeneratedResult.artifact.id,
     sourceImageWidth: firstGeneratedResult.dimensions.width,
     sourceImageHeight: firstGeneratedResult.dimensions.height,
     aspectRatio: input.sourceImageParams.aspectRatio,
@@ -408,14 +451,13 @@ export function buildImageRedrawSuccessOperation(
       ...(result.artifact.metadata ?? {}),
     };
     const title = actualResultCount > 1 ? `${input.sourceNode.data.title} 重绘结果 ${index + 1}` : result.imageName;
+    const historyMediaFields = buildRedrawResultHistoryMediaFields(result);
     const patch: HistoryUpdateInput = {
       status: "success",
       title,
       nodeId: input.resultBaseNode.id,
-      url: result.sourceUrl,
-      thumbnailUrl: result.sourceUrl,
-      previewUrl: result.sourceUrl,
-      assetId: result.imageArtifactId ?? null,
+      ...historyMediaFields,
+      assetId: result.artifact.id,
       width: result.dimensions.width,
       height: result.dimensions.height,
       params: resultHistoryParams,
@@ -426,12 +468,10 @@ export function buildImageRedrawSuccessOperation(
       status: "success",
       source: "image_to_image",
       title,
-      url: result.sourceUrl,
-      thumbnailUrl: result.sourceUrl,
-      previewUrl: result.sourceUrl,
+      ...historyMediaFields,
       nodeId: input.resultBaseNode.id,
       runId: input.runId,
-      assetId: result.imageArtifactId ?? null,
+      assetId: result.artifact.id,
       prompt: input.prompt,
       modelName: input.sourceImageParams.model,
       params: resultHistoryParams,
