@@ -17,6 +17,7 @@ const eslintConfig = defineConfig([
     ".next/**",
     "out/**",
     "build/**",
+    "dist/**",
     "release/**",
     "dist-electron/**",
     "Minflow-portable/**",
@@ -25,6 +26,8 @@ const eslintConfig = defineConfig([
     ".minflow-data/**",
     ".playwright-cli/**",
     "logs/**",
+    "src-tauri/gen/**",
+    "src-tauri/target/**",
     "next-env.d.ts",
   ]),
 ]);

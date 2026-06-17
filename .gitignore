@@ -19,6 +19,7 @@
 
 # production
 /build
+/dist/
 /release/
 /dist-electron/
 /Minflow-portable/
@@ -37,6 +38,8 @@ public/minflow-detail-longpages/
 public/minflow-jobs/
 logs/
 output/
+src-tauri/gen/
+src-tauri/target/
 
 # graph/project memory generated outputs
 /graphify-out/

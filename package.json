@@ -16,6 +16,12 @@
     "dist:win": "cross-env ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ npm run desktop:dist",
     "dist:win:folder": "cross-env ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ npm run desktop:pack && npm run portable:package",
     "portable:package": "node scripts/make-portable-package.mjs",
+    "tauri:frontend:dev": "vite --config vite.tauri.config.ts --host 127.0.0.1",
+    "tauri:frontend:build": "vite build --config vite.tauri.config.ts",
+    "tauri:dev": "tauri dev",
+    "tauri:build:exe": "tauri build --no-bundle",
+    "tauri:build": "tauri build",
+    "tauri:check": "npm run tauri:frontend:build && cargo check --manifest-path src-tauri/Cargo.toml",
     "lint": "eslint",
     "check:media": "node scripts/check-media-integrity.mjs",
     "cleanup:media:dry": "node scripts/cleanup-orphan-media.mjs",
@@ -34,6 +40,7 @@
     "verify:desktop": "node scripts/verify-desktop-build.mjs"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.11.0",
     "@xyflow/react": "^12.10.2",
     "clsx": "^2.1.1",
     "jszip": "^3.10.1",
@@ -47,9 +54,11 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
+    "@tauri-apps/cli": "^2.11.2",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^6.0.2",
     "concurrently": "^9.2.1",
     "cross-env": "^10.1.0",
     "electron": "^42.1.0",
@@ -58,6 +67,7 @@
     "eslint-config-next": "16.2.4",
     "tailwindcss": "^4",
     "typescript": "^5",
+    "vite": "^8.0.16",
     "wait-on": "^9.0.10"
   },
   "build": {
