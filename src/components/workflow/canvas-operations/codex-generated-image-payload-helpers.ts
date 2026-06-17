@@ -12,6 +12,7 @@ export type CodexGeneratedImageCanvasPayload = {
   artifact: WorkflowArtifact;
   caption: string;
   codexRunId: string;
+  historyMedia: CodexGeneratedImageHistoryMediaFields;
   imageArtifactId: string;
   imageHeight?: number;
   imageWidth?: number;
@@ -19,11 +20,50 @@ export type CodexGeneratedImageCanvasPayload = {
   storage: "asset-media" | "indexeddb" | "data-url";
 };
 
+type CodexGeneratedImageHistoryMediaFields = {
+  url: string;
+  thumbnailUrl: string;
+  previewUrl: string;
+  mediaRef?: string;
+  thumbnailRef?: string;
+  previewRef?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+};
+
+function buildCodexGeneratedImageHistoryMediaFields(input: {
+  historySourceUrl: string;
+  stableImage: StableWorkflowImageUploadResult | null;
+}): CodexGeneratedImageHistoryMediaFields {
+  const mediaRef = input.stableImage?.mediaRef;
+  if (!mediaRef) {
+    return {
+      url: input.historySourceUrl,
+      thumbnailUrl: input.historySourceUrl,
+      previewUrl: input.historySourceUrl,
+    };
+  }
+
+  const thumbnailRef = input.stableImage?.thumbnailRef ?? mediaRef;
+
+  return {
+    url: mediaRef,
+    thumbnailUrl: thumbnailRef,
+    previewUrl: mediaRef,
+    mediaRef,
+    thumbnailRef,
+    previewRef: mediaRef,
+    ...(input.stableImage?.mimeType ? { mimeType: input.stableImage.mimeType } : {}),
+    ...(input.stableImage?.sizeBytes ? { sizeBytes: input.stableImage.sizeBytes } : {}),
+  };
+}
+
 export function buildCodexGeneratedImageCanvasPayload(input: {
   dimensions: { width?: number; height?: number };
   displayUrl: string;
   event: CodexSidecarGeneratedImageEvent;
   fileName: string;
+  historySourceUrl: string;
   node: WorkflowCanvasNode;
   position: WorkflowCanvasNode["position"];
   sourceNode?: WorkflowCanvasNode;
@@ -37,6 +77,10 @@ export function buildCodexGeneratedImageCanvasPayload(input: {
   const imageWidth = getStableWorkflowImageDimension(input.stableImage, input.dimensions, "width");
   const imageHeight = getStableWorkflowImageDimension(input.stableImage, input.dimensions, "height");
   const storage = input.stableImage?.mediaRef ? "asset-media" : input.storedArtifactId ? "indexeddb" : "data-url";
+  const historyMedia = buildCodexGeneratedImageHistoryMediaFields({
+    historySourceUrl: input.historySourceUrl,
+    stableImage: input.stableImage,
+  });
 
   const artifact: WorkflowArtifact = {
     id: imageArtifactId,
@@ -115,6 +159,7 @@ export function buildCodexGeneratedImageCanvasPayload(input: {
     artifact,
     caption,
     codexRunId,
+    historyMedia,
     imageArtifactId,
     imageHeight,
     imageWidth,
