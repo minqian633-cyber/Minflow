@@ -88,6 +88,24 @@ function getInitialCanvasProjectId(): string | null {
   return parseCanvasProjectHref(window.location.href);
 }
 
+function shouldOpenDiagnosticsShell(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+
+  try {
+    const url = new URL(window.location.href);
+    return url.pathname === "/diagnostics" || url.searchParams.get("diagnostics") === "1" || url.hash === "#diagnostics";
+  } catch {
+    return false;
+  }
+}
+
+function getInitialShellView(projectId: string | null): ShellView {
+  if (projectId) return "workflow-canvas";
+  return shouldOpenDiagnosticsShell() ? "diagnostics" : "project-home";
+}
+
 export default function App() {
   const initialCanvasProjectId = useMemo(() => getInitialCanvasProjectId(), []);
   const [probe, setProbe] = useState<DesktopProbe | null>(null);
@@ -97,7 +115,7 @@ export default function App() {
   const [apiSettings, setApiSettings] = useState<DesktopApiSettingsStatus | null>(null);
   const [draft, setDraft] = useState(fallbackText);
   const [projectNote, setProjectNote] = useState("Phase 1 command write check");
-  const [shellView, setShellView] = useState<ShellView>(initialCanvasProjectId ? "workflow-canvas" : "diagnostics");
+  const [shellView, setShellView] = useState<ShellView>(() => getInitialShellView(initialCanvasProjectId));
   const [activeProjectId, setActiveProjectId] = useState<string | null>(initialCanvasProjectId);
   const [capturedProjectRoute, setCapturedProjectRoute] = useState<string | null>(null);
   const [state, setState] = useState<CommandState>("idle");
