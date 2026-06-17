@@ -105,6 +105,8 @@ D:\AI\Suju\Minflow\src-tauri\target\release\minflow.exe
 npm.cmd run dist:win:tauri
 ```
 
+这个脚本会先执行 `tauri build --no-bundle` 生成主程序 EXE，等待 `minflow.exe` 文件可写，再执行 `tauri bundle --bundles nsis` 生成安装包。这样可以避开 Windows 文件扫描或短暂占用导致的 Tauri `Failed to add bundler type to the binary` 警告。
+
 输出通常在：
 
 ```text

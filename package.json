@@ -20,7 +20,7 @@
     "tauri:frontend:build": "vite build --config vite.tauri.config.ts",
     "tauri:dev": "tauri dev",
     "tauri:build:exe": "tauri build --no-bundle",
-    "tauri:build": "tauri build",
+    "tauri:build": "node scripts/build-tauri-nsis.mjs",
     "dist:win:tauri": "npm run tauri:build",
     "dist:win:tauri:exe": "npm run tauri:build:exe",
     "tauri:check": "npm run tauri:frontend:build && cargo check --manifest-path src-tauri/Cargo.toml",
