@@ -216,3 +216,9 @@ D:\AI\Suju\Minflow\docs\TAURI_CLEAN_WINDOWS_SMOKE.md
 1. 继续拆 Tauri 下的本地文件资产能力。
 2. 再迁移 API settings 的完整编辑与写入。
 3. 最后处理生图、改图、Agent 等高风险执行链。
+
+资产迁移计划见：
+
+```text
+D:\AI\Suju\Minflow\docs\TAURI_ASSET_STORAGE_MIGRATION_PLAN.md
+```
