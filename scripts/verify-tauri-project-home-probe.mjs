@@ -34,11 +34,16 @@ assertIncludes(viteConfigSource, "path.resolve(__dirname, \"src\")", "Tauri Vite
 assertIncludes(viteConfigSource, "allow: [path.resolve(__dirname)]", "Tauri Vite workspace fs allowlist");
 assertIncludes(probeSource, "../../src/components/workflow/ProjectHome", "Tauri shared ProjectHome import");
 assertIncludes(probeSource, "WorkflowNavigation", "Tauri shared navigation contract");
-assertIncludes(probeSource, "variant=\"canvas-overlay\"", "ProjectHome probe overlay mode");
+assertIncludes(probeSource, "onNavigateToProject?: (href: string) => void", "ProjectHome route capture prop");
+assertIncludes(probeSource, "variant = \"canvas-overlay\"", "ProjectHome probe default overlay mode");
+assertIncludes(probeSource, "variant={variant}", "ProjectHome probe passes variant through");
 assertIncludes(probeSource, "if (!open)", "ProjectHome probe is closed by default");
 assertIncludes(appSource, "SharedProjectHomeProbe", "Tauri App includes shared ProjectHome probe");
-assertIncludes(appSource, "setSharedProjectHomeOpen(true)", "Tauri App can open shared ProjectHome probe");
+assertIncludes(appSource, "type ShellView = \"diagnostics\" | \"project-home\"", "Tauri App has explicit shell view states");
+assertIncludes(appSource, "setShellView(\"project-home\")", "Tauri App can open shared ProjectHome shell");
+assertIncludes(appSource, "onNavigateToProject={handleProjectHomeNavigation}", "Tauri App captures unfinished canvas routes");
+assertIncludes(appSource, "Open real ProjectHome shell", "Tauri App exposes real ProjectHome shell action");
 assertIncludes(workflowNavigationSource, "pushWorkflowRoute", "shared navigation push helper");
 assertNotIncludes(projectHomeSource, "next/navigation", "ProjectHome shared component");
 
-console.log("Tauri shared ProjectHome probe verification passed.");
+console.log("Tauri shared ProjectHome shell verification passed.");

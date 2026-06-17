@@ -21,6 +21,7 @@ import {
 } from "./tauri";
 
 type CommandState = "idle" | "loading" | "ready" | "error";
+type ShellView = "diagnostics" | "project-home";
 
 const fallbackText = "Minflow Tauri spike write test";
 const sampleProjectName = "Phase 1 data-layer project";
@@ -62,7 +63,8 @@ export default function App() {
   const [apiSettings, setApiSettings] = useState<DesktopApiSettingsStatus | null>(null);
   const [draft, setDraft] = useState(fallbackText);
   const [projectNote, setProjectNote] = useState("Phase 1 command write check");
-  const [sharedProjectHomeOpen, setSharedProjectHomeOpen] = useState(false);
+  const [shellView, setShellView] = useState<ShellView>("diagnostics");
+  const [capturedProjectRoute, setCapturedProjectRoute] = useState<string | null>(null);
   const [state, setState] = useState<CommandState>("idle");
   const [error, setError] = useState<string | null>(null);
 
@@ -210,15 +212,40 @@ export default function App() {
     });
   }
 
+  function openProjectHomeShell() {
+    setCapturedProjectRoute(null);
+    setShellView("project-home");
+  }
+
+  function closeProjectHomeShell() {
+    setShellView("diagnostics");
+  }
+
+  function handleProjectHomeNavigation(href: string) {
+    setCapturedProjectRoute(href);
+    setShellView("diagnostics");
+  }
+
+  if (shellView === "project-home") {
+    return (
+      <SharedProjectHomeProbe
+        open={true}
+        variant="page"
+        onClose={closeProjectHomeShell}
+        onNavigateToProject={handleProjectHomeNavigation}
+      />
+    );
+  }
+
   return (
     <main className="app-shell">
       <section className="workspace">
         <div className="masthead">
-          <p className="eyebrow">Phase 2C</p>
+          <p className="eyebrow">Phase 2D</p>
           <h1>Minflow Tauri Data Layer</h1>
           <p className="summary">
-            Verifies WebView2, Rust commands, project JSON storage, and redacted API settings status without touching the
-            existing Next.js canvas runtime.
+            Verifies WebView2, Rust commands, project JSON storage, redacted API settings status, and the shared
+            ProjectHome shell without touching the existing Next.js canvas runtime.
           </p>
         </div>
 
@@ -352,18 +379,20 @@ export default function App() {
           </section>
 
           <section className="policy">
-            <h2>Shared ProjectHome Probe</h2>
+            <h2>Shared ProjectHome Shell</h2>
             <p>
-              Keeps the real Minflow ProjectHome component compiling inside the Tauri/Vite shell while the spike data
-              layer remains the default screen.
+              Opens the real Minflow ProjectHome component from the Tauri/Vite shell. Project route clicks are captured
+              until the full desktop canvas route is wired in a later phase.
             </p>
-            <button type="button" onClick={() => setSharedProjectHomeOpen(true)}>
-              Open shared ProjectHome probe
+            {capturedProjectRoute ? (
+              <p className="note">Captured ProjectHome route: {capturedProjectRoute}</p>
+            ) : null}
+            <button type="button" onClick={openProjectHomeShell}>
+              Open real ProjectHome shell
             </button>
           </section>
         </div>
       </section>
-      <SharedProjectHomeProbe open={sharedProjectHomeOpen} onClose={() => setSharedProjectHomeOpen(false)} />
     </main>
   );
 }
