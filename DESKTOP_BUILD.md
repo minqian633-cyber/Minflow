@@ -201,6 +201,12 @@ API key 迁移建议：
 - 填写 key 后，依赖外部 API 的能力再单独验证。
 - 如项目引用本地图片或历史素材，需要确认素材迁移方案。
 
+详细清单见：
+
+```text
+D:\AI\Suju\Minflow\docs\TAURI_CLEAN_WINDOWS_SMOKE.md
+```
+
 ## 当前建议
 
 短期继续推进 Tauri 路线，但不要删除 Electron 路线。

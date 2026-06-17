@@ -45,6 +45,7 @@
     "verify:tauri-workflow-canvas": "node scripts/verify-tauri-workflow-canvas-probe.mjs",
     "verify:tauri-workflow-route": "node scripts/verify-tauri-workflow-canvas-route.mjs",
     "verify:tauri-desktop": "node scripts/verify-tauri-desktop-build.mjs",
+    "verify:tauri-release": "node scripts/verify-tauri-release-artifacts.mjs",
     "verify:desktop": "node scripts/verify-desktop-build.mjs"
   },
   "dependencies": {
