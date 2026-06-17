@@ -114,6 +114,12 @@ import type {
   WorkflowCanvasNode,
   WorkflowModal,
 } from "./workflow-types";
+import type { WorkflowNavigation } from "./workflow-navigation";
+
+type WorkflowCanvasProps = {
+  projectId?: string;
+  navigation?: WorkflowNavigation;
+};
 
 function findApiSettingsDefaultModel(tab: ApiSettingsTab, model: string) {
   const normalized = model.trim().toLowerCase();
@@ -158,7 +164,7 @@ function getImageModelConfigId(model: string) {
   return findApiSettingsDefaultModel("image", getImageModelId(model))?.id ?? findApiSettingsDefaultModel("image", model)?.id;
 }
 
-function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
+function WorkflowCanvasInner({ projectId, navigation }: WorkflowCanvasProps) {
   const reactFlow = useReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>();
   const viewport = useViewport();
   const activeCanvasId = projectId ?? DEFAULT_CANVAS_ID;
@@ -555,6 +561,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
     setViewport: setCanvasViewport,
     showNotice,
     trackAssetObjectUrl,
+    navigation,
   });
 
   const openProjectHomePanel = useCallback(() => {
@@ -1465,6 +1472,7 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
         onCloseNodeImagePreview={closeNodeImagePreview}
         projectHomeOpen={projectHomeOpen}
         onCloseProjectHome={handleCloseProjectHome}
+        projectNavigation={navigation}
         workflowModalsProps={workflowModalsProps}
         assistantPanelProps={assistantPanelProps}
       />
@@ -1473,10 +1481,10 @@ function WorkflowCanvasInner({ projectId }: { projectId?: string }) {
   );
 }
 
-export default function WorkflowCanvas({ projectId }: { projectId?: string } = {}) {
+export default function WorkflowCanvas({ projectId, navigation }: WorkflowCanvasProps = {}) {
   return (
     <ReactFlowProvider>
-      <WorkflowCanvasInner projectId={projectId} />
+      <WorkflowCanvasInner projectId={projectId} navigation={navigation} />
     </ReactFlowProvider>
   );
 }

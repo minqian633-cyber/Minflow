@@ -1,5 +1,4 @@
 import { useCallback, useRef, type ChangeEvent, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
-import { useRouter } from "next/navigation";
 import { createCanvasHistoryState, type CanvasHistoryState, type CanvasSelectionSnapshot, type CanvasSnapshot } from "../canvas-history";
 import {
   buildWorkflowDocument,
@@ -21,6 +20,7 @@ import type {
   WorkflowCanvasNode,
   WorkflowDocument,
 } from "../workflow-types";
+import { pushWorkflowRoute, type WorkflowNavigation } from "../workflow-navigation";
 import { hydrateWorkflowNodeAssets } from "./workflow-document-hydration";
 
 type CreateCanvasSnapshot = (
@@ -50,6 +50,7 @@ type UseCanvasProjectActionsOptions = {
   setViewport: SetCanvasViewport;
   showNotice: (message: string) => void;
   trackAssetObjectUrl: (url: string) => string;
+  navigation?: Pick<WorkflowNavigation, "push">;
 };
 
 export function useCanvasProjectActions({
@@ -66,14 +67,14 @@ export function useCanvasProjectActions({
   setViewport,
   showNotice,
   trackAssetObjectUrl,
+  navigation,
 }: UseCanvasProjectActionsOptions) {
-  const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const openProjectHome = useCallback(() => {
     saveWorkflow(false);
-    router.push("/canvas/projects");
-  }, [router, saveWorkflow]);
+    pushWorkflowRoute(navigation, "/canvas/projects");
+  }, [navigation, saveWorkflow]);
 
   const createNewProjectFromCanvas = useCallback(() => {
     saveWorkflow(false);
@@ -82,8 +83,8 @@ export function useCanvasProjectActions({
     if (document) {
       persistProjectDocumentToServer(project.id, document, false);
     }
-    router.push(`/canvas/project/${encodeURIComponent(project.id)}`);
-  }, [persistProjectDocumentToServer, router, saveWorkflow]);
+    pushWorkflowRoute(navigation, `/canvas/project/${encodeURIComponent(project.id)}`);
+  }, [navigation, persistProjectDocumentToServer, saveWorkflow]);
 
   const deleteCurrentProject = useCallback(() => {
     if (!projectId) {
@@ -102,10 +103,10 @@ export function useCanvasProjectActions({
       })
       .then(() => {
         deleteCanvasProject(projectId);
-        router.push("/canvas/projects");
+        pushWorkflowRoute(navigation, "/canvas/projects");
       })
       .catch(() => undefined);
-  }, [projectId, router, showNotice, workflowName]);
+  }, [navigation, projectId, showNotice, workflowName]);
 
   const importWorkflow = useCallback(
     async (file: File) => {

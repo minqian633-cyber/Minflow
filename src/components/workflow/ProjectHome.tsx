@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import { ChevronLeft, MoreHorizontal, Plus } from "lucide-react";
 import {
   createCanvasProject,
@@ -18,6 +17,7 @@ import {
   readProjectDocument,
   type CanvasProjectMeta,
 } from "./project-storage";
+import { backWorkflowRoute, pushWorkflowRoute, type WorkflowNavigation } from "./workflow-navigation";
 
 function formatProjectDate(value: string) {
   const date = new Date(value);
@@ -57,10 +57,10 @@ function notifyProjectSnapshotChanged() {
 type ProjectHomeProps = {
   variant?: "page" | "canvas-overlay";
   onBack?: () => void;
+  navigation?: WorkflowNavigation;
 };
 
-export default function ProjectHome({ variant = "page", onBack }: ProjectHomeProps) {
-  const router = useRouter();
+export default function ProjectHome({ variant = "page", onBack, navigation }: ProjectHomeProps) {
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const [projects, setProjects] = useState<CanvasProjectMeta[]>([]);
   const [projectStoreMessage, setProjectStoreMessage] = useState<string | null>(null);
@@ -110,7 +110,7 @@ export default function ProjectHome({ variant = "page", onBack }: ProjectHomePro
   }, [refreshProjects]);
 
   const openProject = (projectId: string) => {
-    router.push(`/canvas/project/${encodeURIComponent(projectId)}`);
+    pushWorkflowRoute(navigation, `/canvas/project/${encodeURIComponent(projectId)}`);
   };
 
   const createProject = () => {
@@ -123,7 +123,7 @@ export default function ProjectHome({ variant = "page", onBack }: ProjectHomePro
         setProjectStoreMessage("新项目已保存在浏览器备份，但本地文件保存失败。");
       });
     }
-    router.push(`/canvas/project/${encodeURIComponent(project.id)}`);
+    pushWorkflowRoute(navigation, `/canvas/project/${encodeURIComponent(project.id)}`);
   };
 
   const renameProject = (project: CanvasProjectMeta) => {
@@ -220,7 +220,7 @@ export default function ProjectHome({ variant = "page", onBack }: ProjectHomePro
         <header className="mb-9 flex items-center gap-4 text-sm font-semibold">
           <button
             type="button"
-            onClick={onBack ?? (() => router.back())}
+            onClick={onBack ?? (() => backWorkflowRoute(navigation))}
             className="mf-project-home-back inline-flex items-center gap-1 rounded-full px-1 py-1 transition"
           >
             <ChevronLeft className="h-4 w-4" />

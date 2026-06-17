@@ -1,5 +1,5 @@
-import ProjectHome from "@/components/workflow/ProjectHome";
+import CanvasProjectsPageClient from "./CanvasProjectsPageClient";
 
 export default function CanvasProjectsPage() {
-  return <ProjectHome />;
+  return <CanvasProjectsPageClient />;
 }

@@ -185,3 +185,26 @@ Phase 2A 开始把真实画布保存链路和 Tauri 桌面数据层接起来，�
 ```bash
 npm.cmd run verify:tauri-project-storage
 ```
+
+## Phase 2B：共享画布导航适配层
+
+Phase 2B 把 Next.js Router 依赖推回 `src/app/canvas/**` 页面边界，避免 `ProjectHome`、`WorkflowCanvas` 和 canvas persistence hook 直接 import `next/navigation`。
+
+新增能力：
+
+- 共享组件只依赖 `WorkflowNavigation` 的 `push/back` 小接口。
+- Next.js 页面通过 client wrapper 注入 `useRouter()`。
+- 非 Next / Tauri 静态运行时可以用 fallback 浏览器导航，后续也可以注入自己的静态 shell 路由。
+- `WorkflowCanvas.tsx` 仍只做 shell wiring，不直接感知 Next Router 或 Tauri Router。
+
+本阶段明确不做：
+
+- 不改项目首页视觉和交互文案。
+- 不改画布保存、history、selection、overlay、notice 语义。
+- 不接 Agent、生图、扩图、重绘或 provider/model mapping。
+
+专项验证：
+
+```bash
+npm.cmd run verify:tauri-navigation
+```

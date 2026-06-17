@@ -1,4 +1,4 @@
-import WorkflowCanvas from "@/components/workflow/WorkflowCanvas";
+import CanvasProjectPageClient from "./CanvasProjectPageClient";
 
 type CanvasProjectPageProps = {
   params: Promise<{
@@ -9,5 +9,5 @@ type CanvasProjectPageProps = {
 export default async function CanvasProjectPage({ params }: CanvasProjectPageProps) {
   const { projectId } = await params;
 
-  return <WorkflowCanvas projectId={decodeURIComponent(projectId)} />;
+  return <CanvasProjectPageClient projectId={decodeURIComponent(projectId)} />;
 }

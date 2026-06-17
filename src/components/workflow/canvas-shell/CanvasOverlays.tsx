@@ -11,6 +11,7 @@ import type { ImageContextMenuState } from "../canvas-interactions/use-image-con
 import type { NodeImagePreviewState } from "../canvas-operations/use-node-image-actions";
 import WorkflowModals, { WorkflowImageLightbox } from "../WorkflowModals";
 import type { WorkflowCanvasNode } from "../workflow-types";
+import type { WorkflowNavigation } from "../workflow-navigation";
 import { CanvasControls } from "./CanvasToolbarComponents";
 import { EmptyState } from "./EmptyState";
 import { ImageNodeContextMenu } from "./ImageNodeContextMenu";
@@ -61,6 +62,7 @@ type CanvasOverlaysProps = {
   assistantPanelProps: ComponentProps<typeof AssistantPanel>;
   projectHomeOpen: boolean;
   onCloseProjectHome: () => void;
+  projectNavigation?: WorkflowNavigation;
 };
 
 function CanvasOverlaysComponent({
@@ -100,6 +102,7 @@ function CanvasOverlaysComponent({
   assistantPanelProps,
   projectHomeOpen,
   onCloseProjectHome,
+  projectNavigation,
 }: CanvasOverlaysProps) {
   const shouldShowPromptPanel = Boolean(
     !selectionDragActive &&
@@ -144,7 +147,7 @@ function CanvasOverlaysComponent({
       <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={onImageInputChange} />
       <CanvasStudioSidebar {...studioSidebarProps} />
       <TopBar {...topBarProps} />
-      {projectHomeOpen ? <ProjectHome variant="canvas-overlay" onBack={onCloseProjectHome} /> : null}
+      {projectHomeOpen ? <ProjectHome variant="canvas-overlay" onBack={onCloseProjectHome} navigation={projectNavigation} /> : null}
       <LeftDock {...leftDockProps} />
       <CanvasControls {...controlsProps} />
       {nodesCount === 0 ? <EmptyState onAddNode={(kind) => onAddNodeAtScreenPoint(kind)} /> : null}
@@ -234,6 +237,7 @@ function areCanvasOverlaysPropsEqual(previous: CanvasOverlaysProps, next: Canvas
     previous.onCloseNodeImagePreview === next.onCloseNodeImagePreview &&
     previous.projectHomeOpen === next.projectHomeOpen &&
     previous.onCloseProjectHome === next.onCloseProjectHome &&
+    previous.projectNavigation === next.projectNavigation &&
     areWorkflowModalsPropsEqual(previous.workflowModalsProps, next.workflowModalsProps) &&
     areAssistantPanelPropsEqual(previous.assistantPanelProps, next.assistantPanelProps)
   );
