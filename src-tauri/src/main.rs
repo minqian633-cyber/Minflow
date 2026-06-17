@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod api_settings;
+mod projects;
+mod storage;
+
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-const PROBE_DIR_NAME: &str = "MinflowTauriSpike";
 const PROBE_FILE_NAME: &str = "probe-document.txt";
 const MAX_PROBE_BYTES: usize = 64 * 1024;
 
@@ -26,18 +28,6 @@ struct ProbeDocument {
     updated_at_ms: u128,
 }
 
-fn app_data_root() -> Result<PathBuf, String> {
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
-        .unwrap_or_else(std::env::temp_dir);
-    let root = base.join(PROBE_DIR_NAME);
-
-    fs::create_dir_all(&root)
-        .map_err(|err| format!("Unable to create probe data directory: {err}"))?;
-    Ok(root)
-}
-
 fn probe_path(root: &Path) -> Result<PathBuf, String> {
     let path = root.join(PROBE_FILE_NAME);
 
@@ -47,13 +37,6 @@ fn probe_path(root: &Path) -> Result<PathBuf, String> {
     }
 
     Ok(path)
-}
-
-fn unix_ms(value: SystemTime) -> u128 {
-    value
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
 }
 
 fn read_document_from(path: &Path) -> Result<ProbeDocument, String> {
@@ -69,7 +52,7 @@ fn read_document_from(path: &Path) -> Result<ProbeDocument, String> {
         fs::read_to_string(path).map_err(|err| format!("Unable to read probe document: {err}"))?;
     let updated_at_ms = fs::metadata(path)
         .and_then(|metadata| metadata.modified())
-        .map(unix_ms)
+        .map(storage::unix_ms)
         .unwrap_or_default();
 
     Ok(ProbeDocument {
@@ -81,7 +64,7 @@ fn read_document_from(path: &Path) -> Result<ProbeDocument, String> {
 
 #[tauri::command]
 fn get_desktop_probe() -> Result<DesktopProbe, String> {
-    let root = app_data_root()?;
+    let root = storage::app_data_root()?;
     let file = probe_path(&root)?;
 
     Ok(DesktopProbe {
@@ -94,7 +77,7 @@ fn get_desktop_probe() -> Result<DesktopProbe, String> {
 
 #[tauri::command]
 fn read_probe_document() -> Result<ProbeDocument, String> {
-    let root = app_data_root()?;
+    let root = storage::app_data_root()?;
     let file = probe_path(&root)?;
 
     read_document_from(&file)
@@ -106,7 +89,7 @@ fn write_probe_document(content: String) -> Result<ProbeDocument, String> {
         return Err("Probe document is too large for the spike command.".to_string());
     }
 
-    let root = app_data_root()?;
+    let root = storage::app_data_root()?;
     let file = probe_path(&root)?;
 
     fs::write(&file, content.as_bytes())
@@ -119,7 +102,14 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_desktop_probe,
             read_probe_document,
-            write_probe_document
+            write_probe_document,
+            projects::list_desktop_projects,
+            projects::create_desktop_project,
+            projects::read_desktop_project,
+            projects::write_desktop_project,
+            projects::delete_desktop_project,
+            api_settings::read_desktop_api_settings_status,
+            api_settings::ensure_desktop_api_settings_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running Minflow Tauri spike");

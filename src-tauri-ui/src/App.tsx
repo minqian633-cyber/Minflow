@@ -1,27 +1,91 @@
 import { useEffect, useMemo, useState } from "react";
 import "./styles.css";
-import { getDesktopProbe, readProbeDocument, writeProbeDocument, type DesktopProbe, type ProbeDocument } from "./tauri";
+import {
+  createDesktopProject,
+  deleteDesktopProject,
+  ensureDesktopApiSettingsFile,
+  getDesktopProbe,
+  listDesktopProjects,
+  readDesktopApiSettingsStatus,
+  readDesktopProject,
+  readProbeDocument,
+  writeDesktopProject,
+  writeProbeDocument,
+  type CanvasProjectMeta,
+  type DesktopApiSettingsStatus,
+  type DesktopProbe,
+  type DesktopProjectList,
+  type ProbeDocument,
+  type StoredDesktopProject,
+} from "./tauri";
 
 type CommandState = "idle" | "loading" | "ready" | "error";
 
 const fallbackText = "Minflow Tauri spike write test";
+const sampleProjectName = "Phase 1 data-layer project";
 
 function formatTime(value: number): string {
   if (value <= 0) {
-    return "尚未写入";
+    return "Not written yet";
   }
 
   return new Date(value).toLocaleString("zh-CN");
 }
 
+function formatStamp(value: string): string {
+  if (!value) {
+    return "Not written yet";
+  }
+
+  const numeric = Number(value);
+  if (Number.isFinite(numeric) && numeric > 0) {
+    return new Date(numeric).toLocaleString("zh-CN");
+  }
+
+  return value;
+}
+
+function statusText(value: boolean): string {
+  return value ? "yes" : "no";
+}
+
+function projectLabel(project: CanvasProjectMeta): string {
+  return `${project.name} (${project.id})`;
+}
+
 export default function App() {
   const [probe, setProbe] = useState<DesktopProbe | null>(null);
   const [document, setDocument] = useState<ProbeDocument | null>(null);
+  const [projects, setProjects] = useState<DesktopProjectList | null>(null);
+  const [selectedProject, setSelectedProject] = useState<StoredDesktopProject | null>(null);
+  const [apiSettings, setApiSettings] = useState<DesktopApiSettingsStatus | null>(null);
   const [draft, setDraft] = useState(fallbackText);
+  const [projectNote, setProjectNote] = useState("Phase 1 command write check");
   const [state, setState] = useState<CommandState>("idle");
   const [error, setError] = useState<string | null>(null);
 
   const canSave = useMemo(() => draft.trim().length > 0 && state !== "loading", [draft, state]);
+  const canWriteProject = useMemo(() => Boolean(selectedProject) && state !== "loading", [selectedProject, state]);
+
+  async function refreshData() {
+    const [nextProbe, nextDocument, nextProjects, nextApiSettings] = await Promise.all([
+      getDesktopProbe(),
+      readProbeDocument(),
+      listDesktopProjects(),
+      readDesktopApiSettingsStatus(),
+    ]);
+
+    setProbe(nextProbe);
+    setDocument(nextDocument);
+    setDraft(nextDocument.content || fallbackText);
+    setProjects(nextProjects);
+    setApiSettings(nextApiSettings);
+
+    if (selectedProject && nextProjects.projects.some((project) => project.id === selectedProject.meta.id)) {
+      const refreshedProject = await readDesktopProject(selectedProject.meta.id);
+      setSelectedProject(refreshedProject);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -31,7 +95,12 @@ export default function App() {
       setError(null);
 
       try {
-        const [nextProbe, nextDocument] = await Promise.all([getDesktopProbe(), readProbeDocument()]);
+        const [nextProbe, nextDocument, nextProjects, nextApiSettings] = await Promise.all([
+          getDesktopProbe(),
+          readProbeDocument(),
+          listDesktopProjects(),
+          readDesktopApiSettingsStatus(),
+        ]);
 
         if (cancelled) {
           return;
@@ -40,6 +109,8 @@ export default function App() {
         setProbe(nextProbe);
         setDocument(nextDocument);
         setDraft(nextDocument.content || fallbackText);
+        setProjects(nextProjects);
+        setApiSettings(nextApiSettings);
         setState("ready");
       } catch (err) {
         if (cancelled) {
@@ -58,13 +129,12 @@ export default function App() {
     };
   }, []);
 
-  async function handleSave() {
+  async function runCommand(action: () => Promise<void>) {
     setState("loading");
     setError(null);
 
     try {
-      const nextDocument = await writeProbeDocument(draft);
-      setDocument(nextDocument);
+      await action();
       setState("ready");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -72,36 +142,105 @@ export default function App() {
     }
   }
 
+  async function handleSaveProbe() {
+    await runCommand(async () => {
+      const nextDocument = await writeProbeDocument(draft);
+      setDocument(nextDocument);
+    });
+  }
+
+  async function handleCreateProject() {
+    await runCommand(async () => {
+      const project = await createDesktopProject(sampleProjectName);
+      setSelectedProject(project);
+      await refreshData();
+    });
+  }
+
+  async function handleSelectProject(projectId: string) {
+    await runCommand(async () => {
+      setSelectedProject(await readDesktopProject(projectId));
+    });
+  }
+
+  async function handleWriteProject() {
+    if (!selectedProject) {
+      return;
+    }
+
+    await runCommand(async () => {
+      const updatedAt = Date.now().toString();
+      const nextDocument = {
+        ...selectedProject.document,
+        updatedAt,
+        phase1Note: projectNote,
+      };
+      const project = await writeDesktopProject({
+        projectId: selectedProject.meta.id,
+        document: nextDocument,
+        meta: {
+          name: selectedProject.meta.name,
+          createdAt: selectedProject.meta.createdAt,
+          updatedAt,
+        },
+      });
+
+      setSelectedProject(project);
+      await refreshData();
+    });
+  }
+
+  async function handleDeleteProject() {
+    if (!selectedProject) {
+      return;
+    }
+
+    await runCommand(async () => {
+      const nextProjects = await deleteDesktopProject(selectedProject.meta.id);
+      setSelectedProject(null);
+      setProjects(nextProjects);
+    });
+  }
+
+  async function handleEnsureApiSettings() {
+    await runCommand(async () => {
+      setApiSettings(await ensureDesktopApiSettingsFile());
+    });
+  }
+
   return (
     <main className="app-shell">
       <section className="workspace">
         <div className="masthead">
-          <p className="eyebrow">Phase 0</p>
-          <h1>Minflow Tauri Spike</h1>
-          <p className="summary">验证 WebView2 窗口、Rust command、安全本地读写和静态前端构建链路。</p>
+          <p className="eyebrow">Phase 1</p>
+          <h1>Minflow Tauri Data Layer</h1>
+          <p className="summary">
+            Verifies WebView2, Rust commands, project JSON storage, and redacted API settings status without touching the
+            existing Next.js canvas runtime.
+          </p>
         </div>
 
         <div className="grid">
           <section className="panel">
             <div className="panel-heading">
-              <h2>运行状态</h2>
+              <h2>Runtime</h2>
               <span className={`status status-${state}`}>{state}</span>
             </div>
             <dl className="facts">
               <div>
                 <dt>Runtime</dt>
-                <dd>{probe?.runtime ?? "检测中"}</dd>
+                <dd>{probe?.runtime ?? "Detecting"}</dd>
               </div>
               <div>
                 <dt>Data dir</dt>
-                <dd>{probe?.dataDir ?? "检测中"}</dd>
+                <dd>{probe?.dataDir ?? "Detecting"}</dd>
               </div>
               <div>
                 <dt>Probe file</dt>
-                <dd>{probe?.probeFile ?? "检测中"}</dd>
+                <dd>{probe?.probeFile ?? "Detecting"}</dd>
               </div>
               <div>
-                <dt>Updated</dt>
+                <dt>Probe updated</dt>
                 <dd>{formatTime(document?.updatedAtMs ?? 0)}</dd>
               </div>
             </dl>
@@ -110,19 +249,106 @@ export default function App() {
 
           <section className="panel">
             <div className="panel-heading">
-              <h2>本地写入</h2>
+              <h2>Probe Write</h2>
             </div>
             <textarea value={draft} onChange={(event) => setDraft(event.target.value)} />
-            <button type="button" onClick={handleSave} disabled={!canSave}>
-              写入 Spike 数据目录
+            <button type="button" onClick={handleSaveProbe} disabled={!canSave}>
+              Write probe document
+            </button>
+          </section>
+
+          <section className="panel wide">
+            <div className="panel-heading">
+              <h2>Desktop Projects</h2>
+              <span className="count">{projects?.projects.length ?? 0} projects</span>
+            </div>
+            <div className="actions">
+              <button type="button" onClick={handleCreateProject} disabled={state === "loading"}>
+                Create sample project
+              </button>
+              <button type="button" className="secondary" onClick={() => void runCommand(refreshData)} disabled={state === "loading"}>
+                Refresh data layer
+              </button>
+            </div>
+            <p className="note">Project JSON files are stored under: {projects?.dataDir ?? "Detecting"}</p>
+            <div className="project-list">
+              {projects?.projects.length ? (
+                projects.projects.map((project) => (
+                  <button
+                    type="button"
+                    className={`project-button ${selectedProject?.meta.id === project.id ? "selected" : ""}`}
+                    key={project.id}
+                    onClick={() => void handleSelectProject(project.id)}
+                  >
+                    <span>{project.name}</span>
+                    <small>{formatStamp(project.updatedAt)}</small>
+                  </button>
+                ))
+              ) : (
+                <p className="empty">No desktop projects yet.</p>
+              )}
+            </div>
+            {selectedProject ? (
+              <div className="selected-project">
+                <h3>{projectLabel(selectedProject.meta)}</h3>
+                <dl className="facts compact">
+                  <div>
+                    <dt>File</dt>
+                    <dd>{selectedProject.filePath}</dd>
+                  </div>
+                  <div>
+                    <dt>Updated</dt>
+                    <dd>{formatStamp(selectedProject.meta.updatedAt)}</dd>
+                  </div>
+                </dl>
+                <textarea value={projectNote} onChange={(event) => setProjectNote(event.target.value)} />
+                <div className="actions">
+                  <button type="button" onClick={handleWriteProject} disabled={!canWriteProject}>
+                    Write project JSON
+                  </button>
+                  <button type="button" className="danger" onClick={handleDeleteProject} disabled={state === "loading"}>
+                    Delete selected project
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </section>
+
+          <section className="policy">
+            <h2>API Settings Safety</h2>
+            <p>{probe?.settingsPolicy ?? "Real API keys stay behind Rust commands; UI receives redacted status only."}</p>
+            <dl className="facts compact">
+              <div>
+                <dt>Settings file</dt>
+                <dd>{apiSettings?.filePath ?? "Detecting"}</dd>
+              </div>
+              <div>
+                <dt>Exists</dt>
+                <dd>{statusText(apiSettings?.exists ?? false)}</dd>
+              </div>
+              <div>
+                <dt>Global base URL</dt>
+                <dd>{statusText(apiSettings?.global.hasBaseUrl ?? false)}</dd>
+              </div>
+              <div>
+                <dt>Global API key</dt>
+                <dd>{statusText(apiSettings?.global.hasApiKey ?? false)}</dd>
+              </div>
+              <div>
+                <dt>Model keys</dt>
+                <dd>{apiSettings?.modelCredentialCount ?? 0}</dd>
+              </div>
+              <div>
+                <dt>Provider credentials</dt>
+                <dd>{apiSettings?.providerCredentialCount ?? 0}</dd>
+              </div>
+            </dl>
+            {apiSettings?.diagnostic ? <p className="note">{apiSettings.diagnostic}</p> : null}
+            <button type="button" onClick={handleEnsureApiSettings} disabled={state === "loading"}>
+              Ensure empty settings file
             </button>
           </section>
         </div>
-
-        <section className="policy">
-          <h2>密钥策略</h2>
-          <p>{probe?.settingsPolicy ?? "真实 API Key 不进入这个 Spike 页面；最终方案只允许 Rust command 返回脱敏元数据。"}</p>
-        </section>
       </section>
     </main>
   );

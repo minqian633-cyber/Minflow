@@ -106,3 +106,56 @@ Phase 0 只有在以下条件满足时才算可继续：
 5. 最后才迁生图、上传、素材和历史等高风险能力。
 
 核心原则：Next server 架构继续保留；Tauri 路线作为桌面长期形态逐步验证，不一次性重写。
+
+## Phase 1：桌面数据层 Spike
+
+Phase 1 在 Tauri 旁路里新增了最小桌面数据层，仍然不接现有画布主流程。
+
+新增 Rust command：
+
+- `list_desktop_projects`
+- `create_desktop_project`
+- `read_desktop_project`
+- `write_desktop_project`
+- `delete_desktop_project`
+- `read_desktop_api_settings_status`
+- `ensure_desktop_api_settings_file`
+
+数据目录仍然隔离在 Tauri Spike root 下，不读取或写入当前 Next.js 开发态的 `.minflow-data`。项目文件形态对齐现有服务端项目文件：
+
+```json
+{
+  "meta": {
+    "id": "project_xxx",
+    "name": "Project name",
+    "createdAt": "timestamp",
+    "updatedAt": "timestamp"
+  },
+  "document": {
+    "version": 1,
+    "id": "project_xxx",
+    "name": "Project name",
+    "updatedAt": "timestamp",
+    "nodes": [],
+    "edges": [],
+    "assets": [],
+    "viewport": { "x": 0, "y": 0, "zoom": 1 },
+    "history": { "undoStack": [], "redoStack": [] }
+  }
+}
+```
+
+API settings 目前只做安全状态验证：
+
+- 可以初始化一个空 `settings/api-settings.json`。
+- 可以读取是否存在全局 base URL、全局 API key、模型 key 数量和 provider credential 数量。
+- 不会把真实 API key、Access Key、Secret Key 返回给前端。
+- 如果文件已存在，`ensure_desktop_api_settings_file` 不会覆盖现有文件。
+
+Phase 1 明确不做：
+
+- 不迁移 `WorkflowCanvas.tsx`。
+- 不替换现有 `/api/canvas-projects/**`。
+- 不读取 `.env.local`。
+- 不把真实 API key 暴露给前端。
+- 不接生图、扩图、重绘或 Agent。

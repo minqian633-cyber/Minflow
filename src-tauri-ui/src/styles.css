@@ -64,6 +64,12 @@ h2 {
   font-size: 17px;
 }
 
+h3 {
+  margin: 0 0 12px;
+  color: #182236;
+  font-size: 15px;
+}
+
 .summary {
   max-width: 720px;
   margin-bottom: 0;
@@ -76,6 +82,10 @@ h2 {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(320px, 0.9fr);
   gap: 18px;
+}
+
+.wide {
+  grid-column: 1 / -1;
 }
 
 .panel,
@@ -121,6 +131,12 @@ h2 {
   background: #b42318;
 }
 
+.count {
+  color: #657385;
+  font-size: 13px;
+  font-weight: 700;
+}
+
 .facts {
   display: grid;
   gap: 14px;
@@ -145,6 +161,11 @@ h2 {
   overflow-wrap: anywhere;
   color: #202b3f;
   line-height: 1.5;
+}
+
+.facts.compact {
+  gap: 10px;
+  margin-bottom: 16px;
 }
 
 textarea {
@@ -179,6 +200,62 @@ button {
 button:disabled {
   background: #9aa5b1;
   cursor: not-allowed;
+}
+
+button.secondary {
+  border: 1px solid rgba(39, 54, 76, 0.22);
+  background: #fff;
+  color: #27364c;
+}
+
+button.danger {
+  background: #9f2f24;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.project-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.project-button {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  border: 1px solid rgba(23, 32, 51, 0.12);
+  background: #fbfcfd;
+  color: #172033;
+  text-align: left;
+}
+
+.project-button.selected {
+  border-color: #2d6f84;
+  background: #eef8f6;
+}
+
+.project-button small {
+  color: #657385;
+  font-size: 12px;
+}
+
+.selected-project {
+  margin-top: 18px;
+  border-top: 1px solid rgba(23, 32, 51, 0.12);
+  padding-top: 18px;
+}
+
+.empty,
+.note {
+  margin: 10px 0 0;
+  color: #657385;
+  line-height: 1.55;
 }
 
 .error {
