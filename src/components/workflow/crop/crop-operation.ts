@@ -25,6 +25,14 @@ type ImageCropOperationInput = {
   aspectRatioPreset: CropAspectPreset;
   cropAssetId: string;
   displayUrl: string;
+  mediaRef?: string;
+  thumbnailUrl?: string;
+  thumbnailRef?: string;
+  previewUrl?: string;
+  previewRef?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  storage?: "asset-media" | "indexeddb";
   imageName: string;
   generatedAt: number;
   runId: string;
@@ -71,6 +79,38 @@ function updateImageOutputArtifacts(
   return outputs.map((output) => (output.id === "image" ? { ...output, artifactIds } : output));
 }
 
+function buildCropResultStorageMetadata(input: ImageCropOperationInput) {
+  return {
+    ...(input.mediaRef
+      ? {
+          storage: "asset-media",
+          mediaRef: input.mediaRef,
+          thumbnailRef: input.thumbnailRef ?? input.mediaRef,
+          previewRef: input.previewRef ?? input.mediaRef,
+        }
+      : { storage: "indexeddb" }),
+    ...(input.thumbnailUrl ? { thumbnailUrl: input.thumbnailUrl } : {}),
+    ...(input.previewUrl ? { previewUrl: input.previewUrl } : {}),
+    ...(input.mimeType ? { mimeType: input.mimeType } : {}),
+    ...(input.sizeBytes ? { sizeBytes: input.sizeBytes } : {}),
+  };
+}
+
+function buildCropHistoryMediaFields(input: ImageCropOperationInput) {
+  const historyUrl = input.mediaRef ?? input.displayUrl;
+
+  return {
+    url: historyUrl,
+    thumbnailUrl: input.thumbnailRef ?? input.mediaRef ?? input.thumbnailUrl ?? historyUrl,
+    previewUrl: input.previewRef ?? input.mediaRef ?? input.previewUrl ?? historyUrl,
+    ...(input.mediaRef ? { mediaRef: input.mediaRef } : {}),
+    ...(input.thumbnailRef || input.mediaRef ? { thumbnailRef: input.thumbnailRef ?? input.mediaRef } : {}),
+    ...(input.previewRef || input.mediaRef ? { previewRef: input.previewRef ?? input.mediaRef } : {}),
+    ...(input.mimeType ? { mimeType: input.mimeType } : {}),
+    ...(input.sizeBytes ? { sizeBytes: input.sizeBytes } : {}),
+  };
+}
+
 export function buildImageCropOperation(input: ImageCropOperationInput): ImageCropOperationResult {
   const resultNode = input.createImageNode(input.resultNodePosition, input.beforeSnapshot.nodes.length);
   const inputArtifactIds = [input.sourceImageParams.sourceImageArtifactId || input.sourceNode.id].filter(
@@ -87,7 +127,7 @@ export function buildImageCropOperation(input: ImageCropOperationInput): ImageCr
     width: input.cropPixelRect.width,
     height: input.cropPixelRect.height,
     metadata: {
-      storage: "indexeddb",
+      ...buildCropResultStorageMetadata(input),
       sourceKind: "generated",
       editMode: "crop",
       sourceNodeId: input.sourceNode.id,
@@ -180,9 +220,7 @@ export function buildImageCropOperation(input: ImageCropOperationInput): ImageCr
     status: "success",
     source: "image_to_image",
     title: input.imageName,
-    url: input.displayUrl,
-    thumbnailUrl: input.displayUrl,
-    previewUrl: input.displayUrl,
+    ...buildCropHistoryMediaFields(input),
     nodeId: resultNode.id,
     runId: input.runId,
     assetId: input.cropAssetId,

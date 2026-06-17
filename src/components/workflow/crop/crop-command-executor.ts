@@ -8,6 +8,7 @@ import {
   type WorkflowAssetDimensions,
   type WorkflowAssetSource,
 } from "../workflow-storage";
+import { canUseDesktopAssetStorage, storeDesktopAssetMedia } from "../desktop-asset-storage";
 import { executeCropCommandDryRun, type CropCommandPlannedSideEffects } from "./crop-command-replay";
 import { exportImageCropToBlob } from "./crop-export";
 import { planCropExportStorageDryRun, type CropExportStorageDryRunResult } from "./crop-export-storage-contract";
@@ -196,6 +197,19 @@ export type CropCommandExecutionResult = {
   diagnostic: CropCommandExecutionDiagnostic;
 };
 
+type CropStoredImageResult = {
+  assetId: string;
+  displayUrl: string;
+  mediaRef?: string;
+  thumbnailUrl?: string;
+  thumbnailRef?: string;
+  previewUrl?: string;
+  previewRef?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  storage: "asset-media" | "indexeddb";
+};
+
 function createEmptyPlannedSideEffects(): CropCommandPlannedSideEffects {
   return {
     wouldResolveSourceImage: false,
@@ -344,9 +358,62 @@ export function executeCropCommandPilot(input: CropCommandExecutorInput): CropCo
 
 export const executeCropCommandDryRunIntegration = executeCropCommandPilot;
 
+function normalizeCropMimeType(blob: Blob) {
+  return blob.type || "image/png";
+}
+
+async function storeCropImageResult(input: {
+  blob: Blob;
+  fileName: string;
+  dimensions: WorkflowAssetDimensions;
+  sourceNodeId: string;
+  generatedAt: number;
+  storeGeneratedImage: CropStorageAdapter["storeGeneratedImage"];
+  createRuntimeDisplayUrl: typeof createWorkflowAssetObjectUrl;
+  trackRuntimeDisplayUrl?: (url: string) => string;
+}): Promise<CropStoredImageResult> {
+  if (canUseDesktopAssetStorage()) {
+    try {
+      const mimeType = normalizeCropMimeType(input.blob);
+      const storedMedia = await storeDesktopAssetMedia(
+        input.blob.type ? input.blob : input.blob.slice(0, input.blob.size, mimeType),
+        input.fileName,
+        mimeType
+      );
+
+      return {
+        assetId: `artifact-${input.sourceNodeId}-crop-${input.generatedAt}`,
+        displayUrl: storedMedia.imageUrl,
+        mediaRef: storedMedia.mediaRef,
+        thumbnailUrl: storedMedia.thumbnailUrl,
+        thumbnailRef: storedMedia.mediaRef,
+        previewUrl: storedMedia.previewUrl,
+        previewRef: storedMedia.mediaRef,
+        mimeType: storedMedia.mimeType,
+        sizeBytes: storedMedia.sizeBytes,
+        storage: "asset-media",
+      };
+    } catch {
+      // Fall through to the existing IndexedDB path so local crop still succeeds.
+    }
+  }
+
+  const storeGeneratedImage = input.storeGeneratedImage ?? storeWorkflowImageBlob;
+  const cropAsset = await storeGeneratedImage(input.blob, input.fileName, input.dimensions, "generated");
+  const runtimeDisplayUrl = input.createRuntimeDisplayUrl(cropAsset);
+  const displayUrl = input.trackRuntimeDisplayUrl ? input.trackRuntimeDisplayUrl(runtimeDisplayUrl) : runtimeDisplayUrl;
+
+  return {
+    assetId: cropAsset.id,
+    displayUrl,
+    mimeType: cropAsset.mimeType,
+    sizeBytes: cropAsset.blob.size,
+    storage: "indexeddb",
+  };
+}
+
 export async function executeCropCommand(input: CropCommandExecutionInput): Promise<CropCommandExecutionResult> {
   const exportCrop = input.adapters.exportAdapter?.exportCrop ?? exportImageCropToBlob;
-  const storeGeneratedImage = input.adapters.storageAdapter?.storeGeneratedImage ?? storeWorkflowImageBlob;
   const createRuntimeDisplayUrl = input.adapters.runtimeDisplayAdapter?.createRuntimeDisplayUrl ?? createWorkflowAssetObjectUrl;
   const trackRuntimeDisplayUrl = input.adapters.runtimeDisplayAdapter?.trackRuntimeDisplayUrl;
   const buildOperation = input.adapters.operationBuilderAdapter?.buildOperation ?? buildImageCropOperation;
@@ -356,14 +423,16 @@ export async function executeCropCommand(input: CropCommandExecutionInput): Prom
     cropPixelRect: input.cropPixelRect,
     outputMimeType: "image/png",
   });
-  const cropAsset = await storeGeneratedImage(
-    cropBlob,
-    input.imageName,
-    { width: input.cropPixelRect.width, height: input.cropPixelRect.height },
-    "generated"
-  );
-  const runtimeDisplayUrl = createRuntimeDisplayUrl(cropAsset);
-  const displayUrl = trackRuntimeDisplayUrl ? trackRuntimeDisplayUrl(runtimeDisplayUrl) : runtimeDisplayUrl;
+  const storedCrop = await storeCropImageResult({
+    blob: cropBlob,
+    fileName: input.imageName,
+    dimensions: { width: input.cropPixelRect.width, height: input.cropPixelRect.height },
+    sourceNodeId: input.sourceNode.id,
+    generatedAt: input.generatedAt,
+    storeGeneratedImage: input.adapters.storageAdapter?.storeGeneratedImage,
+    createRuntimeDisplayUrl,
+    trackRuntimeDisplayUrl,
+  });
   const completedAt = new Date().toISOString();
   const operation = buildOperation({
     activeCanvasId: input.activeCanvasId,
@@ -376,8 +445,16 @@ export async function executeCropCommand(input: CropCommandExecutionInput): Prom
     cropFrameRect: input.cropFrameRect,
     cropPixelRect: input.cropPixelRect,
     aspectRatioPreset: input.aspectRatioPreset,
-    cropAssetId: cropAsset.id,
-    displayUrl,
+    cropAssetId: storedCrop.assetId,
+    displayUrl: storedCrop.displayUrl,
+    mediaRef: storedCrop.mediaRef,
+    thumbnailUrl: storedCrop.thumbnailUrl,
+    thumbnailRef: storedCrop.thumbnailRef,
+    previewUrl: storedCrop.previewUrl,
+    previewRef: storedCrop.previewRef,
+    mimeType: storedCrop.mimeType,
+    sizeBytes: storedCrop.sizeBytes,
+    storage: storedCrop.storage,
     imageName: input.imageName,
     generatedAt: input.generatedAt,
     runId: input.runId,
