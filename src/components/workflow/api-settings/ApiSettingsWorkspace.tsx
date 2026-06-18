@@ -34,6 +34,14 @@ import {
   type ApiSettingsState,
   type ApiSettingsTestState,
 } from "./api-settings-state";
+import {
+  fetchProviderModelsForWorkspace,
+  isApiSettingsProviderProtocol,
+  readApiSettingsForWorkspace,
+  testApiSettingsConnectionForWorkspace,
+  verifyProviderForWorkspace,
+  writeApiSettingsForWorkspace,
+} from "./api-settings-client";
 
 type ApiSettingsWorkspaceProps = {
   open: boolean;
@@ -1434,29 +1442,19 @@ function ProviderVerifyRow({
   const requestVerify = async (path: "test-connection" | "probe-async") => {
     setVerifyState({ status: "testing", message: path === "test-connection" ? "正在验证地址..." : "正在验证协议..." });
     try {
-      const response = await fetch(`/api/api-settings/providers/${path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        cache: "no-store",
-        body: JSON.stringify({ providerId: provider.id, provider, credential }),
-      });
-      const payload = (await response.json().catch(() => ({}))) as {
-        ok?: unknown;
-        protocol?: unknown;
-        message?: unknown;
-        error?: unknown;
-      };
+      const payload = await verifyProviderForWorkspace({ path, providerId: provider.id, provider, credential });
       const message =
         typeof payload.message === "string"
           ? payload.message
           : typeof payload.error === "string"
             ? payload.error
-            : response.ok
+            : payload.ok !== false
               ? "验证完成。"
               : "验证失败。";
-      if (response.ok && payload.ok !== false) {
-        if (canEditProtocol && typeof payload.protocol === "string") {
-          onProviderChange((current) => ({ ...current, protocol: payload.protocol as ApiSettingsProviderProtocol }));
+      if (payload.ok !== false) {
+        const nextProtocol = payload.protocol;
+        if (canEditProtocol && isApiSettingsProviderProtocol(nextProtocol)) {
+          onProviderChange((current) => ({ ...current, protocol: nextProtocol }));
         }
         setVerifyState({ status: "success", message });
         return;
@@ -1873,28 +1871,9 @@ function ProviderModelsBlock({
   const fetchModels = async () => {
     setFetchState({ status: "fetching", message: "正在从上游拉取模型列表..." });
     try {
-      const response = await fetch("/api/api-settings/providers/fetch-models", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        cache: "no-store",
-        body: JSON.stringify({ providerId: provider.id, provider, credential }),
-      });
-      const payload = (await response.json().catch(() => ({}))) as {
-        ok?: unknown;
-        total?: unknown;
-        message?: unknown;
-        error?: unknown;
-        protocol?: unknown;
-        image_models?: unknown;
-        chat_models?: unknown;
-        video_models?: unknown;
-        all?: unknown;
-      };
-      if (!response.ok || payload.ok === false) {
+      const payload = await fetchProviderModelsForWorkspace({ providerId: provider.id, provider, credential });
+      if (payload.error) {
         throw new Error(typeof payload.error === "string" ? payload.error : typeof payload.message === "string" ? payload.message : "拉取模型失败。");
-      }
-      if (typeof payload.protocol === "string" && payload.protocol !== provider.protocol) {
-        onProviderChange((current) => ({ ...current, protocol: payload.protocol as ApiSettingsProviderProtocol }));
       }
       const nextFetchedModels: ProviderFetchedModels = {
         all: Array.isArray(payload.all) ? payload.all.filter((item): item is string => typeof item === "string" && item.trim().length > 0) : [],
@@ -1909,7 +1888,7 @@ function ProviderModelsBlock({
       setPickerOpen(true);
       setFetchState({
         status: "success",
-        message: typeof payload.message === "string" ? payload.message : `已拉取 ${typeof payload.total === "number" ? payload.total : nextFetchedModels.all.length} 个模型。`,
+        message: typeof payload.message === "string" ? payload.message : `已拉取 ${nextFetchedModels.all.length} 个模型。`,
       });
     } catch (error) {
       setFetchState({ status: "error", message: error instanceof Error ? error.message : "拉取模型失败。" });
@@ -2282,17 +2261,9 @@ export function ApiSettingsWorkspace({ open, onClose }: ApiSettingsWorkspaceProp
     }
 
     try {
-      const response = await fetch("/api/api-settings", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        cache: "no-store",
-        body: JSON.stringify({ settings: apiSettingsStateToServerSettings(settingsSnapshot) }),
-      });
-      const payload = (await response.json().catch(() => ({}))) as { settings?: unknown; error?: unknown };
+      const payload = await writeApiSettingsForWorkspace(apiSettingsStateToServerSettings(settingsSnapshot));
 
-      if (!response.ok || !payload.settings) {
+      if (!payload.settings) {
         throw new Error(typeof payload.error === "string" ? payload.error : "Failed to save API settings.");
       }
 
@@ -2338,10 +2309,9 @@ export function ApiSettingsWorkspace({ open, onClose }: ApiSettingsWorkspaceProp
       setApiSettingsTestStates({});
 
       try {
-        const response = await fetch("/api/api-settings", { cache: "no-store" });
-        const payload = (await response.json().catch(() => ({}))) as { settings?: unknown; diagnostic?: { code?: unknown } };
+        const payload = await readApiSettingsForWorkspace();
 
-        if (!response.ok || !payload.settings) {
+        if (!payload.settings) {
           throw new Error("Failed to load API settings.");
         }
 
@@ -2419,16 +2389,8 @@ export function ApiSettingsWorkspace({ open, onClose }: ApiSettingsWorkspaceProp
       }
 
       try {
-        const response = await fetch("/api/api-settings/test", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          cache: "no-store",
-          body: JSON.stringify({ tab, modelConfigId: modelId }),
-        });
-        const payload = (await response.json().catch(() => ({}))) as { ok?: unknown; message?: unknown };
-        const ok = response.ok && payload.ok === true;
+        const payload = await testApiSettingsConnectionForWorkspace({ tab, modelConfigId: modelId });
+        const ok = payload.ok === true;
         setApiSettingsTestStates((current) => ({
           ...current,
           [modelKey]: {

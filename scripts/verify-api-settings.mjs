@@ -61,8 +61,11 @@ const testRouteSource = read("src/app/api/api-settings/test/route.ts");
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
 const canvasTopBarSource = read("src/components/workflow/canvas-shell/CanvasTopBar.tsx");
 const apiSettingsWorkspaceSource = read("src/components/workflow/api-settings/ApiSettingsWorkspace.tsx");
+const apiSettingsClientSource = read("src/components/workflow/api-settings/api-settings-client.ts");
 const apiSettingsStateSource = read("src/components/workflow/api-settings/api-settings-state.ts");
 const apiSettingsModelOptionsSource = read("src/components/workflow/api-settings/use-api-settings-model-options.ts");
+const tauriApiSettingsSource = read("src-tauri/src/api_settings.rs");
+const tauriMainSource = read("src-tauri/src/main.rs");
 const bottomPromptBarSource = read("src/components/workflow/BottomPromptBar.tsx");
 const imageGenerationRunnerSource = read("src/components/workflow/canvas-operations/use-image-generation-runner.ts");
 const imageRedrawRunnerSource = read("src/components/workflow/canvas-operations/use-image-redraw-runner.ts");
@@ -188,8 +191,14 @@ assertIncludes(canvasTopBarSource, "ApiSettingsWorkspace", "top bar mounts API s
 assertIncludes(workflowCanvasSource, "apiSettingsOpen", "canvas shell controls API settings open state");
 assertNotIncludes(workflowCanvasSource, "fetch(\"/api/api-settings\"", "WorkflowCanvas should not own API settings requests");
 assertNotIncludes(canvasTopBarSource, "fetch(\"/api/api-settings\"", "top bar should not own API settings requests");
-assertIncludes(apiSettingsWorkspaceSource, "fetch(\"/api/api-settings\"", "UI loads/saves server settings");
-assertIncludes(apiSettingsWorkspaceSource, "fetch(\"/api/api-settings/test\"", "UI calls test connection route");
+assertIncludes(apiSettingsClientSource, "fetch(\"/api/api-settings\"", "API settings client preserves web settings fetch");
+assertIncludes(apiSettingsClientSource, "fetch(\"/api/api-settings/test\"", "API settings client preserves web test connection route");
+assertIncludes(apiSettingsClientSource, "read_desktop_api_settings", "API settings client reads through Tauri bridge");
+assertIncludes(apiSettingsClientSource, "write_desktop_api_settings", "API settings client saves through Tauri bridge");
+assertIncludes(apiSettingsClientSource, "canUseDesktopApiSettingsBridge", "API settings client detects desktop runtime");
+assertIncludes(apiSettingsWorkspaceSource, "readApiSettingsForWorkspace", "UI loads settings through API settings client");
+assertIncludes(apiSettingsWorkspaceSource, "writeApiSettingsForWorkspace", "UI saves settings through API settings client");
+assertIncludes(apiSettingsWorkspaceSource, "testApiSettingsConnectionForWorkspace", "UI calls test connection through API settings client");
 assertIncludes(apiSettingsWorkspaceSource, "settings.providers", "UI consumes provider-centric settings");
 assertIncludes(apiSettingsWorkspaceSource, "createCustomApiSettingsProvider", "UI adds custom providers through lib helper");
 assertIncludes(apiSettingsWorkspaceSource, "provider.source === \"custom\"", "UI hard-removes custom providers");
@@ -211,9 +220,10 @@ assertIncludes(apiSettingsWorkspaceSource, "function ProviderKeyPanel", "UI rend
 assertIncludes(apiSettingsWorkspaceSource, "placeholder={saved ? \"保持当前 Key\"", "UI does not refill saved provider credentials into DOM values");
 assertIncludes(apiSettingsWorkspaceSource, "providerCredentialHint", "UI shows provider credential saved hints");
 assertIncludes(apiSettingsWorkspaceSource, "function ProviderVerifyRow", "UI renders provider verify action row");
-assertIncludes(apiSettingsWorkspaceSource, "/api/api-settings/providers/${path}", "UI calls provider verification routes");
+assertIncludes(apiSettingsClientSource, "/api/api-settings/providers/${input.path}", "API settings client preserves provider verification routes");
 assertIncludes(apiSettingsWorkspaceSource, "\"test-connection\" | \"probe-async\"", "UI exposes provider verify and probe actions");
-assertIncludes(apiSettingsWorkspaceSource, "fetch(\"/api/api-settings/providers/fetch-models\"", "UI calls provider fetch models route");
+assertIncludes(apiSettingsClientSource, "fetch(\"/api/api-settings/providers/fetch-models\"", "API settings client preserves provider fetch models route");
+assertIncludes(apiSettingsWorkspaceSource, "fetchProviderModelsForWorkspace", "UI calls provider fetch models through API settings client");
 assertIncludes(apiSettingsWorkspaceSource, "ModelPickerOverlay", "UI renders provider model picker overlay");
 assertIncludes(apiSettingsWorkspaceSource, "providers-changed", "UI broadcasts provider changes after save");
 assertIncludes(apiSettingsWorkspaceSource, "BroadcastChannel(\"studio-api\")", "UI uses studio-api broadcast channel");
@@ -234,6 +244,7 @@ assertIncludes(apiSettingsStateSource, "modelId", "UI request model id separatio
 assertNotIncludes(apiSettingsWorkspaceSource, "writeApiSettingsState(apiSettings)", "localStorage primary persistence effect");
 
 assertIncludes(apiSettingsModelOptionsSource, "useApiSettingsModelOptions", "canvas model selector hook");
+assertIncludes(apiSettingsModelOptionsSource, "readApiSettingsForWorkspace", "canvas model selector reads through API settings client");
 assertIncludes(apiSettingsModelOptionsSource, "normalizeApiSettingsProviders", "canvas model selector normalizes providers");
 assertIncludes(apiSettingsModelOptionsSource, "normalizeApiSettingsProviderCredentials", "canvas model selector normalizes provider credentials");
 assertIncludes(apiSettingsModelOptionsSource, "hasApiSettingsProviderCredentialValue", "canvas model selector filters unconfigured providers");
@@ -242,6 +253,14 @@ assertIncludes(apiSettingsModelOptionsSource, "new BroadcastChannel(\"studio-api
 assertIncludes(apiSettingsModelOptionsSource, "providerId: provider.id", "canvas model selector maps provider ids");
 assertIncludes(apiSettingsModelOptionsSource, "label: model", "canvas model selector shows model id without provider remark prefix");
 assertNotIncludes(apiSettingsModelOptionsSource, "label: `${provider.name}", "canvas model selector should not show provider remark prefixes");
+
+assertIncludes(tauriApiSettingsSource, "SAVED_CREDENTIAL_VALUE", "Tauri API settings bridge has saved credential placeholder");
+assertIncludes(tauriApiSettingsSource, "create_public_settings", "Tauri API settings bridge redacts public settings");
+assertIncludes(tauriApiSettingsSource, "credential_value_for_write", "Tauri API settings bridge preserves saved credential placeholders");
+assertIncludes(tauriApiSettingsSource, "read_desktop_api_settings", "Tauri API settings read command");
+assertIncludes(tauriApiSettingsSource, "write_desktop_api_settings", "Tauri API settings write command");
+assertIncludes(tauriMainSource, "api_settings::read_desktop_api_settings", "Tauri API settings read command registered");
+assertIncludes(tauriMainSource, "api_settings::write_desktop_api_settings", "Tauri API settings write command registered");
 assertIncludes(bottomPromptBarSource, "useApiSettingsModelOptions", "prompt bar consumes API settings model options");
 assertIncludes(bottomPromptBarSource, "providerId: option.providerId", "prompt bar stores selected provider id");
 assertIncludes(bottomPromptBarSource, "apiModelOptions.loaded", "prompt bar waits for API model options before repairing stale image models");

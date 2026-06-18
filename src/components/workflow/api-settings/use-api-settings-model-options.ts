@@ -8,6 +8,7 @@ import {
 } from "@/lib/api-settings-credentials";
 import type { ApiSettingsTab } from "@/lib/api-settings-defaults";
 import { normalizeApiSettingsProviders, type ApiSettingsProvider } from "@/lib/api-settings-providers";
+import { readApiSettingsForWorkspace } from "./api-settings-client";
 
 export type WorkflowApiModelOption = {
   providerId?: string;
@@ -82,9 +83,8 @@ export function useApiSettingsModelOptions() {
 
     const loadOptions = async () => {
       try {
-        const response = await fetch("/api/api-settings", { cache: "no-store" });
-        const payload = (await response.json().catch(() => ({}))) as { settings?: unknown };
-        if (!cancelled && response.ok && payload.settings) {
+        const payload = await readApiSettingsForWorkspace();
+        if (!cancelled && payload.settings) {
           setOptions({ ...createOptionsFromSettings(payload.settings), loaded: true });
         }
       } catch {
