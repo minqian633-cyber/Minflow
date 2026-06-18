@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-// Guards the desktop detail-page screen bridge while the long-image stitch route remains a separate phase.
+// Guards the desktop detail-page generation bridge while Web routes remain as browser fallbacks.
 const repoRoot = process.cwd();
 
 function readSource(relativePath) {
@@ -42,23 +42,30 @@ assert(
 
 assertIncludes(detailClientSource, "import(\"@tauri-apps/api/core\")", "detail page client dynamic Tauri import");
 assertIncludes(detailClientSource, "\"generate_desktop_detail_page_screen\"", "detail page client Tauri command");
+assertIncludes(detailClientSource, "\"stitch_desktop_long_image\"", "detail page stitch Tauri command");
 assertIncludes(detailClientSource, "fetch(\"/api/generate-screen\"", "detail page client Web route fallback");
+assertIncludes(detailClientSource, "fetch(\"/api/workflow/long-image-stitch\"", "detail page stitch Web route fallback");
+assertIncludes(detailClientSource, "convertFileSrc", "detail page client converts desktop stitch file paths");
 assertNotIncludes(detailClientSource, "import { invoke", "detail page client should not use top-level Tauri imports");
 
 assertIncludes(detailRunnerSource, "requestDetailPageScreenGeneration", "detail page runner facade call");
+assertIncludes(detailRunnerSource, "requestLongImageStitch", "detail page stitch facade call");
 assertIncludes(detailRunnerSource, "providerId: imageParams.providerId", "detail page runner forwards selected provider");
 assertNotIncludes(detailRunnerSource, "fetch(\"/api/generate-screen\"", "detail page runner must not call Next generate-screen route directly");
-assertIncludes(
+assertNotIncludes(
   detailRunnerSource,
   "fetch(\"/api/workflow/long-image-stitch\"",
-  "long-image stitch route remains for the next dedicated phase"
+  "detail page runner must not call Next long-image stitch route directly"
 );
 
 assertIncludes(tauriMainSource, "mod detail_page;", "Tauri detail page module registration");
 assertIncludes(tauriMainSource, "detail_page::generate_desktop_detail_page_screen", "Tauri detail page command registration");
+assertIncludes(tauriMainSource, "detail_page::stitch_desktop_long_image", "Tauri long-image stitch command registration");
 assertIncludes(tauriDetailPageSource, "include_str!(\"../../tishici/", "Tauri detail page prompt templates are embedded");
 assertIncludes(tauriDetailPageSource, "run_desktop_ai_image", "Tauri detail page reuses desktop AI image runtime");
 assertIncludes(tauriDetailPageSource, "provider_id: input.provider_id", "Tauri detail page forwards selected provider");
+assertIncludes(tauriDetailPageSource, "store_desktop_asset_media", "Tauri detail stitch stores output in desktop assets");
+assertIncludes(tauriDetailPageSource, "MAX_STITCH_OUTPUT_PIXELS", "Tauri detail stitch output guard");
 assertIncludes(tauriDetailPageSource, "Hard product lock", "Tauri detail page preserves product-lock guidance");
 assertIncludes(tauriDetailPageSource, "MAX_DETAIL_REFERENCE_IMAGES", "Tauri detail page reference guard");
 

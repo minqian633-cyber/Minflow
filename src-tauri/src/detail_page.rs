@@ -1,8 +1,20 @@
 use crate::ai_image::{run_desktop_ai_image, DesktopAiImageInput};
+use crate::assets::{store_desktop_asset_media, StoreDesktopImageSourceInput};
+use base64::Engine as _;
+use image::{
+    imageops::FilterType, DynamicImage, GenericImage, GenericImageView, ImageBuffer, Rgba,
+};
 use serde::{Deserialize, Serialize};
+use std::io::Cursor;
+use std::time::Duration;
 
 const MAX_DETAIL_PROMPT_CHARS: usize = 28_000;
 const MAX_DETAIL_REFERENCE_IMAGES: usize = 4;
+const MAX_STITCH_IMAGES: usize = 12;
+const MAX_STITCH_INPUT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_STITCH_TOTAL_BYTES: usize = 256 * 1024 * 1024;
+const MAX_STITCH_OUTPUT_PIXELS: u64 = 80_000_000;
+const STITCH_IMAGE_FETCH_TIMEOUT_MS: u64 = 120_000;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +45,26 @@ pub struct DesktopDetailPageScreenResult {
     pub data_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopLongImageStitchInput {
+    pub image_urls: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopLongImageStitchResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_ref: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -357,10 +389,190 @@ pub fn generate_desktop_detail_page_screen(
     Ok(success(input.screen_index, image.url))
 }
 
+fn stitch_failure(message: String) -> DesktopLongImageStitchResult {
+    DesktopLongImageStitchResult {
+        ok: false,
+        url: None,
+        file_path: None,
+        media_ref: None,
+        error: Some(message),
+    }
+}
+
+fn parse_stitch_data_image_url(url: &str) -> Result<Vec<u8>, String> {
+    let (header, payload) = url
+        .trim()
+        .split_once(',')
+        .ok_or_else(|| "Detail stitch data URL is malformed.".to_string())?;
+    let header_lower = header.to_ascii_lowercase();
+    if !header_lower.starts_with("data:image/") || !header_lower.contains(";base64") {
+        return Err("Detail stitch data URL must be a base64 image.".to_string());
+    }
+
+    let normalized_payload = payload
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(normalized_payload.as_bytes())
+        .map_err(|_| "Detail stitch data URL could not be decoded.".to_string())?;
+    if bytes.len() > MAX_STITCH_INPUT_BYTES {
+        return Err("Detail stitch input image is too large.".to_string());
+    }
+
+    Ok(bytes)
+}
+
+fn read_stitch_image_url(url: &str, index: usize) -> Result<Vec<u8>, String> {
+    let normalized = url.trim();
+    if normalized.starts_with("data:image/") {
+        return parse_stitch_data_image_url(normalized);
+    }
+    if !(normalized.starts_with("http://") || normalized.starts_with("https://")) {
+        return Err(format!(
+            "Detail stitch image {} must be a data, http, or https URL.",
+            index + 1
+        ));
+    }
+
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_millis(STITCH_IMAGE_FETCH_TIMEOUT_MS))
+        .build()
+        .map_err(|err| format!("Unable to create detail stitch image client: {err}"))?;
+    let response = client
+        .get(normalized)
+        .send()
+        .map_err(|err| format!("Unable to fetch detail stitch image {}: {err}", index + 1))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Detail stitch image {} returned HTTP {}.",
+            index + 1,
+            response.status()
+        ));
+    }
+
+    let bytes = response
+        .bytes()
+        .map_err(|err| format!("Unable to read detail stitch image {}: {err}", index + 1))?
+        .to_vec();
+    if bytes.len() > MAX_STITCH_INPUT_BYTES {
+        return Err("Detail stitch input image is too large.".to_string());
+    }
+
+    Ok(bytes)
+}
+
+fn decode_stitch_image(bytes: &[u8], index: usize) -> Result<DynamicImage, String> {
+    image::load_from_memory(bytes)
+        .map_err(|err| format!("Unable to decode detail stitch image {}: {err}", index + 1))
+}
+
+fn encode_png(image: ImageBuffer<Rgba<u8>, Vec<u8>>) -> Result<Vec<u8>, String> {
+    let mut cursor = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(image)
+        .write_to(&mut cursor, image::ImageFormat::Png)
+        .map_err(|err| format!("Unable to encode detail stitch image: {err}"))?;
+    Ok(cursor.into_inner())
+}
+
+fn stitch_image_bytes(image_urls: &[String]) -> Result<Vec<u8>, String> {
+    let urls = image_urls
+        .iter()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .take(MAX_STITCH_IMAGES)
+        .collect::<Vec<_>>();
+    if urls.is_empty() {
+        return Err("Detail stitch requires at least one image.".to_string());
+    }
+
+    let mut total_input_bytes = 0usize;
+    let mut images = Vec::new();
+    for (index, url) in urls.iter().enumerate() {
+        let bytes = read_stitch_image_url(url, index)?;
+        total_input_bytes = total_input_bytes
+            .checked_add(bytes.len())
+            .ok_or_else(|| "Detail stitch input images are too large.".to_string())?;
+        if total_input_bytes > MAX_STITCH_TOTAL_BYTES {
+            return Err("Detail stitch input images are too large.".to_string());
+        }
+        images.push(decode_stitch_image(&bytes, index)?);
+    }
+
+    let max_width = images
+        .iter()
+        .map(DynamicImage::width)
+        .max()
+        .filter(|value| *value > 0)
+        .ok_or_else(|| "Detail stitch images have invalid dimensions.".to_string())?;
+    let mut prepared = Vec::new();
+    let mut total_height = 0u32;
+
+    for image in images {
+        let (width, height) = image.dimensions();
+        if width == 0 || height == 0 {
+            return Err("Detail stitch images have invalid dimensions.".to_string());
+        }
+        let rgba = image.to_rgba8();
+        let next = if width == max_width {
+            rgba
+        } else {
+            let next_height = ((u64::from(height) * u64::from(max_width)) / u64::from(width))
+                .max(1)
+                .min(u64::from(u32::MAX)) as u32;
+            image::imageops::resize(&rgba, max_width, next_height, FilterType::Lanczos3)
+        };
+        total_height = total_height
+            .checked_add(next.height())
+            .ok_or_else(|| "Detail stitch output is too tall.".to_string())?;
+        prepared.push(next);
+    }
+
+    let output_pixels = u64::from(max_width) * u64::from(total_height);
+    if output_pixels > MAX_STITCH_OUTPUT_PIXELS {
+        return Err("Detail stitch output image is too large.".to_string());
+    }
+
+    let mut canvas = ImageBuffer::from_pixel(max_width, total_height, Rgba([255, 255, 255, 255]));
+    let mut y = 0u32;
+    for image in prepared {
+        canvas
+            .copy_from(&image, 0, y)
+            .map_err(|err| format!("Unable to compose detail stitch image: {err}"))?;
+        y = y
+            .checked_add(image.height())
+            .ok_or_else(|| "Detail stitch output is too tall.".to_string())?;
+    }
+
+    encode_png(canvas)
+}
+
+#[tauri::command]
+pub fn stitch_desktop_long_image(
+    input: DesktopLongImageStitchInput,
+) -> Result<DesktopLongImageStitchResult, String> {
+    let bytes = match stitch_image_bytes(&input.image_urls) {
+        Ok(bytes) => bytes,
+        Err(message) => return Ok(stitch_failure(message)),
+    };
+    let stored = store_desktop_asset_media(StoreDesktopImageSourceInput {
+        bytes,
+        file_name: "detail-long-page.png".to_string(),
+        mime_type: Some("image/png".to_string()),
+    })?;
+
+    Ok(DesktopLongImageStitchResult {
+        ok: true,
+        url: Some(stored.file_path.clone()),
+        file_path: Some(stored.file_path),
+        media_ref: Some(stored.media_ref),
+        error: None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::Engine as _;
     use std::env;
     use std::ffi::OsString;
     use std::fs;
@@ -427,6 +639,18 @@ mod tests {
         }
     }
 
+    fn test_png_data_url(width: u32, height: u32, color: [u8; 4]) -> String {
+        let image = ImageBuffer::from_pixel(width, height, Rgba(color));
+        let mut cursor = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(image)
+            .write_to(&mut cursor, image::ImageFormat::Png)
+            .expect("encode test PNG");
+        format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(cursor.into_inner())
+        )
+    }
+
     #[test]
     fn embeds_prompt_templates() {
         for screen_index in 1..=13 {
@@ -454,6 +678,43 @@ mod tests {
         let result = generate_desktop_detail_page_screen(request).expect("detail screen result");
         assert!(!result.success);
         assert!(result.error.unwrap_or_default().contains("reference image"));
+    }
+
+    #[test]
+    fn stitches_data_url_images_to_desktop_asset() {
+        let _env = EnvGuard::new("stitch");
+        let result = stitch_desktop_long_image(DesktopLongImageStitchInput {
+            image_urls: vec![
+                test_png_data_url(4, 2, [255, 0, 0, 255]),
+                test_png_data_url(2, 2, [0, 0, 255, 255]),
+            ],
+        })
+        .expect("stitch result");
+
+        assert!(result.ok, "stitch failed: {:?}", result.error);
+        let file_path = result.file_path.expect("stitch file path");
+        let bytes = fs::read(file_path).expect("read stitched image");
+        let image = image::load_from_memory(&bytes).expect("decode stitched image");
+        assert_eq!(image.width(), 4);
+        assert_eq!(image.height(), 6);
+        assert!(result
+            .media_ref
+            .unwrap_or_default()
+            .starts_with("assets/originals/"));
+    }
+
+    #[test]
+    fn rejects_empty_stitch_input() {
+        let result = stitch_desktop_long_image(DesktopLongImageStitchInput {
+            image_urls: Vec::new(),
+        })
+        .expect("stitch empty result");
+
+        assert!(!result.ok);
+        assert!(result
+            .error
+            .unwrap_or_default()
+            .contains("at least one image"));
     }
 
     #[test]

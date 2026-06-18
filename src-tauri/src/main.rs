@@ -140,6 +140,7 @@ fn main() {
             ai_reason::run_desktop_ai_reason,
             ai_image::run_desktop_ai_image,
             detail_page::generate_desktop_detail_page_screen,
+            detail_page::stitch_desktop_long_image,
             release_smoke::run_desktop_release_smoke
         ])
         .run(tauri::generate_context!())

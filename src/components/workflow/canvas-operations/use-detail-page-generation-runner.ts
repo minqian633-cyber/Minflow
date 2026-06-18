@@ -1,6 +1,6 @@
 import { useCallback, type Dispatch, type SetStateAction } from "react";
 import type { AgentToolExecutionResult } from "../agent/agent-types";
-import { requestDetailPageScreenGeneration } from "../detail-page-runtime-client";
+import { requestDetailPageScreenGeneration, requestLongImageStitch } from "../detail-page-runtime-client";
 import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 import {
   collectDetailPageScreenImageInputs,
@@ -222,17 +222,10 @@ export function useDetailPageGenerationRunner({
 
       try {
         const modelImageUrls = await Promise.all(upstreamImageUrls.map((url) => resolveModelImageUrl(url)));
-        const response = await fetch("/api/workflow/long-image-stitch", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            imageUrls: modelImageUrls,
-          }),
+        const { ok, payload } = await requestLongImageStitch({
+          imageUrls: modelImageUrls,
         });
-        const payload = (await response.json()) as { ok?: unknown; url?: unknown; error?: unknown };
-        if (!response.ok || payload.ok === false) {
+        if (!ok || payload.ok === false) {
           throw new Error(typeof payload.error === "string" ? payload.error : "详情页长图拼接失败");
         }
 
