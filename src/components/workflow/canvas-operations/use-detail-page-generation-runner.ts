@@ -1,5 +1,6 @@
 import { useCallback, type Dispatch, type SetStateAction } from "react";
 import type { AgentToolExecutionResult } from "../agent/agent-types";
+import { requestDetailPageScreenGeneration } from "../detail-page-runtime-client";
 import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 import {
   collectDetailPageScreenImageInputs,
@@ -98,27 +99,22 @@ export function useDetailPageGenerationRunner({
           detailConfig.designStyle ? `设计风格：${detailConfig.designStyle}` : "",
           detailConfig.analysisSummary ? `图片分析：${detailConfig.analysisSummary}` : "",
         ].filter(Boolean).join("\n");
-        const response = await fetch("/api/generate-screen", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            screenIndex: detailConfig.screenIndex,
-            productName: "当前商品",
-            referenceImages: modelImageUrls,
-            aspectRatio: detailConfig.aspectRatio,
-            resolution: detailConfig.resolution.toUpperCase(),
-            imageCount: detailConfig.imageCount,
-            language: "中文",
-            productDesc: detailConfig.sellingPoints,
-            designReq: detailConfig.designStyle,
-            screenTitle: detailConfig.screenTitle,
-            screenCopy,
-          }),
+        const { ok, payload } = await requestDetailPageScreenGeneration({
+          screenIndex: detailConfig.screenIndex,
+          productName: "当前商品",
+          referenceImages: modelImageUrls,
+          aspectRatio: detailConfig.aspectRatio,
+          resolution: detailConfig.resolution.toUpperCase(),
+          imageCount: detailConfig.imageCount,
+          language: "中文",
+          productDesc: detailConfig.sellingPoints,
+          designReq: detailConfig.designStyle,
+          screenTitle: detailConfig.screenTitle,
+          screenCopy,
+          model: imageParams.model,
+          providerId: imageParams.providerId,
         });
-        const payload = (await response.json()) as { success?: unknown; dataUrl?: unknown; url?: unknown; error?: unknown };
-        if (!response.ok || payload.success === false) {
+        if (!ok || payload.success === false) {
           throw new Error(typeof payload.error === "string" ? payload.error : "详情页单屏生成失败");
         }
 

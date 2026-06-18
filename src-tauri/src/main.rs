@@ -6,6 +6,7 @@ mod api_provider_models;
 mod api_settings;
 mod api_settings_test;
 mod assets;
+mod detail_page;
 mod image_composite;
 #[cfg(test)]
 mod live_api_tests;
@@ -138,6 +139,7 @@ fn main() {
             api_settings_test::test_desktop_api_settings_connection,
             ai_reason::run_desktop_ai_reason,
             ai_image::run_desktop_ai_image,
+            detail_page::generate_desktop_detail_page_screen,
             release_smoke::run_desktop_release_smoke
         ])
         .run(tauri::generate_context!())
