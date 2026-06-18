@@ -224,7 +224,7 @@ const commandSections = [
       "executeRedrawCommandDryRunIntegration",
     ],
     executorOwnedNeedles: [
-      'fetch("/api/ai/image"',
+      "requestAiImageForWorkflow",
       "resolveModelImageUrl",
       "resolvePixelLockSourceImageUrl",
       "prepareRemoteImageResultAsset",
@@ -353,7 +353,7 @@ const commandSections = [
       "executeImageGenerationCommandDryRunIntegration",
     ],
     executorOwnedNeedles: [
-      'fetch("/api/ai/image"',
+      "requestAiImageForWorkflow",
       "resolveModelImageUrl",
       "prepareRemoteImageResultAsset",
       "buildImageGenerationSuccessPayload",

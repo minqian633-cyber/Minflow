@@ -11,6 +11,7 @@ const MAX_PROMPT_CHARS: usize = 32_000;
 const MAX_TEXT_TO_IMAGE_COUNT: usize = 8;
 const MAX_REFERENCE_IMAGE_URL_CHARS: usize = 4 * 1024 * 1024;
 const MAX_REFERENCE_IMAGE_URLS_TOTAL_CHARS: usize = 14 * 1024 * 1024;
+const MAX_MASK_DATA_URL_CHARS: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +22,10 @@ pub struct DesktopAiImageInput {
     pub quality: Option<String>,
     pub count: Option<u8>,
     pub image_urls: Option<Vec<String>>,
+    pub mask_data_url: Option<String>,
+    pub redraw_process_mode: Option<String>,
+    pub lock_unmasked_pixels: Option<bool>,
+    pub pixel_lock_source_image_url: Option<String>,
     pub model: Option<String>,
     pub provider_id: Option<String>,
     pub model_config_id: Option<String>,
@@ -32,6 +37,8 @@ pub struct DesktopGeneratedImage {
     pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revised_prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -524,6 +531,84 @@ fn validate_reference_image_urls(image_urls: &[String]) -> Result<(), DesktopAiI
     Ok(())
 }
 
+fn normalized_mask_data_url(input: &DesktopAiImageInput) -> Option<String> {
+    input
+        .mask_data_url
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(ToString::to_string)
+}
+
+fn validate_mask_data_url(mask_data_url: &str) -> Result<(), DesktopAiImageResult> {
+    if !mask_data_url
+        .to_lowercase()
+        .starts_with("data:image/png;base64,")
+    {
+        return Err(failure(
+            "Desktop manual redraw mask must be a PNG image data URL.",
+        ));
+    }
+    if mask_data_url.len() > MAX_MASK_DATA_URL_CHARS {
+        return Err(failure(
+            "Desktop manual redraw mask is too large. Please reduce the mask size and try again.",
+        ));
+    }
+
+    Ok(())
+}
+
+fn is_manual_redraw(input: &DesktopAiImageInput) -> bool {
+    input
+        .redraw_process_mode
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|value| value == "manual")
+        && input.lock_unmasked_pixels != Some(true)
+}
+
+fn has_pixel_locked_redraw_intent(input: &DesktopAiImageInput) -> bool {
+    input.lock_unmasked_pixels == Some(true)
+        || input
+            .pixel_lock_source_image_url
+            .as_ref()
+            .is_some_and(|value| !value.trim().is_empty())
+        || input
+            .redraw_process_mode
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|value| value == "auto")
+}
+
+fn build_image_edit_prompt(user_prompt: &str) -> String {
+    let request = if user_prompt.trim().is_empty() {
+        "Naturally repair or fill the selected area."
+    } else {
+        user_prompt.trim()
+    };
+    [
+        "Edit only the selected masked area according to the user request.",
+        "Keep all unmasked areas, composition, lighting, perspective, style, and text unchanged as much as possible.",
+        &format!("User request: {request}"),
+    ]
+    .join(" ")
+}
+
+fn with_manual_redraw_metadata(mut result: DesktopAiImageResult) -> DesktopAiImageResult {
+    if result.ok {
+        for image in &mut result.images {
+            image.metadata = Some(json!({
+                "redrawProcessMode": "manual",
+                "lockUnmaskedPixels": false,
+                "savedImageKind": "raw_edit",
+                "usedEditedRawResult": true,
+            }));
+        }
+    }
+
+    result
+}
+
 fn parse_size_pair(size: &str) -> Option<(u32, u32)> {
     let (width, height) = size.split_once('x')?;
     let width = width.parse::<u32>().ok()?;
@@ -592,6 +677,7 @@ fn extract_images_payload(payload: &Value) -> Vec<DesktopGeneratedImage> {
             images.push(DesktopGeneratedImage {
                 url,
                 revised_prompt,
+                metadata: None,
             });
             continue;
         }
@@ -607,6 +693,7 @@ fn extract_images_payload(payload: &Value) -> Vec<DesktopGeneratedImage> {
                     base64_image.replace(char::is_whitespace, "")
                 ),
                 revised_prompt,
+                metadata: None,
             });
         }
     }
@@ -667,6 +754,7 @@ fn extract_chat_images(payload: &Value) -> Vec<DesktopGeneratedImage> {
                             images.push(DesktopGeneratedImage {
                                 url,
                                 revised_prompt: revised_prompt.clone(),
+                                metadata: None,
                             });
                         }
                     }
@@ -682,6 +770,7 @@ fn extract_chat_images(payload: &Value) -> Vec<DesktopGeneratedImage> {
                             images.push(DesktopGeneratedImage {
                                 url,
                                 revised_prompt: revised_prompt.clone(),
+                                metadata: None,
                             });
                         }
                     }
@@ -692,6 +781,7 @@ fn extract_chat_images(payload: &Value) -> Vec<DesktopGeneratedImage> {
                     images.push(DesktopGeneratedImage {
                         url,
                         revised_prompt: revised_prompt.clone(),
+                        metadata: None,
                     });
                 }
             }
@@ -702,6 +792,7 @@ fn extract_chat_images(payload: &Value) -> Vec<DesktopGeneratedImage> {
                 images.push(DesktopGeneratedImage {
                     url,
                     revised_prompt,
+                    metadata: None,
                 });
             }
         }
@@ -844,6 +935,16 @@ fn reference_image_part(
         .map_err(|_| failure("Reference image mime type is invalid."))
 }
 
+fn mask_image_part(
+    mask_data_url: &str,
+) -> Result<reqwest::blocking::multipart::Part, DesktopAiImageResult> {
+    let image = parse_data_reference_image(mask_data_url)?;
+    reqwest::blocking::multipart::Part::bytes(image.bytes)
+        .file_name("mask.png")
+        .mime_str("image/png")
+        .map_err(|_| failure("Manual redraw mask mime type is invalid."))
+}
+
 fn http_client() -> Result<reqwest::blocking::Client, DesktopAiImageResult> {
     reqwest::blocking::Client::builder()
         .timeout(Duration::from_millis(IMAGE_REQUEST_TIMEOUT_MS))
@@ -951,6 +1052,8 @@ fn generate_with_edit_endpoint(
     config: &RuntimeConfig,
     layout: ImageLayout,
     image_urls: &[String],
+    mask_data_url: Option<&str>,
+    prompt: &str,
 ) -> DesktopAiImageResult {
     let client = match http_client() {
         Ok(client) => client,
@@ -958,7 +1061,7 @@ fn generate_with_edit_endpoint(
     };
     let mut form = reqwest::blocking::multipart::Form::new()
         .text("model", config.model_id.clone())
-        .text("prompt", input.prompt.trim().to_string())
+        .text("prompt", prompt.trim().to_string())
         .text("size", layout.size.to_string())
         .text(
             "quality",
@@ -972,6 +1075,13 @@ fn generate_with_edit_endpoint(
             Err(result) => return result,
         };
         form = form.part("image[]", image_part);
+    }
+    if let Some(mask_data_url) = mask_data_url {
+        let mask_part = match mask_image_part(mask_data_url) {
+            Ok(part) => part,
+            Err(result) => return result,
+        };
+        form = form.part("mask", mask_part);
     }
 
     let payload = match post_multipart(&client, config, "/v1/images/edits", form) {
@@ -1064,6 +1174,39 @@ fn run_image_generation(input: DesktopAiImageInput) -> DesktopAiImageResult {
 
     let layout = layout_for(&input, &config);
     let image_urls = normalized_reference_image_urls(&input);
+    let mask_data_url = normalized_mask_data_url(&input);
+    if let Some(mask_data_url) = mask_data_url.as_deref() {
+        if image_urls.is_empty() {
+            return failure("Desktop manual redraw requires a source image.");
+        }
+        if let Err(result) = validate_reference_image_urls(&image_urls) {
+            return result;
+        }
+        if let Err(result) = validate_mask_data_url(mask_data_url) {
+            return result;
+        }
+        if has_pixel_locked_redraw_intent(&input) && !is_manual_redraw(&input) {
+            return failure(
+                "Desktop pixel-locked redraw is not migrated yet. Switch Redraw to manual mode.",
+            );
+        }
+        if !should_use_image_edit_endpoint(&config.model_id)
+            || should_use_chat_image_payload(&config)
+        {
+            return failure("Desktop manual redraw currently requires a GPT image edit model.");
+        }
+
+        let prompt = build_image_edit_prompt(&input.prompt);
+        return with_manual_redraw_metadata(generate_with_edit_endpoint(
+            &input,
+            &config,
+            layout,
+            &image_urls,
+            Some(mask_data_url),
+            &prompt,
+        ));
+    }
+
     if !image_urls.is_empty() {
         if let Err(result) = validate_reference_image_urls(&image_urls) {
             return result;
@@ -1071,7 +1214,14 @@ fn run_image_generation(input: DesktopAiImageInput) -> DesktopAiImageResult {
         if should_use_image_edit_endpoint(&config.model_id)
             && !should_use_chat_image_payload(&config)
         {
-            return generate_with_edit_endpoint(&input, &config, layout, &image_urls);
+            return generate_with_edit_endpoint(
+                &input,
+                &config,
+                layout,
+                &image_urls,
+                None,
+                &input.prompt,
+            );
         }
 
         return generate_with_chat_endpoint(&input, &config, layout, &image_urls);
@@ -1204,6 +1354,10 @@ mod tests {
             quality: Some("high".to_string()),
             count: Some(1),
             image_urls: Some(Vec::new()),
+            mask_data_url: None,
+            redraw_process_mode: None,
+            lock_unmasked_pixels: None,
+            pixel_lock_source_image_url: None,
             model: Some(model.to_string()),
             provider_id: None,
             model_config_id: None,
@@ -1419,6 +1573,86 @@ mod tests {
             .to_lowercase()
             .contains("authorization: bearer reference-chat-secret"));
         assert!(!request.contains("image[]"));
+    }
+
+    #[test]
+    fn manual_redraw_posts_edit_endpoint_with_mask() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("manual-redraw-success");
+        let (base_url, handle) = spawn_server(200, r#"{"data":[{"b64_json":"cmVkcmF3"}]}"#);
+        write_settings(json!({
+            "global": {
+                "baseUrl": base_url,
+                "apiKey": "manual-redraw-secret"
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [],
+            "providerCredentials": {}
+        }));
+        let mut request_input = input("gpt-image-2");
+        request_input.prompt = "Repair the logo".to_string();
+        request_input.image_urls = Some(vec!["data:image/png;base64,c291cmNl".to_string()]);
+        request_input.mask_data_url = Some("data:image/png;base64,bWFzaw==".to_string());
+        request_input.redraw_process_mode = Some("manual".to_string());
+        request_input.lock_unmasked_pixels = Some(false);
+
+        let result = run_desktop_ai_image(request_input).expect("manual redraw result");
+        let request = handle.join().expect("join manual redraw server");
+        let serialized_result = serde_json::to_string(&result).expect("serialize result");
+
+        assert!(result.ok);
+        assert_eq!(result.images[0].url, "data:image/png;base64,cmVkcmF3");
+        assert!(request.contains("POST /v1/images/edits HTTP/1.1"));
+        assert!(request.contains("name=\"image[]\""));
+        assert!(request.contains("name=\"mask\""));
+        assert!(request.contains("filename=\"mask.png\""));
+        assert!(request.contains("Edit only the selected masked area"));
+        assert!(request.contains("Repair the logo"));
+        assert!(request
+            .to_lowercase()
+            .contains("authorization: bearer manual-redraw-secret"));
+        assert!(serialized_result.contains("\"redrawProcessMode\":\"manual\""));
+        assert!(serialized_result.contains("\"savedImageKind\":\"raw_edit\""));
+        assert!(serialized_result.contains("\"usedEditedRawResult\":true"));
+    }
+
+    #[test]
+    fn pixel_locked_redraw_is_explicitly_deferred_without_network() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("pixel-locked-redraw-deferred");
+        write_settings(json!({
+            "global": {
+                "baseUrl": "http://127.0.0.1:9",
+                "apiKey": "pixel-lock-secret"
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [],
+            "providerCredentials": {}
+        }));
+        let mut request_input = input("gpt-image-2");
+        request_input.image_urls = Some(vec!["data:image/png;base64,c291cmNl".to_string()]);
+        request_input.mask_data_url = Some("data:image/png;base64,bWFzaw==".to_string());
+        request_input.redraw_process_mode = Some("auto".to_string());
+        request_input.lock_unmasked_pixels = Some(true);
+        request_input.pixel_lock_source_image_url =
+            Some("data:image/png;base64,c291cmNl".to_string());
+
+        let result = run_desktop_ai_image(request_input).expect("pixel-locked redraw result");
+
+        assert!(!result.ok);
+        assert!(result
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("pixel-locked redraw is not migrated"));
     }
 
     #[test]

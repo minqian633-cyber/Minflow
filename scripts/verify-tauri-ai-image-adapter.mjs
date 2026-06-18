@@ -52,7 +52,8 @@ assertIncludes(aiImageClient, "fetch(\"/api/ai/image\"", "web AI image fallback"
 
 assertIncludes(imageExecutor, "requestAiImageForWorkflow", "image generation executor uses AI image facade");
 assertNotIncludes(imageExecutor, "fetch(\"/api/ai/image\"", "image generation executor should not call Next image route directly");
-assertIncludes(redrawExecutor, "fetch(\"/api/ai/image\"", "redraw remains a later explicit phase");
+assertIncludes(redrawExecutor, "requestAiImageForWorkflow", "redraw executor uses AI image facade");
+assertNotIncludes(redrawExecutor, "fetch(\"/api/ai/image\"", "redraw executor should not call Next image route directly");
 assertNotIncludes(workflowCanvas, "ai-image-client", "WorkflowCanvas must not import the AI image facade directly");
 assertNotIncludes(workflowCanvas, "@tauri-apps/api", "WorkflowCanvas must not import Tauri APIs directly");
 
@@ -66,6 +67,9 @@ assertIncludes(tauriAiImage, "normalized_reference_image_urls", "Rust AI image n
 assertIncludes(tauriAiImage, "\"/v1/images/edits\"", "Rust AI image supports GPT image edit endpoint");
 assertIncludes(tauriAiImage, "multipart::Form", "Rust AI image sends reference images as multipart form data");
 assertIncludes(tauriAiImage, "\"image[]\"", "Rust AI image appends reference images with the expected form field");
+assertIncludes(tauriAiImage, "mask_data_url", "Rust AI image accepts manual redraw mask payloads");
+assertIncludes(tauriAiImage, "\"mask\"", "Rust AI image appends manual redraw masks with the expected form field");
+assertIncludes(tauriAiImage, "Desktop pixel-locked redraw is not migrated yet", "Rust AI image explicitly defers pixel-locked redraw");
 assertIncludes(tauriAiImage, "\"image_url\"", "Rust AI image supports chat image URL payloads");
 assertNotIncludes(tauriAiImage, "SAVED_CREDENTIAL_VALUE", "Rust AI image must read saved private settings, not public placeholders");
 

@@ -9,6 +9,7 @@ import {
   prepareRemoteImageResultAsset,
   type PreparedRemoteImageResultAsset,
 } from "../image-result-asset";
+import { requestAiImageForWorkflow } from "../ai-runtime/ai-image-client";
 import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 import {
   buildImageRedrawFailurePatch,
@@ -721,15 +722,9 @@ export function executeRedrawCommandPilot(input: RedrawCommandExecutorInput): Re
 
 export const executeRedrawCommandDryRunIntegration = executeRedrawCommandPilot;
 
-async function requestRedrawWithFetch(request: RedrawApiRequestBody): Promise<RedrawResponsePayload> {
-  const response = await fetch("/api/ai/image", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
-  });
-  const payload = (await response.json()) as RedrawResponsePayload;
+async function requestRedrawWithAiImageBridge(request: RedrawApiRequestBody): Promise<RedrawResponsePayload> {
+  const response = await requestAiImageForWorkflow(request);
+  const payload = response.payload as RedrawResponsePayload;
   if (!response.ok) {
     throw new Error(typeof payload.error === "string" ? payload.error : "局部重绘失败");
   }
@@ -1001,7 +996,7 @@ export function buildRedrawCommandSuccessHistoryWriteRequests(
 export async function executeRedrawCommand(
   input: RedrawCommandExecutionInput
 ): Promise<RedrawCommandExecutionResult> {
-  const requestRedraw = input.adapters.apiAdapter?.requestRedraw ?? requestRedrawWithFetch;
+  const requestRedraw = input.adapters.apiAdapter?.requestRedraw ?? requestRedrawWithAiImageBridge;
   const modelImageAdapter = requireModelImageAdapter(input.adapters.modelImageAdapter, input.lockUnmaskedPixels);
   const resultAssetAdapter = requireResultAssetAdapter(input.adapters.resultAssetAdapter);
   const successOperationBuilderAdapter = requireSuccessOperationBuilderAdapter(

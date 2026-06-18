@@ -34,7 +34,7 @@ const mask = read("src/components/workflow/redraw/redraw-mask.ts");
 assertIncludes(workflowNode, "startRedraw(nodeId)", "redraw toolbar entry");
 assertIncludes(workflowNode, "ImageRedrawOverlay", "redraw node overlay");
 assertIncludes(workflowNode, "!isRedrawActive", "normal image toolbar hiding");
-assertIncludes(workflowCanvas, "selectedNode.id !== activeRedrawNodeId", "normal prompt bar hiding");
+assertIncludes(workflowCanvas, "activeRedrawNodeId={activeRedrawNodeId}", "redraw active node wiring");
 assertIncludes(workflowCanvas, "useWorkflowNodeEventListeners({", "redraw event listener hook wiring");
 assertIncludes(nodeEventListeners, "NODE_IMAGE_REDRAW_SUBMIT_EVENT", "redraw submit event");
 assertIncludes(nodeEventListeners, "maskDataUrl", "redraw submit payload");

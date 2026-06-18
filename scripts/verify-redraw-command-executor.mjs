@@ -154,7 +154,6 @@ for (const sideEffectNeedle of [
 }
 
 for (const realExecutionNeedle of [
-  'fetch("/api/ai/image"',
   'editMode: "inpaint"',
   "resolveModelImageUrl",
   "resolvePixelLockSourceImageUrl",
@@ -174,7 +173,8 @@ for (const realExecutionNeedle of [
   "createHistorySuccessWriteRequest",
   "buildRedrawCommandFailureHistoryPatch",
   "buildRedrawCommandSuccessHistoryWriteRequests",
-  "requestRedrawWithFetch",
+  "requestRedrawWithAiImageBridge",
+  "requestAiImageForWorkflow",
   "normalizeGeneratedImages",
   "requireFailurePatchBuilderAdapter",
   "preserveDimensions: true",
@@ -275,9 +275,10 @@ assert(!workflowCanvasSource.includes("executeRedrawCommandPilot"), "WorkflowCan
 assert(!workflowCanvasSource.includes("executeRedrawCommandDryRunIntegration"), "WorkflowCanvas must not call redraw dry-run integration");
 assertIncludes(
   workflowCanvasSource,
-  'import { useImageRedrawRunner, type ImageRedrawProcessMode } from "./canvas-operations/use-image-redraw-runner";',
+  'import { useImageRedrawRunner } from "./canvas-operations/use-image-redraw-runner";',
   "WorkflowCanvas should import redraw runner hook"
 );
+assertIncludes(redrawRunnerSource, "export type ImageRedrawProcessMode", "redraw runner should own redraw process mode type");
 assertIncludes(redrawRunnerSource, 'from "../redraw/redraw-command-executor"', "redraw runner should import real redraw executor");
 assertNotIncludes(workflowCanvasSource, "executeRedrawCommand,", "WorkflowCanvas should not import real redraw executor");
 assertNotIncludes(workflowCanvasSource, "await executeRedrawCommand({", "WorkflowCanvas should not call redraw executor directly");
@@ -330,11 +331,15 @@ assertIncludes(
 assertIncludes(runImageRedrawSource, "applyCanvasStateChange(successOperation.historyLabel", "WorkflowCanvas should keep canvas commit");
 assertIncludes(runImageRedrawSource, "showNotice(successOperation.noticeMessage", "WorkflowCanvas should keep success notice");
 assertIncludes(runImageRedrawSource, "setActiveRedrawNodeId", "WorkflowCanvas should keep overlay lifecycle");
-assertIncludes(runImageRedrawSource, "model: getImageModelId(imageParams.model)", "WorkflowCanvas should keep API settings model resolution");
 assertIncludes(
   runImageRedrawSource,
-  "modelConfigId: getImageModelConfigId(imageParams.model)",
-  "WorkflowCanvas should keep API settings model config resolution"
+  "model: imageParams.providerId ? imageParams.model : getImageModelId(imageParams.model)",
+  "WorkflowCanvas should keep provider-aware API settings model resolution"
+);
+assertIncludes(
+  runImageRedrawSource,
+  "modelConfigId: imageParams.providerId ? undefined : getImageModelConfigId(imageParams.model)",
+  "WorkflowCanvas should keep provider-aware API settings model config resolution"
 );
 assertIncludes(runImageRedrawSource, "...requestParams", "WorkflowCanvas should pass executor-built redraw request params");
 assertIncludes(runImageRedrawSource, "...runOptions", "WorkflowCanvas should pass executor-built redraw run options");

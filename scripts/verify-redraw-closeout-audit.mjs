@@ -125,8 +125,8 @@ for (const callerBoundaryNeedle of [
   "showNotice(runningOperation.noticeMessage",
   "showNotice(successOperation.noticeMessage",
   "showNotice(message)",
-  "model: getImageModelId(imageParams.model)",
-  "modelConfigId: getImageModelConfigId(imageParams.model)",
+  "model: imageParams.providerId ? imageParams.model : getImageModelId(imageParams.model)",
+  "modelConfigId: imageParams.providerId ? undefined : getImageModelConfigId(imageParams.model)",
 ]) {
   assertIncludes(runImageRedrawSource, callerBoundaryNeedle, `redraw caller-owned boundary ${callerBoundaryNeedle}`);
 }
@@ -190,7 +190,7 @@ for (const executorOwnedNeedle of [
   "buildRedrawCommandRequestParams",
   "getRedrawCommandRatioForRequest",
   "getRedrawCommandCountForRequest",
-  "requestRedrawWithFetch",
+  "requestRedrawWithAiImageBridge",
   "normalizeGeneratedImages",
   "buildImageRedrawSuccessOperation",
   "buildImageRedrawFailurePatch",

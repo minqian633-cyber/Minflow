@@ -190,12 +190,17 @@ export type ImageGenerationApiResponse = {
 };
 
 export type ImageGenerationApiRequestBody = {
+  editMode?: "inpaint";
   prompt: string;
   ratio: string;
   resolution: WorkflowImageParams["resolution"];
   quality: WorkflowImageParams["quality"];
   count: number;
   imageUrls: string[];
+  maskDataUrl?: string;
+  redrawProcessMode?: "auto" | "manual";
+  lockUnmaskedPixels?: boolean;
+  pixelLockSourceImageUrl?: string;
   model: string;
   providerId?: string;
   modelConfigId?: string;
