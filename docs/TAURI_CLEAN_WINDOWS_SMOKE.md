@@ -54,6 +54,7 @@ The following checks passed on the development machine before asking for clean-m
 ```bash
 npm.cmd run dist:win:tauri
 npm.cmd run verify:tauri-release
+npm.cmd run verify:tauri-release-launch
 npm.cmd run verify:tauri-desktop
 npm.cmd run verify:tauri-project-storage
 npm.cmd run verify:tauri-project-home
@@ -76,8 +77,8 @@ cargo test --manifest-path src-tauri/Cargo.toml -- --test-threads=1
 
 Process-level smoke tests also passed:
 
-- `minflow.exe` opened a responsive `Minflow` window.
-- An isolated empty `APPDATA` launch opened a responsive `Minflow` window.
+- `npm.cmd run verify:tauri-release-launch` opened `minflow.exe` with isolated `APPDATA`.
+- The launch produced a responsive `Minflow` window.
 - The isolated launch created desktop data directories for `projects` and `settings`.
 
 Known automation limitation:

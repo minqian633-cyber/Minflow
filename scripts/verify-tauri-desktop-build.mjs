@@ -35,11 +35,13 @@ const indexHtml = readSource("src-tauri-ui/index.html");
 const mainSource = readSource("src-tauri-ui/src/main.tsx");
 const nsisBuildScript = readSource("scripts/build-tauri-nsis.mjs");
 const releaseArtifactsScript = readSource("scripts/verify-tauri-release-artifacts.mjs");
+const releaseLaunchScript = readSource("scripts/verify-tauri-release-launch.mjs");
 
 assert(packageJson.scripts["dist:win:tauri"] === "npm run tauri:build", "dist:win:tauri script must build the Tauri installer.");
 assert(packageJson.scripts["dist:win:tauri:exe"] === "npm run tauri:build:exe", "dist:win:tauri:exe script must build the raw Tauri exe.");
 assert(packageJson.scripts["tauri:build"] === "node scripts/build-tauri-nsis.mjs", "tauri:build must use the NSIS lock-safe wrapper.");
 assert(packageJson.scripts["verify:tauri-release"] === "node scripts/verify-tauri-release-artifacts.mjs", "verify:tauri-release script is missing.");
+assert(packageJson.scripts["verify:tauri-release-launch"] === "node scripts/verify-tauri-release-launch.mjs", "verify:tauri-release-launch script is missing.");
 assert(packageJson.scripts["dist:win"]?.includes("desktop:dist"), "Electron dist:win script should remain unchanged.");
 assert(tauriConfig.productName === "Minflow", "Tauri productName must be formalized.");
 assert(tauriConfig.identifier === "com.minflow.desktop", "Tauri identifier must be formalized.");
@@ -56,6 +58,9 @@ assertIncludes(nsisBuildScript, "tauri\", \"bundle\", \"--bundles\", \"nsis", "T
 assertIncludes(nsisBuildScript, "Failed to add bundler type to the binary", "Tauri NSIS wrapper warning guard");
 assertIncludes(releaseArtifactsScript, "Minflow", "Tauri release artifact formal product name");
 assertIncludes(releaseArtifactsScript, "x64-setup.exe", "Tauri release artifact installer name");
+assertIncludes(releaseLaunchScript, "minflow.exe", "Tauri release launch executable");
+assertIncludes(releaseLaunchScript, "MinflowTauriSpike", "Tauri release launch isolated data root");
+assertIncludes(releaseLaunchScript, "mainWindowTitle", "Tauri release launch window check");
 assertNotIncludes(tauriConfig.productName, "Spike", "Tauri product name");
 assertNotIncludes(tauriConfig.identifier, "spike", "Tauri identifier");
 assertNotIncludes(cargoToml, "minflow-tauri-spike", "Cargo package");
