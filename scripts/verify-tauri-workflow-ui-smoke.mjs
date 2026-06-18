@@ -141,6 +141,7 @@ const bridgeState = {
   document: createSmokeDocument(),
   projectWrites: [] as WorkflowDocument[],
   imageRequests: [] as JsonRecord[],
+  failNextImageRequest: false,
   storeUrlCalls: 0,
   storeBytesCalls: 0,
   resolveMediaRefCalls: 0,
@@ -263,6 +264,9 @@ if (typeof window !== "undefined") {
     __MINFLOW_TAURI_WORKFLOW_UI_SMOKE__?: unknown;
   }).__MINFLOW_TAURI_WORKFLOW_UI_SMOKE__ = {
     getState: () => clone(bridgeState),
+    failNextImageRequest: () => {
+      bridgeState.failNextImageRequest = true;
+    },
   };
 }
 
@@ -371,6 +375,14 @@ export async function invoke(command: string, args?: unknown) {
     const input = readInput(args);
     bridgeState.imageRequests.push(clone(input));
     await new Promise((resolve) => window.setTimeout(resolve, 900));
+    if (bridgeState.failNextImageRequest) {
+      bridgeState.failNextImageRequest = false;
+      return {
+        ok: false,
+        error: "mock-openai-error",
+      };
+    }
+
     return {
       ok: true,
       images: [
@@ -476,7 +488,7 @@ const { chromium } = await loadPlaywright();
 const server = await createServer({
   configFile: false,
   root: probeRoot,
-  logLevel: "warn",
+  logLevel: "error",
   plugins: [react()],
   resolve: {
     alias: {
@@ -503,7 +515,9 @@ const consoleMessages = [];
 const pageErrors = [];
 page.on("console", (message) => {
   if (message.type() === "error" || message.type() === "warning") {
-    consoleMessages.push(`${message.type()}: ${message.text()}`.slice(0, 700));
+    const text = message.text();
+    if (text.includes("mock-openai-error")) return;
+    consoleMessages.push(`${message.type()}: ${text}`.slice(0, 700));
   }
 });
 page.on("pageerror", (error) => {
@@ -559,6 +573,27 @@ try {
   const serializedLastWrite = JSON.stringify(lastWrite);
   assert(serializedLastWrite.includes("assets/originals/ui-smoke-generated.png"), "Saved project should persist the generated mediaRef.");
   assert(!serializedLastWrite.includes("data:image/png;base64"), "Saved project should not persist transient data URLs.");
+
+  await page.evaluate(() => {
+    const probe = window.__MINFLOW_TAURI_WORKFLOW_UI_SMOKE__;
+    if (!probe || typeof probe.failNextImageRequest !== "function") {
+      throw new Error("Missing failNextImageRequest probe hook.");
+    }
+    probe.failNextImageRequest();
+  });
+  await page.locator(".mf-prompt-bar .ml-auto button").last().click();
+  await page.waitForFunction(() => window.__MINFLOW_TAURI_WORKFLOW_UI_SMOKE__?.getState?.().imageRequests?.length === 2, null, {
+    timeout: 30_000,
+  });
+  await page.locator(".mf-node-running-overlay").waitFor({ state: "visible", timeout: 10_000 });
+  const framesDuringFailure = await countAnimationFrames(page, 300);
+  assert(framesDuringFailure >= 5, `Canvas browser thread should stay responsive during failed generation, frames=${framesDuringFailure}.`);
+  await page.locator(".mf-node-running-overlay").waitFor({ state: "detached", timeout: 30_000 });
+
+  const failureState = await readProbeState(page);
+  assert(failureState.imageRequests.length === 2, "Workflow UI smoke should call the desktop image bridge for the failure case.");
+  assert(failureState.storeUrlCalls === 1, "Failed generation should not store a new generated image.");
+  assert(failureState.storeBytesCalls === 0, "Failed generation should not use the old desktop IPC byte path.");
   assert(pageErrors.length === 0, `Page errors during workflow UI smoke:\\n${pageErrors.join("\\n")}`);
 
   console.log(
@@ -567,8 +602,9 @@ try {
       `  probe=${pathToFileURL(probeRoot).href}`,
       `  font=${fontFamily}`,
       `  framesDuringGeneration=${framesDuringGeneration}`,
-      `  projectWrites=${state.projectWrites.length}`,
-      `  historyItems=${state.historyStore.history.length}`,
+      `  framesDuringFailure=${framesDuringFailure}`,
+      `  projectWrites=${failureState.projectWrites.length}`,
+      `  historyItems=${failureState.historyStore.history.length}`,
     ].join("\n")
   );
   if (consoleMessages.length > 0) {

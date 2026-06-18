@@ -23,6 +23,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
 
 static LIVE_ENV_LOCK: Mutex<()> = Mutex::new(());
 const SAVED_CREDENTIAL_VALUE: &str = "__minflow_saved_provider_credential__";
@@ -203,28 +205,44 @@ fn assert_public_settings_redacted(settings: &Value, api_key: &str) {
 fn generate_and_store_live_image(
     image_model: &str,
 ) -> (String, String, String, usize, u32, u32, u64) {
-    let generated = run_desktop_ai_image(DesktopAiImageInput {
-        prompt: "A clean 1:1 test image for Minflow desktop validation: a simple blue square on a white background, no text.".to_string(),
-        ratio: Some("1:1".to_string()),
-        resolution: Some("2K".to_string()),
-        quality: Some("high".to_string()),
-        count: Some(1),
-        image_urls: None,
-        mask_data_url: None,
-        redraw_process_mode: None,
-        lock_unmasked_pixels: None,
-        pixel_lock_source_image_url: None,
-        model: Some(image_model.to_string()),
-        provider_id: Some("live-newapi".to_string()),
-        model_config_id: None,
-    })
-    .expect("invoke live desktop image bridge");
+    let mut last_error = None;
+    let generated = (0..3)
+        .find_map(|attempt| {
+            if attempt > 0 {
+                thread::sleep(Duration::from_secs(6));
+            }
 
-    assert!(
-        generated.ok,
-        "live desktop image bridge failed: {:?}",
-        generated.error
-    );
+            let generated = run_desktop_ai_image(DesktopAiImageInput {
+                prompt: "A clean 1:1 test image for Minflow desktop validation: a simple blue square on a white background, no text.".to_string(),
+                ratio: Some("1:1".to_string()),
+                resolution: Some("2K".to_string()),
+                quality: Some("high".to_string()),
+                count: Some(1),
+                image_urls: None,
+                mask_data_url: None,
+                redraw_process_mode: None,
+                lock_unmasked_pixels: None,
+                pixel_lock_source_image_url: None,
+                model: Some(image_model.to_string()),
+                provider_id: Some("live-newapi".to_string()),
+                model_config_id: None,
+            })
+            .expect("invoke live desktop image bridge");
+
+            if generated.ok {
+                return Some(generated);
+            }
+
+            last_error = generated.error.clone();
+            None
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "live desktop image bridge failed after retries: {:?}",
+                last_error
+            )
+        });
+
     let first = generated
         .images
         .first()
