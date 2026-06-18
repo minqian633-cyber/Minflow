@@ -1,11 +1,15 @@
 use crate::storage;
+use base64::Engine as _;
+use reqwest::header::CONTENT_TYPE;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const MAX_DESKTOP_IMAGE_SOURCE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_DESKTOP_ASSET_MEDIA_BYTES: usize = 256 * 1024 * 1024;
+const DESKTOP_IMAGE_URL_FETCH_TIMEOUT_MS: u64 = 120_000;
 const ORIGINALS_DIR_NAME: &str = "originals";
 const ASSET_HISTORY_DIR_NAME: &str = "asset-history";
 const STORE_ASSETS_FILE_NAME: &str = "assets.json";
@@ -22,6 +26,14 @@ const ALLOWED_MEDIA_REF_PREFIXES: [&str; 4] = [
 #[serde(rename_all = "camelCase")]
 pub struct StoreDesktopImageSourceInput {
     pub bytes: Vec<u8>,
+    pub file_name: String,
+    pub mime_type: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreDesktopImageUrlInput {
+    pub image_url: String,
     pub file_name: String,
     pub mime_type: Option<String>,
 }
@@ -283,6 +295,151 @@ fn store_desktop_media(
     })
 }
 
+fn is_image_mime_type(value: &str) -> bool {
+    value.trim().to_ascii_lowercase().starts_with("image/")
+}
+
+fn image_mime_type_from_format(format: image::ImageFormat) -> Option<&'static str> {
+    match format {
+        image::ImageFormat::Png => Some("image/png"),
+        image::ImageFormat::Jpeg => Some("image/jpeg"),
+        image::ImageFormat::WebP => Some("image/webp"),
+        image::ImageFormat::Gif => Some("image/gif"),
+        _ => None,
+    }
+}
+
+fn sniff_image_mime_type(bytes: &[u8]) -> Option<&'static str> {
+    image::guess_format(bytes)
+        .ok()
+        .and_then(image_mime_type_from_format)
+}
+
+fn mime_type_from_data_header(header: &str, fallback: Option<&str>) -> Result<String, String> {
+    let header_mime_type = header
+        .trim()
+        .strip_prefix("data:")
+        .and_then(|value| value.split(';').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let mime_type = header_mime_type.or(fallback.map(str::trim)).unwrap_or("");
+
+    if is_image_mime_type(mime_type) {
+        Ok(mime_type.to_ascii_lowercase())
+    } else {
+        Err("Desktop generated image data URL must use an image mime type.".to_string())
+    }
+}
+
+fn parse_data_image_url(
+    image_url: &str,
+    fallback_mime_type: Option<&str>,
+) -> Result<(Vec<u8>, String), String> {
+    let (header, payload) = image_url
+        .trim()
+        .split_once(',')
+        .ok_or_else(|| "Desktop generated image data URL is malformed.".to_string())?;
+    let header_lower = header.to_ascii_lowercase();
+    if !header_lower.starts_with("data:image/") || !header_lower.contains(";base64") {
+        return Err("Desktop generated image data URL must be base64 encoded.".to_string());
+    }
+
+    let mime_type = mime_type_from_data_header(header, fallback_mime_type)?;
+    let normalized_payload = payload
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(normalized_payload.as_bytes())
+        .map_err(|_| "Desktop generated image data URL could not be decoded.".to_string())?;
+
+    if bytes.len() > MAX_DESKTOP_IMAGE_SOURCE_BYTES {
+        return Err("Desktop generated image is too large.".to_string());
+    }
+
+    Ok((bytes, mime_type))
+}
+
+fn image_mime_type_from_header(value: Option<&reqwest::header::HeaderValue>) -> Option<String> {
+    value
+        .and_then(|item| item.to_str().ok())
+        .and_then(|item| item.split(';').next())
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .filter(|item| is_image_mime_type(item))
+        .map(|item| item.to_ascii_lowercase())
+}
+
+fn mime_type_from_response(
+    value: Option<&reqwest::header::HeaderValue>,
+    fallback: Option<&str>,
+    bytes: &[u8],
+) -> Result<String, String> {
+    if let Some(mime_type) = image_mime_type_from_header(value) {
+        return Ok(mime_type);
+    }
+    if let Some(mime_type) = sniff_image_mime_type(bytes) {
+        return Ok(mime_type.to_string());
+    }
+    if let Some(mime_type) = fallback
+        .map(str::trim)
+        .filter(|item| is_image_mime_type(item))
+    {
+        return Ok(mime_type.to_ascii_lowercase());
+    }
+
+    Err("Desktop generated image URL did not return an image response.".to_string())
+}
+
+fn fetch_remote_image_url(
+    image_url: &str,
+    fallback_mime_type: Option<&str>,
+) -> Result<(Vec<u8>, String), String> {
+    let normalized = image_url.trim();
+    if !(normalized.starts_with("http://") || normalized.starts_with("https://")) {
+        return Err("Desktop generated image URL must be a data, http, or https URL.".to_string());
+    }
+
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_millis(DESKTOP_IMAGE_URL_FETCH_TIMEOUT_MS))
+        .build()
+        .map_err(|err| format!("Unable to create desktop image fetch client: {err}"))?;
+    let response = client
+        .get(normalized)
+        .send()
+        .map_err(|err| format!("Unable to fetch desktop generated image: {err}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Desktop generated image URL returned HTTP {}.",
+            response.status()
+        ));
+    }
+
+    let content_type = response.headers().get(CONTENT_TYPE).cloned();
+    let bytes = response
+        .bytes()
+        .map_err(|err| format!("Unable to read desktop generated image bytes: {err}"))?
+        .to_vec();
+    if bytes.len() > MAX_DESKTOP_IMAGE_SOURCE_BYTES {
+        return Err("Desktop generated image is too large.".to_string());
+    }
+    let mime_type = mime_type_from_response(content_type.as_ref(), fallback_mime_type, &bytes)?;
+
+    Ok((bytes, mime_type))
+}
+
+fn read_desktop_image_url(
+    image_url: &str,
+    fallback_mime_type: Option<&str>,
+) -> Result<(Vec<u8>, String), String> {
+    let normalized = image_url.trim();
+    if normalized.starts_with("data:") {
+        parse_data_image_url(normalized, fallback_mime_type)
+    } else {
+        fetch_remote_image_url(normalized, fallback_mime_type)
+    }
+}
+
 fn asset_history_dir() -> Result<PathBuf, String> {
     storage::child_dir(ASSET_HISTORY_DIR_NAME)
 }
@@ -404,6 +561,15 @@ pub fn store_desktop_asset_media(
 }
 
 #[tauri::command]
+pub fn store_desktop_asset_media_from_url(
+    input: StoreDesktopImageUrlInput,
+) -> Result<DesktopImageSource, String> {
+    let (bytes, mime_type) = read_desktop_image_url(&input.image_url, input.mime_type.as_deref())?;
+
+    store_desktop_media(&bytes, &input.file_name, Some(&mime_type), true)
+}
+
+#[tauri::command]
 pub fn read_desktop_asset_history_store() -> Result<DesktopAssetHistoryStore, String> {
     Ok(DesktopAssetHistoryStore {
         assets: read_json_array(STORE_ASSETS_FILE_NAME)?,
@@ -438,4 +604,159 @@ pub fn resolve_desktop_media_refs(
     }
 
     Ok(resolved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env;
+    use std::ffi::OsString;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::path::PathBuf;
+    use std::thread;
+
+    struct EnvGuard {
+        root: PathBuf,
+        appdata: Option<OsString>,
+        localappdata: Option<OsString>,
+    }
+
+    impl EnvGuard {
+        fn new(name: &str) -> Self {
+            let root = env::temp_dir().join(format!(
+                "minflow-tauri-assets-{name}-{}-{}",
+                std::process::id(),
+                storage::now_stamp()
+            ));
+            let appdata = env::var_os("APPDATA");
+            let localappdata = env::var_os("LOCALAPPDATA");
+
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(&root).expect("create isolated APPDATA root");
+            env::set_var("APPDATA", &root);
+            env::remove_var("LOCALAPPDATA");
+
+            Self {
+                root,
+                appdata,
+                localappdata,
+            }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match &self.appdata {
+                Some(value) => env::set_var("APPDATA", value),
+                None => env::remove_var("APPDATA"),
+            }
+            match &self.localappdata {
+                Some(value) => env::set_var("LOCALAPPDATA", value),
+                None => env::remove_var("LOCALAPPDATA"),
+            }
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn tiny_png_data_url() -> &'static str {
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="
+    }
+
+    fn tiny_png_bytes() -> Vec<u8> {
+        let (_, payload) = tiny_png_data_url()
+            .split_once(',')
+            .expect("tiny PNG fixture has payload");
+        base64::engine::general_purpose::STANDARD
+            .decode(payload.as_bytes())
+            .expect("decode tiny PNG fixture")
+    }
+
+    fn spawn_binary_server(content_type: &str, body: Vec<u8>) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test image server");
+        let address = listener
+            .local_addr()
+            .expect("read test image server address");
+        let content_type = content_type.to_string();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept test image request");
+            let mut buffer = [0_u8; 1024];
+            let _ = stream.read(&mut buffer);
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream
+                .write_all(headers.as_bytes())
+                .expect("write test image response headers");
+            stream
+                .write_all(&body)
+                .expect("write test image response body");
+        });
+
+        (format!("http://{address}/generated"), handle)
+    }
+
+    #[test]
+    fn stores_generated_asset_media_from_data_url() {
+        let _env = EnvGuard::new("data-url");
+
+        let stored = store_desktop_asset_media_from_url(StoreDesktopImageUrlInput {
+            image_url: tiny_png_data_url().to_string(),
+            file_name: "generated.png".to_string(),
+            mime_type: None,
+        })
+        .expect("store data URL image");
+
+        assert!(stored.file_path.ends_with(".png"));
+        assert!(stored.media_ref.starts_with("assets/originals/"));
+        assert_eq!(stored.mime_type, "image/png");
+        assert_eq!(
+            fs::read(&stored.file_path).expect("read stored image"),
+            tiny_png_bytes()
+        );
+
+        let resolved = resolve_desktop_media_refs(ResolveDesktopMediaRefsInput {
+            media_refs: vec![stored.media_ref.clone()],
+        })
+        .expect("resolve stored media ref");
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].media_ref, stored.media_ref);
+        assert_eq!(resolved[0].file_path, stored.file_path);
+    }
+
+    #[test]
+    fn stores_remote_generated_image_when_content_type_is_generic() {
+        let _env = EnvGuard::new("generic-content-type");
+        let (url, handle) = spawn_binary_server("application/octet-stream", tiny_png_bytes());
+
+        let stored = store_desktop_asset_media_from_url(StoreDesktopImageUrlInput {
+            image_url: url,
+            file_name: "generated-from-url.bin".to_string(),
+            mime_type: None,
+        })
+        .expect("store remote image with generic content type");
+        handle.join().expect("join test image server");
+
+        assert!(stored.file_path.ends_with(".png"));
+        assert!(stored.media_ref.starts_with("assets/originals/"));
+        assert_eq!(stored.mime_type, "image/png");
+        assert_eq!(
+            fs::read(&stored.file_path).expect("read stored remote image"),
+            tiny_png_bytes()
+        );
+    }
+
+    #[test]
+    fn rejects_non_image_data_url_asset_media() {
+        let _env = EnvGuard::new("reject-non-image");
+
+        let result = store_desktop_asset_media_from_url(StoreDesktopImageUrlInput {
+            image_url: "data:text/plain;base64,aGVsbG8=".to_string(),
+            file_name: "generated.txt".to_string(),
+            mime_type: None,
+        });
+
+        assert!(result.is_err());
+    }
 }

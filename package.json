@@ -49,6 +49,8 @@
     "verify:tauri-ai-reason-runtime": "cargo test --manifest-path src-tauri/Cargo.toml ai_reason::tests -- --test-threads=1",
     "verify:tauri-ai-image": "node scripts/verify-tauri-ai-image-adapter.mjs",
     "verify:tauri-ai-image-runtime": "cargo test --manifest-path src-tauri/Cargo.toml ai_image::tests -- --test-threads=1",
+    "verify:tauri-live-api": "cargo test --manifest-path src-tauri/Cargo.toml live_api_tests -- --ignored --test-threads=1 --nocapture",
+    "verify:tauri-live-main-flow": "cargo test --manifest-path src-tauri/Cargo.toml live_desktop_main_flow_settings_models_generation_project_restore -- --ignored --test-threads=1 --nocapture",
     "verify:tauri-provider-models": "node scripts/verify-tauri-provider-models-adapter.mjs",
     "verify:tauri-provider-models-runtime": "cargo test --manifest-path src-tauri/Cargo.toml api_provider_models::tests -- --test-threads=1",
     "verify:tauri-provider-verify": "node scripts/verify-tauri-provider-verify-adapter.mjs",

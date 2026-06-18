@@ -54,6 +54,8 @@ assertIncludes(desktopAssetStorageSource, "import(\"@tauri-apps/api/core\")", "d
 assertIncludes(desktopAssetStorageSource, "convertFileSrc", "desktop asset storage converts file paths");
 assertIncludes(desktopAssetStorageSource, "\"store_desktop_image_source\"", "desktop asset storage invoke command");
 assertIncludes(desktopAssetStorageSource, "Array.from(new Uint8Array", "desktop asset storage sends bytes");
+assertIncludes(desktopAssetStorageSource, "storeDesktopAssetMediaFromUrl", "desktop generated result URL storage helper");
+assertIncludes(desktopAssetStorageSource, "\"store_desktop_asset_media_from_url\"", "desktop generated result URL command");
 assertNotIncludes(
   desktopAssetStorageSource,
   "import { invoke",
@@ -62,9 +64,12 @@ assertNotIncludes(
 
 assertIncludes(tauriMainSource, "mod assets;", "Tauri assets module registration");
 assertIncludes(tauriMainSource, "assets::store_desktop_image_source", "Tauri asset command registration");
+assertIncludes(tauriMainSource, "assets::store_desktop_asset_media_from_url", "Tauri asset URL command registration");
 assertIncludes(tauriStorageSource, "ASSETS_DIR_NAME", "Tauri storage asset directory constant");
 assertIncludes(tauriAssetsSource, "MAX_DESKTOP_IMAGE_SOURCE_BYTES", "Tauri asset upload size guard");
 assertIncludes(tauriAssetsSource, "store_desktop_image_source", "Tauri asset store command");
+assertIncludes(tauriAssetsSource, "store_desktop_asset_media_from_url", "Tauri asset URL store command");
+assertIncludes(tauriAssetsSource, "parse_data_image_url", "Tauri asset URL command decodes data URLs");
 assertIncludes(tauriAssetsSource, "assets/originals", "Tauri asset mediaRef shape");
 assertIncludes(tauriAssetsSource, "fnv1a_64", "Tauri asset stable file name hash");
 assertIncludes(tauriAssetsSource, "file_path", "Tauri asset command returns file path for convertFileSrc");

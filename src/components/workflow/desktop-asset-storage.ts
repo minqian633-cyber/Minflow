@@ -109,3 +109,33 @@ export async function storeDesktopAssetMedia(
 ): Promise<DesktopStableImageSourceResult> {
   return storeDesktopMedia("store_desktop_asset_media", blob, fileName, mimeType);
 }
+
+export async function storeDesktopAssetMediaFromUrl(
+  imageUrl: string,
+  fileName: string,
+  mimeType?: string
+): Promise<DesktopStableImageSourceResult> {
+  const { convertFileSrc, invoke } = await getTauriCore();
+  const payload = await invoke<DesktopImageSourcePayload>("store_desktop_asset_media_from_url", {
+    input: {
+      imageUrl,
+      fileName,
+      mimeType,
+    },
+  });
+
+  const filePath = readPayloadString(payload.filePath);
+  const storedImageUrl = filePath ? convertFileSrc(filePath) : "";
+  if (!storedImageUrl) {
+    throw new Error("desktop-image-source-missing-file-path");
+  }
+
+  return {
+    imageUrl: storedImageUrl,
+    mediaRef: readPayloadString(payload.mediaRef),
+    mimeType: readPayloadString(payload.mimeType),
+    sizeBytes: readPayloadNumber(payload.sizeBytes),
+    previewUrl: storedImageUrl,
+    thumbnailUrl: storedImageUrl,
+  };
+}

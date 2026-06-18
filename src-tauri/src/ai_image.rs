@@ -720,6 +720,19 @@ fn extract_image_from_text_value(value: Option<&Value>) -> Option<String> {
     }
 }
 
+fn extract_base64_image_data_url(item: &Value) -> Option<String> {
+    let base64_image = item
+        .get("b64_json")
+        .or_else(|| item.get("image_base64"))
+        .or_else(|| item.get("base64"))
+        .and_then(Value::as_str)?;
+
+    Some(format!(
+        "data:image/png;base64,{}",
+        base64_image.replace(char::is_whitespace, "")
+    ))
+}
+
 fn extract_images_payload(payload: &Value) -> Vec<DesktopGeneratedImage> {
     let Some(data) = payload.get("data").and_then(Value::as_array) else {
         return Vec::new();
@@ -731,6 +744,14 @@ fn extract_images_payload(payload: &Value) -> Vec<DesktopGeneratedImage> {
             .get("revised_prompt")
             .and_then(Value::as_str)
             .map(ToString::to_string);
+        if let Some(url) = extract_base64_image_data_url(item) {
+            images.push(DesktopGeneratedImage {
+                url,
+                revised_prompt,
+                metadata: None,
+            });
+            continue;
+        }
         if let Some(url) = extract_image_from_text_value(
             item.get("url")
                 .or_else(|| item.get("image_url"))
@@ -742,21 +763,6 @@ fn extract_images_payload(payload: &Value) -> Vec<DesktopGeneratedImage> {
                 metadata: None,
             });
             continue;
-        }
-        let base64_image = item
-            .get("b64_json")
-            .or_else(|| item.get("image_base64"))
-            .or_else(|| item.get("base64"))
-            .and_then(Value::as_str);
-        if let Some(base64_image) = base64_image {
-            images.push(DesktopGeneratedImage {
-                url: format!(
-                    "data:image/png;base64,{}",
-                    base64_image.replace(char::is_whitespace, "")
-                ),
-                revised_prompt,
-                metadata: None,
-            });
         }
     }
 
@@ -900,6 +906,47 @@ fn reference_extension_for_mime(mime_type: &str) -> &'static str {
         "image/svg+xml" => "svg",
         _ => "img",
     }
+}
+
+fn generate_with_images_endpoint(
+    input: &DesktopAiImageInput,
+    config: &RuntimeConfig,
+    layout: ImageLayout,
+) -> DesktopAiImageResult {
+    let Some((width, height)) = parse_size_pair(layout.size) else {
+        return failure("Image layout size is invalid.");
+    };
+    let body = json!({
+        "model": config.model_id,
+        "prompt": prompt_with_layout_instruction(&input.prompt, layout),
+        "size": layout.size,
+        "quality": normalize_quality(input.quality.as_ref()),
+        "n": count_for(input),
+        "width": width,
+        "height": height,
+        "image_size_pixels": layout.size,
+        "imageSizePixels": {
+            "width": width,
+            "height": height
+        },
+        "aspect_ratio": layout.ratio,
+        "ratio": layout.ratio,
+        "aspectRatio": layout.ratio,
+        "resolution": layout.resolution.to_lowercase(),
+        "resolution_label": layout.resolution,
+        "image_size": layout.resolution,
+        "imageSize": layout.resolution,
+    });
+    let payload = match post_json(config, "/v1/images/generations", body) {
+        Ok(payload) => payload,
+        Err(result) => return result,
+    };
+    let images = extract_images_payload(&payload);
+    if images.is_empty() {
+        return failure("Image generation provider returned no usable image.");
+    }
+
+    success(images)
 }
 
 fn parse_data_reference_image(url: &str) -> Result<ReferenceImageFile, DesktopAiImageResult> {
@@ -1220,30 +1267,6 @@ fn post_multipart(
     }
 
     Ok(payload)
-}
-
-fn generate_with_images_endpoint(
-    input: &DesktopAiImageInput,
-    config: &RuntimeConfig,
-    layout: ImageLayout,
-) -> DesktopAiImageResult {
-    let body = json!({
-        "model": config.model_id,
-        "prompt": input.prompt.trim(),
-        "size": layout.size,
-        "quality": normalize_quality(input.quality.as_ref()),
-        "n": count_for(input),
-    });
-    let payload = match post_json(config, "/v1/images/generations", body) {
-        Ok(payload) => payload,
-        Err(result) => return result,
-    };
-    let images = extract_images_payload(&payload);
-    if images.is_empty() {
-        return failure("Image generation provider returned no usable image.");
-    }
-
-    success(images)
 }
 
 fn generate_with_edit_endpoint(
@@ -1635,9 +1658,40 @@ mod tests {
             .contains("authorization: bearer image-secret"));
         assert!(request.contains("\"model\":\"gpt-image-2\""));
         assert!(request.contains("\"size\":\"1024x1024\""));
+        assert!(!request.contains("\"messages\""));
+        assert!(request.contains("\"image_size\":\"1K\""));
         assert!(!serde_json::to_string(&result)
             .expect("serialize result")
             .contains("image-secret"));
+    }
+
+    #[test]
+    fn prefers_base64_image_over_remote_url_when_both_are_returned() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("prefer-base64");
+        let (base_url, handle) = spawn_server(
+            200,
+            r#"{"data":[{"url":"https://example.test/generated.png","b64_json":"aW1hZ2U="}]}"#,
+        );
+        write_settings(json!({
+            "global": {
+                "baseUrl": base_url,
+                "apiKey": "image-secret"
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [],
+            "providerCredentials": {}
+        }));
+
+        let result = run_desktop_ai_image(input("gpt-image-2")).expect("image result");
+        let _request = handle.join().expect("join image server");
+
+        assert!(result.ok);
+        assert_eq!(result.images[0].url, "data:image/png;base64,aW1hZ2U=");
     }
 
     #[test]

@@ -25,14 +25,25 @@ if (packageJson.scripts?.["verify:tauri-generated-assets"] !== "node scripts/ver
 }
 
 const imageResultAsset = readText("src/components/workflow/image-result-asset.ts");
+const desktopAssetStorage = readText("src/components/workflow/desktop-asset-storage.ts");
+const tauriMain = readText("src-tauri/src/main.rs");
+const tauriAssets = readText("src-tauri/src/assets.rs");
 assertIncludes(imageResultAsset, "canUseDesktopAssetStorage", "remote result asset desktop runtime guard");
-assertIncludes(imageResultAsset, "storeDesktopAssetMedia", "remote result asset desktop media store");
+assertIncludes(imageResultAsset, "storeDesktopAssetMediaFromUrl", "remote result asset desktop URL media store");
+assertNotIncludes(imageResultAsset, "storeDesktopAssetMedia(", "remote result asset must not serialize Blob bytes through JS IPC");
+assertNotIncludes(imageResultAsset, "Array.from(new Uint8Array", "remote result asset must not expand generated images into JS arrays");
+assertNotIncludes(imageResultAsset, "fetch(input.imageUrl)", "remote result asset must let Rust fetch/decode desktop generated images");
 assertIncludes(imageResultAsset, "storage: \"asset-media\"", "remote result asset returns asset-media storage");
 assertIncludes(imageResultAsset, "mediaRef: storedMedia.mediaRef", "remote result asset returns mediaRef");
 assertIncludes(imageResultAsset, "thumbnailRef: storedMedia.mediaRef", "remote result asset returns thumbnailRef");
 assertIncludes(imageResultAsset, "previewRef: storedMedia.mediaRef", "remote result asset returns previewRef");
 assertIncludes(imageResultAsset, "storage: \"indexeddb\"", "remote result asset keeps IndexedDB fallback");
 assertIncludes(imageResultAsset, "storage: \"url\"", "remote result asset keeps URL fallback");
+assertIncludes(desktopAssetStorage, "\"store_desktop_asset_media_from_url\"", "desktop asset storage URL command");
+assertIncludes(tauriMain, "assets::store_desktop_asset_media_from_url", "Tauri main registers URL media command");
+assertIncludes(tauriAssets, "StoreDesktopImageUrlInput", "Tauri assets URL input");
+assertIncludes(tauriAssets, "parse_data_image_url", "Tauri assets decodes generated data URLs");
+assertIncludes(tauriAssets, "fetch_remote_image_url", "Tauri assets can fetch remote generated image URLs");
 
 const generationExecutor = readText("src/components/workflow/generation/image-generation-command-executor.ts");
 const outpaintExecutor = readText("src/components/workflow/expand/outpaint-command-executor.ts");

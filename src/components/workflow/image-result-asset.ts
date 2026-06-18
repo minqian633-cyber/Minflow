@@ -3,7 +3,7 @@ import {
   storeWorkflowImageUrl,
   type WorkflowAssetDimensions,
 } from "./workflow-storage";
-import { canUseDesktopAssetStorage, storeDesktopAssetMedia } from "./desktop-asset-storage";
+import { canUseDesktopAssetStorage, storeDesktopAssetMediaFromUrl } from "./desktop-asset-storage";
 
 export type PreparedRemoteImageResultStorage = "asset-media" | "indexeddb" | "url";
 
@@ -45,10 +45,6 @@ type RemoteImageDimensionsResult = {
   dimensionsReadFailed: boolean;
 };
 
-function normalizeRemoteResultMimeType(blob: Blob) {
-  return blob.type || "image/png";
-}
-
 async function resolveRemoteImageDimensions(
   imageUrl: string,
   initialDimensions: WorkflowAssetDimensions | undefined,
@@ -88,11 +84,7 @@ export async function prepareRemoteImageResultAsset(
 
   if (canUseDesktopAssetStorage()) {
     try {
-      const response = await fetch(input.imageUrl);
-      if (!response.ok) throw new Error("desktop-remote-image-fetch-failed");
-      const blob = await response.blob();
-      const mimeType = normalizeRemoteResultMimeType(blob);
-      const storedMedia = await storeDesktopAssetMedia(blob.type ? blob : blob.slice(0, blob.size, mimeType), input.imageName, mimeType);
+      const storedMedia = await storeDesktopAssetMediaFromUrl(input.imageUrl, input.imageName);
 
       return {
         sourceUrl: input.imageUrl,

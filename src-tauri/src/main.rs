@@ -7,6 +7,8 @@ mod api_settings;
 mod api_settings_test;
 mod assets;
 mod image_composite;
+#[cfg(test)]
+mod live_api_tests;
 mod projects;
 mod storage;
 
@@ -116,6 +118,7 @@ fn main() {
             projects::delete_desktop_project,
             assets::store_desktop_image_source,
             assets::store_desktop_asset_media,
+            assets::store_desktop_asset_media_from_url,
             assets::read_desktop_asset_history_store,
             assets::write_desktop_asset_history_store,
             assets::resolve_desktop_media_refs,
