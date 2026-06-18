@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai_reason;
 mod api_provider_models;
 mod api_settings;
 mod api_settings_test;
@@ -123,7 +124,8 @@ fn main() {
             api_provider_models::fetch_desktop_provider_models,
             api_provider_models::test_desktop_provider_connection,
             api_provider_models::probe_desktop_provider_protocol,
-            api_settings_test::test_desktop_api_settings_connection
+            api_settings_test::test_desktop_api_settings_connection,
+            ai_reason::run_desktop_ai_reason
         ])
         .run(tauri::generate_context!())
         .expect("error while running Minflow Tauri spike");

@@ -1,5 +1,6 @@
 import { useCallback, type Dispatch, type SetStateAction } from "react";
 import type { AgentToolExecutionResult } from "../agent/agent-types";
+import { runAiReasonForWorkflow } from "../ai-runtime/ai-reason-client";
 import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowTextParams } from "../workflow-types";
 import { DEFAULT_VISUAL_REVERSE_PROMPT, collectVisualReverseImageInputs } from "./visual-reverse-helpers";
 import {
@@ -79,27 +80,15 @@ export function useVisualReverseRunner({
 
       try {
         const modelImageUrls = await Promise.all(resolvedImageUrls.map((url) => resolveModelImageUrl(url)));
-        const response = await fetch("/api/ai/reason", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            prompt: instruction,
-            imageUrls: modelImageUrls,
-            model: textParams.providerId ? textParams.model : getReasoningModelId(textParams.model),
-            providerId: textParams.providerId,
-            modelConfigId: textParams.providerId ? undefined : getReasoningModelConfigId(textParams.model),
-            agentToolCall: true,
-            mock: process.env.NEXT_PUBLIC_MINFLOW_WORKFLOW_AGENT_MOCK_AI === "true",
-          }),
+        const { ok, payload } = await runAiReasonForWorkflow({
+          prompt: instruction,
+          imageUrls: modelImageUrls,
+          model: textParams.providerId ? textParams.model : getReasoningModelId(textParams.model),
+          providerId: textParams.providerId,
+          modelConfigId: textParams.providerId ? undefined : getReasoningModelConfigId(textParams.model),
+          agentToolCall: true,
+          mock: process.env.NEXT_PUBLIC_MINFLOW_WORKFLOW_AGENT_MOCK_AI === "true",
         });
-        const payload = (await response.json()) as {
-          content?: unknown;
-          text?: unknown;
-          error?: unknown;
-          errorMessage?: unknown;
-        };
         if (typeof payload.errorMessage === "string") {
           payload.error = `[run_visual_reverse] ${payload.errorMessage}`;
         }
@@ -107,7 +96,7 @@ export function useVisualReverseRunner({
           payload.content = payload.text;
         }
 
-        if (!response.ok) {
+        if (!ok) {
           throw new Error(typeof payload.error === "string" ? payload.error : "视觉反推失败");
         }
 
