@@ -59,6 +59,7 @@
     "verify:tauri-project-home": "node scripts/verify-tauri-project-home-probe.mjs",
     "verify:tauri-workflow-canvas": "node scripts/verify-tauri-workflow-canvas-probe.mjs",
     "verify:tauri-workflow-route": "node scripts/verify-tauri-workflow-canvas-route.mjs",
+    "verify:tauri-workflow-ui-smoke": "node scripts/verify-tauri-workflow-ui-smoke.mjs",
     "verify:tauri-asset-storage": "node scripts/verify-tauri-asset-storage-adapter.mjs",
     "verify:tauri-asset-history": "node scripts/verify-tauri-asset-history-adapter.mjs",
     "verify:tauri-project-media-ref": "node scripts/verify-tauri-project-media-ref-hydration.mjs",

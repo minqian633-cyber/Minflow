@@ -444,6 +444,24 @@ function sanitizeWorkflowArtifactForStorage(artifact: WorkflowArtifact, node: Wo
   }
 
   const hasPersistentMediaRef = isWorkflowArtifactMediaBacked(nextArtifact);
+  if (nextArtifact.metadata) {
+    const nextMetadata = { ...nextArtifact.metadata };
+    let metadataChanged = false;
+
+    for (const key of ["thumbnailUrl", "previewUrl"] as const) {
+      if (shouldStripWorkflowAssetUrlForStorage(nextMetadata[key], hasPersistentMediaRef)) {
+        delete nextMetadata[key];
+        metadataChanged = true;
+      }
+    }
+
+    if (metadataChanged) {
+      nextArtifact = {
+        ...nextArtifact,
+        metadata: nextMetadata,
+      };
+    }
+  }
   if (hasPersistentMediaRef && shouldStripWorkflowAssetUrlForStorage(nextArtifact.url, true)) {
     return {
       ...nextArtifact,

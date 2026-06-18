@@ -290,6 +290,62 @@ assert.equal(
   "normalized current text artifacts should not duplicate params.prompt"
 );
 
+const mediaBackedArtifact = {
+  ...imageArtifact,
+  id: "artifact-image-media-ref",
+  url: "asset://localhost/C:/Minflow/media/generated.png",
+  metadata: {
+    storage: "asset-media",
+    mediaRef: "assets/originals/generated.png",
+    thumbnailRef: "assets/originals/generated.png",
+    previewRef: "assets/originals/generated.png",
+    thumbnailUrl: "data:image/png;base64,aaaa",
+    previewUrl: "asset://localhost/C:/Minflow/media/generated.png",
+  },
+};
+const mediaBackedDocument = workflowData.buildWorkflowDocument({
+  id: "project-media-backed",
+  name: "Media backed asset",
+  nodes: [
+    {
+      ...makeImageNode("media-backed", {
+        sourceImageUrl: "asset://localhost/C:/Minflow/media/generated.png",
+        sourceImageArtifactId: mediaBackedArtifact.id,
+      }),
+      data: {
+        ...makeImageNode("media-backed").data,
+        artifacts: [mediaBackedArtifact],
+        outputs: [{ id: "image", label: "Image", kind: "image", artifactIds: [mediaBackedArtifact.id] }],
+        params: {
+          ...makeImageNode("media-backed").data.params,
+          sourceImageUrl: "asset://localhost/C:/Minflow/media/generated.png",
+          sourceImageArtifactId: mediaBackedArtifact.id,
+        },
+      },
+    },
+  ],
+  edges: [],
+  viewport: { x: 0, y: 0, zoom: 1 },
+  history: { undoStack: [], redoStack: [] },
+});
+const persistedMediaArtifact = mediaBackedDocument.nodes[0].data.artifacts[0];
+assert.equal(persistedMediaArtifact.url, undefined, "asset-media artifact display URL should be rebuilt from mediaRef, not persisted");
+assert.equal(
+  persistedMediaArtifact.metadata.thumbnailUrl,
+  undefined,
+  "asset-media artifact metadata should not persist transient thumbnail display URLs"
+);
+assert.equal(
+  persistedMediaArtifact.metadata.previewUrl,
+  undefined,
+  "asset-media artifact metadata should not persist transient preview display URLs"
+);
+assert.equal(
+  persistedMediaArtifact.metadata.mediaRef,
+  "assets/originals/generated.png",
+  "asset-media artifact metadata should preserve the stable mediaRef"
+);
+
 const snapshot = history.createCanvasSnapshot(
   [imageNode],
   [],
