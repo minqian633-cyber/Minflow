@@ -1,4 +1,3 @@
-import { runReasoning } from "@/lib/comfly";
 import type { AgentCanvasContext, AgentMessage } from "./agent-types";
 import {
   createAgentSemanticTurnFallbackPlan,
@@ -7,6 +6,7 @@ import {
   type AgentSemanticTurnParseResult,
 } from "./agent-semantic-turn-schemas";
 import type { VisualTaskContextPack } from "./visual-task-context-pack";
+import { runWorkflowAgentReasoning } from "./reasoning-runtime";
 
 export type AgentSemanticTurnPlannerResult = AgentSemanticTurnParseResult;
 
@@ -137,7 +137,7 @@ export async function planSemanticTurn(input: {
   model?: string;
 }): Promise<AgentSemanticTurnPlannerResult> {
   try {
-    const result = await runReasoning({
+    const result = await runWorkflowAgentReasoning({
       model: getSemanticTurnModel(input.model),
       messages: [
         {

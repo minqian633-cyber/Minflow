@@ -1,5 +1,4 @@
-import { runReasoning } from "@/lib/comfly";
-import type { ReasoningMessageContent } from "@/lib/comfly";
+import { runWorkflowAgentReasoning, type ReasoningMessageContent } from "./reasoning-runtime";
 import { assetMediaUrlToRef, readAssetMediaFile } from "@/lib/asset-media-store";
 import { historyMediaUrlToRef, readHistoryMediaFile } from "@/lib/history-media-store";
 import { Buffer } from "node:buffer";
@@ -664,9 +663,9 @@ export async function planImageQuestion(input: {
     ]),
   ];
 
-  let result: Awaited<ReturnType<typeof runReasoning>>;
+  let result: Awaited<ReturnType<typeof runWorkflowAgentReasoning>>;
   try {
-    result = await runReasoning({
+    result = await runWorkflowAgentReasoning({
       model: input.model || getImageQuestionModel(),
       messages: [
         {

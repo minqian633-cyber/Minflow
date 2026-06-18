@@ -1,7 +1,7 @@
-import { runReasoning } from "@/lib/comfly";
 import type { AgentCanvasContext, AgentImageGenerationSettings, AgentMessage } from "./agent-types";
 import type { VisualTaskContextPack } from "./visual-task-context-pack";
 import { parseVisualAgentTurnPlan, type VisualAgentTurnPlan } from "./visual-agent-turn-schemas";
+import { runWorkflowAgentReasoning } from "./reasoning-runtime";
 
 const VISUAL_AGENT_TURN_PLANNER_SYSTEM_PROMPT = [
   "You are the Minflow chat-first visual agent turn planner.",
@@ -143,7 +143,7 @@ export async function planVisualAgentTurn(input: {
     knowledgeEnabled: false,
   };
 
-  const result = await runReasoning({
+  const result = await runWorkflowAgentReasoning({
     model: getVisualAgentTurnPlannerModel(input.model),
     messages: [
       {

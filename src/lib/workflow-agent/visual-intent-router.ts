@@ -1,10 +1,10 @@
-import { runReasoning } from "@/lib/comfly";
 import { parseVisualIntentDecision } from "./visual-intent-schemas";
 import type {
   RouteVisualIntentInput,
   VisualIntentContextPack,
   VisualIntentDecision,
 } from "./visual-intent-types";
+import { runWorkflowAgentReasoning } from "./reasoning-runtime";
 
 const VISUAL_INTENT_ROUTER_SYSTEM_PROMPT = [
   "你是 Minflow Agent 的 GPT-5.5 Visual Intent Router。",
@@ -106,7 +106,7 @@ function normalizeVisualIntentDecision(decision: VisualIntentDecision): VisualIn
 }
 
 export async function routeVisualIntent(input: RouteVisualIntentInput): Promise<VisualIntentDecision> {
-  const result = await runReasoning({
+  const result = await runWorkflowAgentReasoning({
     model: getVisualIntentReasoningModel(),
     messages: [
       {

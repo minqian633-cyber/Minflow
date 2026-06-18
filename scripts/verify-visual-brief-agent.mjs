@@ -166,7 +166,7 @@ assertIncludes(planner, "不要重新设计产品", "product protection prompt")
 assertIncludes(planner, "默认只禁止额外文案", "no-extra-text branding preservation rule");
 assertIncludes(planner, "产品本身的 logo、品牌名、包装文字和原有图案", "brand text preservation rule");
 assertIncludes(planner, "position_marker_reference", "marker role prompt");
-assertIncludes(planner, "runReasoning", "vision planner");
+assertIncludes(planner, "runWorkflowAgentReasoning", "vision planner");
 
 assertIncludes(agentTypes, "visual_brief_generate", "agent intent");
 assertIncludes(agentTypes, "visualBriefReferenceImages", "agent request options");
@@ -249,7 +249,7 @@ assertIncludes(composer, "imageGenerationSettings,", "agent composer submits ima
 assertIncludes(composer, "useApiSettingsModelOptions", "agent composer reads API panel image model options");
 assertIncludes(
   composer,
-  "setImageGenerationSettings((current) => ({ ...current, model: option.model, providerId: option.providerId }))",
+  "updateImageGenerationSettings((current) => ({ ...current, model: option.model, providerId: option.providerId }))",
   "agent composer image model selector updates provider-aware settings"
 );
 assertIncludes(hook, "sourceReferenceNodeIds", "visual brief correction original references");
@@ -718,7 +718,7 @@ assertIncludes(visualAgentTurnSchemas, "VISUAL_AGENT_TURN_MAX_GENERATION_COUNT",
 assertIncludes(visualAgentTurnSchemas, "forbiddenPlanKeys", "visual agent turn plan forbids execution keys");
 assertIncludes(visualAgentTurnSchemas, "data:image", "visual agent turn plan forbids raw data urls");
 assertIncludes(visualAgentTurnPlanner, "planVisualAgentTurn", "visual agent turn planner helper");
-assertIncludes(visualAgentTurnPlanner, "runReasoning", "visual agent turn planner uses existing reasoning path");
+assertIncludes(visualAgentTurnPlanner, "runWorkflowAgentReasoning", "visual agent turn planner uses reasoning runtime");
 assertIncludes(visualAgentTurnPlanner, "only return the turn plan", "visual agent turn planner only returns a plan");
 assertIncludes(visualAgentTurnPlanner, "requiresCanvasExecution to true", "turn planner marks image generation as canvas execution");
 assertIncludes(visualAgentTurnPlanner, "this product, this item, this poster", "turn planner treats product analysis as image analysis when images exist");
@@ -964,7 +964,7 @@ assertNotIncludes(normalChatHelperBody, "这属于图片相关请求，但这次
 assertNotIncludes(normalChatHelperBody, "VisualBrief", "normal chat helper must not expose visual fallback phrasing");
 
 assertIncludes(normalChatPlanner, "planNormalChatAnswer", "normal chat planner exports direct answer helper");
-assertIncludes(normalChatPlanner, "runReasoning", "normal chat planner reuses reasoning model");
+assertIncludes(normalChatPlanner, "runWorkflowAgentReasoning", "normal chat planner reuses reasoning runtime");
 assertIncludes(normalChatPlanner, "normalizeAssistantDisplayText", "normal chat planner preserves readable answer layout");
 assertIncludes(normalChatPlanner, "compact plain-text formatting", "normal chat prompt asks GPT for compact readable formatting");
 assertIncludes(normalChatPlanner, "horizontal rules like ---", "normal chat prompt blocks spacious markdown dividers");
@@ -993,7 +993,7 @@ assertIncludes(semanticTurnPlanner, "real goal, not explicit tool words", "seman
 assertIncludes(semanticTurnPlanner, "does not need to say", "semantic turn planner does not require explicit canvas commands");
 assertIncludes(semanticTurnPlanner, "ignoreAmbientImages=true", "semantic turn planner protects fresh text-to-image from ambient images");
 assertIncludes(semanticTurnPlanner, "web failure must not block normal answer", "semantic turn planner keeps web fail-open");
-assertIncludes(semanticTurnPlanner, "runReasoning", "semantic turn planner reuses existing reasoning path");
+assertIncludes(semanticTurnPlanner, "runWorkflowAgentReasoning", "semantic turn planner reuses reasoning runtime");
 assertIncludes(orchestrator, "planSemanticTurn", "orchestrator runs semantic turn brain dry-run");
 assertIncludes(orchestrator, "semantic_turn_brain_diagnostic", "orchestrator logs semantic dry-run diagnostic");
 assertIncludes(orchestrator, "semanticTurnDryRunDiagnostic", "orchestrator stores semantic diagnostic on gateway decision");
@@ -1057,9 +1057,8 @@ assertNotIncludes(visualTaskSwitchingPolicy, "改成夜晚", "Phase 1C.1 must no
 
 let mockNormalChatContent = "";
 const { planNormalChatAnswer } = loadTsRuntime("src/lib/workflow-agent/normal-chat-planner.ts", {
-  "@/lib/comfly": {
-    getComflyConfig: () => ({ reasoningModel: "mock-reasoning" }),
-    runReasoning: async () => ({ content: mockNormalChatContent }),
+  "./reasoning-runtime": {
+    runWorkflowAgentReasoning: async () => ({ content: mockNormalChatContent }),
   },
 });
 mockNormalChatContent = "我可以帮你普通聊天、看图分析、生成图片、根据参考图生成新图，也可以基于当前图做局部调整。";
@@ -1119,9 +1118,8 @@ const semanticSchemasRuntime = loadTsRuntime("src/lib/workflow-agent/agent-seman
 });
 let mockSemanticPlan = null;
 const semanticPlannerRuntime = loadTsRuntime("src/lib/workflow-agent/agent-semantic-turn-planner.ts", {
-  "@/lib/comfly": {
-    getComflyConfig: () => ({ reasoningModel: "mock-reasoning" }),
-    runReasoning: async () => ({
+  "./reasoning-runtime": {
+    runWorkflowAgentReasoning: async () => ({
       content: typeof mockSemanticPlan === "string" ? mockSemanticPlan : JSON.stringify(mockSemanticPlan),
     }),
   },

@@ -1,4 +1,3 @@
-import { runReasoning } from "@/lib/comfly";
 import {
   createFallbackVisualCorrectionIntent,
   inferVisualCorrectionTextPolicy,
@@ -6,6 +5,7 @@ import {
   type VisualCorrectionIntent,
 } from "./visual-correction-schemas";
 import type { WorkflowVisualBriefMetadata } from "./visual-brief-types";
+import { runWorkflowAgentReasoning } from "./reasoning-runtime";
 
 type InterpretVisualCorrectionFeedbackInput = {
   userFeedback: string;
@@ -107,7 +107,7 @@ export async function interpretVisualCorrectionFeedback(
   });
 
   try {
-    const result = await runReasoning({
+    const result = await runWorkflowAgentReasoning({
       model: getVisualCorrectionReasoningModel(),
       messages: [
         {

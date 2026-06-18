@@ -2499,9 +2499,8 @@ const imageQuestionTransportRequireMap = {
 };
 const directImageQuestionPlanner = loadTsModule("src/lib/workflow-agent/image-question-planner.ts", {
   ...imageQuestionTransportRequireMap,
-  "@/lib/comfly": {
-    getComflyConfig: () => ({ reasoningModel: "mock-reasoning-model" }),
-    runReasoning: async (input) => {
+  "./reasoning-runtime": {
+    runWorkflowAgentReasoning: async (input) => {
       capturedImageQuestionReasoningInput = input;
       return { content: "这张图的构图、主体层级和光线关系都可以进一步优化。", parsePath: "mock" };
     },
@@ -2880,9 +2879,8 @@ assert(dataUrlImageQuestionRejected, "image question planner should reject raw d
 
 const multilineImageQuestionPlanner = loadTsModule("src/lib/workflow-agent/image-question-planner.ts", {
   ...imageQuestionTransportRequireMap,
-  "@/lib/comfly": {
-    getComflyConfig: () => ({ reasoningModel: "mock-reasoning-model" }),
-    runReasoning: async () => ({
+  "./reasoning-runtime": {
+    runWorkflowAgentReasoning: async () => ({
       content: [
         "Overall: This image can continue as a product ad direction.",
         "",
@@ -2926,9 +2924,8 @@ assert(
 
 const compactImageQuestionPlanner = loadTsModule("src/lib/workflow-agent/image-question-planner.ts", {
   ...imageQuestionTransportRequireMap,
-  "@/lib/comfly": {
-    getComflyConfig: () => ({ reasoningModel: "mock-reasoning-model" }),
-    runReasoning: async () => ({
+  "./reasoning-runtime": {
+    runWorkflowAgentReasoning: async () => ({
       content: [
         "---",
         "",

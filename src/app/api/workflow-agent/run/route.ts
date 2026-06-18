@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
+import { runReasoning } from "@/lib/comfly";
 import { parseWorkflowAgentRunRequest, serializeWorkflowAgentRunResponse, summarizeWorkflowAgentSchemaError } from "@/lib/workflow-agent/agent-schemas";
 import { runWorkflowAgentOrchestrator } from "@/lib/workflow-agent/agent-orchestrator";
+import { withWorkflowAgentReasoningRunner } from "@/lib/workflow-agent/reasoning-runtime";
 
 export const runtime = "nodejs";
 const DEV_LOG_ENABLED = process.env.NODE_ENV === "development";
@@ -17,10 +19,12 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const input = parseWorkflowAgentRunRequest(body);
 
-    const response = await runWorkflowAgentOrchestrator({
-      ...input,
-      requestOrigin: getRequestOrigin(request),
-    });
+    const response = await withWorkflowAgentReasoningRunner(runReasoning, () =>
+      runWorkflowAgentOrchestrator({
+        ...input,
+        requestOrigin: getRequestOrigin(request),
+      })
+    );
     return NextResponse.json(serializeWorkflowAgentRunResponse(response));
   } catch (error) {
     if (DEV_LOG_ENABLED) {

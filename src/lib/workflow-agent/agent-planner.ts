@@ -1,6 +1,6 @@
-import { runReasoning } from "@/lib/comfly";
 import type { AgentCanvasContext, AgentMessage, WorkflowAgentPlannerDraft } from "./agent-types";
 import { parseWorkflowAgentPlannerDraft } from "./agent-schemas";
+import { runWorkflowAgentReasoning } from "./reasoning-runtime";
 
 type PlanWorkflowAgentWithLlmInput = {
   message: string;
@@ -215,7 +215,7 @@ function extractJsonObject(raw: string) {
 
 export async function planWorkflowAgentWithLlm(input: PlanWorkflowAgentWithLlmInput): Promise<WorkflowAgentPlannerDraft> {
   const plannerContext = buildPlannerContext(input.canvasContext);
-  const result = await runReasoning({
+  const result = await runWorkflowAgentReasoning({
     model: input.plannerModel?.trim() || undefined,
     messages: [
       {

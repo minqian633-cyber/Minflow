@@ -1,4 +1,3 @@
-import { runReasoning } from "@/lib/comfly";
 import {
   clampVisualBriefPrompt,
   parseVisualBriefPlan,
@@ -9,6 +8,7 @@ import type {
   VisualBriefReferenceRole,
   VisualBriefReferenceRolePlan,
 } from "./visual-brief-types";
+import { runWorkflowAgentReasoning } from "./reasoning-runtime";
 
 type PlanVisualBriefInput = {
   userMessage: string;
@@ -310,7 +310,7 @@ export async function planVisualBrief(input: PlanVisualBriefInput): Promise<Visu
   const referenceList = input.referenceImages
     .map((image) => `- ${image.label || `图${image.order + 1}`}：nodeId=${image.nodeId}，order=${image.order}`)
     .join("\n");
-  const result = await runReasoning({
+  const result = await runWorkflowAgentReasoning({
     model: getVisionReasoningModel(),
     messages: [
       {

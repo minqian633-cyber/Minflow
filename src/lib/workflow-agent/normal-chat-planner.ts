@@ -1,5 +1,5 @@
-import { runReasoning } from "@/lib/comfly";
 import type { AgentCanvasContext, AgentMessage } from "./agent-types";
+import { runWorkflowAgentReasoning } from "./reasoning-runtime";
 
 export type NormalChatAnswer = {
   route: "normal_chat";
@@ -177,7 +177,7 @@ export async function planNormalChatAnswer(input: {
   model?: string;
 }): Promise<NormalChatAnswer> {
   try {
-    const result = await runReasoning({
+    const result = await runWorkflowAgentReasoning({
       model: getNormalChatModel(input.model),
       messages: [
         {

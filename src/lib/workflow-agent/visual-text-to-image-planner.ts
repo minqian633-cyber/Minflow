@@ -1,6 +1,6 @@
-import { runReasoning } from "@/lib/comfly";
 import type { AgentImageGenerationSettings } from "./agent-types";
 import { parseTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
+import { runWorkflowAgentReasoning } from "./reasoning-runtime";
 
 const TEXT_TO_IMAGE_PLANNER_SYSTEM_PROMPT = [
   "You are the Minflow Canvas Text-to-Image Planner.",
@@ -52,7 +52,7 @@ export async function planTextToImage(input: {
   imageGenerationSettings?: AgentImageGenerationSettings;
   model?: string;
 }): Promise<TextToImagePlan> {
-  const result = await runReasoning({
+  const result = await runWorkflowAgentReasoning({
     model: input.model || getTextToImagePlannerModel(),
     messages: [
       {

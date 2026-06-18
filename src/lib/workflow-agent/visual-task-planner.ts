@@ -1,5 +1,4 @@
-import { runReasoning } from "@/lib/comfly";
-import type { ReasoningMessageContent } from "@/lib/comfly";
+import { runWorkflowAgentReasoning, type ReasoningMessageContent } from "./reasoning-runtime";
 import type { VisualTaskContextPack, VisualTaskContextImage } from "./visual-task-context-pack";
 import { parseVisualTaskPlan, type VisualTaskPlan } from "./visual-task-plan-schemas";
 
@@ -119,7 +118,7 @@ export async function planVisualTaskWithGPT(input: {
   ];
 
   try {
-    const result = await runReasoning({
+    const result = await runWorkflowAgentReasoning({
       model: input.model || getVisualTaskPlannerModel(),
       messages: [
         {
