@@ -51,6 +51,20 @@ pub struct DesktopProjectList {
     pub projects: Vec<CanvasProjectMeta>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteDesktopProjectAgentChatInput {
+    pub project_id: String,
+    pub agent_chat: Value,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopProjectAgentChat {
+    pub agent_chat: Value,
+    pub file_path: String,
+}
+
 fn is_project_id_char(value: char) -> bool {
     value.is_ascii_alphanumeric() || value == '.' || value == '_' || value == '-'
 }
@@ -83,6 +97,14 @@ fn project_file_path(project_id: &str) -> Result<(String, PathBuf), String> {
     let safe_project_id = assert_safe_project_id(project_id)?;
     let dir = projects_dir()?;
     let path = storage::safe_file_path(&dir, &format!("{safe_project_id}.json"))?;
+
+    Ok((safe_project_id, path))
+}
+
+fn agent_chat_file_path(project_id: &str) -> Result<(String, PathBuf), String> {
+    let safe_project_id = assert_safe_project_id(project_id)?;
+    let dir = projects_dir()?;
+    let path = storage::safe_file_path(&dir, &format!("{safe_project_id}.agent-chat.json"))?;
 
     Ok((safe_project_id, path))
 }
@@ -150,6 +172,74 @@ fn normalize_document(project_id: &str, name: &str, updated_at: &str, value: Val
         .or_insert_with(|| json!({ "undoStack": [], "redoStack": [] }));
 
     Value::Object(object)
+}
+
+fn sanitize_agent_chat_string(value: String) -> String {
+    let trimmed = value.trim().to_string();
+    let lower = trimmed.to_ascii_lowercase();
+
+    if lower.starts_with("data:image/") || lower.starts_with("blob:") {
+        return "[inline-image-redacted]".to_string();
+    }
+
+    if trimmed.len() > 12_000 {
+        return trimmed.chars().take(12_000).collect();
+    }
+
+    trimmed
+}
+
+fn sanitize_agent_chat_value(value: Value) -> Value {
+    match value {
+        Value::String(text) => json!(sanitize_agent_chat_string(text)),
+        Value::Array(items) => {
+            Value::Array(items.into_iter().map(sanitize_agent_chat_value).collect())
+        }
+        Value::Object(object) => Value::Object(
+            object
+                .into_iter()
+                .map(|(key, value)| (key, sanitize_agent_chat_value(value)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+fn normalize_agent_chat(project_id: &str, value: Value) -> Value {
+    let mut object = match sanitize_agent_chat_value(value) {
+        Value::Object(object) => object,
+        _ => Map::new(),
+    };
+    let updated_at = object
+        .get("updatedAt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(storage::now_stamp);
+    let active_session_id = object
+        .get("activeSessionId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let sessions = object
+        .remove("sessions")
+        .filter(Value::is_array)
+        .unwrap_or_else(|| json!([]));
+    let messages = object
+        .remove("messages")
+        .filter(Value::is_array)
+        .unwrap_or_else(|| json!([]));
+
+    json!({
+        "version": 2,
+        "projectId": project_id,
+        "updatedAt": updated_at,
+        "activeSessionId": active_session_id,
+        "sessions": sessions,
+        "messages": messages
+    })
 }
 
 fn meta_from_value(project_id: &str, value: Option<&Value>, document: &Value) -> CanvasProjectMeta {
@@ -324,6 +414,13 @@ pub fn list_desktop_projects() -> Result<DesktopProjectList, String> {
         if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("json") {
             continue;
         }
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".agent-chat.json"))
+        {
+            continue;
+        }
 
         let Some(project_id) = path.file_stem().and_then(|stem| stem.to_str()) else {
             continue;
@@ -378,6 +475,7 @@ pub fn write_desktop_project(
 #[tauri::command]
 pub fn delete_desktop_project(project_id: String) -> Result<DesktopProjectList, String> {
     let (_, path) = project_file_path(&project_id)?;
+    let (_, agent_chat_path) = agent_chat_file_path(&project_id)?;
     fs::remove_file(path)
         .or_else(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -387,6 +485,102 @@ pub fn delete_desktop_project(project_id: String) -> Result<DesktopProjectList, 
             }
         })
         .map_err(|err| format!("Unable to delete project file: {err}"))?;
+    fs::remove_file(agent_chat_path)
+        .or_else(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })
+        .map_err(|err| format!("Unable to delete project agent chat file: {err}"))?;
 
     list_desktop_projects()
+}
+
+#[tauri::command]
+pub fn read_desktop_project_agent_chat(
+    project_id: String,
+) -> Result<DesktopProjectAgentChat, String> {
+    let (safe_project_id, path) = agent_chat_file_path(&project_id)?;
+    let agent_chat = storage::read_json_file(&path)?
+        .map(|value| normalize_agent_chat(&safe_project_id, value))
+        .unwrap_or_else(|| normalize_agent_chat(&safe_project_id, json!({})));
+
+    Ok(DesktopProjectAgentChat {
+        agent_chat,
+        file_path: path.display().to_string(),
+    })
+}
+
+#[tauri::command]
+pub fn write_desktop_project_agent_chat(
+    input: WriteDesktopProjectAgentChatInput,
+) -> Result<DesktopProjectAgentChat, String> {
+    let (safe_project_id, path) = agent_chat_file_path(&input.project_id)?;
+    let agent_chat = normalize_agent_chat(&safe_project_id, input.agent_chat);
+
+    storage::write_json_file(&path, &agent_chat)?;
+
+    Ok(DesktopProjectAgentChat {
+        agent_chat,
+        file_path: path.display().to_string(),
+    })
+}
+
+#[tauri::command]
+pub fn delete_desktop_project_agent_chat(project_id: String) -> Result<DesktopProjectList, String> {
+    let (_, path) = agent_chat_file_path(&project_id)?;
+    fs::remove_file(path)
+        .or_else(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })
+        .map_err(|err| format!("Unable to delete project agent chat file: {err}"))?;
+
+    list_desktop_projects()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{normalize_agent_chat, sanitize_agent_chat_value};
+    use serde_json::json;
+
+    #[test]
+    fn normalize_agent_chat_keeps_project_id_and_redacts_inline_images() {
+        let agent_chat = normalize_agent_chat(
+            "project_123",
+            json!({
+                "activeSessionId": "session_1",
+                "sessions": [
+                    {
+                        "id": "session_1",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": "data:image/png;base64,abc123"
+                            }
+                        ]
+                    }
+                ]
+            }),
+        );
+
+        assert_eq!(agent_chat["version"], json!(2));
+        assert_eq!(agent_chat["projectId"], json!("project_123"));
+        assert_eq!(
+            agent_chat["sessions"][0]["messages"][0]["content"],
+            json!("[inline-image-redacted]")
+        );
+    }
+
+    #[test]
+    fn sanitize_agent_chat_value_truncates_long_strings() {
+        let value = sanitize_agent_chat_value(json!("x".repeat(12_010)));
+
+        assert_eq!(value.as_str().unwrap().len(), 12_000);
+    }
 }

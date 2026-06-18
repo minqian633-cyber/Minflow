@@ -18,7 +18,9 @@ import {
   deleteDesktopCanvasProject,
   readDesktopCanvasProject,
   readDesktopCanvasProjects,
+  readDesktopProjectAgentChat,
   writeDesktopCanvasProject,
+  writeDesktopProjectAgentChat,
 } from "./desktop-project-storage";
 
 export type CanvasProjectMeta = {
@@ -634,6 +636,11 @@ async function updateProjectMetaOnServer(
 }
 
 export async function readProjectAgentChatFromServer(projectId: string): Promise<ProjectAgentChatState> {
+  if (canUseDesktopProjectStorage()) {
+    const agentChat = await readDesktopProjectAgentChat(projectId);
+    return normalizeProjectAgentChatFromPayload(projectId, agentChat);
+  }
+
   const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}/agent-chat`, { cache: "no-store" });
   if (response.status === 404) return normalizeProjectAgentChatFromPayload(projectId, {});
 
@@ -645,6 +652,12 @@ export async function saveProjectAgentChatToServer(
   projectId: string,
   agentChat: Pick<ProjectAgentChatState, "activeSessionId" | "sessions"> | { messages: AgentMessage[] }
 ) {
+  if (canUseDesktopProjectStorage()) {
+    const savedAgentChat = await writeDesktopProjectAgentChat(projectId, agentChat);
+    normalizeProjectAgentChatFromPayload(projectId, savedAgentChat);
+    return;
+  }
+
   const response = await fetch(`/api/canvas-projects/${encodeProjectId(projectId)}/agent-chat`, {
     method: "PUT",
     headers: {

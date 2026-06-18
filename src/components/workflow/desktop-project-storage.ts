@@ -1,6 +1,8 @@
 import { normalizeWorkflowDocument } from "./workflow-data";
 import type { WorkflowDocument } from "./workflow-types";
 import type { CanvasProjectMeta } from "./project-storage";
+import type { AgentMessage } from "./agent/agent-types";
+import type { ProjectAgentChatState } from "@/lib/workflow-agent/agent-chat-sessions";
 
 type TauriInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
@@ -20,6 +22,15 @@ type DesktopProjectWriteInput = {
   document: WorkflowDocument;
   meta?: Partial<CanvasProjectMeta>;
 };
+
+type DesktopProjectAgentChatPayload = {
+  agentChat?: unknown;
+  filePath?: string;
+};
+
+type DesktopProjectAgentChatWriteInput =
+  | Pick<ProjectAgentChatState, "activeSessionId" | "sessions">
+  | { messages: AgentMessage[] };
 
 export type StoredDesktopProject = {
   meta: CanvasProjectMeta;
@@ -129,4 +140,26 @@ export async function writeDesktopCanvasProject({ projectId, document, meta }: D
 export async function deleteDesktopCanvasProject(projectId: string) {
   const invoke = await getTauriInvoke();
   await invoke<DesktopProjectListPayload>("delete_desktop_project", { projectId });
+}
+
+export async function readDesktopProjectAgentChat(projectId: string) {
+  const invoke = await getTauriInvoke();
+  const payload = await invoke<DesktopProjectAgentChatPayload>("read_desktop_project_agent_chat", { projectId });
+  return payload.agentChat;
+}
+
+export async function writeDesktopProjectAgentChat(projectId: string, agentChat: DesktopProjectAgentChatWriteInput) {
+  const invoke = await getTauriInvoke();
+  const payload = await invoke<DesktopProjectAgentChatPayload>("write_desktop_project_agent_chat", {
+    input: {
+      projectId,
+      agentChat,
+    },
+  });
+  return payload.agentChat;
+}
+
+export async function deleteDesktopProjectAgentChat(projectId: string) {
+  const invoke = await getTauriInvoke();
+  await invoke<DesktopProjectListPayload>("delete_desktop_project_agent_chat", { projectId });
 }

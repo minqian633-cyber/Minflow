@@ -150,6 +150,8 @@ const bridgeState = {
     history: [] as unknown[],
     usage: [] as unknown[],
   },
+  agentChat: null as JsonRecord | null,
+  agentChatWrites: [] as JsonRecord[],
 };
 
 function getNowIso() {
@@ -208,6 +210,14 @@ function createEmptyAgentSession(projectId: string) {
   };
 }
 
+function getAgentChat() {
+  if (!bridgeState.agentChat) {
+    bridgeState.agentChat = createEmptyAgentSession(PROJECT_ID);
+  }
+
+  return bridgeState.agentChat;
+}
+
 if (typeof window !== "undefined") {
   const originalFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -215,7 +225,7 @@ if (typeof window !== "undefined") {
     const url = new URL(rawUrl, window.location.href);
 
     if (url.pathname.endsWith("/agent-chat")) {
-      return responseJson({ agentChat: createEmptyAgentSession(PROJECT_ID) });
+      throw new Error("Desktop agent chat must use Tauri commands, not fetch: " + rawUrl);
     }
 
     if (url.pathname.endsWith("/codex-agent-chat")) {
@@ -314,6 +324,39 @@ export async function invoke(command: string, args?: unknown) {
     bridgeState.document = clone(document);
     bridgeState.projectWrites.push(clone(document));
     return makeProjectPayload(bridgeState.document);
+  }
+
+  if (command === "read_desktop_project_agent_chat") {
+    return {
+      agentChat: clone(getAgentChat()),
+      filePath: "C:\\\\MinflowSmoke\\\\projects\\\\ui-smoke-project.agent-chat.json",
+    };
+  }
+
+  if (command === "write_desktop_project_agent_chat") {
+    const input = readInput(args);
+    const agentChat = input.agentChat && typeof input.agentChat === "object" ? (input.agentChat as JsonRecord) : {};
+    const nextAgentChat = {
+      ...getAgentChat(),
+      ...clone(agentChat),
+      projectId: PROJECT_ID,
+      updatedAt: getNowIso(),
+    };
+    bridgeState.agentChat = nextAgentChat;
+    bridgeState.agentChatWrites.push(clone(nextAgentChat));
+    return {
+      agentChat: clone(nextAgentChat),
+      filePath: "C:\\\\MinflowSmoke\\\\projects\\\\ui-smoke-project.agent-chat.json",
+    };
+  }
+
+  if (command === "delete_desktop_project_agent_chat") {
+    bridgeState.agentChat = null;
+    bridgeState.agentChatWrites = [];
+    return {
+      dataDir: "C:\\\\MinflowSmoke\\\\projects",
+      projects: [getProjectMeta()],
+    };
   }
 
   if (command === "read_desktop_api_settings_status") {
@@ -565,6 +608,10 @@ try {
   assert(state.imageRequests[0].model === "gpt-image-2-2k", "Desktop image request should keep the selected image model.");
   assert(state.imageRequests[0].providerId === "newapi", "Desktop image request should keep the provider id.");
   assert(state.imageRequests[0].resolution === "2k", "Desktop image request should keep the 2K resolution setting.");
+  assert(
+    state.commands.some((entry) => entry.command === "read_desktop_project_agent_chat"),
+    "Workflow UI smoke should read Agent chat through the desktop project chat command."
+  );
   assert(state.storeUrlCalls === 1, "Generated image result should be stored through the URL-based desktop asset command.");
   assert(state.storeBytesCalls === 0, "Generated image result should not send image bytes through the old desktop IPC path.");
   assert(state.historyStore.history.length >= 1, "Image generation should write desktop history entries.");
