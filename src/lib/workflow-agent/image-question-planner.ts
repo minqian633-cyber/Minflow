@@ -1,9 +1,4 @@
 import { runWorkflowAgentReasoning, type ReasoningMessageContent } from "./reasoning-runtime";
-import { assetMediaUrlToRef, readAssetMediaFile } from "@/lib/asset-media-store";
-import { historyMediaUrlToRef, readHistoryMediaFile } from "@/lib/history-media-store";
-import { Buffer } from "node:buffer";
-import { readFile, stat } from "node:fs/promises";
-import { extname, resolve, sep } from "node:path";
 import type { VisualBriefReferenceImage } from "./visual-brief-types";
 import type { VisualTaskContextImage, VisualTaskContextPack } from "./visual-task-context-pack";
 
@@ -134,6 +129,45 @@ const SAFE_IMAGE_CONTENT_TYPES: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".avif": "image/avif",
 };
+
+function isBrowserRuntime() {
+  return typeof window !== "undefined";
+}
+
+async function loadAssetMediaStore() {
+  if (isBrowserRuntime()) return null;
+  return import(/* @vite-ignore */ "@/lib/asset-media-store");
+}
+
+async function loadHistoryMediaStore() {
+  if (isBrowserRuntime()) return null;
+  return import(/* @vite-ignore */ "@/lib/history-media-store");
+}
+
+async function loadNodeFsPromises() {
+  if (isBrowserRuntime()) return null;
+  return import(/* @vite-ignore */ "node:fs/promises");
+}
+
+async function loadNodePath() {
+  if (isBrowserRuntime()) return null;
+  return import(/* @vite-ignore */ "node:path");
+}
+
+function bytesToBase64(bytes: Uint8Array) {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(bytes).toString("base64");
+  }
+
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunkSize) {
+    const chunk = bytes.subarray(index, index + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+
+  return btoa(binary);
+}
 
 function getImageQuestionModel() {
   return undefined;
@@ -355,17 +389,20 @@ function pathnameFromImageQuestionUrl(value: string, requestOrigin?: string) {
   return null;
 }
 
-function toProviderDataUrl(bytes: Buffer | Uint8Array, contentType: string) {
+function toProviderDataUrl(bytes: Uint8Array, contentType: string) {
   const normalizedContentType = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
   if (!normalizedContentType.startsWith("image/")) return null;
   if (bytes.byteLength > MAX_IMAGE_QUESTION_TRANSPORT_BYTES) {
     throw new Error("image-too-large");
   }
-  return `data:${normalizedContentType};base64,${Buffer.from(bytes).toString("base64")}`;
+  return `data:${normalizedContentType};base64,${bytesToBase64(bytes)}`;
 }
 
-function publicMinflowAssetPathFromPathname(pathname: string) {
+async function publicMinflowAssetPathFromPathname(pathname: string) {
   if (!pathname.startsWith(MINFLOW_ASSETS_PREFIX)) return null;
+  const nodePath = await loadNodePath();
+  if (!nodePath) return null;
+
   const rawRef = pathname.slice(MINFLOW_ASSETS_PREFIX.length);
   const segments: string[] = [];
   for (const rawSegment of rawRef.split("/")) {
@@ -381,16 +418,21 @@ function publicMinflowAssetPathFromPathname(pathname: string) {
     if (/^[a-zA-Z]:/.test(segment)) return null;
     segments.push(segment);
   }
-  const root = resolve(process.cwd(), "public", "minflow-assets");
-  const mediaPath = resolve(root, ...segments);
-  if (mediaPath !== root && mediaPath.startsWith(root + sep)) return mediaPath;
+  const root = nodePath.resolve(process.cwd(), "public", "minflow-assets");
+  const mediaPath = nodePath.resolve(root, ...segments);
+  if (mediaPath !== root && mediaPath.startsWith(root + nodePath.sep)) {
+    return {
+      mediaPath,
+      contentType: SAFE_IMAGE_CONTENT_TYPES[nodePath.extname(mediaPath).toLowerCase()],
+    };
+  }
   return null;
 }
 
 async function readPublicMinflowAssetImage(pathname: string) {
-  const mediaPath = publicMinflowAssetPathFromPathname(pathname);
-  if (!mediaPath) return null;
-  const contentType = SAFE_IMAGE_CONTENT_TYPES[extname(mediaPath).toLowerCase()];
+  const assetPath = await publicMinflowAssetPathFromPathname(pathname);
+  if (!assetPath) return null;
+  const { mediaPath, contentType } = assetPath;
   if (!contentType) {
     throw new ImageQuestionTransportError("non_image_content_type", {
       imageQuestionPreparedImageCount: 1,
@@ -405,7 +447,9 @@ async function readPublicMinflowAssetImage(pathname: string) {
       imageQuestionTransportOutputKinds: [],
     });
   }
-  const info = await stat(mediaPath).catch(() => null);
+  const fsPromises = await loadNodeFsPromises();
+  if (!fsPromises) return null;
+  const info = await fsPromises.stat(mediaPath).catch(() => null);
   if (!info?.isFile()) return null;
   if (info.size > MAX_IMAGE_QUESTION_TRANSPORT_BYTES) {
     throw new ImageQuestionTransportError("too_large", {
@@ -421,7 +465,7 @@ async function readPublicMinflowAssetImage(pathname: string) {
       imageQuestionTransportOutputKinds: [],
     });
   }
-  const bytes = await readFile(mediaPath).catch(() => null);
+  const bytes = await fsPromises.readFile(mediaPath).catch(() => null);
   if (!bytes) return null;
   return { bytes, contentType };
 }
@@ -440,13 +484,15 @@ async function prepareLocalImageQuestionImageForReasoning(
     let dataUrl: string | null = null;
 
     if (image.imageUrlKind === "asset_media") {
-      const ref = assetMediaUrlToRef(pathname);
-      const file = ref ? await readAssetMediaFile(ref) : null;
+      const assetStore = await loadAssetMediaStore();
+      const ref = assetStore?.assetMediaUrlToRef(pathname);
+      const file = ref ? await assetStore?.readAssetMediaFile(ref) : null;
       if (!file) throw new ImageQuestionTransportError("fetch_failed", diagnostics);
       dataUrl = toProviderDataUrl(file.bytes, file.contentType);
     } else if (image.imageUrlKind === "history_media") {
-      const ref = historyMediaUrlToRef(pathname);
-      const file = ref ? await readHistoryMediaFile(ref, { imageOnly: true }) : null;
+      const historyStore = await loadHistoryMediaStore();
+      const ref = historyStore?.historyMediaUrlToRef(pathname);
+      const file = ref ? await historyStore?.readHistoryMediaFile(ref, { imageOnly: true }) : null;
       if (!file) throw new ImageQuestionTransportError("fetch_failed", diagnostics);
       dataUrl = toProviderDataUrl(file.bytes, file.contentType);
     } else if (image.imageUrlKind === "minflow_assets") {

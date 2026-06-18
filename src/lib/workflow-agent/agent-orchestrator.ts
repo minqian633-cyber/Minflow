@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { createAgentRunStep, parseWorkflowAgentPlan, summarizeWorkflowAgentSchemaError } from "./agent-schemas";
 import { planWorkflowAgentWithLlm } from "./agent-planner";
 import {
@@ -79,14 +78,19 @@ type RunWorkflowAgentOrchestratorInput = Pick<
 const TEMPLATE_PLAN_SOURCE = "template" as const;
 const LLM_PLAN_SOURCE = "llm" as const;
 const FALLBACK_PLAN_SOURCE = "fallback" as const;
-const DEV_LOG_ENABLED = process.env.NODE_ENV === "development";
+const DEV_LOG_ENABLED =
+  typeof process !== "undefined" && process.env?.NODE_ENV === "development";
 
 function nowIso() {
   return new Date().toISOString();
 }
 
 function createId(prefix: string) {
-  return `${prefix}_${Date.now()}_${randomUUID()}`;
+  const randomId =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : Math.random().toString(36).slice(2);
+  return `${prefix}_${Date.now()}_${randomId}`;
 }
 
 function clampText(value: string, maxLength: number) {
