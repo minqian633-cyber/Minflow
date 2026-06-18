@@ -38,6 +38,8 @@
     "verify:workflow-performance:live": "node scripts/verify-workflow-performance.mjs",
     "verify:canvas-history": "node scripts/verify-canvas-history.mjs",
     "verify:workflow-agent-run-client": "node scripts/verify-workflow-agent-run-client.mjs",
+    "verify:tauri-workflow-agent-run": "node scripts/verify-tauri-workflow-agent-run-adapter.mjs",
+    "verify:tauri-workflow-agent-run-smoke": "node scripts/verify-tauri-workflow-agent-run-smoke.mjs",
     "verify:clipboard-images": "node scripts/verify-clipboard-images.mjs",
     "verify:node-snapping": "node scripts/verify-node-snapping.mjs",
     "verify:tauri-project-storage": "node scripts/verify-tauri-project-storage-adapter.mjs",

@@ -2,15 +2,27 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
 
+const desktopWorkflowAgentRunClientPath = path.resolve(
+  __dirname,
+  "src-tauri-ui/src/workflow-agent-run-client.desktop.ts"
+);
+
 // Separate Vite config for the Tauri desktop shell.
 // The existing Next.js and Electron entry points keep using their own build paths.
 export default defineConfig({
   root: "src-tauri-ui",
   plugins: [react()],
   resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "src"),
-    },
+    alias: [
+      {
+        find: "@/components/workflow/agent/workflow-agent-run-client",
+        replacement: desktopWorkflowAgentRunClientPath,
+      },
+      {
+        find: "@",
+        replacement: path.resolve(__dirname, "src"),
+      },
+    ],
   },
   server: {
     host: "127.0.0.1",

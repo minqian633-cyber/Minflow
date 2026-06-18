@@ -1,0 +1,78 @@
+import type { WorkflowAgentRunRequest, WorkflowAgentRunResponse } from "../../src/components/workflow/agent/agent-types";
+import {
+  runAiReasonForWorkflow,
+  type AiReasonPayload,
+} from "../../src/components/workflow/ai-runtime/ai-reason-client";
+import type { WorkflowAgentReasoningInput } from "../../src/lib/workflow-agent/reasoning-runtime";
+
+export type WorkflowAgentRunClientInput = Pick<
+  WorkflowAgentRunRequest,
+  "message" | "canvasContext" | "conversation" | "options"
+>;
+
+function getDesktopRequestOrigin() {
+  return typeof window !== "undefined" ? window.location.origin : undefined;
+}
+
+function getReasoningPayloadText(payload: AiReasonPayload) {
+  const content = typeof payload.content === "string" ? payload.content : "";
+  if (content.trim()) return content;
+  const text = typeof payload.text === "string" ? payload.text : "";
+  return text.trim() ? text : "";
+}
+
+function getReasoningErrorMessage(payload: AiReasonPayload) {
+  if (typeof payload.errorMessage === "string" && payload.errorMessage.trim()) {
+    return payload.errorMessage;
+  }
+  if (typeof payload.error === "string" && payload.error.trim()) {
+    return payload.error;
+  }
+  return "Workflow Agent reasoning request failed.";
+}
+
+async function runDesktopWorkflowAgentReasoning(input: WorkflowAgentReasoningInput) {
+  const { ok, payload } = await runAiReasonForWorkflow({
+    prompt: input.prompt,
+    messages: input.messages,
+    imageUrls: input.imageUrls,
+    model: input.model,
+    modelConfigId: input.modelConfigId,
+    agentToolCall: true,
+  });
+
+  if (!ok) {
+    throw new Error(getReasoningErrorMessage(payload));
+  }
+
+  const content = getReasoningPayloadText(payload);
+  if (!content.trim()) {
+    throw new Error("Workflow Agent reasoning returned empty content.");
+  }
+
+  return { content };
+}
+
+export async function requestWorkflowAgentRun(
+  input: WorkflowAgentRunClientInput
+): Promise<WorkflowAgentRunResponse> {
+  const [
+    { parseWorkflowAgentRunRequest, serializeWorkflowAgentRunResponse },
+    { runWorkflowAgentOrchestrator },
+    { withWorkflowAgentReasoningRunner },
+  ] = await Promise.all([
+    import("../../src/lib/workflow-agent/agent-schemas"),
+    import("../../src/lib/workflow-agent/agent-orchestrator"),
+    import("../../src/lib/workflow-agent/reasoning-runtime"),
+  ]);
+
+  const request = parseWorkflowAgentRunRequest(input);
+  const response = await withWorkflowAgentReasoningRunner(runDesktopWorkflowAgentReasoning, () =>
+    runWorkflowAgentOrchestrator({
+      ...request,
+      requestOrigin: getDesktopRequestOrigin(),
+    })
+  );
+
+  return serializeWorkflowAgentRunResponse(response);
+}

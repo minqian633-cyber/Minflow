@@ -1,0 +1,77 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+const repoRoot = process.cwd();
+
+function readSource(relativePath) {
+  const filePath = path.join(repoRoot, relativePath);
+  if (!existsSync(filePath)) {
+    throw new Error(`Missing required file: ${relativePath}`);
+  }
+
+  return readFileSync(filePath, "utf8");
+}
+
+function assert(condition, message) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+function assertIncludes(source, needle, label) {
+  assert(source.includes(needle), `${label} is missing: ${needle}`);
+}
+
+function assertNotIncludes(source, needle, label) {
+  assert(!source.includes(needle), `${label} should not include: ${needle}`);
+}
+
+const packageJson = JSON.parse(readSource("package.json"));
+const viteTauriConfig = readSource("vite.tauri.config.ts");
+const webRunClient = readSource("src/components/workflow/agent/workflow-agent-run-client.ts");
+const desktopRunClient = readSource("src-tauri-ui/src/workflow-agent-run-client.desktop.ts");
+const webAssistedChatPlanner = readSource("src/lib/workflow-agent/web-assisted-chat-planner.ts");
+const workflowAgentHook = readSource("src/components/workflow/agent/use-workflow-agent.ts");
+
+assert(
+  packageJson.scripts?.["verify:tauri-workflow-agent-run"] ===
+    "node scripts/verify-tauri-workflow-agent-run-adapter.mjs",
+  "package.json must expose verify:tauri-workflow-agent-run"
+);
+
+assertIncludes(workflowAgentHook, "requestWorkflowAgentRun", "Agent hook uses run client facade");
+assertIncludes(
+  workflowAgentHook,
+  "@/components/workflow/agent/workflow-agent-run-client",
+  "Agent hook uses an aliasable run client import"
+);
+assertIncludes(
+  viteTauriConfig,
+  'find: "@/components/workflow/agent/workflow-agent-run-client"',
+  "Tauri Vite run client alias"
+);
+assertIncludes(viteTauriConfig, "workflow-agent-run-client.desktop.ts", "Tauri Vite desktop run client");
+assertNotIncludes(viteTauriConfig, "minflow-tauri-workflow-agent-run-client", "Tauri run client should use a normal alias");
+
+assertIncludes(webRunClient, 'fetch("/api/workflow-agent/run"', "Web run client keeps Next route");
+assertNotIncludes(webRunClient, "runWorkflowAgentOrchestrator", "Web run client must not bundle Agent orchestrator");
+
+assertIncludes(desktopRunClient, "runWorkflowAgentOrchestrator", "Desktop run client uses shared Agent orchestrator");
+assertIncludes(desktopRunClient, "withWorkflowAgentReasoningRunner", "Desktop run client injects reasoning runner");
+assertIncludes(desktopRunClient, "runAiReasonForWorkflow", "Desktop run client uses Tauri AI reason facade");
+assertIncludes(desktopRunClient, "serializeWorkflowAgentRunResponse", "Desktop run client serializes Agent response");
+assertNotIncludes(desktopRunClient, 'fetch("/api/workflow-agent/run"', "Desktop run client must not call Next route");
+assertNotIncludes(desktopRunClient, "@tauri-apps/api", "Desktop run client should reuse existing AI reason facade");
+
+assertIncludes(
+  webAssistedChatPlanner,
+  'import(/* @vite-ignore */ "./web-search-provider")',
+  "Web search provider is loaded only when web search is executed"
+);
+assertNotIncludes(
+  webAssistedChatPlanner,
+  'import { runWebSearchWithResponses } from "./web-search-provider"',
+  "Web search provider must not be a top-level desktop bundle dependency"
+);
+
+console.log("Tauri Workflow Agent run adapter verification passed.");

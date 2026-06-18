@@ -43,7 +43,7 @@ import {
   deriveAgentChatSessionTitle,
   type AgentChatSession,
 } from "@/lib/workflow-agent/agent-chat-sessions";
-import { requestWorkflowAgentRun } from "./workflow-agent-run-client";
+import { requestWorkflowAgentRun } from "@/components/workflow/agent/workflow-agent-run-client";
 import { syncNodeReferencesWithEdges } from "../workflow-reference-sync";
 import type {
   AgentMessage,
