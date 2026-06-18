@@ -28,6 +28,7 @@ const visualBriefTaskIntentSchema = z.enum([
 const visualBriefTaskStatusSchema = z.enum(["scheduled", "running", "completed", "failed"]);
 const agentImageGenerationSettingsSchema = z.object({
   model: z.string().trim().min(1).max(120).optional(),
+  providerId: z.string().trim().min(1).max(120).optional(),
   aspectRatio: z.enum(["auto", "1:1", "3:4", "4:3", "2:3", "3:2", "4:5", "5:4", "16:9", "9:16", "21:9", "9:21"]).optional(),
   quality: z.enum(["low", "medium", "high"]).optional(),
   resolution: z.enum(["1k", "2k", "4k"]).optional(),

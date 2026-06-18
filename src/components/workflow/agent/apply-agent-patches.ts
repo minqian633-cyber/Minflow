@@ -41,6 +41,7 @@ function applyImageGenerationSettings(
   return {
     ...params,
     ...(typeof settings.model === "string" && settings.model.trim() ? { model: settings.model.trim() } : {}),
+    ...(typeof settings.providerId === "string" && settings.providerId.trim() ? { providerId: settings.providerId.trim() } : {}),
     ...(typeof settings.aspectRatio === "string" && settings.aspectRatio.includes(":") ? { aspectRatio: settings.aspectRatio } : {}),
     ...(settings.quality && supportedImageQualities.includes(settings.quality) ? { quality: settings.quality } : {}),
     ...(settings.resolution && supportedImageResolutions.includes(settings.resolution) ? { resolution: settings.resolution } : {}),

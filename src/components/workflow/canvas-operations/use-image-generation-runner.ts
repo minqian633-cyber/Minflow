@@ -346,7 +346,22 @@ export function useImageGenerationRunner({
         clearHistoryListCache();
         if (activeModal === "history") void refreshHistory({ force: true });
 
-        const currentSnapshot = getCurrentCanvasSnapshot();
+        const liveCurrentSnapshot = getCurrentCanvasSnapshot();
+        const currentSnapshot =
+          usedOptionsNodes &&
+          !liveCurrentSnapshot.nodes.some((currentNode) => currentNode.id === generationTargetNode.id)
+            ? createCanvasSnapshotRef.current(
+                contextNodes,
+                liveCurrentSnapshot.edges,
+                {
+                  selectedNodeId: generationTargetNode.id,
+                  selectedNodeIds: [generationTargetNode.id],
+                  selectedEdgeIds: [],
+                },
+                liveCurrentSnapshot.canvasGroups,
+                liveCurrentSnapshot.canvasAssetRefs
+              )
+            : liveCurrentSnapshot;
         const { operation } = buildImageGenerationCommandSuccessOperation({
           beforeSnapshot: generationBeforeSnapshot,
           currentSnapshot,

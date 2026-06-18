@@ -89,16 +89,6 @@ function formatCategory(value: unknown) {
   return "Social Media";
 }
 
-function stripProviderFromImageSettings(settings: AgentImageGenerationSettings): AgentImageGenerationSettings {
-  return {
-    model: settings.model,
-    aspectRatio: settings.aspectRatio,
-    quality: settings.quality,
-    resolution: settings.resolution,
-    multiplier: settings.multiplier,
-  };
-}
-
 function normalizeImplicitImageReferenceIntent(text: string) {
   return text
     .toLowerCase()
@@ -245,19 +235,20 @@ export default function AgentComposer({
     [selectedSkillCategory, skills]
   );
   const isCodexEngine = engine === "codex";
+  const useApiImageModelOptions = apiModelOptions.loaded && apiModelOptions.imageModels.length > 0;
   const imageModelOptions = useMemo(
-    () => (isCodexEngine ? apiModelOptions.imageModels : fallbackAgentImageModelOptions),
-    [apiModelOptions.imageModels, isCodexEngine]
+    () => (useApiImageModelOptions ? apiModelOptions.imageModels : fallbackAgentImageModelOptions),
+    [apiModelOptions.imageModels, useApiImageModelOptions]
   );
   const rawSelectedImageModelKey = getAgentImageSettingsModelKey(imageGenerationSettings);
   const exactSelectedImageModelOption = imageModelOptions.find((option) => getAgentImageModelOptionKey(option) === rawSelectedImageModelKey);
   const selectedImageModelOption =
     exactSelectedImageModelOption ??
-    (isCodexEngine && apiModelOptions.loaded
+    (useApiImageModelOptions
       ? imageModelOptions[0]
       : imageModelOptions.find((option) => option.model === imageGenerationSettings.model));
   const effectiveImageGenerationSettings =
-    selectedImageModelOption && isCodexEngine && apiModelOptions.loaded && !exactSelectedImageModelOption
+    selectedImageModelOption && useApiImageModelOptions && !exactSelectedImageModelOption
       ? {
           ...imageGenerationSettings,
           model: selectedImageModelOption.model,
@@ -347,9 +338,7 @@ export default function AgentComposer({
     const submitPromise = onSubmit(displayMessage, {
       requestMessage,
       attachments,
-      imageGenerationSettings: isCodexEngine
-        ? effectiveImageGenerationSettings
-        : stripProviderFromImageSettings(effectiveImageGenerationSettings),
+      imageGenerationSettings: effectiveImageGenerationSettings,
       ...(isCodexEngine ? { apiImageModeEnabled: codexApiImageModeEnabled } : { webSearchEnabled }),
     });
     onClearImageReferences?.();

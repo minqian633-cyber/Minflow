@@ -136,11 +136,42 @@ const apiSettings = {
   updatedAt: String(Date.now()),
 };
 
+const semanticTextToImagePlan = {
+  userGoalType: "image_result",
+  executionIntent: "text_to_image",
+  requiresCanvasExecution: true,
+  contextPolicy: {
+    useMessageImages: false,
+    useSelectedImage: false,
+    useCurrentImage: false,
+    usePreviousImageAnalysis: false,
+    usePreviousGeneratedImage: false,
+    ignoreAmbientImages: true,
+    reason: "Pure new image request without using ambient canvas images.",
+  },
+  assistantReply: "我会为你生成一张新图。",
+  intentSummary: "生成一张干净的产品渲染图。",
+  confidence: 0.96,
+  needsClarification: false,
+};
+
+const textToImagePlannerPlan = {
+  route: "text_to_image",
+  userIntentSummary: "Create a compact smoke-test product render.",
+  finalImagePrompt:
+    "A compact premium product render on a clean white background, crisp studio lighting, refined composition",
+  negativeConstraints: ["low quality", "blur"],
+  userVisibleSummary: "已整理为可执行的文生图提示词。",
+  confidence: 0.96,
+};
+
 const bridgeState = {
   commands: [] as Array<{ command: string; args?: unknown }>,
   document: createSmokeDocument(),
   projectWrites: [] as WorkflowDocument[],
   imageRequests: [] as JsonRecord[],
+  reasonInputs: [] as JsonRecord[],
+  activeImageRequests: 0,
   failNextImageRequest: false,
   storeUrlCalls: 0,
   storeBytesCalls: 0,
@@ -179,6 +210,13 @@ function readInput(args: unknown): JsonRecord {
   if (!args || typeof args !== "object") return {};
   const input = (args as JsonRecord).input;
   return input && typeof input === "object" && !Array.isArray(input) ? (input as JsonRecord) : {};
+}
+
+function getReasoningMessagesText(input: JsonRecord) {
+  return JSON.stringify({
+    prompt: input.prompt,
+    messages: input.messages,
+  });
 }
 
 function responseJson(value: unknown, status = 200) {
@@ -223,6 +261,10 @@ if (typeof window !== "undefined") {
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const rawUrl = input instanceof Request ? input.url : String(input);
     const url = new URL(rawUrl, window.location.href);
+
+    if (url.pathname === "/api/workflow-agent/run") {
+      throw new Error("Desktop Agent run must use the Tauri workflow-agent client, not fetch: " + rawUrl);
+    }
 
     if (url.pathname.endsWith("/agent-chat")) {
       throw new Error("Desktop agent chat must use Tauri commands, not fetch: " + rawUrl);
@@ -414,33 +456,57 @@ export async function invoke(command: string, args?: unknown) {
     }));
   }
 
+  if (command === "run_desktop_ai_reason") {
+    const input = readInput(args);
+    bridgeState.reasonInputs.push(clone(input));
+    const messagesText = getReasoningMessagesText(input);
+
+    if (messagesText.includes("semantic agent turn brain")) {
+      const content = JSON.stringify(semanticTextToImagePlan);
+      return { ok: true, text: content, content, source: "mock" };
+    }
+
+    if (messagesText.includes("Canvas Text-to-Image Planner")) {
+      const content = JSON.stringify(textToImagePlannerPlan);
+      return { ok: true, text: content, content, source: "mock" };
+    }
+
+    throw new Error("Unexpected desktop reasoning request in workflow UI smoke: " + messagesText.slice(0, 500));
+  }
+
   if (command === "run_desktop_ai_image") {
     const input = readInput(args);
     bridgeState.imageRequests.push(clone(input));
-    await new Promise((resolve) => window.setTimeout(resolve, 900));
-    if (bridgeState.failNextImageRequest) {
-      bridgeState.failNextImageRequest = false;
-      return {
-        ok: false,
-        error: "mock-openai-error",
-      };
-    }
+    bridgeState.activeImageRequests += 1;
+    try {
+      await new Promise((resolve) => window.setTimeout(resolve, 900));
+      if (bridgeState.failNextImageRequest) {
+        bridgeState.failNextImageRequest = false;
+        return {
+          ok: false,
+          error: "mock-openai-error",
+        };
+      }
 
-    return {
-      ok: true,
-      images: [
-        {
-          url: TINY_PNG_DATA_URL,
-        },
-      ],
-    };
+      return {
+        ok: true,
+        images: [
+          {
+            url: TINY_PNG_DATA_URL,
+          },
+        ],
+      };
+    } finally {
+      bridgeState.activeImageRequests = Math.max(0, bridgeState.activeImageRequests - 1);
+    }
   }
 
   if (command === "store_desktop_asset_media_from_url") {
     bridgeState.storeUrlCalls += 1;
+    const suffix = bridgeState.storeUrlCalls === 1 ? "" : "-" + bridgeState.storeUrlCalls;
     return {
       filePath: "C:\\\\MinflowSmoke\\\\media\\\\generated.png",
-      mediaRef: "assets/originals/ui-smoke-generated.png",
+      mediaRef: "assets/originals/ui-smoke-generated" + suffix + ".png",
       mimeType: "image/png",
       sizeBytes: 68,
     };
@@ -479,6 +545,18 @@ const htmlSource = `<!doctype html>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Minflow Tauri Workflow UI Smoke</title>
+    <script>
+      window.addEventListener(
+        "error",
+        function (event) {
+          if (String(event.message || "").includes("ResizeObserver loop completed with undelivered notifications")) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+        },
+        true
+      );
+    </script>
   </head>
   <body>
     <div id="root"></div>
@@ -525,6 +603,15 @@ async function countAnimationFrames(page, durationMs) {
   }, durationMs);
 }
 
+async function ensureAgentPanelOpen(page) {
+  const panel = page.locator(".mf-agent-panel").first();
+  if ((await panel.count()) === 0) {
+    await page.locator('button[aria-label="打开 Workflow Agent"]').click();
+  }
+  await panel.waitFor({ state: "visible", timeout: 30_000 });
+  return panel;
+}
+
 await prepareProbeFiles();
 
 const { chromium } = await loadPlaywright();
@@ -534,10 +621,20 @@ const server = await createServer({
   logLevel: "error",
   plugins: [react()],
   resolve: {
-    alias: {
-      "@": path.join(repoRoot, "src"),
-      "@tauri-apps/api/core": mockPath,
-    },
+    alias: [
+      {
+        find: "@tauri-apps/api/core",
+        replacement: mockPath,
+      },
+      {
+        find: "@/components/workflow/agent/workflow-agent-run-client",
+        replacement: path.join(repoRoot, "src-tauri-ui", "src", "workflow-agent-run-client.desktop.ts"),
+      },
+      {
+        find: "@",
+        replacement: path.join(repoRoot, "src"),
+      },
+    ],
   },
   server: {
     host: "127.0.0.1",
@@ -560,10 +657,12 @@ page.on("console", (message) => {
   if (message.type() === "error" || message.type() === "warning") {
     const text = message.text();
     if (text.includes("mock-openai-error")) return;
+    if (text.includes("ResizeObserver loop completed with undelivered notifications")) return;
     consoleMessages.push(`${message.type()}: ${text}`.slice(0, 700));
   }
 });
 page.on("pageerror", (error) => {
+  if (error.message.includes("ResizeObserver loop completed with undelivered notifications")) return;
   pageErrors.push(error.message.slice(0, 700));
 });
 
@@ -641,6 +740,87 @@ try {
   assert(failureState.imageRequests.length === 2, "Workflow UI smoke should call the desktop image bridge for the failure case.");
   assert(failureState.storeUrlCalls === 1, "Failed generation should not store a new generated image.");
   assert(failureState.storeBytesCalls === 0, "Failed generation should not use the old desktop IPC byte path.");
+
+  const dataImageCountBeforeAgent = await page.locator('.react-flow__node img[src^="data:image/png"]').count();
+  const agentPanel = await ensureAgentPanelOpen(page);
+  await page.waitForFunction(
+    () => document.querySelector(".mf-agent-panel .mf-agent-image-model")?.textContent?.includes("gpt-image-2-2k"),
+    null,
+    { timeout: 30_000 }
+  );
+  const agentTextarea = agentPanel.locator("textarea").last();
+  await agentPanel.locator(".mf-agent-composer button").nth(1).click();
+  await page.locator(".mf-agent-image-settings-popover").waitFor({ state: "visible", timeout: 10_000 });
+  await page.locator(".mf-agent-image-settings-popover button").filter({ hasText: "2K" }).click();
+  const expectedAgentImageRequestCount = failureState.imageRequests.length + 1;
+  const expectedAgentReasoningRequestCount = failureState.reasonInputs.length + 2;
+  await agentTextarea.fill("Generate a compact smoke-test product render with crisp studio lighting.");
+  await agentTextarea.press("Enter");
+
+  await page.waitForFunction(
+    (expected) => {
+      const state = window.__MINFLOW_TAURI_WORKFLOW_UI_SMOKE__?.getState?.();
+      return (
+        state?.reasonInputs?.length >= expected.reasoningRequestCount &&
+        state?.imageRequests?.length >= expected.imageRequestCount
+      );
+    },
+    {
+      reasoningRequestCount: expectedAgentReasoningRequestCount,
+      imageRequestCount: expectedAgentImageRequestCount,
+    },
+    { timeout: 30_000 }
+  );
+  await page.waitForFunction(() => window.__MINFLOW_TAURI_WORKFLOW_UI_SMOKE__?.getState?.().activeImageRequests > 0, null, {
+    timeout: 10_000,
+  });
+  const framesDuringAgentGeneration = await countAnimationFrames(page, 500);
+  assert(
+    framesDuringAgentGeneration >= 6,
+    `Canvas browser thread should stay responsive during Agent-triggered generation, frames=${framesDuringAgentGeneration}.`
+  );
+
+  await page.waitForFunction(
+    (previousCount) =>
+      document.querySelectorAll('.react-flow__node img[src^="data:image/png"]').length > previousCount,
+    dataImageCountBeforeAgent,
+    { timeout: 30_000 }
+  );
+  await page.waitForFunction(() => window.__MINFLOW_TAURI_WORKFLOW_UI_SMOKE__?.getState?.().activeImageRequests === 0, null, {
+    timeout: 30_000,
+  });
+  await page.waitForFunction(
+    () =>
+      window.__MINFLOW_TAURI_WORKFLOW_UI_SMOKE__?.getState?.().projectWrites?.some((document) =>
+        JSON.stringify(document).includes("assets/originals/ui-smoke-generated-2.png")
+      ),
+    null,
+    { timeout: 30_000 }
+  );
+
+  const agentState = await readProbeState(page);
+  const agentReasoningText = JSON.stringify(agentState.reasonInputs);
+  const agentImageRequest = agentState.imageRequests[agentState.imageRequests.length - 1];
+  const agentLastWrite = agentState.projectWrites[agentState.projectWrites.length - 1];
+  const serializedAgentLastWrite = JSON.stringify(agentLastWrite);
+  assert(agentState.imageRequests.length === 3, "Agent UI smoke should call the desktop image bridge after Agent submission.");
+  assert(agentReasoningText.includes("semantic agent turn brain"), "Agent UI smoke should call the semantic turn brain through desktop reasoning.");
+  assert(agentReasoningText.includes("Canvas Text-to-Image Planner"), "Agent UI smoke should call the text-to-image planner through desktop reasoning.");
+  assert(
+    typeof agentImageRequest.prompt === "string" && agentImageRequest.prompt.includes("compact premium product render"),
+    "Agent-triggered image request should use the text-to-image planner final prompt."
+  );
+  assert(agentImageRequest.model === "gpt-image-2-2k", "Agent-triggered image request should keep the selected image model.");
+  assert(agentImageRequest.providerId === "newapi", "Agent-triggered image request should keep the provider id.");
+  assert(agentImageRequest.resolution === "2k", "Agent-triggered image request should keep the 2K resolution setting.");
+  assert(agentState.storeUrlCalls === 2, "Agent-triggered generated image should be stored through the desktop asset command.");
+  assert(agentState.historyStore.history.length >= 2, "Agent-triggered image generation should write desktop history entries.");
+  assert(agentState.agentChatWrites.length >= 1, "Agent-triggered generation should persist desktop Agent chat.");
+  assert(
+    serializedAgentLastWrite.includes("assets/originals/ui-smoke-generated-2.png"),
+    "Saved project should persist the Agent-generated mediaRef."
+  );
+  assert(!serializedAgentLastWrite.includes("data:image/png;base64"), "Saved project should not persist Agent transient data URLs.");
   assert(pageErrors.length === 0, `Page errors during workflow UI smoke:\\n${pageErrors.join("\\n")}`);
 
   console.log(
@@ -650,8 +830,11 @@ try {
       `  font=${fontFamily}`,
       `  framesDuringGeneration=${framesDuringGeneration}`,
       `  framesDuringFailure=${framesDuringFailure}`,
-      `  projectWrites=${failureState.projectWrites.length}`,
-      `  historyItems=${failureState.historyStore.history.length}`,
+      `  framesDuringAgentGeneration=${framesDuringAgentGeneration}`,
+      `  reasoningCalls=${agentState.reasonInputs.length}`,
+      `  imageRequests=${agentState.imageRequests.length}`,
+      `  projectWrites=${agentState.projectWrites.length}`,
+      `  historyItems=${agentState.historyStore.history.length}`,
     ].join("\n")
   );
   if (consoleMessages.length > 0) {
