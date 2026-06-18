@@ -119,7 +119,9 @@ fn main() {
             api_settings::read_desktop_api_settings,
             api_settings::write_desktop_api_settings,
             api_settings::ensure_desktop_api_settings_file,
-            api_provider_models::fetch_desktop_provider_models
+            api_provider_models::fetch_desktop_provider_models,
+            api_provider_models::test_desktop_provider_connection,
+            api_provider_models::probe_desktop_provider_protocol
         ])
         .run(tauri::generate_context!())
         .expect("error while running Minflow Tauri spike");

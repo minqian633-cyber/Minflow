@@ -107,10 +107,15 @@ export async function verifyProviderForWorkspace(input: {
   credential: unknown;
 }): Promise<ProviderVerifyPayload> {
   if (canUseDesktopApiSettingsBridge()) {
-    return {
-      ok: false,
-      message: "桌面版平台验证还在 P2 迁移中；当前 P1A 只负责 API 设置读取和保存。",
-    };
+    const invoke = await getTauriInvoke();
+    const command = input.path === "probe-async" ? "probe_desktop_provider_protocol" : "test_desktop_provider_connection";
+    return invoke<ProviderVerifyPayload>(command, {
+      input: {
+        providerId: input.providerId,
+        provider: input.provider,
+        credential: input.credential,
+      },
+    });
   }
 
   const response = await fetch(`/api/api-settings/providers/${input.path}`, {

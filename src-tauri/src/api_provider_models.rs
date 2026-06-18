@@ -39,6 +39,26 @@ pub struct DesktopProviderModelsResult {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct DesktopProviderVerifyResult {
+    pub ok: bool,
+    pub status: u16,
+    pub protocol: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_count: Option<usize>,
+    #[serde(rename = "image_models", skip_serializing_if = "Option::is_none")]
+    pub image_models: Option<Vec<String>>,
+    #[serde(rename = "chat_models", skip_serializing_if = "Option::is_none")]
+    pub chat_models: Option<Vec<String>>,
+    #[serde(rename = "video_models", skip_serializing_if = "Option::is_none")]
+    pub video_models: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub all: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Default)]
 struct ProviderCredential {
     api_key: String,
@@ -292,6 +312,46 @@ fn error_result(protocol: &str, status: u16, message: &str) -> DesktopProviderMo
     )
 }
 
+fn verify_result(
+    ok: bool,
+    status: u16,
+    protocol: &str,
+    message: String,
+) -> DesktopProviderVerifyResult {
+    DesktopProviderVerifyResult {
+        ok,
+        status,
+        protocol: protocol.to_string(),
+        message: message.clone(),
+        model_count: None,
+        image_models: None,
+        chat_models: None,
+        video_models: None,
+        all: None,
+        error: if ok { None } else { Some(message) },
+    }
+}
+
+fn verify_result_from_models(result: DesktopProviderModelsResult) -> DesktopProviderVerifyResult {
+    let message = if result.ok {
+        format!("地址验证通过，找到 {} 个模型。", result.total)
+    } else {
+        result.message.clone()
+    };
+    DesktopProviderVerifyResult {
+        ok: result.ok,
+        status: result.status,
+        protocol: result.protocol,
+        message: message.clone(),
+        model_count: Some(result.total),
+        image_models: Some(result.image_models),
+        chat_models: Some(result.chat_models),
+        video_models: Some(result.video_models),
+        all: Some(result.all),
+        error: if result.ok { None } else { Some(message) },
+    }
+}
+
 fn provider_id_for_input(input: &DesktopProviderModelsInput) -> String {
     let from_input = input.provider_id.trim();
     if !from_input.is_empty() {
@@ -531,11 +591,125 @@ fn fetch_provider_models(input: DesktopProviderModelsInput) -> DesktopProviderMo
     )
 }
 
+fn probe_provider_protocol(input: DesktopProviderModelsInput) -> DesktopProviderVerifyResult {
+    let provider_id = provider_id_for_input(&input);
+    let protocol = safe_protocol(input.provider.get("protocol"));
+
+    if protocol != "apimart" {
+        let result = fetch_provider_models(input);
+        if result.ok {
+            return verify_result(
+                true,
+                result.status,
+                &result.protocol,
+                format!("{} 协议可用。", result.protocol.to_uppercase()),
+            );
+        }
+        return verify_result(false, result.status, &result.protocol, result.message);
+    }
+
+    if provider_id.is_empty() {
+        return verify_result(false, 400, protocol, "缺少 API 平台。".to_string());
+    }
+
+    let base_url = normalize_base_url(&text_field(input.provider.get("baseUrl")));
+    let credential = match resolve_provider_credential(&provider_id, &input.credential) {
+        Ok(credential) => credential,
+        Err(_) => {
+            return verify_result(
+                false,
+                400,
+                protocol,
+                "读取已保存 API 设置失败。".to_string(),
+            )
+        }
+    };
+    let api_key = provider_request_api_key(&provider_id, &credential);
+    if base_url.is_empty() || api_key.is_empty() {
+        return verify_result(
+            false,
+            400,
+            protocol,
+            "请先填写请求地址并保存 API Key。".to_string(),
+        );
+    }
+
+    let tasks_base = if base_url.ends_with("/v1") {
+        base_url
+    } else {
+        format!("{base_url}/v1")
+    };
+    let client = match reqwest::blocking::Client::builder()
+        .timeout(Duration::from_millis(PROVIDER_REQUEST_TIMEOUT_MS))
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => {
+            return verify_result(
+                false,
+                400,
+                protocol,
+                "桌面端网络客户端初始化失败。".to_string(),
+            )
+        }
+    };
+
+    let response = match client
+        .get(format!(
+            "{tasks_base}/tasks/healthcheck_probe_do_not_submit"
+        ))
+        .header(reqwest::header::ACCEPT, "application/json")
+        .header(reqwest::header::AUTHORIZATION, bearer_auth_value(&api_key))
+        .send()
+    {
+        Ok(response) => response,
+        Err(_) => {
+            return verify_result(
+                false,
+                400,
+                protocol,
+                "未检测到 APIMart 异步任务端点。".to_string(),
+            )
+        }
+    };
+    let status = response.status().as_u16();
+
+    if status == 400 {
+        return verify_result(
+            true,
+            status,
+            protocol,
+            "APIMart 异步任务端点可用。".to_string(),
+        );
+    }
+
+    verify_result(
+        false,
+        status,
+        protocol,
+        "未检测到 APIMart 异步任务端点。".to_string(),
+    )
+}
+
 #[tauri::command]
 pub fn fetch_desktop_provider_models(
     input: DesktopProviderModelsInput,
 ) -> Result<DesktopProviderModelsResult, String> {
     Ok(fetch_provider_models(input))
+}
+
+#[tauri::command]
+pub fn test_desktop_provider_connection(
+    input: DesktopProviderModelsInput,
+) -> Result<DesktopProviderVerifyResult, String> {
+    Ok(verify_result_from_models(fetch_provider_models(input)))
+}
+
+#[tauri::command]
+pub fn probe_desktop_provider_protocol(
+    input: DesktopProviderModelsInput,
+) -> Result<DesktopProviderVerifyResult, String> {
+    Ok(probe_provider_protocol(input))
 }
 
 #[cfg(test)]
@@ -609,7 +783,7 @@ mod tests {
         })
     }
 
-    fn spawn_model_server(body: &'static str) -> (String, thread::JoinHandle<String>) {
+    fn spawn_server(status: u16, body: &'static str) -> (String, thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind local model server");
         let address = listener.local_addr().expect("local server address");
         let handle = thread::spawn(move || {
@@ -618,7 +792,7 @@ mod tests {
             let size = stream.read(&mut buffer).expect("read model request");
             let request = String::from_utf8_lossy(&buffer[..size]).to_string();
             let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(),
                 body
             );
@@ -628,6 +802,10 @@ mod tests {
             request
         });
         (format!("http://{address}"), handle)
+    }
+
+    fn spawn_model_server(body: &'static str) -> (String, thread::JoinHandle<String>) {
+        spawn_server(200, body)
     }
 
     #[test]
@@ -705,5 +883,87 @@ mod tests {
         assert_eq!(result.protocol, "jimeng");
         assert!(result.image_models.contains(&"5.0".to_string()));
         assert!(result.video_models.contains(&"seedance2.0_vip".to_string()));
+    }
+
+    #[test]
+    fn provider_connection_test_reports_model_count_without_leaking_key() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated APPDATA mutation");
+        let _env = EnvGuard::new("connection-test");
+        let settings_path = settings_file_path().expect("settings path");
+        storage::write_json_file(
+            &settings_path,
+            &json!({
+                "providerCredentials": {
+                    "custom-provider-1": {
+                        "apiKey": "connection-secret",
+                        "walletApiKey": "",
+                        "accessKeyId": "",
+                        "secretAccessKey": ""
+                    }
+                }
+            }),
+        )
+        .expect("write saved provider credential");
+        let (base_url, handle) =
+            spawn_model_server(r#"{"data":[{"id":"gpt-5.4"},{"id":"qwen-image-plus"}]}"#);
+
+        let result = test_desktop_provider_connection(DesktopProviderModelsInput {
+            provider_id: "custom-provider-1".to_string(),
+            provider: provider_fixture(base_url, "openai"),
+            credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),
+        })
+        .expect("test provider connection");
+        let request = handle.join().expect("join model server");
+
+        assert!(result.ok);
+        assert_eq!(result.model_count, Some(2));
+        assert!(result.message.contains("2"));
+        assert!(request
+            .to_lowercase()
+            .contains("authorization: bearer connection-secret"));
+        assert!(!serde_json::to_string(&result)
+            .expect("serialize result")
+            .contains("connection-secret"));
+    }
+
+    #[test]
+    fn apimart_probe_uses_healthcheck_endpoint() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated APPDATA mutation");
+        let _env = EnvGuard::new("apimart-probe");
+        let settings_path = settings_file_path().expect("settings path");
+        storage::write_json_file(
+            &settings_path,
+            &json!({
+                "providerCredentials": {
+                    "custom-provider-1": {
+                        "apiKey": "apimart-secret",
+                        "walletApiKey": "",
+                        "accessKeyId": "",
+                        "secretAccessKey": ""
+                    }
+                }
+            }),
+        )
+        .expect("write saved provider credential");
+        let (base_url, handle) = spawn_server(400, r#"{"error":"expected probe"}"#);
+
+        let result = probe_desktop_provider_protocol(DesktopProviderModelsInput {
+            provider_id: "custom-provider-1".to_string(),
+            provider: provider_fixture(base_url, "apimart"),
+            credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),
+        })
+        .expect("probe provider protocol");
+        let request = handle.join().expect("join probe server");
+
+        assert!(result.ok);
+        assert_eq!(result.protocol, "apimart");
+        assert_eq!(result.status, 400);
+        assert!(request.contains("GET /v1/tasks/healthcheck_probe_do_not_submit HTTP/1.1"));
+        assert!(request
+            .to_lowercase()
+            .contains("authorization: bearer apimart-secret"));
+        assert!(!serde_json::to_string(&result)
+            .expect("serialize result")
+            .contains("apimart-secret"));
     }
 }

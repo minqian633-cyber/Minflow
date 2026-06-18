@@ -45,6 +45,8 @@ assertNotIncludes(apiSettingsClientSource, "import { invoke } from \"@tauri-apps
 assertIncludes(apiSettingsClientSource, "\"read_desktop_api_settings\"", "desktop API settings read command");
 assertIncludes(apiSettingsClientSource, "\"write_desktop_api_settings\"", "desktop API settings write command");
 assertIncludes(apiSettingsClientSource, "\"fetch_desktop_provider_models\"", "desktop provider model fetch command");
+assertIncludes(apiSettingsClientSource, "\"test_desktop_provider_connection\"", "desktop provider connection test command");
+assertIncludes(apiSettingsClientSource, "\"probe_desktop_provider_protocol\"", "desktop provider protocol probe command");
 assertIncludes(apiSettingsClientSource, "fetch(\"/api/api-settings\"", "web API settings fetch fallback");
 assertIncludes(apiSettingsClientSource, "fetch(\"/api/api-settings/test\"", "web API settings test fallback");
 assertIncludes(apiSettingsClientSource, "P2", "desktop-only provider/test placeholders are explicit");
@@ -71,5 +73,7 @@ assertIncludes(tauriApiSettingsSource, "write_desktop_api_settings", "Tauri API 
 assertIncludes(tauriMainSource, "api_settings::read_desktop_api_settings", "Tauri API settings read command registered");
 assertIncludes(tauriMainSource, "api_settings::write_desktop_api_settings", "Tauri API settings write command registered");
 assertIncludes(tauriMainSource, "api_provider_models::fetch_desktop_provider_models", "Tauri provider model fetch command registered");
+assertIncludes(tauriMainSource, "api_provider_models::test_desktop_provider_connection", "Tauri provider connection test command registered");
+assertIncludes(tauriMainSource, "api_provider_models::probe_desktop_provider_protocol", "Tauri provider protocol probe command registered");
 
 console.log("Tauri API settings adapter verification passed.");

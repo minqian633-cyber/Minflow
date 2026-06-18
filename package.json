@@ -45,6 +45,8 @@
     "verify:tauri-api-settings-ui": "node scripts/verify-tauri-api-settings-ui-probe.mjs",
     "verify:tauri-provider-models": "node scripts/verify-tauri-provider-models-adapter.mjs",
     "verify:tauri-provider-models-runtime": "cargo test --manifest-path src-tauri/Cargo.toml api_provider_models::tests -- --test-threads=1",
+    "verify:tauri-provider-verify": "node scripts/verify-tauri-provider-verify-adapter.mjs",
+    "verify:tauri-provider-verify-runtime": "cargo test --manifest-path src-tauri/Cargo.toml api_provider_models::tests -- --test-threads=1",
     "verify:tauri-navigation": "node scripts/verify-tauri-navigation-adapter.mjs",
     "verify:tauri-project-home": "node scripts/verify-tauri-project-home-probe.mjs",
     "verify:tauri-workflow-canvas": "node scripts/verify-tauri-workflow-canvas-probe.mjs",
