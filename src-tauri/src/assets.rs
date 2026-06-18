@@ -136,7 +136,12 @@ fn file_extension(file_name: &str) -> Option<String> {
     Path::new(file_name)
         .extension()
         .and_then(|extension| extension.to_str())
-        .map(|extension| extension.trim().trim_start_matches('.').to_ascii_lowercase())
+        .map(|extension| {
+            extension
+                .trim()
+                .trim_start_matches('.')
+                .to_ascii_lowercase()
+        })
         .filter(|extension| image_mime_for_extension(extension).is_some())
 }
 
@@ -144,7 +149,12 @@ fn media_file_extension(file_name: &str) -> Option<String> {
     Path::new(file_name)
         .extension()
         .and_then(|extension| extension.to_str())
-        .map(|extension| extension.trim().trim_start_matches('.').to_ascii_lowercase())
+        .map(|extension| {
+            extension
+                .trim()
+                .trim_start_matches('.')
+                .to_ascii_lowercase()
+        })
         .filter(|extension| {
             !extension.is_empty()
                 && extension.len() <= 12
@@ -306,7 +316,11 @@ fn contains_base64_data(value: &Value) -> bool {
     }
 }
 
-fn write_store_array(file_name: &str, items: Vec<Value>, reject_base64: bool) -> Result<(), String> {
+fn write_store_array(
+    file_name: &str,
+    items: Vec<Value>,
+    reject_base64: bool,
+) -> Result<(), String> {
     let value = Value::Array(items);
     if reject_base64 && contains_base64_data(&value) {
         return Err(format!("{file_name} contains embedded base64/data URLs."));
