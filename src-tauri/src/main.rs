@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod api_provider_models;
 mod api_settings;
 mod assets;
 mod projects;
@@ -117,7 +118,8 @@ fn main() {
             api_settings::read_desktop_api_settings_status,
             api_settings::read_desktop_api_settings,
             api_settings::write_desktop_api_settings,
-            api_settings::ensure_desktop_api_settings_file
+            api_settings::ensure_desktop_api_settings_file,
+            api_provider_models::fetch_desktop_provider_models
         ])
         .run(tauri::generate_context!())
         .expect("error while running Minflow Tauri spike");

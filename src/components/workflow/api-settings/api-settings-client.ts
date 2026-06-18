@@ -21,6 +21,18 @@ type ProviderVerifyPayload = {
   error?: unknown;
 };
 
+type ProviderModelsPayload = {
+  ok?: unknown;
+  status?: unknown;
+  protocol?: unknown;
+  image_models?: unknown;
+  chat_models?: unknown;
+  video_models?: unknown;
+  all?: unknown;
+  message?: unknown;
+  error?: unknown;
+};
+
 export function canUseDesktopApiSettingsBridge() {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -124,18 +136,17 @@ export async function fetchProviderModelsForWorkspace(input: {
   providerId: string;
   provider: unknown;
   credential: unknown;
-}): Promise<{
-  image_models?: unknown;
-  chat_models?: unknown;
-  video_models?: unknown;
-  all?: unknown;
-  message?: unknown;
-  error?: unknown;
-}> {
+}): Promise<ProviderModelsPayload> {
   if (canUseDesktopApiSettingsBridge()) {
-    return {
-      error: "桌面版模型拉取还在 P2 迁移中；当前 P1A 只负责 API 设置读取和保存。",
-    };
+    const invoke = await getTauriInvoke();
+    const payload = await invoke<ProviderModelsPayload>("fetch_desktop_provider_models", { input });
+    if (payload.ok === false && typeof payload.error !== "string") {
+      return {
+        ...payload,
+        error: typeof payload.message === "string" ? payload.message : "拉取模型失败。",
+      };
+    }
+    return payload;
   }
 
   const response = await fetch("/api/api-settings/providers/fetch-models", {
@@ -148,14 +159,7 @@ export async function fetchProviderModelsForWorkspace(input: {
       credential: input.credential,
     }),
   });
-  const payload = (await response.json().catch(() => ({}))) as {
-    image_models?: unknown;
-    chat_models?: unknown;
-    video_models?: unknown;
-    all?: unknown;
-    message?: unknown;
-    error?: unknown;
-  };
+  const payload = (await response.json().catch(() => ({}))) as ProviderModelsPayload;
 
   if (!response.ok) {
     return {
