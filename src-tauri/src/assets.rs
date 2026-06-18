@@ -9,6 +9,7 @@ use std::time::Duration;
 
 const MAX_DESKTOP_IMAGE_SOURCE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_DESKTOP_ASSET_MEDIA_BYTES: usize = 256 * 1024 * 1024;
+const MAX_DESKTOP_MEDIA_REF_READ_BYTES: usize = 64 * 1024 * 1024;
 const DESKTOP_IMAGE_URL_FETCH_TIMEOUT_MS: u64 = 120_000;
 const ORIGINALS_DIR_NAME: &str = "originals";
 const ASSET_HISTORY_DIR_NAME: &str = "asset-history";
@@ -69,11 +70,26 @@ pub struct ResolveDesktopMediaRefsInput {
     pub media_refs: Vec<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadDesktopMediaRefInput {
+    pub media_ref: String,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopResolvedMediaRef {
     pub media_ref: String,
     pub file_path: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopMediaRefFile {
+    pub media_ref: String,
+    pub bytes: Vec<u8>,
+    pub mime_type: String,
+    pub size_bytes: usize,
 }
 
 fn image_mime_for_extension(extension: &str) -> Option<&'static str> {
@@ -108,6 +124,13 @@ fn media_mime_for_extension(extension: &str) -> Option<&'static str> {
         "webp" => Some("image/webp"),
         _ => None,
     }
+}
+
+fn image_mime_for_path(path: &Path) -> Option<&'static str> {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.trim_start_matches('.').to_ascii_lowercase())
+        .and_then(|extension| image_mime_for_extension(&extension))
 }
 
 fn extension_for_mime_type(mime_type: &str) -> Option<&'static str> {
@@ -606,6 +629,45 @@ pub fn resolve_desktop_media_refs(
     Ok(resolved)
 }
 
+#[tauri::command]
+pub fn read_desktop_media_ref(
+    input: ReadDesktopMediaRefInput,
+) -> Result<Option<DesktopMediaRefFile>, String> {
+    let Some(media_ref) = normalize_media_ref(&input.media_ref) else {
+        return Ok(None);
+    };
+    let Some(path) = media_ref_path(&media_ref)? else {
+        return Ok(None);
+    };
+    let Some(mime_type) = image_mime_for_path(&path) else {
+        return Ok(None);
+    };
+
+    let metadata =
+        fs::metadata(&path).map_err(|err| format!("Unable to inspect desktop media ref: {err}"))?;
+    if !metadata.is_file() {
+        return Ok(None);
+    }
+    let size_bytes = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
+    if size_bytes > MAX_DESKTOP_MEDIA_REF_READ_BYTES {
+        return Err("Desktop media ref is too large to read.".to_string());
+    }
+
+    let bytes =
+        fs::read(&path).map_err(|err| format!("Unable to read desktop media ref: {err}"))?;
+    if bytes.len() > MAX_DESKTOP_MEDIA_REF_READ_BYTES {
+        return Err("Desktop media ref is too large to read.".to_string());
+    }
+    let size_bytes = bytes.len();
+
+    Ok(Some(DesktopMediaRefFile {
+        media_ref,
+        bytes,
+        mime_type: mime_type.to_string(),
+        size_bytes,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -723,6 +785,16 @@ mod tests {
         assert_eq!(resolved.len(), 1);
         assert_eq!(resolved[0].media_ref, stored.media_ref);
         assert_eq!(resolved[0].file_path, stored.file_path);
+
+        let read_back = read_desktop_media_ref(ReadDesktopMediaRefInput {
+            media_ref: stored.media_ref.clone(),
+        })
+        .expect("read stored media ref")
+        .expect("stored media ref should resolve to image bytes");
+        assert_eq!(read_back.media_ref, stored.media_ref);
+        assert_eq!(read_back.mime_type, "image/png");
+        assert_eq!(read_back.size_bytes, tiny_png_bytes().len());
+        assert_eq!(read_back.bytes, tiny_png_bytes());
     }
 
     #[test]

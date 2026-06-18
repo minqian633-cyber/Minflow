@@ -154,6 +154,11 @@ async function loadNodePath() {
   return import(/* @vite-ignore */ "node:path");
 }
 
+async function loadDesktopImageQuestionMedia() {
+  if (!isBrowserRuntime()) return null;
+  return import("./desktop-image-question-media");
+}
+
 function bytesToBase64(bytes: Uint8Array) {
   if (typeof Buffer !== "undefined") {
     return Buffer.from(bytes).toString("base64");
@@ -389,6 +394,42 @@ function pathnameFromImageQuestionUrl(value: string, requestOrigin?: string) {
   return null;
 }
 
+function mediaRefFromImageQuestionPathname(pathname: string, prefix: string) {
+  if (!pathname.startsWith(`${prefix}/`)) return null;
+  const rawRef = pathname.slice(prefix.length + 1);
+  const segments: string[] = [];
+
+  for (const rawSegment of rawRef.split("/")) {
+    let segment: string;
+    try {
+      segment = decodeURIComponent(rawSegment);
+    } catch {
+      return null;
+    }
+    if (!segment || segment === "." || segment === ".." || segment.includes("/") || segment.includes("\\") || segment.includes("\0")) {
+      return null;
+    }
+    segments.push(segment);
+  }
+
+  return segments.join("/");
+}
+
+async function readDesktopImageQuestionMedia(pathname: string, imageUrlKind: ImageQuestionImageUrlKind) {
+  const desktopMedia = await loadDesktopImageQuestionMedia();
+  if (!desktopMedia?.canUseDesktopImageQuestionMedia()) return null;
+
+  const ref =
+    imageUrlKind === "asset_media"
+      ? mediaRefFromImageQuestionPathname(pathname, "/api/asset-media")
+      : imageUrlKind === "history_media"
+        ? mediaRefFromImageQuestionPathname(pathname, "/api/history-media")
+        : null;
+  if (!ref) return null;
+
+  return desktopMedia.readDesktopImageQuestionMediaRef(ref);
+}
+
 function toProviderDataUrl(bytes: Uint8Array, contentType: string) {
   const normalizedContentType = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
   if (!normalizedContentType.startsWith("image/")) return null;
@@ -484,15 +525,23 @@ async function prepareLocalImageQuestionImageForReasoning(
     let dataUrl: string | null = null;
 
     if (image.imageUrlKind === "asset_media") {
-      const assetStore = await loadAssetMediaStore();
-      const ref = assetStore?.assetMediaUrlToRef(pathname);
-      const file = ref ? await assetStore?.readAssetMediaFile(ref) : null;
+      const file =
+        (await readDesktopImageQuestionMedia(pathname, image.imageUrlKind)) ??
+        (await (async () => {
+          const assetStore = await loadAssetMediaStore();
+          const ref = assetStore?.assetMediaUrlToRef(pathname);
+          return ref ? await assetStore?.readAssetMediaFile(ref) : null;
+        })());
       if (!file) throw new ImageQuestionTransportError("fetch_failed", diagnostics);
       dataUrl = toProviderDataUrl(file.bytes, file.contentType);
     } else if (image.imageUrlKind === "history_media") {
-      const historyStore = await loadHistoryMediaStore();
-      const ref = historyStore?.historyMediaUrlToRef(pathname);
-      const file = ref ? await historyStore?.readHistoryMediaFile(ref, { imageOnly: true }) : null;
+      const file =
+        (await readDesktopImageQuestionMedia(pathname, image.imageUrlKind)) ??
+        (await (async () => {
+          const historyStore = await loadHistoryMediaStore();
+          const ref = historyStore?.historyMediaUrlToRef(pathname);
+          return ref ? await historyStore?.readHistoryMediaFile(ref, { imageOnly: true }) : null;
+        })());
       if (!file) throw new ImageQuestionTransportError("fetch_failed", diagnostics);
       dataUrl = toProviderDataUrl(file.bytes, file.contentType);
     } else if (image.imageUrlKind === "minflow_assets") {
