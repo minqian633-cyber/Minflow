@@ -1,6 +1,7 @@
 import { useCallback, type Dispatch, type DragEvent, type MutableRefObject, type SetStateAction } from "react";
 import { assetService, historyService } from "../asset-history-service";
 import type { Asset, AssetCategory, AssetDragPayload, HistoryItem, MediaInsertPayload } from "../asset-history-types";
+import { canUseDesktopAssetStorage, saveDesktopImageToDownloads } from "../desktop-asset-storage";
 import type { WorkflowCanvasAssetRef } from "../workflow-types";
 import type { AssetPanelRefreshOptions } from "./use-assets-panel";
 import type { HistoryPanelRefreshOptions } from "./use-history-panel";
@@ -191,6 +192,28 @@ export function useCanvasAssetHistoryActions({
     const downloadableItems = historyItems.filter((item) => selected.has(item.id) && item.status === "success" && item.url);
     if (downloadableItems.length === 0) {
       showNotice("选中的历史里没有可下载结果。");
+      return;
+    }
+
+    if (canUseDesktopAssetStorage()) {
+      void (async () => {
+        let savedCount = 0;
+        for (const item of downloadableItems) {
+          try {
+            await saveDesktopImageToDownloads({
+              mediaRef: item.mediaRef,
+              imageUrl: item.url,
+              fileName: item.title,
+              mimeType: item.mimeType,
+            });
+            savedCount += 1;
+          } catch {
+            // Continue saving the rest of the selected history images.
+          }
+        }
+
+        showNotice(savedCount > 0 ? `已保存 ${savedCount} 个历史结果。` : "历史结果保存失败。");
+      })();
       return;
     }
 

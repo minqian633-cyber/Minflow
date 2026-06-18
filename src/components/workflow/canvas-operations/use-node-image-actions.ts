@@ -1,5 +1,6 @@
 import { useCallback, useEffect, type MutableRefObject } from "react";
 import type { CanvasSelectionSnapshot, CanvasSnapshot } from "../canvas-history";
+import { canUseDesktopAssetStorage, saveDesktopMediaToDownloads } from "../desktop-asset-storage";
 import { getWorkflowAsset, loadWorkflowAssetObjectUrl } from "../workflow-storage";
 import {
   NODE_IMAGE_DOWNLOAD_EVENT,
@@ -185,6 +186,16 @@ export function useNodeImageActions({
 
         if (!imageBlob || imageBlob.size === 0) {
           throw new Error("这个节点没有可下载的图片。");
+        }
+
+        if (canUseDesktopAssetStorage()) {
+          const payload = await saveDesktopMediaToDownloads({
+            blob: imageBlob,
+            fileName,
+            mimeType: imageBlob.type,
+          });
+          showNotice(`节点图片已保存到 ${payload.filePath}`);
+          return;
         }
 
         const formData = new FormData();

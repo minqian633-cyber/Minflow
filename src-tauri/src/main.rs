@@ -127,6 +127,7 @@ fn main() {
             assets::write_desktop_asset_history_store,
             assets::resolve_desktop_media_refs,
             assets::read_desktop_media_ref,
+            assets::save_desktop_media_to_downloads,
             api_settings::read_desktop_api_settings_status,
             api_settings::read_desktop_api_settings,
             api_settings::write_desktop_api_settings,

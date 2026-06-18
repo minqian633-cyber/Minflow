@@ -12,6 +12,12 @@ type DesktopResolvedMediaRefPayload = {
   filePath?: string;
 };
 
+type DesktopDownloadPayload = {
+  fileName?: string;
+  filePath?: string;
+  sizeBytes?: number;
+};
+
 export type DesktopStableImageSourceResult = {
   imageUrl: string;
   mimeType?: string;
@@ -19,6 +25,12 @@ export type DesktopStableImageSourceResult = {
   mediaRef?: string;
   previewUrl?: string;
   thumbnailUrl?: string;
+};
+
+export type DesktopDownloadResult = {
+  fileName: string;
+  filePath: string;
+  sizeBytes?: number;
 };
 
 export function canUseDesktopAssetStorage() {
@@ -138,4 +150,65 @@ export async function storeDesktopAssetMediaFromUrl(
     previewUrl: storedImageUrl,
     thumbnailUrl: storedImageUrl,
   };
+}
+
+export async function saveDesktopMediaToDownloads(input: {
+  blob?: Blob;
+  mediaRef?: string | null;
+  fileName: string;
+  mimeType?: string | null;
+}): Promise<DesktopDownloadResult> {
+  const { invoke } = await getTauriCore();
+  const commandInput: Record<string, unknown> = {
+    fileName: input.fileName,
+  };
+
+  if (input.mediaRef) commandInput.mediaRef = input.mediaRef;
+  if (input.mimeType) commandInput.mimeType = input.mimeType;
+  if (input.blob) commandInput.bytes = Array.from(new Uint8Array(await input.blob.arrayBuffer()));
+
+  const payload = await invoke<DesktopDownloadPayload>("save_desktop_media_to_downloads", {
+    input: commandInput,
+  });
+  const filePath = readPayloadString(payload.filePath);
+  if (!filePath) {
+    throw new Error("desktop-download-missing-file-path");
+  }
+
+  return {
+    fileName: readPayloadString(payload.fileName) ?? input.fileName,
+    filePath,
+    sizeBytes: readPayloadNumber(payload.sizeBytes),
+  };
+}
+
+export async function saveDesktopImageToDownloads(input: {
+  mediaRef?: string | null;
+  imageUrl?: string | null;
+  fileName: string;
+  mimeType?: string | null;
+}): Promise<DesktopDownloadResult> {
+  if (input.mediaRef) {
+    return saveDesktopMediaToDownloads({
+      mediaRef: input.mediaRef,
+      fileName: input.fileName,
+      mimeType: input.mimeType,
+    });
+  }
+
+  if (!input.imageUrl) {
+    throw new Error("没有可下载的图片。");
+  }
+
+  const response = await fetch(input.imageUrl);
+  if (!response.ok) {
+    throw new Error("读取图片失败");
+  }
+
+  const blob = await response.blob();
+  return saveDesktopMediaToDownloads({
+    blob,
+    fileName: input.fileName,
+    mimeType: blob.type || input.mimeType,
+  });
 }

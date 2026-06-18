@@ -12,6 +12,7 @@ const MAX_DESKTOP_ASSET_MEDIA_BYTES: usize = 256 * 1024 * 1024;
 const MAX_DESKTOP_MEDIA_REF_READ_BYTES: usize = 64 * 1024 * 1024;
 const DESKTOP_IMAGE_URL_FETCH_TIMEOUT_MS: u64 = 120_000;
 const ORIGINALS_DIR_NAME: &str = "originals";
+const DOWNLOADS_DIR_NAME: &str = "downloads";
 const ASSET_HISTORY_DIR_NAME: &str = "asset-history";
 const STORE_ASSETS_FILE_NAME: &str = "assets.json";
 const STORE_HISTORY_FILE_NAME: &str = "history.json";
@@ -76,6 +77,15 @@ pub struct ReadDesktopMediaRefInput {
     pub media_ref: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveDesktopMediaToDownloadsInput {
+    pub media_ref: Option<String>,
+    pub bytes: Option<Vec<u8>>,
+    pub file_name: String,
+    pub mime_type: Option<String>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopResolvedMediaRef {
@@ -89,6 +99,14 @@ pub struct DesktopMediaRefFile {
     pub media_ref: String,
     pub bytes: Vec<u8>,
     pub mime_type: String,
+    pub size_bytes: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopDownloadResult {
+    pub file_name: String,
+    pub file_path: String,
     pub size_bytes: usize,
 }
 
@@ -273,6 +291,178 @@ fn asset_original_path(file_name: &str) -> Result<PathBuf, String> {
 
 fn asset_media_ref(file_name: &str) -> String {
     format!("assets/originals/{file_name}")
+}
+
+fn downloads_dir() -> Result<PathBuf, String> {
+    let root = storage::app_data_root()?;
+    let dir = root.join(DOWNLOADS_DIR_NAME);
+
+    if !dir.starts_with(&root) {
+        return Err("Resolved downloads directory escaped the app data root.".to_string());
+    }
+
+    fs::create_dir_all(&dir)
+        .map_err(|err| format!("Unable to create downloads directory: {err}"))?;
+    Ok(dir)
+}
+
+fn sanitize_download_stem(file_name: &str, fallback: &str) -> String {
+    let raw_stem = Path::new(file_name)
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or(fallback);
+    let normalized = raw_stem
+        .chars()
+        .map(|character| {
+            if matches!(
+                character,
+                '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+            ) || character.is_control()
+            {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect::<String>();
+    let trimmed = normalized.trim().trim_matches(['.', ' ']).trim();
+    let stem = if trimmed.is_empty() {
+        fallback
+    } else {
+        trimmed
+    };
+
+    stem.chars().take(80).collect()
+}
+
+fn download_output_path(
+    file_name: &str,
+    extension: &str,
+    fallback_stem: &str,
+) -> Result<PathBuf, String> {
+    let downloads = downloads_dir()?;
+    let normalized_extension = extension.trim().trim_start_matches('.');
+    if normalized_extension.is_empty()
+        || normalized_extension.len() > 12
+        || !normalized_extension
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric())
+    {
+        return Err("Invalid download file extension.".to_string());
+    }
+
+    let safe_file_name = format!(
+        "{}-{}.{}",
+        storage::now_stamp(),
+        sanitize_download_stem(file_name, fallback_stem),
+        normalized_extension
+    );
+    let output_path = downloads.join(safe_file_name);
+
+    if !output_path.starts_with(&downloads) {
+        return Err("Resolved download file escaped the downloads directory.".to_string());
+    }
+
+    Ok(output_path)
+}
+
+fn normalize_download_image_mime_type(
+    file_name: &str,
+    mime_type: Option<&str>,
+    bytes: &[u8],
+) -> Result<String, String> {
+    if let Some(value) = mime_type
+        .map(str::trim)
+        .filter(|value| is_image_mime_type(value))
+    {
+        return Ok(value.to_ascii_lowercase());
+    }
+
+    if let Some(extension) = file_extension(file_name) {
+        if let Some(inferred) = image_mime_for_extension(&extension) {
+            return Ok(inferred.to_string());
+        }
+    }
+
+    if let Some(sniffed) = sniff_image_mime_type(bytes) {
+        return Ok(sniffed.to_string());
+    }
+
+    Err("Download image mime type could not be inferred.".to_string())
+}
+
+fn save_download_bytes(
+    bytes: &[u8],
+    file_name: &str,
+    mime_type: Option<&str>,
+) -> Result<DesktopDownloadResult, String> {
+    if bytes.is_empty() {
+        return Err("Download image is empty.".to_string());
+    }
+    if bytes.len() > MAX_DESKTOP_MEDIA_REF_READ_BYTES {
+        return Err("Download image is too large.".to_string());
+    }
+
+    let normalized_mime_type = normalize_download_image_mime_type(file_name, mime_type, bytes)?;
+    let extension = extension_for_image(file_name, &normalized_mime_type);
+    let output_path = download_output_path(file_name, &extension, "desktop-image")?;
+
+    fs::write(&output_path, bytes)
+        .map_err(|err| format!("Unable to write desktop download: {err}"))?;
+    Ok(DesktopDownloadResult {
+        file_name: output_path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("desktop-image")
+            .to_string(),
+        file_path: output_path.display().to_string(),
+        size_bytes: bytes.len(),
+    })
+}
+
+fn save_download_media_ref(
+    media_ref: &str,
+    file_name: &str,
+) -> Result<DesktopDownloadResult, String> {
+    let Some(path) = media_ref_path(media_ref)? else {
+        return Err("Desktop media ref could not be resolved.".to_string());
+    };
+    let Some(_mime_type) = image_mime_for_path(&path) else {
+        return Err("Desktop media ref is not a downloadable image.".to_string());
+    };
+
+    let metadata =
+        fs::metadata(&path).map_err(|err| format!("Unable to inspect desktop media ref: {err}"))?;
+    if !metadata.is_file() {
+        return Err("Desktop media ref is not a file.".to_string());
+    }
+    let size_bytes = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
+    if size_bytes == 0 {
+        return Err("Desktop media ref is empty.".to_string());
+    }
+    if size_bytes > MAX_DESKTOP_MEDIA_REF_READ_BYTES {
+        return Err("Desktop media ref is too large to download.".to_string());
+    }
+
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.trim_start_matches('.').to_ascii_lowercase())
+        .filter(|value| image_mime_for_extension(value).is_some())
+        .unwrap_or_else(|| "png".to_string());
+    let output_path = download_output_path(file_name, &extension, "desktop-image")?;
+
+    fs::copy(&path, &output_path)
+        .map_err(|err| format!("Unable to copy desktop download: {err}"))?;
+    Ok(DesktopDownloadResult {
+        file_name: output_path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("desktop-image")
+            .to_string(),
+        file_path: output_path.display().to_string(),
+        size_bytes,
+    })
 }
 
 fn store_desktop_media(
@@ -668,6 +858,26 @@ pub fn read_desktop_media_ref(
     }))
 }
 
+#[tauri::command]
+pub fn save_desktop_media_to_downloads(
+    input: SaveDesktopMediaToDownloadsInput,
+) -> Result<DesktopDownloadResult, String> {
+    if let Some(media_ref) = input
+        .media_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return save_download_media_ref(media_ref, &input.file_name);
+    }
+
+    let bytes = input
+        .bytes
+        .as_deref()
+        .ok_or_else(|| "Desktop download input is missing image bytes.".to_string())?;
+    save_download_bytes(bytes, &input.file_name, input.mime_type.as_deref())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -815,6 +1025,54 @@ mod tests {
         assert_eq!(stored.mime_type, "image/png");
         assert_eq!(
             fs::read(&stored.file_path).expect("read stored remote image"),
+            tiny_png_bytes()
+        );
+    }
+
+    #[test]
+    fn saves_download_from_bytes() {
+        let _env = EnvGuard::new("download-bytes");
+
+        let saved = save_desktop_media_to_downloads(SaveDesktopMediaToDownloadsInput {
+            media_ref: None,
+            bytes: Some(tiny_png_bytes()),
+            file_name: "node image.png".to_string(),
+            mime_type: Some("image/png".to_string()),
+        })
+        .expect("save download bytes");
+
+        assert!(saved.file_name.ends_with(".png"));
+        assert!(saved.file_path.contains(DOWNLOADS_DIR_NAME));
+        assert_eq!(saved.size_bytes, tiny_png_bytes().len());
+        assert_eq!(
+            fs::read(&saved.file_path).expect("read downloaded image"),
+            tiny_png_bytes()
+        );
+    }
+
+    #[test]
+    fn saves_download_from_media_ref() {
+        let _env = EnvGuard::new("download-media-ref");
+
+        let stored = store_desktop_asset_media(StoreDesktopImageSourceInput {
+            bytes: tiny_png_bytes(),
+            file_name: "asset.png".to_string(),
+            mime_type: Some("image/png".to_string()),
+        })
+        .expect("store asset media");
+        let saved = save_desktop_media_to_downloads(SaveDesktopMediaToDownloadsInput {
+            media_ref: Some(stored.media_ref),
+            bytes: None,
+            file_name: "asset copy.png".to_string(),
+            mime_type: None,
+        })
+        .expect("save media ref download");
+
+        assert!(saved.file_name.ends_with(".png"));
+        assert!(saved.file_path.contains(DOWNLOADS_DIR_NAME));
+        assert_eq!(saved.size_bytes, tiny_png_bytes().len());
+        assert_eq!(
+            fs::read(&saved.file_path).expect("read downloaded media ref"),
             tiny_png_bytes()
         );
     }

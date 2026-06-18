@@ -26,6 +26,7 @@ import type { Asset, AssetCategory, HistoryCounts, HistoryItem, HistoryMediaType
 import type { WorkflowAssetCategory } from "./canvas-core/workflow-asset-snapshot";
 import { WorkflowAssetsPanel } from "./canvas-panels/WorkflowAssetsPanel";
 import type { WorkflowLibraryTab, WorkflowsPanelState } from "./canvas-panels/use-workflows-panel";
+import { canUseDesktopAssetStorage, saveDesktopImageToDownloads } from "./desktop-asset-storage";
 import type { WorkflowModal } from "./workflow-types";
 
 type AssetState = {
@@ -412,6 +413,21 @@ function AssetPreview({
     setDownloadState({ status: "saving", message: "正在保存..." });
 
     try {
+      if (canUseDesktopAssetStorage()) {
+        const payload = await saveDesktopImageToDownloads({
+          mediaRef: asset.mediaRef,
+          imageUrl: asset.url,
+          fileName: asset.name,
+          mimeType: asset.mimeType,
+        });
+        setDownloadState({
+          status: "saved",
+          message: "已保存到",
+          filePath: payload.filePath,
+        });
+        return;
+      }
+
       const response = await fetch(`/api/assets/${encodeURIComponent(asset.id)}/download`, { method: "POST" });
       const payload = (await response.json().catch(() => null)) as { error?: string; filePath?: string } | null;
 
@@ -603,6 +619,21 @@ function HistoryPreview({
     setDownloadState({ status: "saving", message: "正在保存..." });
 
     try {
+      if (canUseDesktopAssetStorage()) {
+        const payload = await saveDesktopImageToDownloads({
+          mediaRef: item.mediaRef,
+          imageUrl: item.url,
+          fileName: item.title,
+          mimeType: item.mimeType,
+        });
+        setDownloadState({
+          status: "saved",
+          message: "已保存到",
+          filePath: payload.filePath,
+        });
+        return;
+      }
+
       const response = await fetch(`/api/history/${encodeURIComponent(item.id)}/download`, { method: "POST" });
       const payload = (await response.json().catch(() => null)) as { error?: string; filePath?: string } | null;
 
