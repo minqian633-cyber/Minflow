@@ -321,24 +321,31 @@ await assert.rejects(
 );
 
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
+const nodeEventListenersSource = read("src/components/workflow/canvas-operations/use-workflow-node-event-listeners.ts");
 const outpaintRunnerSource = read("src/components/workflow/canvas-operations/use-image-outpaint-runner.ts");
 const outpaintExecutorSource = read("src/components/workflow/expand/outpaint-command-executor.ts");
+const outpaintClientSource = read("src/components/workflow/expand/outpaint-api-client.ts");
 const outpaintFrontendExecutionSource = `${workflowCanvasSource}\n${outpaintRunnerSource}\n${outpaintExecutorSource}`;
 const outpaintFetchCount = (outpaintFrontendExecutionSource.match(/fetch\("\/api\/ai\/outpaint"/g) ?? []).length;
-assert.equal(outpaintFetchCount, 1, "frontend executor should submit exactly one outpaint request");
+assert.equal(outpaintFetchCount, 0, "frontend runner/executor should not call the outpaint route directly");
+assert(outpaintClientSource.includes('fetch("/api/ai/outpaint"'), "outpaint client should keep the Web route fallback");
+assert(outpaintClientSource.includes("requestAiImageForWorkflow"), "outpaint client should use the desktop AI image bridge");
+assert(outpaintClientSource.includes("pixelLockSourceImageUrl"), "desktop outpaint should pixel-lock the source area");
+assert(outpaintClientSource.includes("editSize"), "desktop outpaint should request the aligned target edit size");
 assert(outpaintExecutorSource.includes("sourceNaturalWidth"), "frontend executor request should include source natural width");
 assert(outpaintExecutorSource.includes("sourceNaturalHeight"), "frontend executor request should include source natural height");
 assert(outpaintExecutorSource.includes("targetCanvasRect: input.targetFrameRect"), "frontend executor should submit one target rect");
 assert(outpaintExecutorSource.includes("dryRun: false"), "frontend executor should submit real outpaint requests");
+assert(outpaintExecutorSource.includes("requestOutpaintForWorkflow"), "frontend executor should delegate request transport to the outpaint client");
 assert(outpaintExecutorSource.includes('visualOperation: "outpaint"'), "frontend executor result node should record outpaint operation");
 assert(outpaintExecutorSource.includes("sourceRectInOutput"), "frontend executor result node should keep source rect metadata");
 assert(outpaintRunnerSource.includes("applyCanvasStateChange("), "frontend outpaint node creation should enter canvas history");
 assert(!outpaintFrontendExecutionSource.includes("sourceCanvasSize: input.sourceFrameSize"), "frontend should not use the old sourceCanvasSize-only request");
 
-const expandSubmitStart = workflowCanvasSource.indexOf("const handleNodeImageExpandSubmit = (event: Event) => {");
-const expandSubmitEnd = workflowCanvasSource.indexOf("window.addEventListener(NODE_IMAGE_EXPAND_EXIT_EVENT", expandSubmitStart);
-assert(expandSubmitStart > 0 && expandSubmitEnd > expandSubmitStart, "workflow canvas should have an isolated expand submit handler");
-const expandSubmitSource = workflowCanvasSource.slice(expandSubmitStart, expandSubmitEnd);
+const expandSubmitStart = nodeEventListenersSource.indexOf("const handleNodeImageExpandSubmit = (event: Event) => {");
+const expandSubmitEnd = nodeEventListenersSource.indexOf("window.addEventListener(NODE_IMAGE_EXPAND_EXIT_EVENT", expandSubmitStart);
+assert(expandSubmitStart > 0 && expandSubmitEnd > expandSubmitStart, "node event listeners should have an isolated expand submit handler");
+const expandSubmitSource = nodeEventListenersSource.slice(expandSubmitStart, expandSubmitEnd);
 const expandRunIndex = expandSubmitSource.indexOf("void runImageExpand({");
 assert(expandRunIndex > 0, "expand submit should call runImageExpand");
 assert(

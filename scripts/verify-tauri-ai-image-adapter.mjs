@@ -71,6 +71,9 @@ assertIncludes(tauriAiImage, "multipart::Form", "Rust AI image sends reference i
 assertIncludes(tauriAiImage, "\"image[]\"", "Rust AI image appends reference images with the expected form field");
 assertIncludes(tauriAiImage, "mask_data_url", "Rust AI image accepts manual redraw mask payloads");
 assertIncludes(tauriAiImage, "\"mask\"", "Rust AI image appends manual redraw masks with the expected form field");
+assertIncludes(tauriAiImage, "edit_size", "Rust AI image accepts custom edit size payloads");
+assertIncludes(tauriAiImage, "normalize_custom_edit_size", "Rust AI image validates custom edit sizes");
+assertIncludes(tauriAiImage, "MAX_CUSTOM_EDIT_DIMENSION", "Rust AI image caps custom edit dimensions");
 assertIncludes(tauriAiImage, "create_provider_mask_data_url", "Rust AI image creates provider-safe pixel-lock masks");
 assertIncludes(tauriAiImage, "apply_pixel_locked_redraw_composite", "Rust AI image applies pixel-locked redraw composites");
 assertIncludes(tauriAiImage, "redrawCompositeProfileReason", "Rust AI image records redraw composite profile reason");
@@ -81,5 +84,10 @@ assertIncludes(tauriImageComposite, "compose_inpaint_result", "Rust image compos
 assertIncludes(tauriImageComposite, "transparent_is_editable", "Rust image composite keeps OpenAI mask semantics");
 assertIncludes(tauriImageComposite, "\"composeMode\"", "Rust image composite returns pixel-locked composite metadata");
 assertIncludes(tauriImageComposite, "lockedOutsideDiffMax", "Rust image composite records locked pixel diff metadata");
+assertIncludes(
+  imageExecutor,
+  "editSize?: string",
+  "Image generation request type exposes optional desktop edit size override"
+);
 
 console.log("Tauri AI image adapter verification passed.");

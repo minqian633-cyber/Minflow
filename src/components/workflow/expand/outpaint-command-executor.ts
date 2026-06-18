@@ -5,6 +5,7 @@ import {
   type PreparedRemoteImageResultAsset,
 } from "../image-result-asset";
 import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
+import { requestOutpaintForWorkflow } from "./outpaint-api-client";
 import { buildImageOutpaintOperation, type ImageOutpaintOperationResult } from "./outpaint-operation";
 import type { ExpandAspectPreset, ExpandMargins, ExpandRect, ExpandSize } from "./expand-geometry";
 
@@ -168,6 +169,8 @@ export type OutpaintApiRequestBody = {
   aspectRatioPreset: ExpandAspectPreset;
   prompt: string;
   model: string;
+  providerId?: string;
+  modelConfigId?: string;
   resolution: WorkflowImageParams["resolution"];
   count: number;
   dryRun: false;
@@ -194,6 +197,8 @@ export type OutpaintCommandExecutionInput = {
   marginsCanvas: ExpandMargins;
   aspectRatioPreset: ExpandAspectPreset;
   model: string;
+  providerId?: string;
+  modelConfigId?: string;
   resolution: WorkflowImageParams["resolution"];
   count: number;
   prompt: string;
@@ -486,20 +491,8 @@ export function executeOutpaintCommandPilot(input: OutpaintCommandExecutorInput)
 
 export const executeOutpaintCommandDryRunIntegration = executeOutpaintCommandPilot;
 
-async function requestOutpaintWithFetch(request: OutpaintApiRequestBody): Promise<OutpaintResponsePayload> {
-  const response = await fetch("/api/ai/outpaint", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
-  });
-  const payload = (await response.json()) as OutpaintResponsePayload;
-  if (!response.ok) {
-    throw new Error(typeof payload.error === "string" ? payload.error : "扩图生成失败，请稍后重试。");
-  }
-
-  return payload;
+async function requestOutpaintWithWorkflowClient(request: OutpaintApiRequestBody): Promise<OutpaintResponsePayload> {
+  return requestOutpaintForWorkflow(request);
 }
 
 function normalizeGeneratedImages(payload: OutpaintResponsePayload): NormalizedOutpaintGeneratedImage[] {
@@ -558,7 +551,7 @@ function requireOperationBuilderAdapter(adapter: OutpaintOperationBuilderAdapter
 export async function executeOutpaintCommand(
   input: OutpaintCommandExecutionInput
 ): Promise<OutpaintCommandExecutionResult> {
-  const requestOutpaint = input.adapters.apiAdapter?.requestOutpaint ?? requestOutpaintWithFetch;
+  const requestOutpaint = input.adapters.apiAdapter?.requestOutpaint ?? requestOutpaintWithWorkflowClient;
   const resultAssetAdapter = requireResultAssetAdapter(input.adapters.resultAssetAdapter);
   const operationBuilderAdapter = requireOperationBuilderAdapter(input.adapters.operationBuilderAdapter);
 
@@ -573,6 +566,8 @@ export async function executeOutpaintCommand(
     aspectRatioPreset: input.aspectRatioPreset,
     prompt: input.prompt,
     model: input.model,
+    providerId: input.providerId,
+    modelConfigId: input.modelConfigId,
     resolution: input.resolution,
     count: input.count,
     dryRun: false,

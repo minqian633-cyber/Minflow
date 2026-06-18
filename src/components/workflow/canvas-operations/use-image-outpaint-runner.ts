@@ -26,6 +26,8 @@ type CreateCanvasSnapshot = (
 ) => CanvasSnapshot;
 
 type ReadImageDimensions = (sourceImageUrl: string) => Promise<{ width?: number; height?: number }>;
+type ResolveImageModelId = (model: string) => string;
+type ResolveImageModelConfigId = (model: string) => string | undefined;
 
 export type ImageOutpaintRunnerInput = {
   nodeId: string;
@@ -52,6 +54,8 @@ type UseImageOutpaintRunnerOptions = {
   stabilizeWorkflowImageNodeSource: (node: WorkflowCanvasNode) => Promise<unknown>;
   trackAssetObjectUrl: (url: string) => string;
   readImageDimensions: ReadImageDimensions;
+  getImageModelId: ResolveImageModelId;
+  getImageModelConfigId: ResolveImageModelConfigId;
   resultNodeGap: number;
   normalizeWorkflowRunErrorMessage: (error: unknown, fallback: string) => string;
 };
@@ -84,6 +88,8 @@ export function useImageOutpaintRunner({
   stabilizeWorkflowImageNodeSource,
   trackAssetObjectUrl,
   readImageDimensions,
+  getImageModelId,
+  getImageModelConfigId,
   resultNodeGap,
   normalizeWorkflowRunErrorMessage,
 }: UseImageOutpaintRunnerOptions) {
@@ -126,6 +132,9 @@ export function useImageOutpaintRunner({
       const prompt = input.prompt.trim();
       const displayPrompt = prompt || "根据原图自然扩展画面";
       const aspectRatio = getOutpaintAspectRatioLabel(input.targetFrameRect, input.aspectRatioPreset, imageParams.aspectRatio);
+      const providerId = typeof imageParams.providerId === "string" && imageParams.providerId.trim() ? imageParams.providerId.trim() : undefined;
+      const requestModel = providerId ? imageParams.model : getImageModelId(input.model);
+      const requestModelConfigId = providerId ? undefined : getImageModelConfigId(input.model);
 
       try {
         const outpaintCommandDryRun = planOutpaintCommandDryRun({
@@ -137,7 +146,7 @@ export function useImageOutpaintRunner({
           targetFrameRect: input.targetFrameRect,
           marginsCanvas: input.marginsCanvas,
           aspectRatioPreset: input.aspectRatioPreset,
-          model: input.model,
+          model: requestModel,
           resolution: input.resolution,
           count,
           prompt,
@@ -174,7 +183,9 @@ export function useImageOutpaintRunner({
           targetFrameRect: input.targetFrameRect,
           marginsCanvas: input.marginsCanvas,
           aspectRatioPreset: input.aspectRatioPreset,
-          model: input.model,
+          model: requestModel,
+          providerId,
+          modelConfigId: requestModelConfigId,
           resolution: input.resolution,
           count,
           prompt,
@@ -242,6 +253,8 @@ export function useImageOutpaintRunner({
       clearHistoryListCache,
       createCanvasSnapshotRef,
       getCurrentCanvasSnapshot,
+      getImageModelConfigId,
+      getImageModelId,
       normalizeWorkflowRunErrorMessage,
       readImageDimensions,
       refreshHistory,

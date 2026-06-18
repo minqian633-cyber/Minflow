@@ -322,10 +322,10 @@ const commandSections = [
     executorCall: "await executeOutpaintCommand({",
     executorExports: ["executeOutpaintCommandPilot", "executeOutpaintCommand", "executeOutpaintCommandDryRunIntegration"],
     executorOwnedNeedles: [
-      'fetch("/api/ai/outpaint"',
+      "requestOutpaintForWorkflow",
       "prepareRemoteImageResultAsset",
       "buildImageOutpaintOperation",
-      "requestOutpaintWithFetch",
+      "requestOutpaintWithWorkflowClient",
     ],
     callerBoundaryNeedles: [
       "showNotice(",

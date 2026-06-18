@@ -30,6 +30,7 @@ function getBetween(source, startNeedle, endNeedle, label) {
 }
 
 const executorSource = read("src/components/workflow/expand/outpaint-command-executor.ts");
+const outpaintClientSource = read("src/components/workflow/expand/outpaint-api-client.ts");
 const commandTypesSource = read("src/components/workflow/canvas-command-types.ts");
 const dryRunSource = read("src/components/workflow/expand/outpaint-command-dry-run.ts");
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
@@ -121,13 +122,28 @@ for (const sideEffectNeedle of [
 }
 
 for (const realExecutionNeedle of [
-  'fetch("/api/ai/outpaint"',
+  "requestOutpaintForWorkflow",
   "prepareRemoteImageResultAsset",
   "buildImageOutpaintOperation",
-  "requestOutpaintWithFetch",
+  "requestOutpaintWithWorkflowClient",
   "normalizeGeneratedImages",
 ]) {
   assertIncludes(executorSource, realExecutionNeedle, `outpaint executor should own real execution detail ${realExecutionNeedle}`);
+}
+assertNotIncludes(executorSource, 'fetch("/api/ai/outpaint"', "outpaint executor should use the workflow outpaint facade");
+
+for (const outpaintClientNeedle of [
+  'fetch("/api/ai/outpaint"',
+  "canUseDesktopAiImageBridge",
+  "requestAiImageForWorkflow",
+  "maskDataUrl",
+  "pixelLockSourceImageUrl",
+  "lockUnmaskedPixels: true",
+  "editSize",
+  "sourceRectInOutput",
+  "outpaintStrategy",
+]) {
+  assertIncludes(outpaintClientSource, outpaintClientNeedle, `outpaint client bridge detail ${outpaintClientNeedle}`);
 }
 
 const diagnosticTypeSource = getBetween(
@@ -208,6 +224,7 @@ assertIncludes(runImageExpandSource, "showNotice(operation.noticeMessage)", "out
 
 for (const movedNeedle of [
   'fetch("/api/ai/outpaint"',
+  "requestOutpaintForWorkflow",
   "prepareRemoteImageResultAsset",
   "buildImageOutpaintOperation({",
   "const payload =",

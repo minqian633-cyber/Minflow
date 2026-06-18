@@ -223,6 +223,7 @@ fn generate_and_store_live_image(
                 redraw_process_mode: None,
                 lock_unmasked_pixels: None,
                 pixel_lock_source_image_url: None,
+                edit_size: None,
                 model: Some(image_model.to_string()),
                 provider_id: Some("live-newapi".to_string()),
                 model_config_id: None,

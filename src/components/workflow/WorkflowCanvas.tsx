@@ -903,6 +903,8 @@ function WorkflowCanvasInner({ projectId, navigation }: WorkflowCanvasProps) {
     stabilizeWorkflowImageNodeSource,
     trackAssetObjectUrl,
     readImageDimensions,
+    getImageModelId,
+    getImageModelConfigId,
     resultNodeGap: REDRAW_RESULT_NODE_GAP,
     normalizeWorkflowRunErrorMessage,
   });

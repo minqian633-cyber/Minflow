@@ -13,9 +13,11 @@ use crate::storage;
 const IMAGE_REQUEST_TIMEOUT_MS: u64 = 12 * 60 * 1000;
 const MAX_PROMPT_CHARS: usize = 32_000;
 const MAX_TEXT_TO_IMAGE_COUNT: usize = 8;
-const MAX_REFERENCE_IMAGE_URL_CHARS: usize = 4 * 1024 * 1024;
-const MAX_REFERENCE_IMAGE_URLS_TOTAL_CHARS: usize = 14 * 1024 * 1024;
+const MAX_REFERENCE_IMAGE_URL_CHARS: usize = 18 * 1024 * 1024;
+const MAX_REFERENCE_IMAGE_URLS_TOTAL_CHARS: usize = 36 * 1024 * 1024;
 const MAX_MASK_DATA_URL_CHARS: usize = 8 * 1024 * 1024;
+const MAX_CUSTOM_EDIT_DIMENSION: u32 = 4096;
+const MAX_CUSTOM_EDIT_PIXELS: u32 = 4096 * 4096;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +32,7 @@ pub struct DesktopAiImageInput {
     pub redraw_process_mode: Option<String>,
     pub lock_unmasked_pixels: Option<bool>,
     pub pixel_lock_source_image_url: Option<String>,
+    pub edit_size: Option<String>,
     pub model: Option<String>,
     pub provider_id: Option<String>,
     pub model_config_id: Option<String>,
@@ -678,6 +681,33 @@ fn parse_size_pair(size: &str) -> Option<(u32, u32)> {
     Some((width, height))
 }
 
+fn normalize_custom_edit_size(
+    input: &DesktopAiImageInput,
+) -> Result<Option<String>, DesktopAiImageResult> {
+    let Some(value) = input
+        .edit_size
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(None);
+    };
+
+    let Some((width, height)) = parse_size_pair(value) else {
+        return Err(failure("Custom edit size is invalid."));
+    };
+    if width == 0
+        || height == 0
+        || width > MAX_CUSTOM_EDIT_DIMENSION
+        || height > MAX_CUSTOM_EDIT_DIMENSION
+        || width.saturating_mul(height) > MAX_CUSTOM_EDIT_PIXELS
+    {
+        return Err(failure("Custom edit size is too large."));
+    }
+
+    Ok(Some(format!("{width}x{height}")))
+}
+
 fn prompt_with_layout_instruction(prompt: &str, layout: ImageLayout) -> String {
     let mut instructions = Vec::new();
     instructions.push(format!("Use aspect ratio {}.", layout.ratio));
@@ -1281,10 +1311,15 @@ fn generate_with_edit_endpoint(
         Ok(client) => client,
         Err(result) => return result,
     };
+    let edit_size = match normalize_custom_edit_size(input) {
+        Ok(Some(size)) => size,
+        Ok(None) => layout.size.to_string(),
+        Err(result) => return result,
+    };
     let mut form = reqwest::blocking::multipart::Form::new()
         .text("model", config.model_id.clone())
         .text("prompt", prompt.trim().to_string())
-        .text("size", layout.size.to_string())
+        .text("size", edit_size)
         .text(
             "quality",
             normalize_quality(input.quality.as_ref()).to_string(),
@@ -1619,6 +1654,7 @@ mod tests {
             redraw_process_mode: None,
             lock_unmasked_pixels: None,
             pixel_lock_source_image_url: None,
+            edit_size: None,
             model: Some(model.to_string()),
             provider_id: None,
             model_config_id: None,
@@ -1975,6 +2011,43 @@ mod tests {
         assert!(serialized_result.contains("\"lockUnmaskedPixels\":true"));
         assert!(serialized_result.contains("\"redrawCompositeProfile\":\"precision\""));
         assert!(!serialized_result.contains("pixel-lock-secret"));
+    }
+
+    #[test]
+    fn custom_edit_size_overrides_edit_endpoint_size() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("custom-edit-size");
+        let (base_url, handle) = spawn_server(200, r#"{"data":[{"b64_json":"ZWRpdA=="}]}"#);
+        write_settings(json!({
+            "global": {
+                "baseUrl": base_url,
+                "apiKey": "custom-edit-size-secret"
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [],
+            "providerCredentials": {}
+        }));
+        let mut request_input = input("gpt-image-2");
+        request_input.image_urls = Some(vec!["data:image/png;base64,aW1hZ2U=".to_string()]);
+        request_input.mask_data_url = Some("data:image/png;base64,bWFzaw==".to_string());
+        request_input.redraw_process_mode = Some("manual".to_string());
+        request_input.lock_unmasked_pixels = Some(false);
+        request_input.edit_size = Some("128x112".to_string());
+
+        let result = run_desktop_ai_image(request_input).expect("custom edit size result");
+        let request = handle.join().expect("join custom edit size server");
+
+        assert!(result.ok);
+        assert!(request.contains("POST /v1/images/edits HTTP/1.1"));
+        assert!(request.contains("name=\"size\""));
+        assert!(request.contains("128x112"));
+        assert!(!serde_json::to_string(&result)
+            .expect("serialize result")
+            .contains("custom-edit-size-secret"));
     }
 
     #[test]

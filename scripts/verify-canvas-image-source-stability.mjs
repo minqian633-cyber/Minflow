@@ -291,6 +291,7 @@ const cropScriptSource = read("scripts/verify-canvas-crop.mjs");
 const outpaintScriptSource = read("scripts/verify-canvas-outpaint.mjs");
 const cropExecutorSource = read("src/components/workflow/crop/crop-command-executor.ts");
 const outpaintExecutorSource = read("src/components/workflow/expand/outpaint-command-executor.ts");
+const outpaintClientSource = read("src/components/workflow/expand/outpaint-api-client.ts");
 
 assertIncludes(
   workflowCanvasSource,
@@ -307,7 +308,9 @@ assert(expandSource.indexOf("await stabilizeWorkflowImageNodeSource(generationTa
 assertIncludes(expandSource, "sourceImageUrl,", "outpaint body should use the stabilized sourceImageUrl variable");
 assertNotIncludes(expandSource, "resolveOutpaintSourceImageUrl", "outpaint should not inline blob/data URLs anymore");
 assertNotIncludes(expandSource, "outpaintSourceImageUrl", "outpaint should not use a transient conversion variable");
-assertIncludes(outpaintExecutorSource, 'fetch("/api/ai/outpaint"', "outpaint executor should own the outpaint API request");
+assertIncludes(outpaintExecutorSource, "requestOutpaintForWorkflow", "outpaint executor should use the workflow outpaint facade");
+assertIncludes(outpaintClientSource, 'fetch("/api/ai/outpaint"', "outpaint client should keep the Web outpaint API fallback");
+assertIncludes(outpaintClientSource, "requestAiImageForWorkflow", "outpaint client should bridge desktop outpaint through the Tauri image command");
 
 assertIncludes(
   workflowCanvasSource,

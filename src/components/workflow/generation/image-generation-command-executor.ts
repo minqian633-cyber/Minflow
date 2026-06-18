@@ -177,6 +177,7 @@ export type ImageGenerationCommandExecutorResult = {
 
 export type ImageGenerationGeneratedImageResponse = {
   url?: unknown;
+  metadata?: unknown;
 };
 
 export type ImageGenerationResponsePayload = {
@@ -201,6 +202,7 @@ export type ImageGenerationApiRequestBody = {
   redrawProcessMode?: "auto" | "manual";
   lockUnmaskedPixels?: boolean;
   pixelLockSourceImageUrl?: string;
+  editSize?: string;
   model: string;
   providerId?: string;
   modelConfigId?: string;
