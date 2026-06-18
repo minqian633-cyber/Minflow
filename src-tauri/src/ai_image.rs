@@ -4,6 +4,10 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::image_composite::{
+    compose_inpaint_result, create_provider_inpaint_mask, ImageCompositeError,
+    RedrawCompositeProfile,
+};
 use crate::storage;
 
 const IMAGE_REQUEST_TIMEOUT_MS: u64 = 12 * 60 * 1000;
@@ -580,6 +584,64 @@ fn has_pixel_locked_redraw_intent(input: &DesktopAiImageInput) -> bool {
             .is_some_and(|value| value == "auto")
 }
 
+fn contains_any(value: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|needle| value.contains(needle))
+}
+
+fn contains_any_char(value: &str, needles: &[char]) -> bool {
+    value.chars().any(|character| needles.contains(&character))
+}
+
+fn select_redraw_composite_profile(prompt: &str) -> (RedrawCompositeProfile, &'static str) {
+    let prompt = prompt.trim().to_lowercase();
+    if prompt.is_empty() {
+        return (RedrawCompositeProfile::Precision, "empty_prompt");
+    }
+
+    if contains_any(
+        &prompt,
+        &[
+            "swap face",
+            "change face",
+            "replace face",
+            "change hair",
+            "replace hair",
+            "hairstyle",
+            "portrait",
+        ],
+    ) {
+        return (
+            RedrawCompositeProfile::Structure,
+            "matched:structure_keyword",
+        );
+    }
+
+    let mentions_structure_area = contains_any(&prompt, &["face", "hair", "head"])
+        || contains_any_char(
+            &prompt,
+            &[
+                '\u{8138}', '\u{81c9}', '\u{5934}', '\u{982d}', '\u{53d1}', '\u{9aee}',
+            ],
+        );
+    let has_change_verb = contains_any(
+        &prompt,
+        &["change", "replace", "swap", "redraw", "repair", "remove"],
+    ) || contains_any_char(
+        &prompt,
+        &[
+            '\u{6362}', '\u{63db}', '\u{6539}', '\u{4fee}', '\u{91cd}', '\u{53bb}',
+        ],
+    );
+    if mentions_structure_area && has_change_verb {
+        return (
+            RedrawCompositeProfile::Structure,
+            "matched:structure_area_change",
+        );
+    }
+
+    (RedrawCompositeProfile::Precision, "default_precision")
+}
+
 fn build_image_edit_prompt(user_prompt: &str) -> String {
     let request = if user_prompt.trim().is_empty() {
         "Naturally repair or fill the selected area."
@@ -952,6 +1014,143 @@ fn http_client() -> Result<reqwest::blocking::Client, DesktopAiImageResult> {
         .map_err(|_| failure("Desktop network client initialization failed."))
 }
 
+fn image_bytes_to_data_url(bytes: &[u8], mime_type: &str) -> String {
+    format!(
+        "data:{mime_type};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+}
+
+fn create_provider_mask_data_url(
+    mask_data_url: &str,
+    profile: RedrawCompositeProfile,
+) -> Result<String, DesktopAiImageResult> {
+    let mask = parse_data_reference_image(mask_data_url)?;
+    let provider_mask = create_provider_inpaint_mask(&mask.bytes, profile)
+        .map_err(|error| failure(&pixel_locked_composite_error_message(&error)))?;
+
+    Ok(image_bytes_to_data_url(
+        &provider_mask.bytes,
+        provider_mask.mime_type,
+    ))
+}
+
+fn read_image_bytes_from_url(
+    client: &reqwest::blocking::Client,
+    url: &str,
+) -> Result<Vec<u8>, DesktopAiImageResult> {
+    if url.starts_with("data:image/") {
+        return parse_data_reference_image(url).map(|image| image.bytes);
+    }
+    if url.starts_with("http://") || url.starts_with("https://") {
+        return download_reference_image(client, url).map(|image| image.bytes);
+    }
+
+    Err(failure(
+        "Pixel-locked redraw image must be http, https, or an image data URL.",
+    ))
+}
+
+fn pixel_lock_source_image_url(input: &DesktopAiImageInput, image_urls: &[String]) -> String {
+    input
+        .pixel_lock_source_image_url
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(ToString::to_string)
+        .or_else(|| image_urls.first().cloned())
+        .unwrap_or_default()
+}
+
+fn pixel_locked_composite_error_message(error: &ImageCompositeError) -> &'static str {
+    match error.code() {
+        "mask_size_mismatch" => {
+            "Pixel-locked redraw failed because the mask size does not match the source image."
+        }
+        "image_decode_failed" => {
+            "Pixel-locked redraw result could not be decoded. Please try again."
+        }
+        "edited_size_mismatch" => {
+            "Pixel-locked redraw result size is invalid. Please try again or switch models."
+        }
+        _ => "Pixel-locked redraw composite failed. Please try again.",
+    }
+}
+
+fn apply_metadata_value(image: &mut DesktopGeneratedImage, metadata: Value) {
+    if !metadata.is_object() {
+        image.metadata = Some(metadata);
+        return;
+    }
+
+    let mut existing = image.metadata.take().unwrap_or_else(|| json!({}));
+    if !existing.is_object() {
+        existing = json!({});
+    }
+    if let (Some(target), Some(source)) = (existing.as_object_mut(), metadata.as_object()) {
+        for (key, value) in source {
+            target.insert(key.clone(), value.clone());
+        }
+    }
+    image.metadata = Some(existing);
+}
+
+fn apply_pixel_locked_redraw_composite(
+    input: &DesktopAiImageInput,
+    image_urls: &[String],
+    composite_mask_data_url: &str,
+    profile: RedrawCompositeProfile,
+    profile_reason: &str,
+    mut result: DesktopAiImageResult,
+) -> DesktopAiImageResult {
+    if !result.ok {
+        return result;
+    }
+
+    let source_image_url = pixel_lock_source_image_url(input, image_urls);
+    if source_image_url.is_empty() {
+        return failure("Pixel-locked redraw requires a source image.");
+    }
+
+    let client = match http_client() {
+        Ok(client) => client,
+        Err(result) => return result,
+    };
+    let original_bytes = match read_image_bytes_from_url(&client, &source_image_url) {
+        Ok(bytes) => bytes,
+        Err(result) => return result,
+    };
+    let mask_bytes = match parse_data_reference_image(composite_mask_data_url) {
+        Ok(mask) => mask.bytes,
+        Err(result) => return result,
+    };
+
+    for image in &mut result.images {
+        let edited_bytes = match read_image_bytes_from_url(&client, &image.url) {
+            Ok(bytes) => bytes,
+            Err(result) => return result,
+        };
+        let composite =
+            match compose_inpaint_result(&original_bytes, &edited_bytes, &mask_bytes, profile) {
+                Ok(composite) => composite,
+                Err(error) => return failure(pixel_locked_composite_error_message(&error)),
+            };
+        image.url = image_bytes_to_data_url(&composite.bytes, composite.mime_type);
+        let mut metadata = composite.metadata;
+        if let Some(object) = metadata.as_object_mut() {
+            object.insert(
+                "redrawCompositeProfileReason".to_string(),
+                json!(profile_reason),
+            );
+            object.insert("redrawProcessMode".to_string(), json!("auto"));
+            object.insert("lockUnmaskedPixels".to_string(), json!(true));
+        }
+        apply_metadata_value(image, metadata);
+    }
+
+    result
+}
+
 fn post_json(
     config: &RuntimeConfig,
     path: &str,
@@ -1177,7 +1376,7 @@ fn run_image_generation(input: DesktopAiImageInput) -> DesktopAiImageResult {
     let mask_data_url = normalized_mask_data_url(&input);
     if let Some(mask_data_url) = mask_data_url.as_deref() {
         if image_urls.is_empty() {
-            return failure("Desktop manual redraw requires a source image.");
+            return failure("Desktop redraw requires a source image.");
         }
         if let Err(result) = validate_reference_image_urls(&image_urls) {
             return result;
@@ -1185,18 +1384,41 @@ fn run_image_generation(input: DesktopAiImageInput) -> DesktopAiImageResult {
         if let Err(result) = validate_mask_data_url(mask_data_url) {
             return result;
         }
-        if has_pixel_locked_redraw_intent(&input) && !is_manual_redraw(&input) {
-            return failure(
-                "Desktop pixel-locked redraw is not migrated yet. Switch Redraw to manual mode.",
-            );
-        }
         if !should_use_image_edit_endpoint(&config.model_id)
             || should_use_chat_image_payload(&config)
         {
-            return failure("Desktop manual redraw currently requires a GPT image edit model.");
+            return failure("Desktop redraw currently requires a GPT image edit model.");
         }
 
         let prompt = build_image_edit_prompt(&input.prompt);
+        let pixel_locked_redraw =
+            has_pixel_locked_redraw_intent(&input) || !is_manual_redraw(&input);
+        if pixel_locked_redraw {
+            let (profile, profile_reason) = select_redraw_composite_profile(&input.prompt);
+            let provider_mask_data_url = match create_provider_mask_data_url(mask_data_url, profile)
+            {
+                Ok(data_url) => data_url,
+                Err(result) => return result,
+            };
+            let result = generate_with_edit_endpoint(
+                &input,
+                &config,
+                layout,
+                &image_urls,
+                Some(&provider_mask_data_url),
+                &prompt,
+            );
+
+            return apply_pixel_locked_redraw_composite(
+                &input,
+                &image_urls,
+                mask_data_url,
+                profile,
+                profile_reason,
+                result,
+            );
+        }
+
         return with_manual_redraw_metadata(generate_with_edit_endpoint(
             &input,
             &config,
@@ -1325,9 +1547,10 @@ mod tests {
         storage::write_json_file(&path, &value).expect("write settings");
     }
 
-    fn spawn_server(status: u16, body: &'static str) -> (String, thread::JoinHandle<String>) {
+    fn spawn_server(status: u16, body: impl Into<String>) -> (String, thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind local test server");
         let address = listener.local_addr().expect("local test server address");
+        let body = body.into();
         let handle = thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept test request");
             let mut buffer = [0; 32768];
@@ -1344,6 +1567,21 @@ mod tests {
             request
         });
         (format!("http://{address}"), handle)
+    }
+
+    fn png_data_url(width: u32, height: u32, mut pixel: impl FnMut(u32, u32) -> [u8; 4]) -> String {
+        let mut data = Vec::with_capacity(width as usize * height as usize * 4);
+        for y in 0..height {
+            for x in 0..width {
+                data.extend_from_slice(&pixel(x, y));
+            }
+        }
+        let image = image::RgbaImage::from_raw(width, height, data).expect("test rgba image");
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image)
+            .write_to(&mut cursor, image::ImageFormat::Png)
+            .expect("encode test png");
+        image_bytes_to_data_url(&cursor.into_inner(), "image/png")
     }
 
     fn input(model: &str) -> DesktopAiImageInput {
@@ -1621,12 +1859,27 @@ mod tests {
     }
 
     #[test]
-    fn pixel_locked_redraw_is_explicitly_deferred_without_network() {
+    fn pixel_locked_redraw_posts_provider_mask_and_composites_result() {
         let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
-        let _env = EnvGuard::new("pixel-locked-redraw-deferred");
+        let _env = EnvGuard::new("pixel-locked-redraw-success");
+        let source_image = png_data_url(32, 32, |_x, _y| [0, 0, 0, 255]);
+        let mask_image = png_data_url(32, 32, |x, y| {
+            if (8..24).contains(&x) && (8..24).contains(&y) {
+                [0, 0, 0, 0]
+            } else {
+                [0, 0, 0, 255]
+            }
+        });
+        let edited_image = png_data_url(32, 32, |_x, _y| [255, 255, 255, 255]);
+        let edited_payload = edited_image
+            .strip_prefix("data:image/png;base64,")
+            .expect("edited test data url")
+            .to_string();
+        let response_body = format!(r#"{{"data":[{{"b64_json":"{}"}}]}}"#, edited_payload);
+        let (base_url, handle) = spawn_server(200, response_body);
         write_settings(json!({
             "global": {
-                "baseUrl": "http://127.0.0.1:9",
+                "baseUrl": base_url,
                 "apiKey": "pixel-lock-secret"
             },
             "models": {
@@ -1638,21 +1891,36 @@ mod tests {
             "providerCredentials": {}
         }));
         let mut request_input = input("gpt-image-2");
-        request_input.image_urls = Some(vec!["data:image/png;base64,c291cmNl".to_string()]);
-        request_input.mask_data_url = Some("data:image/png;base64,bWFzaw==".to_string());
+        request_input.prompt = "Repair the selected area".to_string();
+        request_input.image_urls = Some(vec![source_image.clone()]);
+        request_input.mask_data_url = Some(mask_image);
         request_input.redraw_process_mode = Some("auto".to_string());
         request_input.lock_unmasked_pixels = Some(true);
-        request_input.pixel_lock_source_image_url =
-            Some("data:image/png;base64,c291cmNl".to_string());
+        request_input.pixel_lock_source_image_url = Some(source_image);
 
         let result = run_desktop_ai_image(request_input).expect("pixel-locked redraw result");
+        let request = handle.join().expect("join pixel-locked redraw server");
+        let serialized_result = serde_json::to_string(&result).expect("serialize result");
+        let composite_image =
+            parse_data_reference_image(&result.images[0].url).expect("parse composite result");
+        let decoded = image::load_from_memory(&composite_image.bytes)
+            .expect("decode composite result")
+            .to_rgba8();
 
-        assert!(!result.ok);
-        assert!(result
-            .error
-            .as_deref()
-            .unwrap_or("")
-            .contains("pixel-locked redraw is not migrated"));
+        assert!(result.ok);
+        assert!(result.images[0].url.starts_with("data:image/png;base64,"));
+        assert_ne!(result.images[0].url, edited_image);
+        assert_eq!(decoded.get_pixel(0, 0).0, [0, 0, 0, 255]);
+        assert!(decoded.get_pixel(16, 16).0[0] > 200);
+        assert!(request.contains("POST /v1/images/edits HTTP/1.1"));
+        assert!(request.contains("name=\"mask\""));
+        assert!(request.contains("filename=\"mask.png\""));
+        assert!(serialized_result.contains("\"composeMode\":\"pixel_locked\""));
+        assert!(serialized_result.contains("\"savedImageKind\":\"composite\""));
+        assert!(serialized_result.contains("\"redrawProcessMode\":\"auto\""));
+        assert!(serialized_result.contains("\"lockUnmaskedPixels\":true"));
+        assert!(serialized_result.contains("\"redrawCompositeProfile\":\"precision\""));
+        assert!(!serialized_result.contains("pixel-lock-secret"));
     }
 
     #[test]

@@ -33,6 +33,7 @@ const redrawExecutor = readSource("src/components/workflow/redraw/redraw-command
 const workflowCanvas = readSource("src/components/workflow/WorkflowCanvas.tsx");
 const tauriMain = readSource("src-tauri/src/main.rs");
 const tauriAiImage = readSource("src-tauri/src/ai_image.rs");
+const tauriImageComposite = readSource("src-tauri/src/image_composite.rs");
 
 assert(
   packageJson.scripts?.["verify:tauri-ai-image"] === "node scripts/verify-tauri-ai-image-adapter.mjs",
@@ -58,6 +59,7 @@ assertNotIncludes(workflowCanvas, "ai-image-client", "WorkflowCanvas must not im
 assertNotIncludes(workflowCanvas, "@tauri-apps/api", "WorkflowCanvas must not import Tauri APIs directly");
 
 assertIncludes(tauriMain, "mod ai_image;", "Tauri main registers AI image module");
+assertIncludes(tauriMain, "mod image_composite;", "Tauri main registers image composite module");
 assertIncludes(tauriMain, "ai_image::run_desktop_ai_image", "Tauri main registers AI image command");
 assertIncludes(tauriAiImage, "pub fn run_desktop_ai_image", "Rust AI image command implementation");
 assertIncludes(tauriAiImage, "resolve_settings_runtime_config", "Rust AI image resolves saved settings");
@@ -69,8 +71,15 @@ assertIncludes(tauriAiImage, "multipart::Form", "Rust AI image sends reference i
 assertIncludes(tauriAiImage, "\"image[]\"", "Rust AI image appends reference images with the expected form field");
 assertIncludes(tauriAiImage, "mask_data_url", "Rust AI image accepts manual redraw mask payloads");
 assertIncludes(tauriAiImage, "\"mask\"", "Rust AI image appends manual redraw masks with the expected form field");
-assertIncludes(tauriAiImage, "Desktop pixel-locked redraw is not migrated yet", "Rust AI image explicitly defers pixel-locked redraw");
+assertIncludes(tauriAiImage, "create_provider_mask_data_url", "Rust AI image creates provider-safe pixel-lock masks");
+assertIncludes(tauriAiImage, "apply_pixel_locked_redraw_composite", "Rust AI image applies pixel-locked redraw composites");
+assertIncludes(tauriAiImage, "redrawCompositeProfileReason", "Rust AI image records redraw composite profile reason");
 assertIncludes(tauriAiImage, "\"image_url\"", "Rust AI image supports chat image URL payloads");
 assertNotIncludes(tauriAiImage, "SAVED_CREDENTIAL_VALUE", "Rust AI image must read saved private settings, not public placeholders");
+assertIncludes(tauriImageComposite, "create_provider_inpaint_mask", "Rust image composite module creates provider masks");
+assertIncludes(tauriImageComposite, "compose_inpaint_result", "Rust image composite module composes pixel-locked redraw results");
+assertIncludes(tauriImageComposite, "transparent_is_editable", "Rust image composite keeps OpenAI mask semantics");
+assertIncludes(tauriImageComposite, "\"composeMode\"", "Rust image composite returns pixel-locked composite metadata");
+assertIncludes(tauriImageComposite, "lockedOutsideDiffMax", "Rust image composite records locked pixel diff metadata");
 
 console.log("Tauri AI image adapter verification passed.");

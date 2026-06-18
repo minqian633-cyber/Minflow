@@ -6,6 +6,7 @@ mod api_provider_models;
 mod api_settings;
 mod api_settings_test;
 mod assets;
+mod image_composite;
 mod projects;
 mod storage;
 
