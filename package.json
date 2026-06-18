@@ -37,6 +37,7 @@
     "verify:workflow-performance:standalone:bundle": "npm run build && npm run verify:workflow-performance:standalone",
     "verify:workflow-performance:live": "node scripts/verify-workflow-performance.mjs",
     "verify:canvas-history": "node scripts/verify-canvas-history.mjs",
+    "verify:workflow-agent-run-client": "node scripts/verify-workflow-agent-run-client.mjs",
     "verify:clipboard-images": "node scripts/verify-clipboard-images.mjs",
     "verify:node-snapping": "node scripts/verify-node-snapping.mjs",
     "verify:tauri-project-storage": "node scripts/verify-tauri-project-storage-adapter.mjs",

@@ -43,6 +43,7 @@ import {
   deriveAgentChatSessionTitle,
   type AgentChatSession,
 } from "@/lib/workflow-agent/agent-chat-sessions";
+import { requestWorkflowAgentRun } from "./workflow-agent-run-client";
 import { syncNodeReferencesWithEdges } from "../workflow-reference-sync";
 import type {
   AgentMessage,
@@ -3842,29 +3843,14 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
             : {}),
         };
 
-        const response = await fetch("/api/workflow-agent/run", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
+        const parsed = parseResponse(
+          await requestWorkflowAgentRun({
             message: requestMessage,
             canvasContext,
             conversation: conversationForRequest,
             options: requestOptions,
-          }),
-        });
-
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          const messageText =
-            payload && typeof payload === "object" && typeof (payload as { error?: unknown }).error === "string"
-              ? sanitizeAgentUiErrorMessage((payload as { error: string }).error)
-              : "Workflow agent request failed";
-          throw new Error(messageText);
-        }
-
-        const parsed = parseResponse(payload);
+          })
+        );
         const visualBriefTaskRefs = buildAssistantVisualBriefTaskRefs({
           assistantMessageId: parsed.assistantMessage.id,
           runId: parsed.run.id,
