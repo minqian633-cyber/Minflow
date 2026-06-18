@@ -83,10 +83,8 @@ export async function testApiSettingsConnectionForWorkspace(input: {
   modelConfigId: string;
 }): Promise<ApiSettingsTestPayload> {
   if (canUseDesktopApiSettingsBridge()) {
-    return {
-      ok: false,
-      message: "桌面版连接测试还在 P2 迁移中；当前 P1A 只负责 API 设置读取和保存。",
-    };
+    const invoke = await getTauriInvoke();
+    return invoke<ApiSettingsTestPayload>("test_desktop_api_settings_connection", { input });
   }
 
   const response = await fetch("/api/api-settings/test", {
