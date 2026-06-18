@@ -10,6 +10,7 @@ mod image_composite;
 #[cfg(test)]
 mod live_api_tests;
 mod projects;
+mod release_smoke;
 mod storage;
 
 use serde::Serialize;
@@ -135,7 +136,8 @@ fn main() {
             api_provider_models::probe_desktop_provider_protocol,
             api_settings_test::test_desktop_api_settings_connection,
             ai_reason::run_desktop_ai_reason,
-            ai_image::run_desktop_ai_image
+            ai_image::run_desktop_ai_image,
+            release_smoke::run_desktop_release_smoke
         ])
         .run(tauri::generate_context!())
         .expect("error while running Minflow Tauri spike");

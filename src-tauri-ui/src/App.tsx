@@ -17,6 +17,7 @@ import {
   type ProbeDocument,
   type StoredDesktopProject,
 } from "./tauri";
+import { useReleaseSmokeProbe } from "./use-release-smoke-probe";
 
 type CommandState = "idle" | "loading" | "ready" | "error";
 type ShellView = "diagnostics" | "project-home" | "workflow-canvas";
@@ -107,6 +108,8 @@ function getInitialShellView(projectId: string | null): ShellView {
 }
 
 export default function App() {
+  useReleaseSmokeProbe();
+
   const initialCanvasProjectId = useMemo(() => getInitialCanvasProjectId(), []);
   const [probe, setProbe] = useState<DesktopProbe | null>(null);
   const [document, setDocument] = useState<ProbeDocument | null>(null);
