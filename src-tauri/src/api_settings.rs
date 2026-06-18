@@ -505,3 +505,329 @@ pub fn ensure_desktop_api_settings_file() -> Result<DesktopApiSettingsStatus, St
 
     read_status()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env;
+    use std::ffi::OsString;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    struct EnvGuard {
+        root: PathBuf,
+        appdata: Option<OsString>,
+        localappdata: Option<OsString>,
+    }
+
+    impl EnvGuard {
+        fn new(name: &str) -> Self {
+            let root = env::temp_dir().join(format!(
+                "minflow-tauri-api-settings-{name}-{}-{}",
+                std::process::id(),
+                storage::now_stamp()
+            ));
+            let appdata = env::var_os("APPDATA");
+            let localappdata = env::var_os("LOCALAPPDATA");
+
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(&root).expect("create isolated APPDATA root");
+            env::set_var("APPDATA", &root);
+            env::remove_var("LOCALAPPDATA");
+
+            Self {
+                root,
+                appdata,
+                localappdata,
+            }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match &self.appdata {
+                Some(value) => env::set_var("APPDATA", value),
+                None => env::remove_var("APPDATA"),
+            }
+            match &self.localappdata {
+                Some(value) => env::set_var("LOCALAPPDATA", value),
+                None => env::remove_var("LOCALAPPDATA"),
+            }
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn string_at(value: &Value, pointer: &str) -> String {
+        value
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    }
+
+    fn provider_fixture() -> Value {
+        json!({
+            "id": "custom-provider-1",
+            "name": "Custom Provider 1",
+            "mark": "C1",
+            "enabled": true,
+            "primary": false,
+            "baseUrl": "https://provider.example.com/v1",
+            "protocol": "openai",
+            "keyLabel": "API Key",
+            "tags": ["Custom"],
+            "capabilities": ["chat", "image"],
+            "modelGroups": {
+                "chat": ["custom-chat-model"],
+                "image": ["custom-image-model"],
+                "video": []
+            },
+            "modelProtocols": {},
+            "loras": [],
+            "runningHub": {
+                "apps": [],
+                "workflows": []
+            },
+            "volcengine": {
+                "projectName": "",
+                "region": ""
+            },
+            "jimeng": {
+                "localSession": false
+            },
+            "source": "custom"
+        })
+    }
+
+    #[test]
+    fn read_write_commands_redact_and_preserve_saved_credentials() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated APPDATA mutation");
+        let _env = EnvGuard::new("roundtrip");
+
+        let first = json!({
+            "version": 1,
+            "global": {
+                "baseUrl": "https://api.example.com/v1///",
+                "apiKey": "first-global-secret"
+            },
+            "selectedModelIds": {
+                "chat": "customChat",
+                "image": "",
+                "video": ""
+            },
+            "models": {
+                "chat": {
+                    "customChat": {
+                        "enabled": true,
+                        "modelId": "custom-chat-model",
+                        "baseUrl": "https://model.example.com/v1/",
+                        "apiKey": "first-model-secret"
+                    }
+                },
+                "image": {},
+                "video": {}
+            },
+            "providers": [provider_fixture()],
+            "providerCredentials": {
+                "custom-provider-1": {
+                    "apiKey": "first-provider-secret",
+                    "walletApiKey": "first-wallet-secret",
+                    "accessKeyId": "first-access-secret",
+                    "secretAccessKey": "first-secret-access-secret"
+                }
+            },
+            "updatedAt": ""
+        });
+
+        let first_result =
+            write_desktop_api_settings(DesktopApiSettingsWriteInput { settings: first })
+                .expect("write first settings");
+        let first_public = first_result.settings.to_string();
+
+        assert_eq!(
+            string_at(&first_result.settings, "/global/apiKey"),
+            SAVED_CREDENTIAL_VALUE
+        );
+        assert_eq!(
+            string_at(&first_result.settings, "/models/chat/customChat/apiKey"),
+            SAVED_CREDENTIAL_VALUE
+        );
+        assert_eq!(
+            string_at(
+                &first_result.settings,
+                "/providerCredentials/custom-provider-1/apiKey"
+            ),
+            SAVED_CREDENTIAL_VALUE
+        );
+        assert!(!first_public.contains("first-global-secret"));
+        assert!(!first_public.contains("first-model-secret"));
+        assert!(!first_public.contains("first-provider-secret"));
+
+        let persisted = storage::read_json_file(&settings_file_path().expect("settings path"))
+            .expect("read persisted settings")
+            .expect("settings should exist");
+        assert_eq!(
+            string_at(&persisted, "/global/baseUrl"),
+            "https://api.example.com"
+        );
+        assert_eq!(
+            string_at(&persisted, "/global/apiKey"),
+            "first-global-secret"
+        );
+        assert_eq!(
+            string_at(&persisted, "/models/chat/customChat/baseUrl"),
+            "https://model.example.com"
+        );
+        assert_eq!(
+            string_at(&persisted, "/models/chat/customChat/apiKey"),
+            "first-model-secret"
+        );
+
+        let second = json!({
+            "version": 1,
+            "global": {
+                "baseUrl": "https://api.changed.example.com/v1",
+                "apiKey": SAVED_CREDENTIAL_VALUE
+            },
+            "selectedModelIds": {
+                "chat": "customChat",
+                "image": "",
+                "video": ""
+            },
+            "models": {
+                "chat": {
+                    "customChat": {
+                        "enabled": false,
+                        "modelId": "custom-chat-model-2",
+                        "baseUrl": "https://model.changed.example.com/v1",
+                        "apiKey": SAVED_CREDENTIAL_VALUE
+                    }
+                },
+                "image": {},
+                "video": {}
+            },
+            "providers": [provider_fixture()],
+            "providerCredentials": {
+                "custom-provider-1": {
+                    "apiKey": SAVED_CREDENTIAL_VALUE,
+                    "walletApiKey": "second-wallet-secret",
+                    "accessKeyId": SAVED_CREDENTIAL_VALUE,
+                    "secretAccessKey": ""
+                }
+            },
+            "updatedAt": ""
+        });
+
+        let second_result =
+            write_desktop_api_settings(DesktopApiSettingsWriteInput { settings: second })
+                .expect("write placeholder-preserving settings");
+        let second_public = second_result.settings.to_string();
+        assert!(!second_public.contains("first-global-secret"));
+        assert!(!second_public.contains("first-model-secret"));
+        assert!(!second_public.contains("first-provider-secret"));
+        assert!(!second_public.contains("second-wallet-secret"));
+
+        let persisted_after_placeholder_write =
+            storage::read_json_file(&settings_file_path().expect("settings path"))
+                .expect("read updated persisted settings")
+                .expect("settings should exist after second write");
+        let persisted_updated_at = string_at(&persisted_after_placeholder_write, "/updatedAt");
+
+        assert_eq!(
+            string_at(&persisted_after_placeholder_write, "/global/apiKey"),
+            "first-global-secret"
+        );
+        assert_eq!(
+            string_at(
+                &persisted_after_placeholder_write,
+                "/models/chat/customChat/apiKey"
+            ),
+            "first-model-secret"
+        );
+        assert_eq!(
+            string_at(
+                &persisted_after_placeholder_write,
+                "/providerCredentials/custom-provider-1/apiKey"
+            ),
+            "first-provider-secret"
+        );
+        assert_eq!(
+            string_at(
+                &persisted_after_placeholder_write,
+                "/providerCredentials/custom-provider-1/walletApiKey"
+            ),
+            "second-wallet-secret"
+        );
+        assert_eq!(
+            string_at(
+                &persisted_after_placeholder_write,
+                "/providerCredentials/custom-provider-1/accessKeyId"
+            ),
+            "first-access-secret"
+        );
+        assert_eq!(
+            string_at(
+                &persisted_after_placeholder_write,
+                "/providerCredentials/custom-provider-1/secretAccessKey"
+            ),
+            ""
+        );
+        assert!(!persisted_updated_at.is_empty());
+
+        let read_result = read_desktop_api_settings().expect("read public settings");
+        let read_public = read_result.settings.to_string();
+        assert!(read_result.diagnostic.is_none());
+        assert_eq!(
+            string_at(&read_result.settings, "/global/apiKey"),
+            SAVED_CREDENTIAL_VALUE
+        );
+        assert_eq!(
+            string_at(&read_result.settings, "/models/chat/customChat/apiKey"),
+            SAVED_CREDENTIAL_VALUE
+        );
+        assert_eq!(
+            string_at(
+                &read_result.settings,
+                "/providerCredentials/custom-provider-1/walletApiKey"
+            ),
+            SAVED_CREDENTIAL_VALUE
+        );
+        assert_eq!(
+            string_at(&read_result.settings, "/updatedAt"),
+            persisted_updated_at
+        );
+        assert!(!read_public.contains("first-global-secret"));
+        assert!(!read_public.contains("first-model-secret"));
+        assert!(!read_public.contains("first-provider-secret"));
+        assert!(!read_public.contains("second-wallet-secret"));
+
+        let status = read_desktop_api_settings_status().expect("read status");
+        assert!(status.exists);
+        assert!(status.global.has_base_url);
+        assert!(status.global.has_api_key);
+        assert_eq!(status.model_credential_count, 1);
+        assert_eq!(status.provider_credential_count, 1);
+    }
+
+    #[test]
+    fn missing_settings_read_returns_empty_public_payload() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated APPDATA mutation");
+        let _env = EnvGuard::new("missing");
+
+        let result = read_desktop_api_settings().expect("read missing settings");
+
+        assert_eq!(
+            result.diagnostic.as_ref().map(|item| item.code.as_str()),
+            Some("missing")
+        );
+        assert_eq!(string_at(&result.settings, "/global/apiKey"), "");
+        assert_eq!(string_at(&result.settings, "/updatedAt"), "");
+        assert!(
+            !settings_file_path().expect("settings path").exists(),
+            "read should not create the settings file"
+        );
+    }
+}
