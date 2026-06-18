@@ -1,0 +1,1122 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::storage;
+
+const IMAGE_REQUEST_TIMEOUT_MS: u64 = 12 * 60 * 1000;
+const MAX_PROMPT_CHARS: usize = 32_000;
+const MAX_TEXT_TO_IMAGE_COUNT: usize = 8;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopAiImageInput {
+    pub prompt: String,
+    pub ratio: Option<String>,
+    pub resolution: Option<String>,
+    pub quality: Option<String>,
+    pub count: Option<u8>,
+    pub image_urls: Option<Vec<String>>,
+    pub model: Option<String>,
+    pub provider_id: Option<String>,
+    pub model_config_id: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopGeneratedImage {
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revised_prompt: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopAiImageResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<DesktopGeneratedImage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct RuntimeConfig {
+    protocol: String,
+    model_id: String,
+    base_url: String,
+    api_key: String,
+}
+
+#[derive(Clone, Copy)]
+struct ImageLayout {
+    size: &'static str,
+    ratio: &'static str,
+    resolution: &'static str,
+}
+
+fn settings_file_path() -> Result<PathBuf, String> {
+    let dir = storage::child_dir(storage::SETTINGS_DIR_NAME)?;
+    storage::safe_file_path(&dir, "api-settings.json")
+}
+
+fn text_field(value: Option<&Value>) -> String {
+    value
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+fn normalize_base_url(value: &str) -> String {
+    let mut value = value.trim().trim_end_matches('/').to_string();
+    if value.to_lowercase().ends_with("/v1") {
+        value.truncate(value.len().saturating_sub(3));
+    }
+    value
+}
+
+fn endpoint(base_url: &str, path: &str) -> String {
+    let base = normalize_base_url(base_url);
+    let path = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("/{path}")
+    };
+    format!("{base}{path}")
+}
+
+fn read_settings() -> Value {
+    let Ok(path) = settings_file_path() else {
+        return json!({});
+    };
+
+    storage::read_json_file(&path)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| json!({}))
+}
+
+fn default_model_id(model_config_id: &str) -> String {
+    match model_config_id {
+        "image-gpt-image-2" => "gpt-image-2".to_string(),
+        "image-nano-banana-pro" => "nano banana pro".to_string(),
+        "image-nano-banana-2" => "nano banana 2".to_string(),
+        _ => String::new(),
+    }
+}
+
+fn default_model_by_requested_model(
+    requested_model_id: &str,
+) -> Option<(&'static str, &'static str)> {
+    let requested = requested_model_id.trim().to_lowercase();
+    match requested.as_str() {
+        "image-gpt-image-2" | "gpt image 2" | "gpt-image-2" => {
+            Some(("image-gpt-image-2", "gpt-image-2"))
+        }
+        "image-nano-banana-pro" | "nano banana pro" | "nano-banana-pro" => {
+            Some(("image-nano-banana-pro", "nano banana pro"))
+        }
+        "image-nano-banana-2" | "nano banana 2" | "nano-banana-2" => {
+            Some(("image-nano-banana-2", "nano banana 2"))
+        }
+        _ => None,
+    }
+}
+
+fn image_model(settings: &Value, model_config_id: &str) -> Option<Value> {
+    settings
+        .get("models")
+        .and_then(|models| models.get("image"))
+        .and_then(|models| models.get(model_config_id))
+        .cloned()
+}
+
+fn has_known_image_model(settings: &Value, model_config_id: &str) -> bool {
+    !default_model_id(model_config_id).is_empty()
+        || image_model(settings, model_config_id).is_some()
+}
+
+fn selected_model_config_id(settings: &Value) -> String {
+    text_field(
+        settings
+            .get("selectedModelIds")
+            .and_then(|selected| selected.get("image")),
+    )
+}
+
+fn select_image_model(
+    settings: &Value,
+    model_config_id: Option<&str>,
+    requested_model_id: Option<&str>,
+) -> Result<(Option<Value>, String), String> {
+    if let Some(model_config_id) = model_config_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if !has_known_image_model(settings, model_config_id) {
+            return Err("Image model configuration was not found.".to_string());
+        }
+        return Ok((
+            image_model(settings, model_config_id),
+            default_model_id(model_config_id),
+        ));
+    }
+
+    let requested_model_id = requested_model_id.unwrap_or("").trim();
+    if let Some((matched_id, default_model_id)) =
+        default_model_by_requested_model(requested_model_id)
+    {
+        return Ok((
+            image_model(settings, matched_id),
+            default_model_id.to_string(),
+        ));
+    }
+
+    let selected_model_id = selected_model_config_id(settings);
+    if !selected_model_id.is_empty() && has_known_image_model(settings, &selected_model_id) {
+        return Ok((
+            image_model(settings, &selected_model_id),
+            requested_model_id.to_string(),
+        ));
+    }
+
+    Ok((
+        image_model(settings, "image-gpt-image-2"),
+        if requested_model_id.is_empty() {
+            "gpt-image-2".to_string()
+        } else {
+            requested_model_id.to_string()
+        },
+    ))
+}
+
+fn provider_api_key(settings: &Value, provider_id: &str) -> String {
+    let credential = settings
+        .get("providerCredentials")
+        .and_then(|credentials| credentials.get(provider_id));
+    let api_key = text_field(credential.and_then(|value| value.get("apiKey")));
+    if provider_id == "runninghub" && api_key.is_empty() {
+        text_field(credential.and_then(|value| value.get("walletApiKey")))
+    } else {
+        api_key
+    }
+}
+
+fn resolve_provider_runtime_config(
+    settings: &Value,
+    provider_id: &str,
+    requested_model_id: Option<&str>,
+) -> Option<Result<RuntimeConfig, String>> {
+    let provider_id = provider_id.trim();
+    if provider_id.is_empty() {
+        return None;
+    }
+
+    let provider = settings
+        .get("providers")
+        .and_then(Value::as_array)
+        .and_then(|providers| {
+            providers.iter().find(|provider| {
+                text_field(provider.get("id")) == provider_id
+                    && provider
+                        .get("enabled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true)
+            })
+        });
+    let Some(provider) = provider else {
+        return Some(Err("API provider was not found.".to_string()));
+    };
+
+    let model_id = requested_model_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| {
+            provider
+                .get("modelGroups")
+                .and_then(|groups| groups.get("image"))
+                .and_then(Value::as_array)
+                .and_then(|items| items.first())
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        });
+    let base_url = normalize_base_url(&text_field(provider.get("baseUrl")));
+    let api_key = provider_api_key(settings, provider_id);
+    if model_id.is_empty() || base_url.is_empty() || api_key.is_empty() {
+        return Some(Err(
+            "API provider is missing base URL, API key, or image model ID.".to_string(),
+        ));
+    }
+
+    Some(Ok(RuntimeConfig {
+        protocol: text_field(provider.get("protocol")),
+        model_id,
+        base_url,
+        api_key,
+    }))
+}
+
+fn resolve_settings_runtime_config(input: &DesktopAiImageInput) -> Result<RuntimeConfig, String> {
+    let settings = read_settings();
+    if let Some(provider_result) = input.provider_id.as_deref().and_then(|provider_id| {
+        resolve_provider_runtime_config(&settings, provider_id, input.model.as_deref())
+    }) {
+        return provider_result;
+    }
+
+    let (stored_model, default_model_id) = select_image_model(
+        &settings,
+        input.model_config_id.as_deref(),
+        input.model.as_deref(),
+    )?;
+    let global = settings.get("global");
+    let model_base_url = normalize_base_url(&text_field(
+        stored_model.as_ref().and_then(|item| item.get("baseUrl")),
+    ));
+    let model_api_key = text_field(stored_model.as_ref().and_then(|item| item.get("apiKey")));
+    let model_id = text_field(stored_model.as_ref().and_then(|item| item.get("modelId")));
+    let global_base_url =
+        normalize_base_url(&text_field(global.and_then(|item| item.get("baseUrl"))));
+    let global_api_key = text_field(global.and_then(|item| item.get("apiKey")));
+    let env_base_url =
+        normalize_base_url(&std::env::var("COMFLY_API_BASE_URL").unwrap_or_default());
+    let env_api_key = std::env::var("COMFLY_API_KEY")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let env_model_id = std::env::var("COMFLY_IMAGE_MODEL")
+        .unwrap_or_else(|_| "gpt-image-2".to_string())
+        .trim()
+        .to_string();
+
+    let resolved_model_id = if !model_id.is_empty() {
+        model_id
+    } else if !default_model_id.is_empty() {
+        default_model_id
+    } else {
+        env_model_id
+    };
+    let base_url = if !model_base_url.is_empty() {
+        model_base_url.clone()
+    } else if !global_base_url.is_empty() {
+        global_base_url.clone()
+    } else {
+        env_base_url
+    };
+    let api_key = if !model_api_key.is_empty() {
+        model_api_key.clone()
+    } else if !global_api_key.is_empty() {
+        global_api_key.clone()
+    } else {
+        env_api_key
+    };
+
+    if base_url.is_empty() || api_key.is_empty() || resolved_model_id.is_empty() {
+        return Err("Missing API base URL, API key, or image model ID.".to_string());
+    }
+
+    Ok(RuntimeConfig {
+        protocol: "openai".to_string(),
+        model_id: resolved_model_id,
+        base_url,
+        api_key,
+    })
+}
+
+fn normalize_ratio(value: Option<&String>) -> &'static str {
+    match value.map(|item| item.trim()).unwrap_or("") {
+        "3:4" => "3:4",
+        "4:3" => "4:3",
+        "2:3" => "2:3",
+        "3:2" => "3:2",
+        "4:5" => "4:5",
+        "5:4" => "5:4",
+        "16:9" => "16:9",
+        "9:16" => "9:16",
+        "21:9" => "21:9",
+        "9:21" => "9:21",
+        _ => "1:1",
+    }
+}
+
+fn normalize_resolution(value: Option<&String>) -> &'static str {
+    match value.map(|item| item.trim().to_uppercase()).as_deref() {
+        Some("2K") => "2K",
+        Some("4K") => "4K",
+        _ => "1K",
+    }
+}
+
+fn normalize_quality(value: Option<&String>) -> &'static str {
+    match value.map(|item| item.trim().to_lowercase()).as_deref() {
+        Some("low") => "low",
+        Some("high") => "high",
+        _ => "medium",
+    }
+}
+
+fn size_for(ratio: &str, resolution: &str, reference_size: bool) -> &'static str {
+    match (reference_size, resolution, ratio) {
+        (false, "1K", "3:4") => "768x1024",
+        (false, "1K", "4:3") => "1024x768",
+        (false, "1K", "2:3") => "768x1152",
+        (false, "1K", "3:2") => "1152x768",
+        (false, "1K", "4:5") => "1024x1280",
+        (false, "1K", "5:4") => "1280x1024",
+        (false, "1K", "16:9") => "1536x864",
+        (false, "1K", "9:16") => "864x1536",
+        (false, "1K", "21:9") => "1536x658",
+        (false, "1K", "9:21") => "658x1536",
+        (false, "2K", _) => "2048x2048",
+        (false, "4K", "3:4") => "2048x3072",
+        (false, "4K", "4:3") => "3072x2048",
+        (false, "4K", "2:3") => "2048x3072",
+        (false, "4K", "3:2") => "3072x2048",
+        (false, "4K", "4:5") => "2048x3072",
+        (false, "4K", "5:4") => "3072x2048",
+        (false, "4K", "16:9") => "3840x2160",
+        (false, "4K", "9:16") => "2160x3840",
+        (false, "4K", "21:9") => "3840x2160",
+        (false, "4K", "9:21") => "2160x3840",
+        (true, "1K", "3:4") => "768x1024",
+        (true, "1K", "4:3") => "1024x768",
+        (true, "1K", "2:3") => "768x1152",
+        (true, "1K", "3:2") => "1152x768",
+        (true, "1K", "4:5") => "1024x1280",
+        (true, "1K", "5:4") => "1280x1024",
+        (true, "1K", "16:9") => "1536x864",
+        (true, "1K", "9:16") => "864x1536",
+        (true, "1K", "21:9") => "1536x658",
+        (true, "1K", "9:21") => "658x1536",
+        (true, "2K", "3:4") => "1536x2048",
+        (true, "2K", "4:3") => "2048x1536",
+        (true, "2K", "2:3") => "1360x2048",
+        (true, "2K", "3:2") => "2048x1360",
+        (true, "2K", "4:5") => "1632x2048",
+        (true, "2K", "5:4") => "2048x1632",
+        (true, "2K", "16:9") => "2048x1152",
+        (true, "2K", "9:16") => "1152x2048",
+        (true, "2K", "21:9") => "2560x1097",
+        (true, "2K", "9:21") => "1097x2560",
+        (true, "4K", "3:4") => "2448x3264",
+        (true, "4K", "4:3") => "3264x2448",
+        (true, "4K", "2:3") => "3072x4608",
+        (true, "4K", "3:2") => "4608x3072",
+        (true, "4K", "4:5") => "3264x4080",
+        (true, "4K", "5:4") => "4080x3264",
+        (true, "4K", "16:9") => "5504x3072",
+        (true, "4K", "9:16") => "3072x5504",
+        (true, "4K", "21:9") => "5504x2360",
+        (true, "4K", "9:21") => "2360x5504",
+        _ => {
+            if reference_size && resolution == "2K" {
+                "2048x2048"
+            } else if reference_size && resolution == "4K" {
+                "2880x2880"
+            } else if resolution == "4K" {
+                "2880x2880"
+            } else {
+                "1024x1024"
+            }
+        }
+    }
+}
+
+fn is_gpt_image_model(model: &str) -> bool {
+    model.trim().to_lowercase().starts_with("gpt-image")
+}
+
+fn is_chat_image_model(model: &str) -> bool {
+    let normalized = model.trim().to_lowercase();
+    normalized.contains("banana") || (normalized.contains("gemini") && normalized.contains("image"))
+}
+
+fn is_official_google_gemini_base_url(base_url: &str) -> bool {
+    base_url
+        .trim()
+        .to_lowercase()
+        .contains("generativelanguage.googleapis.com")
+}
+
+fn should_use_chat_image_payload(config: &RuntimeConfig) -> bool {
+    if !is_chat_image_model(&config.model_id) {
+        return false;
+    }
+    config.protocol != "gemini" || !is_official_google_gemini_base_url(&config.base_url)
+}
+
+fn is_reference_size_image_model(config: &RuntimeConfig) -> bool {
+    if is_gpt_image_model(&config.model_id) {
+        return false;
+    }
+    config.protocol == "gemini" || is_chat_image_model(&config.model_id)
+}
+
+fn layout_for(input: &DesktopAiImageInput, config: &RuntimeConfig) -> ImageLayout {
+    let ratio = normalize_ratio(input.ratio.as_ref());
+    let resolution = normalize_resolution(input.resolution.as_ref());
+    ImageLayout {
+        size: size_for(ratio, resolution, is_reference_size_image_model(config)),
+        ratio,
+        resolution,
+    }
+}
+
+fn count_for(input: &DesktopAiImageInput) -> usize {
+    input
+        .count
+        .map(|count| count as usize)
+        .unwrap_or(1)
+        .clamp(1, MAX_TEXT_TO_IMAGE_COUNT)
+}
+
+fn parse_size_pair(size: &str) -> Option<(u32, u32)> {
+    let (width, height) = size.split_once('x')?;
+    let width = width.parse::<u32>().ok()?;
+    let height = height.parse::<u32>().ok()?;
+    Some((width, height))
+}
+
+fn prompt_with_layout_instruction(prompt: &str, layout: ImageLayout) -> String {
+    let mut instructions = Vec::new();
+    instructions.push(format!("Use aspect ratio {}.", layout.ratio));
+    if let Some((width, height)) = parse_size_pair(layout.size) {
+        instructions.push(format!("Target canvas size {width}x{height} pixels."));
+    }
+    instructions.push(format!("Target resolution {}.", layout.resolution));
+    format!(
+        "{}\n\nImage generation constraints: {} Do not change the requested orientation or crop to a square.",
+        prompt.trim(),
+        instructions.join(" ")
+    )
+}
+
+fn success(images: Vec<DesktopGeneratedImage>) -> DesktopAiImageResult {
+    DesktopAiImageResult {
+        ok: true,
+        images,
+        error: None,
+    }
+}
+
+fn failure(message: &str) -> DesktopAiImageResult {
+    DesktopAiImageResult {
+        ok: false,
+        images: Vec::new(),
+        error: Some(message.to_string()),
+    }
+}
+
+fn extract_image_from_text_value(value: Option<&Value>) -> Option<String> {
+    let text = value?.as_str()?.trim();
+    if text.starts_with("http://")
+        || text.starts_with("https://")
+        || text.starts_with("data:image/")
+    {
+        Some(text.to_string())
+    } else {
+        None
+    }
+}
+
+fn extract_images_payload(payload: &Value) -> Vec<DesktopGeneratedImage> {
+    let Some(data) = payload.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+
+    let mut images = Vec::new();
+    for item in data {
+        let revised_prompt = item
+            .get("revised_prompt")
+            .and_then(Value::as_str)
+            .map(ToString::to_string);
+        if let Some(url) = extract_image_from_text_value(
+            item.get("url")
+                .or_else(|| item.get("image_url"))
+                .or_else(|| item.get("output_url")),
+        ) {
+            images.push(DesktopGeneratedImage {
+                url,
+                revised_prompt,
+            });
+            continue;
+        }
+        let base64_image = item
+            .get("b64_json")
+            .or_else(|| item.get("image_base64"))
+            .or_else(|| item.get("base64"))
+            .and_then(Value::as_str);
+        if let Some(base64_image) = base64_image {
+            images.push(DesktopGeneratedImage {
+                url: format!(
+                    "data:image/png;base64,{}",
+                    base64_image.replace(char::is_whitespace, "")
+                ),
+                revised_prompt,
+            });
+        }
+    }
+
+    images
+}
+
+fn extract_chat_part_image(value: &Value) -> Option<String> {
+    if let Some(url) = extract_image_from_text_value(Some(value)) {
+        return Some(url);
+    }
+    if let Some(url) = extract_image_from_text_value(
+        value
+            .get("url")
+            .or_else(|| value.get("image_url"))
+            .or_else(|| value.get("output_url"))
+            .or_else(|| value.get("data")),
+    ) {
+        return Some(url);
+    }
+    if let Some(base64_image) = value
+        .get("b64_json")
+        .or_else(|| value.get("image_base64"))
+        .or_else(|| value.get("base64"))
+        .and_then(Value::as_str)
+    {
+        return Some(format!(
+            "data:image/png;base64,{}",
+            base64_image.replace(char::is_whitespace, "")
+        ));
+    }
+
+    None
+}
+
+fn extract_chat_images(payload: &Value) -> Vec<DesktopGeneratedImage> {
+    let Some(choices) = payload.get("choices").and_then(Value::as_array) else {
+        return extract_images_payload(payload);
+    };
+    let mut seen = Vec::<String>::new();
+    let mut images = Vec::<DesktopGeneratedImage>::new();
+
+    for choice in choices {
+        let message = choice
+            .get("message")
+            .or_else(|| choice.get("delta"))
+            .unwrap_or(&Value::Null);
+        let revised_prompt = message
+            .get("revised_prompt")
+            .and_then(Value::as_str)
+            .map(ToString::to_string);
+        for key in ["images", "image_urls", "attachments"] {
+            if let Some(items) = message.get(key).and_then(Value::as_array) {
+                for item in items {
+                    if let Some(url) = extract_chat_part_image(item) {
+                        if !seen.contains(&url) {
+                            seen.push(url.clone());
+                            images.push(DesktopGeneratedImage {
+                                url,
+                                revised_prompt: revised_prompt.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(content) = message.get("content") {
+            if let Some(items) = content.as_array() {
+                for item in items {
+                    if let Some(url) = extract_chat_part_image(item) {
+                        if !seen.contains(&url) {
+                            seen.push(url.clone());
+                            images.push(DesktopGeneratedImage {
+                                url,
+                                revised_prompt: revised_prompt.clone(),
+                            });
+                        }
+                    }
+                }
+            } else if let Some(url) = extract_chat_part_image(content) {
+                if !seen.contains(&url) {
+                    seen.push(url.clone());
+                    images.push(DesktopGeneratedImage {
+                        url,
+                        revised_prompt: revised_prompt.clone(),
+                    });
+                }
+            }
+        }
+        if let Some(url) = extract_chat_part_image(message) {
+            if !seen.contains(&url) {
+                seen.push(url.clone());
+                images.push(DesktopGeneratedImage {
+                    url,
+                    revised_prompt,
+                });
+            }
+        }
+    }
+
+    if images.is_empty() {
+        extract_images_payload(payload)
+    } else {
+        images
+    }
+}
+
+fn extract_error_message(payload: &Value) -> String {
+    if let Some(message) = payload
+        .get("error")
+        .and_then(|error| error.get("message"))
+        .and_then(Value::as_str)
+    {
+        return message.to_string();
+    }
+    if let Some(message) = payload.get("error").and_then(Value::as_str) {
+        return message.to_string();
+    }
+    if let Some(message) = payload.get("message").and_then(Value::as_str) {
+        return message.to_string();
+    }
+
+    "Image generation provider request failed.".to_string()
+}
+
+fn http_client() -> Result<reqwest::blocking::Client, DesktopAiImageResult> {
+    reqwest::blocking::Client::builder()
+        .timeout(Duration::from_millis(IMAGE_REQUEST_TIMEOUT_MS))
+        .build()
+        .map_err(|_| failure("Desktop network client initialization failed."))
+}
+
+fn post_json(
+    config: &RuntimeConfig,
+    path: &str,
+    body: Value,
+) -> Result<Value, DesktopAiImageResult> {
+    let client = http_client()?;
+    let response = client
+        .post(endpoint(&config.base_url, path))
+        .header(
+            reqwest::header::AUTHORIZATION,
+            format!("Bearer {}", config.api_key),
+        )
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body.to_string())
+        .send()
+        .map_err(|error| {
+            if error.is_timeout() {
+                failure("Image generation provider request timed out.")
+            } else {
+                failure("Image generation provider request failed.")
+            }
+        })?;
+    let is_success = response.status().is_success();
+    let text = response
+        .text()
+        .map_err(|_| failure("Image generation provider response could not be read."))?;
+    let payload: Value = serde_json::from_str(&text)
+        .map_err(|_| failure("Image generation provider returned invalid JSON."))?;
+
+    if !is_success {
+        return Err(failure(&extract_error_message(&payload)));
+    }
+
+    Ok(payload)
+}
+
+fn generate_with_images_endpoint(
+    input: &DesktopAiImageInput,
+    config: &RuntimeConfig,
+    layout: ImageLayout,
+) -> DesktopAiImageResult {
+    let body = json!({
+        "model": config.model_id,
+        "prompt": input.prompt.trim(),
+        "size": layout.size,
+        "quality": normalize_quality(input.quality.as_ref()),
+        "n": count_for(input),
+    });
+    let payload = match post_json(config, "/v1/images/generations", body) {
+        Ok(payload) => payload,
+        Err(result) => return result,
+    };
+    let images = extract_images_payload(&payload);
+    if images.is_empty() {
+        return failure("Image generation provider returned no usable image.");
+    }
+
+    success(images)
+}
+
+fn generate_with_chat_endpoint(
+    input: &DesktopAiImageInput,
+    config: &RuntimeConfig,
+    layout: ImageLayout,
+) -> DesktopAiImageResult {
+    let Some((width, height)) = parse_size_pair(layout.size) else {
+        return failure("Image layout size is invalid.");
+    };
+    let body = json!({
+        "model": config.model_id,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": prompt_with_layout_instruction(&input.prompt, layout)
+                    }
+                ]
+            }
+        ],
+        "quality": normalize_quality(input.quality.as_ref()),
+        "n": count_for(input),
+        "size": layout.size,
+        "width": width,
+        "height": height,
+        "image_size_pixels": layout.size,
+        "imageSizePixels": {
+            "width": width,
+            "height": height
+        },
+        "aspect_ratio": layout.ratio,
+        "ratio": layout.ratio,
+        "aspectRatio": layout.ratio,
+        "resolution": layout.resolution.to_lowercase(),
+        "resolution_label": layout.resolution,
+        "image_size": layout.resolution,
+        "imageSize": layout.resolution,
+    });
+    let payload = match post_json(config, "/v1/chat/completions", body) {
+        Ok(payload) => payload,
+        Err(result) => return result,
+    };
+    let images = extract_chat_images(&payload);
+    if images.is_empty() {
+        return failure("Image generation provider returned no usable image.");
+    }
+
+    success(images)
+}
+
+fn run_image_generation(input: DesktopAiImageInput) -> DesktopAiImageResult {
+    if input.prompt.trim().is_empty() {
+        return failure("Prompt is required.");
+    }
+    if input.prompt.len() > MAX_PROMPT_CHARS {
+        return failure("Prompt is too long.");
+    }
+    if input
+        .image_urls
+        .as_ref()
+        .map(|urls| urls.iter().any(|url| !url.trim().is_empty()))
+        .unwrap_or(false)
+    {
+        return failure("Desktop image generation currently supports text-to-image only. Reference image generation is a later phase.");
+    }
+
+    let config = match resolve_settings_runtime_config(&input) {
+        Ok(config) => config,
+        Err(message) => return failure(&message),
+    };
+    if config.protocol == "gemini" && is_official_google_gemini_base_url(&config.base_url) {
+        return failure("Official Gemini image generation is not migrated to desktop yet.");
+    }
+
+    let layout = layout_for(&input, &config);
+    if should_use_chat_image_payload(&config) {
+        generate_with_chat_endpoint(&input, &config, layout)
+    } else {
+        generate_with_images_endpoint(&input, &config, layout)
+    }
+}
+
+#[tauri::command]
+pub fn run_desktop_ai_image(input: DesktopAiImageInput) -> Result<DesktopAiImageResult, String> {
+    Ok(run_image_generation(input))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env;
+    use std::ffi::OsString;
+    use std::fs;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::thread;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    struct EnvGuard {
+        root: PathBuf,
+        appdata: Option<OsString>,
+        localappdata: Option<OsString>,
+        comfly_base_url: Option<OsString>,
+        comfly_api_key: Option<OsString>,
+        comfly_image_model: Option<OsString>,
+    }
+
+    impl EnvGuard {
+        fn new(name: &str) -> Self {
+            let root = env::temp_dir().join(format!(
+                "minflow-tauri-ai-image-{name}-{}-{}",
+                std::process::id(),
+                storage::now_stamp()
+            ));
+            let appdata = env::var_os("APPDATA");
+            let localappdata = env::var_os("LOCALAPPDATA");
+            let comfly_base_url = env::var_os("COMFLY_API_BASE_URL");
+            let comfly_api_key = env::var_os("COMFLY_API_KEY");
+            let comfly_image_model = env::var_os("COMFLY_IMAGE_MODEL");
+
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(&root).expect("create isolated APPDATA root");
+            env::set_var("APPDATA", &root);
+            env::remove_var("LOCALAPPDATA");
+            env::remove_var("COMFLY_API_BASE_URL");
+            env::remove_var("COMFLY_API_KEY");
+            env::remove_var("COMFLY_IMAGE_MODEL");
+
+            Self {
+                root,
+                appdata,
+                localappdata,
+                comfly_base_url,
+                comfly_api_key,
+                comfly_image_model,
+            }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match &self.appdata {
+                Some(value) => env::set_var("APPDATA", value),
+                None => env::remove_var("APPDATA"),
+            }
+            match &self.localappdata {
+                Some(value) => env::set_var("LOCALAPPDATA", value),
+                None => env::remove_var("LOCALAPPDATA"),
+            }
+            match &self.comfly_base_url {
+                Some(value) => env::set_var("COMFLY_API_BASE_URL", value),
+                None => env::remove_var("COMFLY_API_BASE_URL"),
+            }
+            match &self.comfly_api_key {
+                Some(value) => env::set_var("COMFLY_API_KEY", value),
+                None => env::remove_var("COMFLY_API_KEY"),
+            }
+            match &self.comfly_image_model {
+                Some(value) => env::set_var("COMFLY_IMAGE_MODEL", value),
+                None => env::remove_var("COMFLY_IMAGE_MODEL"),
+            }
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn write_settings(value: Value) {
+        let path = settings_file_path().expect("settings path");
+        storage::write_json_file(&path, &value).expect("write settings");
+    }
+
+    fn spawn_server(status: u16, body: &'static str) -> (String, thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind local test server");
+        let address = listener.local_addr().expect("local test server address");
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept test request");
+            let mut buffer = [0; 32768];
+            let size = stream.read(&mut buffer).expect("read test request");
+            let request = String::from_utf8_lossy(&buffer[..size]).to_string();
+            let response = format!(
+                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write test response");
+            request
+        });
+        (format!("http://{address}"), handle)
+    }
+
+    fn input(model: &str) -> DesktopAiImageInput {
+        DesktopAiImageInput {
+            prompt: "A clean product poster".to_string(),
+            ratio: Some("1:1".to_string()),
+            resolution: Some("1K".to_string()),
+            quality: Some("high".to_string()),
+            count: Some(1),
+            image_urls: Some(Vec::new()),
+            model: Some(model.to_string()),
+            provider_id: None,
+            model_config_id: None,
+        }
+    }
+
+    #[test]
+    fn posts_text_to_image_request_with_saved_global_settings() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("global-success");
+        let (base_url, handle) = spawn_server(200, r#"{"data":[{"b64_json":"aW1hZ2U="}]}"#);
+        write_settings(json!({
+            "global": {
+                "baseUrl": base_url,
+                "apiKey": "image-secret"
+            },
+            "selectedModelIds": {
+                "image": "image-gpt-image-2"
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [],
+            "providerCredentials": {}
+        }));
+
+        let result = run_desktop_ai_image(input("gpt-image-2")).expect("image result");
+        let request = handle.join().expect("join image server");
+
+        assert!(result.ok);
+        assert_eq!(result.images[0].url, "data:image/png;base64,aW1hZ2U=");
+        assert!(request.contains("POST /v1/images/generations HTTP/1.1"));
+        assert!(request
+            .to_lowercase()
+            .contains("authorization: bearer image-secret"));
+        assert!(request.contains("\"model\":\"gpt-image-2\""));
+        assert!(request.contains("\"size\":\"1024x1024\""));
+        assert!(!serde_json::to_string(&result)
+            .expect("serialize result")
+            .contains("image-secret"));
+    }
+
+    #[test]
+    fn chat_image_model_posts_chat_completion_payload() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("chat-image-success");
+        let (base_url, handle) = spawn_server(
+            200,
+            r#"{"choices":[{"message":{"images":[{"url":"https://example.test/generated.png"}]}}]}"#,
+        );
+        write_settings(json!({
+            "global": {
+                "baseUrl": base_url,
+                "apiKey": "chat-image-secret"
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [],
+            "providerCredentials": {}
+        }));
+
+        let result = run_desktop_ai_image(input("nano banana pro")).expect("chat image result");
+        let request = handle.join().expect("join chat image server");
+
+        assert!(result.ok);
+        assert_eq!(result.images[0].url, "https://example.test/generated.png");
+        assert!(request.contains("POST /v1/chat/completions HTTP/1.1"));
+        assert!(request.contains("\"model\":\"nano banana pro\""));
+        assert!(request.contains("\"messages\""));
+        assert!(request
+            .to_lowercase()
+            .contains("authorization: bearer chat-image-secret"));
+    }
+
+    #[test]
+    fn provider_settings_use_provider_credentials() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("provider-success");
+        let (base_url, handle) = spawn_server(
+            200,
+            r#"{"data":[{"url":"https://example.test/provider-image.png"}]}"#,
+        );
+        write_settings(json!({
+            "global": {
+                "baseUrl": "",
+                "apiKey": ""
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [
+                {
+                    "id": "custom-image-provider",
+                    "enabled": true,
+                    "baseUrl": base_url,
+                    "protocol": "openai",
+                    "modelGroups": {
+                        "chat": [],
+                        "image": ["provider-image-model"],
+                        "video": []
+                    }
+                }
+            ],
+            "providerCredentials": {
+                "custom-image-provider": {
+                    "apiKey": "provider-image-secret"
+                }
+            }
+        }));
+        let mut request_input = input("");
+        request_input.provider_id = Some("custom-image-provider".to_string());
+        request_input.model = None;
+
+        let result = run_desktop_ai_image(request_input).expect("provider image result");
+        let request = handle.join().expect("join provider image server");
+
+        assert!(result.ok);
+        assert_eq!(
+            result.images[0].url,
+            "https://example.test/provider-image.png"
+        );
+        assert!(request.contains("\"model\":\"provider-image-model\""));
+        assert!(request
+            .to_lowercase()
+            .contains("authorization: bearer provider-image-secret"));
+        assert!(!serde_json::to_string(&result)
+            .expect("serialize result")
+            .contains("provider-image-secret"));
+    }
+
+    #[test]
+    fn reference_images_are_explicitly_deferred() {
+        let mut request_input = input("gpt-image-2");
+        request_input.image_urls = Some(vec!["data:image/png;base64,abc".to_string()]);
+
+        let result = run_desktop_ai_image(request_input).expect("reference image result");
+
+        assert!(!result.ok);
+        assert!(result
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("text-to-image only"));
+    }
+
+    #[test]
+    fn missing_config_returns_public_failure() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("missing-config");
+        write_settings(json!({}));
+
+        let result = run_desktop_ai_image(input("gpt-image-2")).expect("missing config result");
+
+        assert!(!result.ok);
+        assert_eq!(
+            result.error.as_deref(),
+            Some("Missing API base URL, API key, or image model ID.")
+        );
+    }
+}

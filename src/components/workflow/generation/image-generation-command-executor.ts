@@ -10,6 +10,7 @@ import {
   prepareRemoteImageResultAsset,
   type PreparedRemoteImageResultAsset,
 } from "../image-result-asset";
+import { requestAiImageForWorkflow } from "../ai-runtime/ai-image-client";
 import type { WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 import {
   buildImageGenerationSuccessOperation,
@@ -768,20 +769,7 @@ async function requestImageGenerationWithFetch(
   request: ImageGenerationApiRequestBody,
   options?: { signal?: AbortSignal }
 ): Promise<ImageGenerationApiResponse> {
-  const response = await fetch("/api/ai/image", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    signal: options?.signal,
-    body: JSON.stringify(request),
-  });
-  const payload = (await response.json()) as ImageGenerationResponsePayload;
-
-  return {
-    ok: response.ok,
-    payload,
-  };
+  return requestAiImageForWorkflow(request, options);
 }
 
 function normalizeGeneratedImageUrls(payload: ImageGenerationResponsePayload): string[] {

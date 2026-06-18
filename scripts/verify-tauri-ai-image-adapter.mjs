@@ -1,0 +1,68 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+const repoRoot = process.cwd();
+
+function readSource(relativePath) {
+  const filePath = path.join(repoRoot, relativePath);
+  if (!existsSync(filePath)) {
+    throw new Error(`Missing required file: ${relativePath}`);
+  }
+
+  return readFileSync(filePath, "utf8");
+}
+
+function assert(condition, message) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+function assertIncludes(source, needle, label) {
+  assert(source.includes(needle), `${label} is missing: ${needle}`);
+}
+
+function assertNotIncludes(source, needle, label) {
+  assert(!source.includes(needle), `${label} should not include: ${needle}`);
+}
+
+const packageJson = JSON.parse(readSource("package.json"));
+const aiImageClient = readSource("src/components/workflow/ai-runtime/ai-image-client.ts");
+const imageExecutor = readSource("src/components/workflow/generation/image-generation-command-executor.ts");
+const redrawExecutor = readSource("src/components/workflow/redraw/redraw-command-executor.ts");
+const workflowCanvas = readSource("src/components/workflow/WorkflowCanvas.tsx");
+const tauriMain = readSource("src-tauri/src/main.rs");
+const tauriAiImage = readSource("src-tauri/src/ai_image.rs");
+
+assert(
+  packageJson.scripts?.["verify:tauri-ai-image"] === "node scripts/verify-tauri-ai-image-adapter.mjs",
+  "package.json must expose verify:tauri-ai-image"
+);
+assert(
+  packageJson.scripts?.["verify:tauri-ai-image-runtime"] ===
+    "cargo test --manifest-path src-tauri/Cargo.toml ai_image::tests -- --test-threads=1",
+  "package.json must expose verify:tauri-ai-image-runtime"
+);
+
+assertIncludes(aiImageClient, "\"__TAURI_INTERNALS__\" in window", "desktop AI image runtime guard");
+assertIncludes(aiImageClient, "import(\"@tauri-apps/api/core\")", "desktop AI image dynamic Tauri import");
+assertNotIncludes(aiImageClient, "import { invoke", "desktop AI image should not use top-level Tauri imports");
+assertIncludes(aiImageClient, "\"run_desktop_ai_image\"", "desktop AI image command invocation");
+assertIncludes(aiImageClient, "fetch(\"/api/ai/image\"", "web AI image fallback");
+
+assertIncludes(imageExecutor, "requestAiImageForWorkflow", "image generation executor uses AI image facade");
+assertNotIncludes(imageExecutor, "fetch(\"/api/ai/image\"", "image generation executor should not call Next image route directly");
+assertIncludes(redrawExecutor, "fetch(\"/api/ai/image\"", "redraw remains a later explicit phase");
+assertNotIncludes(workflowCanvas, "ai-image-client", "WorkflowCanvas must not import the AI image facade directly");
+assertNotIncludes(workflowCanvas, "@tauri-apps/api", "WorkflowCanvas must not import Tauri APIs directly");
+
+assertIncludes(tauriMain, "mod ai_image;", "Tauri main registers AI image module");
+assertIncludes(tauriMain, "ai_image::run_desktop_ai_image", "Tauri main registers AI image command");
+assertIncludes(tauriAiImage, "pub fn run_desktop_ai_image", "Rust AI image command implementation");
+assertIncludes(tauriAiImage, "resolve_settings_runtime_config", "Rust AI image resolves saved settings");
+assertIncludes(tauriAiImage, "providerCredentials", "Rust AI image reads provider credentials server-side");
+assertIncludes(tauriAiImage, "reqwest::header::AUTHORIZATION", "Rust AI image sends auth header server-side");
+assertIncludes(tauriAiImage, "text-to-image only", "P3C explicitly defers reference-image generation");
+assertNotIncludes(tauriAiImage, "SAVED_CREDENTIAL_VALUE", "Rust AI image must read saved private settings, not public placeholders");
+
+console.log("Tauri AI image adapter verification passed.");
