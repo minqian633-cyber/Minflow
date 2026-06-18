@@ -80,6 +80,7 @@ Process-level smoke tests also passed:
 - `npm.cmd run verify:tauri-release-launch` opened `minflow.exe` with isolated `APPDATA`.
 - The launch produced a responsive `Minflow` window.
 - The isolated launch created desktop data directories for `projects` and `settings`.
+- The launch smoke reports `windowReadyMs` and `dataReadyMs` for startup comparison.
 
 Known automation limitation:
 

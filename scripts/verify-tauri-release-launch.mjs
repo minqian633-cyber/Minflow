@@ -25,6 +25,7 @@ assertFile(releaseExe, 5 * 1024 * 1024, "Tauri release executable");
 mkdirSync(appDataRoot, { recursive: true });
 mkdirSync(localAppDataRoot, { recursive: true });
 
+const startedAt = Date.now();
 const child = spawn(releaseExe, [], {
   cwd: path.dirname(releaseExe),
   env: {
@@ -44,13 +45,17 @@ child.on("exit", (code, signal) => {
 
 try {
   const windowState = await waitForWindow(child.pid, 30_000);
+  const windowReadyMs = Date.now() - startedAt;
   const dataDirs = await waitForDataDirs(dataRoot, ["projects", "settings"], 30_000);
+  const dataReadyMs = Date.now() - startedAt;
 
   console.log("Tauri release launch smoke passed:");
   console.log(`- executable: ${releaseExe}`);
   console.log(`- pid: ${child.pid}`);
   console.log(`- windowTitle: ${windowState.mainWindowTitle}`);
   console.log(`- responding: ${windowState.responding}`);
+  console.log(`- windowReadyMs: ${windowReadyMs}`);
+  console.log(`- dataReadyMs: ${dataReadyMs}`);
   console.log(`- isolatedDataRoot: ${dataRoot}`);
   console.log(`- dataDirs: ${dataDirs.join(", ")}`);
   smokePassed = true;

@@ -61,6 +61,7 @@ assertIncludes(releaseArtifactsScript, "x64-setup.exe", "Tauri release artifact 
 assertIncludes(releaseLaunchScript, "minflow.exe", "Tauri release launch executable");
 assertIncludes(releaseLaunchScript, "MinflowTauriSpike", "Tauri release launch isolated data root");
 assertIncludes(releaseLaunchScript, "mainWindowTitle", "Tauri release launch window check");
+assertIncludes(releaseLaunchScript, "windowReadyMs", "Tauri release launch startup timing");
 assertNotIncludes(tauriConfig.productName, "Spike", "Tauri product name");
 assertNotIncludes(tauriConfig.identifier, "spike", "Tauri identifier");
 assertNotIncludes(cargoToml, "minflow-tauri-spike", "Cargo package");
