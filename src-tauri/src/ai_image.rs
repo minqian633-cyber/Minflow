@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -8,6 +9,8 @@ use crate::storage;
 const IMAGE_REQUEST_TIMEOUT_MS: u64 = 12 * 60 * 1000;
 const MAX_PROMPT_CHARS: usize = 32_000;
 const MAX_TEXT_TO_IMAGE_COUNT: usize = 8;
+const MAX_REFERENCE_IMAGE_URL_CHARS: usize = 4 * 1024 * 1024;
+const MAX_REFERENCE_IMAGE_URLS_TOTAL_CHARS: usize = 14 * 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -431,6 +434,10 @@ fn is_gpt_image_model(model: &str) -> bool {
     model.trim().to_lowercase().starts_with("gpt-image")
 }
 
+fn should_use_image_edit_endpoint(model: &str) -> bool {
+    is_gpt_image_model(model)
+}
+
 fn is_chat_image_model(model: &str) -> bool {
     let normalized = model.trim().to_lowercase();
     normalized.contains("banana") || (normalized.contains("gemini") && normalized.contains("image"))
@@ -473,6 +480,48 @@ fn count_for(input: &DesktopAiImageInput) -> usize {
         .map(|count| count as usize)
         .unwrap_or(1)
         .clamp(1, MAX_TEXT_TO_IMAGE_COUNT)
+}
+
+fn is_consumable_reference_image_url(url: &str) -> bool {
+    let normalized = url.trim();
+    normalized.starts_with("data:image/")
+        || normalized.starts_with("http://")
+        || normalized.starts_with("https://")
+}
+
+fn normalized_reference_image_urls(input: &DesktopAiImageInput) -> Vec<String> {
+    input
+        .image_urls
+        .as_ref()
+        .map(|urls| {
+            urls.iter()
+                .map(|url| url.trim())
+                .filter(|url| is_consumable_reference_image_url(url))
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn validate_reference_image_urls(image_urls: &[String]) -> Result<(), DesktopAiImageResult> {
+    if let Some(index) = image_urls
+        .iter()
+        .position(|url| url.starts_with("data:") && url.len() > MAX_REFERENCE_IMAGE_URL_CHARS)
+    {
+        return Err(failure(&format!(
+            "Reference image {} is too large. Please compress it and try again.",
+            index + 1
+        )));
+    }
+
+    let total_chars = image_urls.iter().map(String::len).sum::<usize>();
+    if total_chars > MAX_REFERENCE_IMAGE_URLS_TOTAL_CHARS {
+        return Err(failure(
+            "Reference images are too large. Please reduce the number of images or compress them.",
+        ));
+    }
+
+    Ok(())
 }
 
 fn parse_size_pair(size: &str) -> Option<(u32, u32)> {
@@ -683,6 +732,118 @@ fn extract_error_message(payload: &Value) -> String {
     "Image generation provider request failed.".to_string()
 }
 
+struct ReferenceImageFile {
+    bytes: Vec<u8>,
+    mime_type: String,
+    extension: &'static str,
+}
+
+fn reference_extension_for_mime(mime_type: &str) -> &'static str {
+    match mime_type.trim().to_lowercase().as_str() {
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/png" => "png",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        "image/svg+xml" => "svg",
+        _ => "img",
+    }
+}
+
+fn parse_data_reference_image(url: &str) -> Result<ReferenceImageFile, DesktopAiImageResult> {
+    let Some((header, payload)) = url.split_once(',') else {
+        return Err(failure("Reference image data URL is invalid."));
+    };
+    let header = header.trim();
+    let header_lower = header.to_lowercase();
+    if !header_lower.starts_with("data:image/") || !header_lower.contains(";base64") {
+        return Err(failure(
+            "Reference image data URL must be a base64 image data URL.",
+        ));
+    }
+
+    let mime_type = header
+        .trim_start_matches("data:")
+        .split(';')
+        .next()
+        .unwrap_or("image/png")
+        .trim()
+        .to_lowercase();
+    let base64_payload = payload
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64_payload.as_bytes())
+        .map_err(|_| failure("Reference image data URL could not be decoded."))?;
+
+    Ok(ReferenceImageFile {
+        bytes,
+        extension: reference_extension_for_mime(&mime_type),
+        mime_type,
+    })
+}
+
+fn download_reference_image(
+    client: &reqwest::blocking::Client,
+    url: &str,
+) -> Result<ReferenceImageFile, DesktopAiImageResult> {
+    let response = client.get(url).send().map_err(|error| {
+        if error.is_timeout() {
+            failure("Reference image download timed out.")
+        } else {
+            failure("Reference image could not be downloaded.")
+        }
+    })?;
+    if !response.status().is_success() {
+        return Err(failure("Reference image could not be downloaded."));
+    }
+
+    let mime_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("image/png")
+        .to_lowercase();
+    if !mime_type.starts_with("image/") {
+        return Err(failure("Reference image URL did not return an image."));
+    }
+
+    let bytes = response
+        .bytes()
+        .map_err(|_| failure("Reference image response could not be read."))?
+        .to_vec();
+
+    Ok(ReferenceImageFile {
+        bytes,
+        extension: reference_extension_for_mime(&mime_type),
+        mime_type,
+    })
+}
+
+fn reference_image_part(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    index: usize,
+) -> Result<reqwest::blocking::multipart::Part, DesktopAiImageResult> {
+    let image = if url.starts_with("data:image/") {
+        parse_data_reference_image(url)?
+    } else if url.starts_with("http://") || url.starts_with("https://") {
+        download_reference_image(client, url)?
+    } else {
+        return Err(failure(
+            "Reference image URL must be http, https, or an image data URL.",
+        ));
+    };
+    let filename = format!("reference-{}.{}", index + 1, image.extension);
+    reqwest::blocking::multipart::Part::bytes(image.bytes)
+        .file_name(filename)
+        .mime_str(&image.mime_type)
+        .map_err(|_| failure("Reference image mime type is invalid."))
+}
+
 fn http_client() -> Result<reqwest::blocking::Client, DesktopAiImageResult> {
     reqwest::blocking::Client::builder()
         .timeout(Duration::from_millis(IMAGE_REQUEST_TIMEOUT_MS))
@@ -704,6 +865,41 @@ fn post_json(
         )
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(body.to_string())
+        .send()
+        .map_err(|error| {
+            if error.is_timeout() {
+                failure("Image generation provider request timed out.")
+            } else {
+                failure("Image generation provider request failed.")
+            }
+        })?;
+    let is_success = response.status().is_success();
+    let text = response
+        .text()
+        .map_err(|_| failure("Image generation provider response could not be read."))?;
+    let payload: Value = serde_json::from_str(&text)
+        .map_err(|_| failure("Image generation provider returned invalid JSON."))?;
+
+    if !is_success {
+        return Err(failure(&extract_error_message(&payload)));
+    }
+
+    Ok(payload)
+}
+
+fn post_multipart(
+    client: &reqwest::blocking::Client,
+    config: &RuntimeConfig,
+    path: &str,
+    form: reqwest::blocking::multipart::Form,
+) -> Result<Value, DesktopAiImageResult> {
+    let response = client
+        .post(endpoint(&config.base_url, path))
+        .header(
+            reqwest::header::AUTHORIZATION,
+            format!("Bearer {}", config.api_key),
+        )
+        .multipart(form)
         .send()
         .map_err(|error| {
             if error.is_timeout() {
@@ -750,25 +946,74 @@ fn generate_with_images_endpoint(
     success(images)
 }
 
+fn generate_with_edit_endpoint(
+    input: &DesktopAiImageInput,
+    config: &RuntimeConfig,
+    layout: ImageLayout,
+    image_urls: &[String],
+) -> DesktopAiImageResult {
+    let client = match http_client() {
+        Ok(client) => client,
+        Err(result) => return result,
+    };
+    let mut form = reqwest::blocking::multipart::Form::new()
+        .text("model", config.model_id.clone())
+        .text("prompt", input.prompt.trim().to_string())
+        .text("size", layout.size.to_string())
+        .text(
+            "quality",
+            normalize_quality(input.quality.as_ref()).to_string(),
+        )
+        .text("n", count_for(input).to_string());
+
+    for (index, image_url) in image_urls.iter().enumerate() {
+        let image_part = match reference_image_part(&client, image_url, index) {
+            Ok(part) => part,
+            Err(result) => return result,
+        };
+        form = form.part("image[]", image_part);
+    }
+
+    let payload = match post_multipart(&client, config, "/v1/images/edits", form) {
+        Ok(payload) => payload,
+        Err(result) => return result,
+    };
+    let images = extract_images_payload(&payload);
+    if images.is_empty() {
+        return failure("Image generation provider returned no usable image.");
+    }
+
+    success(images)
+}
+
 fn generate_with_chat_endpoint(
     input: &DesktopAiImageInput,
     config: &RuntimeConfig,
     layout: ImageLayout,
+    image_urls: &[String],
 ) -> DesktopAiImageResult {
     let Some((width, height)) = parse_size_pair(layout.size) else {
         return failure("Image layout size is invalid.");
     };
+    let mut content = vec![json!({
+        "type": "text",
+        "text": prompt_with_layout_instruction(&input.prompt, layout),
+    })];
+    for image_url in image_urls {
+        content.push(json!({
+            "type": "image_url",
+            "image_url": {
+                "url": image_url,
+            },
+        }));
+    }
+
     let body = json!({
         "model": config.model_id,
         "messages": [
             {
                 "role": "user",
-                "content": [
-                    {
-                        "type": "text",
-                        "text": prompt_with_layout_instruction(&input.prompt, layout)
-                    }
-                ]
+                "content": content
             }
         ],
         "quality": normalize_quality(input.quality.as_ref()),
@@ -808,14 +1053,6 @@ fn run_image_generation(input: DesktopAiImageInput) -> DesktopAiImageResult {
     if input.prompt.len() > MAX_PROMPT_CHARS {
         return failure("Prompt is too long.");
     }
-    if input
-        .image_urls
-        .as_ref()
-        .map(|urls| urls.iter().any(|url| !url.trim().is_empty()))
-        .unwrap_or(false)
-    {
-        return failure("Desktop image generation currently supports text-to-image only. Reference image generation is a later phase.");
-    }
 
     let config = match resolve_settings_runtime_config(&input) {
         Ok(config) => config,
@@ -826,8 +1063,22 @@ fn run_image_generation(input: DesktopAiImageInput) -> DesktopAiImageResult {
     }
 
     let layout = layout_for(&input, &config);
+    let image_urls = normalized_reference_image_urls(&input);
+    if !image_urls.is_empty() {
+        if let Err(result) = validate_reference_image_urls(&image_urls) {
+            return result;
+        }
+        if should_use_image_edit_endpoint(&config.model_id)
+            && !should_use_chat_image_payload(&config)
+        {
+            return generate_with_edit_endpoint(&input, &config, layout, &image_urls);
+        }
+
+        return generate_with_chat_endpoint(&input, &config, layout, &image_urls);
+    }
+
     if should_use_chat_image_payload(&config) {
-        generate_with_chat_endpoint(&input, &config, layout)
+        generate_with_chat_endpoint(&input, &config, layout, &[])
     } else {
         generate_with_images_endpoint(&input, &config, layout)
     }
@@ -1091,18 +1342,83 @@ mod tests {
     }
 
     #[test]
-    fn reference_images_are_explicitly_deferred() {
+    fn reference_images_use_edit_endpoint_for_gpt_image_model() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("reference-edit-success");
+        let (base_url, handle) = spawn_server(200, r#"{"data":[{"b64_json":"ZWRpdA=="}]}"#);
+        write_settings(json!({
+            "global": {
+                "baseUrl": base_url,
+                "apiKey": "edit-image-secret"
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [],
+            "providerCredentials": {}
+        }));
         let mut request_input = input("gpt-image-2");
-        request_input.image_urls = Some(vec!["data:image/png;base64,abc".to_string()]);
+        request_input.image_urls = Some(vec!["data:image/png;base64,aW1hZ2U=".to_string()]);
 
-        let result = run_desktop_ai_image(request_input).expect("reference image result");
+        let result = run_desktop_ai_image(request_input).expect("reference edit result");
+        let request = handle.join().expect("join reference edit server");
 
-        assert!(!result.ok);
-        assert!(result
-            .error
-            .as_deref()
-            .unwrap_or("")
-            .contains("text-to-image only"));
+        assert!(result.ok);
+        assert_eq!(result.images[0].url, "data:image/png;base64,ZWRpdA==");
+        assert!(request.contains("POST /v1/images/edits HTTP/1.1"));
+        assert!(request
+            .to_lowercase()
+            .contains("content-type: multipart/form-data"));
+        assert!(request.contains("name=\"image[]\""));
+        assert!(request.contains("filename=\"reference-1.png\""));
+        assert!(request.contains("name=\"model\""));
+        assert!(request.contains("gpt-image-2"));
+        assert!(request
+            .to_lowercase()
+            .contains("authorization: bearer edit-image-secret"));
+    }
+
+    #[test]
+    fn reference_images_use_chat_payload_for_chat_image_model() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("reference-chat-success");
+        let (base_url, handle) = spawn_server(
+            200,
+            r#"{"choices":[{"message":{"images":[{"url":"https://example.test/reference-generated.png"}]}}]}"#,
+        );
+        write_settings(json!({
+            "global": {
+                "baseUrl": base_url,
+                "apiKey": "reference-chat-secret"
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [],
+            "providerCredentials": {}
+        }));
+        let mut request_input = input("nano banana pro");
+        request_input.image_urls = Some(vec!["https://example.test/reference.png".to_string()]);
+
+        let result = run_desktop_ai_image(request_input).expect("reference chat result");
+        let request = handle.join().expect("join reference chat server");
+
+        assert!(result.ok);
+        assert_eq!(
+            result.images[0].url,
+            "https://example.test/reference-generated.png"
+        );
+        assert!(request.contains("POST /v1/chat/completions HTTP/1.1"));
+        assert!(request.contains("\"type\":\"image_url\""));
+        assert!(request.contains("\"url\":\"https://example.test/reference.png\""));
+        assert!(request
+            .to_lowercase()
+            .contains("authorization: bearer reference-chat-secret"));
+        assert!(!request.contains("image[]"));
     }
 
     #[test]

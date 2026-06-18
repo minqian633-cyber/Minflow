@@ -62,7 +62,11 @@ assertIncludes(tauriAiImage, "pub fn run_desktop_ai_image", "Rust AI image comma
 assertIncludes(tauriAiImage, "resolve_settings_runtime_config", "Rust AI image resolves saved settings");
 assertIncludes(tauriAiImage, "providerCredentials", "Rust AI image reads provider credentials server-side");
 assertIncludes(tauriAiImage, "reqwest::header::AUTHORIZATION", "Rust AI image sends auth header server-side");
-assertIncludes(tauriAiImage, "text-to-image only", "P3C explicitly defers reference-image generation");
+assertIncludes(tauriAiImage, "normalized_reference_image_urls", "Rust AI image normalizes reference image URLs");
+assertIncludes(tauriAiImage, "\"/v1/images/edits\"", "Rust AI image supports GPT image edit endpoint");
+assertIncludes(tauriAiImage, "multipart::Form", "Rust AI image sends reference images as multipart form data");
+assertIncludes(tauriAiImage, "\"image[]\"", "Rust AI image appends reference images with the expected form field");
+assertIncludes(tauriAiImage, "\"image_url\"", "Rust AI image supports chat image URL payloads");
 assertNotIncludes(tauriAiImage, "SAVED_CREDENTIAL_VALUE", "Rust AI image must read saved private settings, not public placeholders");
 
 console.log("Tauri AI image adapter verification passed.");
