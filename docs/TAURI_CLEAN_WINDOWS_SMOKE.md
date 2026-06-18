@@ -1,134 +1,283 @@
 # Tauri Clean Windows Smoke Checklist
 
-本文档用于在另一台干净 Windows 电脑上验证 Minflow Tauri 桌面版是否可以作为后续迁移基础。
+Date: 2026-06-18
 
-## 目标
+This checklist is for validating the Minflow Tauri desktop build on another Windows computer. It is intentionally focused on release smoke testing, not development.
 
-- 确认 Tauri EXE / NSIS 安装包能在非开发机启动。
-- 确认项目列表、打开画布、保存项目、重启恢复这些基础能力可用。
-- 确认 API 设置在桌面端不会因为重启丢失。
-- 用失败结果决定下一阶段优先迁移保存、素材、上传还是生图链路。
+## Current Build
 
-## 准备产物
-
-在开发机运行：
-
-```bash
-npm.cmd run dist:win:tauri
-npm.cmd run verify:tauri-release
-```
-
-复制以下文件到目标电脑：
+Use these artifacts from the development machine:
 
 ```text
 D:\AI\Suju\Minflow\src-tauri\target\release\minflow.exe
 D:\AI\Suju\Minflow\src-tauri\target\release\bundle\nsis\Minflow_0.1.0_x64-setup.exe
 ```
 
-不要复制 `.env.local`、`.minflow-data`、`logs`、生成图片目录或真实 API key。
-
-## 基础启动验证
-
-1. 双击 `minflow.exe`。
-2. 确认窗口标题是 `Minflow`。
-3. 确认默认页面可以打开，不是白屏。
-4. 点击进入项目首页。
-5. 新建或打开一个测试项目。
-6. 确认画布区域出现，React Flow 画布可以缩放、拖动。
-7. 关闭窗口，再重新打开 `minflow.exe`。
-8. 确认应用仍能正常进入。
-
-通过标准：
-
-- 启动时间可以接受。
-- 不出现白屏、闪退、系统缺 WebView2 的错误。
-- 能进入项目首页和画布。
-
-## 项目保存验证
-
-1. 在测试项目里创建一个简单文本节点。
-2. 等待自动保存，或触发当前已有保存路径。
-3. 关闭应用。
-4. 重新打开同一个项目。
-5. 确认节点仍在，文本内容没有丢失。
-
-通过标准：
-
-- 重启后项目列表存在。
-- 打开项目后画布内容存在。
-- 不生成异常重复项目。
-
-## API 设置验证
-
-1. 打开 API 设置页。
-2. 新增一个测试平台配置。
-3. 不要在测试记录里截图或复制真实 key。
-4. 保存后关闭应用。
-5. 重新打开应用，再进入 API 设置页。
-6. 确认平台配置仍在。
-
-通过标准：
-
-- 平台名称、请求地址、模型配置仍在。
-- key 状态能显示已保存或已配置。
-- 重启后不丢失刚保存的设置。
-
-## 素材和上传验证
-
-当前 Tauri 路线还在迁移中，素材/上传链路如果失败，不要视为整条路线失败。记录失败点：
-
-- 图片是否能拖入或选择上传。
-- 图片节点是否能显示。
-- 关闭重开后图片是否还能显示。
-- 复制项目到另一台电脑后图片是否仍可用。
-
-结果判断：
-
-- 如果项目能保存但图片丢失，下一阶段优先做 Tauri asset storage。
-- 如果上传入口不可用，下一阶段优先做文件选择和导入链路。
-
-## 生图验证
-
-只有在 API 设置保存验证通过后，再测生图。
-
-1. 使用一个低成本测试模型。
-2. 发起一次小图生成。
-3. 确认生成结果能落到画布。
-4. 关闭重开项目。
-5. 确认生成图片仍能显示。
-
-结果判断：
-
-- API 设置丢失：先修 API settings storage。
-- 请求发不出去：先修 provider/API bridge。
-- 生图成功但重启图片丢失：先修 asset storage。
-- 生图成功且可恢复：可以进入更完整的桌面迁移验证。
-
-## 安装包验证
-
-1. 运行 `Minflow_0.1.0_x64-setup.exe`。
-2. 完成安装。
-3. 从开始菜单或桌面快捷方式启动 `Minflow`。
-4. 重复基础启动、项目保存、API 设置验证。
-
-通过后，卸载再安装一次，确认没有明显残留导致启动失败。
-
-## 回填结果
-
-记录以下信息：
+Observed artifact sizes on 2026-06-18:
 
 ```text
-Windows 版本：
-是否已安装 WebView2：
-使用产物：minflow.exe / NSIS installer
-启动结果：
-项目列表结果：
-画布打开结果：
-项目保存结果：
-API 设置保存结果：
-素材/上传结果：
-生图结果：
-失败截图或错误信息：
+minflow.exe                         13,529,600 bytes
+Minflow_0.1.0_x64-setup.exe          3,729,248 bytes
 ```
 
-不要在结果里粘贴真实 API key、token、cookie 或私密素材路径。
+Observed SHA256 hashes on 2026-06-18:
+
+```text
+minflow.exe
+C90BF7E91C6C0500EC48F693507047274B3DFBA0912776B115CED8D89AAC0379
+
+Minflow_0.1.0_x64-setup.exe
+12F5485EC25D50457D9606540FB391475E0054CBFF8B448CC1533AD204A001E6
+```
+
+Do not copy these files:
+
+```text
+.env.local
+.env*
+.minflow-data
+.next
+node_modules
+.codex-runlogs
+.playwright-cli
+logs
+public/minflow-*
+generated images
+private user materials
+real API keys, tokens, cookies, or private settings
+```
+
+## Development Machine Baseline
+
+The following checks passed on the development machine before asking for clean-machine testing:
+
+```bash
+npm.cmd run dist:win:tauri
+npm.cmd run verify:tauri-release
+npm.cmd run verify:tauri-desktop
+npm.cmd run verify:tauri-project-storage
+npm.cmd run verify:tauri-project-home
+npm.cmd run verify:tauri-workflow-route
+npm.cmd run verify:tauri-workflow-canvas
+npm.cmd run verify:tauri-asset-storage
+npm.cmd run verify:tauri-asset-history
+npm.cmd run verify:tauri-project-media-ref
+npm.cmd run verify:tauri-generated-assets
+npm.cmd run verify:tauri-crop-assets
+npm.cmd run verify:tauri-codex-history
+npm.cmd run verify:tauri-api-settings
+npm.cmd run verify:tauri-api-settings-test
+npm.cmd run verify:tauri-provider-models
+npm.cmd run verify:tauri-provider-verify
+npm.cmd run verify:tauri-ai-reason
+npm.cmd run verify:tauri-ai-image
+cargo test --manifest-path src-tauri/Cargo.toml -- --test-threads=1
+```
+
+Process-level smoke tests also passed:
+
+- `minflow.exe` opened a responsive `Minflow` window.
+- An isolated empty `APPDATA` launch opened a responsive `Minflow` window.
+- The isolated launch created desktop data directories for `projects` and `settings`.
+
+Known automation limitation:
+
+- The Windows UI screenshot/click helper failed in this Codex environment because its `@oai/sky` internal export path was unavailable. UI click-through must still be tested manually on the target computer.
+
+## Clean Machine Test Matrix
+
+Run both launch modes on the target computer if possible:
+
+| Mode | Artifact | Goal |
+| --- | --- | --- |
+| Portable EXE | `minflow.exe` | Confirms the raw Tauri app can open without installation. |
+| NSIS installer | `Minflow_0.1.0_x64-setup.exe` | Confirms the normal Windows install path works. |
+
+## Basic Launch Test
+
+1. Copy only the two release artifacts to the target computer.
+2. Run `minflow.exe`.
+3. Confirm the window title is `Minflow`.
+4. Confirm the first screen is not blank.
+5. Confirm no WebView2 missing-runtime error appears.
+6. Close the window.
+7. Open `minflow.exe` again.
+8. Confirm it still opens normally.
+
+Pass criteria:
+
+- Startup does not crash.
+- The window is responsive.
+- The app does not require a local Next.js server.
+- The app does not ask for development files.
+
+## Installer Test
+
+1. Run `Minflow_0.1.0_x64-setup.exe`.
+2. Complete installation.
+3. Launch `Minflow` from the installed app shortcut or Start menu entry.
+4. Confirm the window title is `Minflow`.
+5. Confirm the first screen is not blank.
+6. Close and relaunch the installed app.
+
+Pass criteria:
+
+- Installer completes without NSIS errors.
+- Installed app opens and relaunches.
+- No source project directory is required on the target computer.
+
+## Project And Canvas Test
+
+1. Open the project list.
+2. Create a test project.
+3. Open the project canvas.
+4. Confirm the canvas appears.
+5. Add one simple text node.
+6. Wait for save behavior, or use the existing save flow if visible.
+7. Close Minflow.
+8. Reopen Minflow and open the same project.
+9. Confirm the text node is still present.
+
+Pass criteria:
+
+- Project list loads.
+- Project can be created or opened.
+- Canvas can be opened.
+- Project content survives app restart.
+
+## API Settings Test
+
+Do not paste real API keys into screenshots, chat, or logs.
+
+1. Open API settings.
+2. Add or edit one provider configuration.
+3. Save the settings.
+4. Close Minflow.
+5. Reopen Minflow.
+6. Open API settings again.
+7. Confirm provider name, base URL, model IDs, and saved-key status persist.
+8. If using a disposable key, run model fetch or connection test.
+
+Pass criteria:
+
+- Settings persist after restart.
+- Saved keys are not displayed in full.
+- Model fetch and connection test do not require the Next.js server.
+
+## Image Generation Test
+
+Run this only after API settings pass.
+
+1. Use a low-cost image model.
+2. Generate one small image from text.
+3. Confirm the generated image appears on the canvas.
+4. Close and reopen the project.
+5. Confirm the generated image is still visible.
+
+Pass criteria:
+
+- Text-to-image request succeeds.
+- Generated result lands on canvas.
+- Generated media is still visible after restart.
+
+## Reference Image Test
+
+1. Add or upload one small local image to the canvas.
+2. Run a reference-image generation using that image.
+3. Confirm the request completes.
+4. Confirm the generated result appears on the canvas.
+5. Close and reopen the project.
+6. Confirm source and generated images are still visible.
+
+Pass criteria:
+
+- Reference image can be consumed by the desktop runtime.
+- Media is stored through desktop asset storage.
+- Reopen does not lose image references.
+
+## Manual Redraw Test
+
+1. Open redraw on an image node.
+2. Switch to manual mode if the UI exposes a mode switch.
+3. Paint a small mask area.
+4. Run the redraw.
+5. Confirm the result appears on canvas.
+6. Close and reopen the project.
+7. Confirm the redraw result is still visible.
+
+Pass criteria:
+
+- Mask payload is accepted.
+- GPT image edit endpoint path works through Tauri.
+- Result is stored and restored.
+
+## Auto Pixel-Locked Redraw Test
+
+1. Open redraw on an image node.
+2. Use the default automatic / pixel-lock mode.
+3. Paint a small mask area.
+4. Run the redraw.
+5. Confirm only the masked area changes as much as possible.
+6. Close and reopen the project.
+7. Confirm the composite result is still visible.
+
+Pass criteria:
+
+- Auto redraw does not show a "not migrated" error.
+- Unmasked pixels are preserved as much as possible.
+- Result metadata should behave as a composite image, not only a raw provider edit.
+
+## Failure Classification
+
+Use this table to decide what failed:
+
+| Symptom | Likely area |
+| --- | --- |
+| App does not launch | Tauri/WebView2/runtime packaging |
+| Project list missing or project cannot save | Desktop project storage |
+| API settings disappear after restart | Desktop API settings storage |
+| Model fetch fails but settings persist | Provider model bridge |
+| Text-to-image fails | AI image runtime bridge |
+| Reference image fails | Reference image edit bridge |
+| Manual redraw fails | Mask edit bridge |
+| Auto redraw says not migrated or changes outside mask | Pixel-locked composite bridge |
+| Image works until restart, then disappears | Desktop mediaRef / asset storage |
+
+## Result Template
+
+Fill this out on the target computer. Do not include real keys or private images.
+
+```text
+Tester:
+Date:
+Windows version:
+WebView2 already installed: yes / no / unknown
+Artifact tested: minflow.exe / NSIS installer / both
+
+Basic launch:
+Installer:
+Project list:
+Canvas open:
+Project save and reopen:
+API settings persist:
+Model fetch / connection test:
+Text-to-image:
+Reference image:
+Manual redraw:
+Auto pixel-locked redraw:
+Media visible after restart:
+
+Startup time estimate:
+Errors shown:
+Screenshots captured: yes / no
+Notes:
+```
+
+## Next Decision
+
+After this clean-machine smoke test:
+
+- If launch is slow but functional, do startup profiling next.
+- If API and generation work but media migration is awkward, build project export/import next.
+- If clean-machine launch fails, fix packaging/WebView2/runtime first.
+- If generation fails, fix the specific Tauri AI bridge before adding more desktop features.
