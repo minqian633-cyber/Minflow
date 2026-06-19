@@ -69,7 +69,10 @@ if (argSet.has("--ui-live")) {
   assert(process.env.MINFLOW_LIVE_API_KEY, "MINFLOW_LIVE_API_KEY is required for --ui-live.");
   assert(process.env.MINFLOW_LIVE_IMAGE_MODEL, "MINFLOW_LIVE_IMAGE_MODEL is required for --ui-live.");
   assert(process.env.MINFLOW_LIVE_REASON_MODEL, "MINFLOW_LIVE_REASON_MODEL is required for --ui-live.");
-  runStep("Run final EXE UI live smoke", npmCommand, ["run", "verify:tauri-release-ui-live-smoke"]);
+  runStep("Run final EXE UI live smoke", npmCommand, ["run", "verify:tauri-release-ui-live-smoke"], {
+    attempts: 2,
+    retryDelayMs: 5_000,
+  });
 } else {
   steps.push({
     name: "Run final EXE UI live smoke",
@@ -87,7 +90,10 @@ if (argSet.has("--reference-ui-live")) {
   runStep("Run final EXE reference-image UI live smoke", npmCommand, [
     "run",
     "verify:tauri-release-reference-ui-live-smoke",
-  ]);
+  ], {
+    attempts: 2,
+    retryDelayMs: 5_000,
+  });
 } else {
   steps.push({
     name: "Run final EXE reference-image UI live smoke",
@@ -105,7 +111,10 @@ if (argSet.has("--api-settings-ui-live")) {
   runStep("Run final EXE API settings UI live smoke", npmCommand, [
     "run",
     "verify:tauri-release-api-settings-ui-live-smoke",
-  ]);
+  ], {
+    attempts: 2,
+    retryDelayMs: 5_000,
+  });
 } else {
   steps.push({
     name: "Run final EXE API settings UI live smoke",
@@ -151,14 +160,34 @@ function resolveKitRoot() {
   return path.join(releaseDir, `minflow-tauri-release-gate-${formatTimestamp(new Date())}`);
 }
 
-function runStep(name, command, commandArgs) {
+function runStep(name, command, commandArgs, options = {}) {
+  const attempts = Math.max(1, options.attempts ?? 1);
+  let lastStep = null;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const step = runStepAttempt(name, command, commandArgs, { attempt, attempts });
+    lastStep = step;
+    if (step.status === "passed") return;
+
+    if (attempt < attempts) {
+      const delayMs = Math.max(0, options.retryDelayMs ?? 0);
+      console.warn(`${name} failed on attempt ${attempt}/${attempts}; retrying after ${delayMs}ms.`);
+      sleepSync(delayMs);
+    }
+  }
+
+  writeFailureSummary(lastStep);
+  throw new Error(`${name} failed with exit code ${lastStep?.exitCode ?? "unknown"}.`);
+}
+
+function runStepAttempt(name, command, commandArgs, attemptInfo) {
   const stepStartedAt = Date.now();
   const displayCommand = [command, ...commandArgs];
   const spawnCommand = process.platform === "win32" ? process.env.ComSpec || "cmd.exe" : command;
   const spawnArgs = process.platform === "win32" ? ["/d", "/s", "/c", command, ...commandArgs] : commandArgs;
 
   console.log("");
-  console.log(`==> ${name}`);
+  console.log(`==> ${attemptInfo.attempts > 1 ? `${name} (attempt ${attemptInfo.attempt}/${attemptInfo.attempts})` : name}`);
   console.log(`$ ${displayCommand.join(" ")}`);
 
   const result = spawnSync(spawnCommand, spawnArgs, {
@@ -169,18 +198,23 @@ function runStep(name, command, commandArgs) {
 
   const step = {
     name,
+    attempt: attemptInfo.attempt,
+    attempts: attemptInfo.attempts,
     command: displayCommand,
     status: result.status === 0 ? "passed" : "failed",
+    exitCode: result.status,
     durationMs: Date.now() - stepStartedAt,
     error: result.error ? String(result.error) : null,
     signal: result.signal,
   };
   steps.push(step);
 
-  if (result.status !== 0) {
-    writeFailureSummary(step);
-    throw new Error(`${name} failed with exit code ${result.status}.`);
-  }
+  return step;
+}
+
+function sleepSync(ms) {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 function writeFailureSummary(failedStep) {
