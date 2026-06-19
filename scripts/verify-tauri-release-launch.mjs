@@ -9,7 +9,8 @@ import {
 import path from "node:path";
 
 const repoRoot = process.cwd();
-const releaseExe = path.join(repoRoot, "src-tauri", "target", "release", "minflow.exe");
+const args = process.argv.slice(2);
+const releaseExe = resolveExePath();
 const smokeRoot = path.join(repoRoot, ".codex-runlogs", "tauri-release-launch-smoke");
 const runRoot = path.join(smokeRoot, `run-${Date.now()}`);
 const appDataRoot = path.join(runRoot, "Roaming");
@@ -192,6 +193,27 @@ function assertFile(filePath, minimumSizeBytes, label) {
   if (stats.size < minimumSizeBytes) {
     throw new Error(`${label} is unexpectedly small: ${stats.size} bytes`);
   }
+}
+
+function resolveExePath() {
+  const explicitExe = getArgValue("--exe");
+  if (!explicitExe) {
+    return path.join(repoRoot, "src-tauri", "target", "release", "minflow.exe");
+  }
+
+  return path.isAbsolute(explicitExe) ? explicitExe : path.join(repoRoot, explicitExe);
+}
+
+function getArgValue(name) {
+  const index = args.indexOf(name);
+  if (index < 0) return null;
+
+  const value = args[index + 1];
+  if (!value || value.startsWith("--")) {
+    throw new Error(`Missing value for ${name}.`);
+  }
+
+  return value;
 }
 
 function sleep(ms) {

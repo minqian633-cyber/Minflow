@@ -43,6 +43,12 @@ npm.cmd run package:tauri-clean-windows
 
 The generated kit is written under `D:\AI\Suju\Minflow\release\minflow-tauri-clean-windows-*` and includes the EXE, installer, SHA256 file, hash verification helper, and this checklist.
 
+Before copying the kit to another computer, verify the generated kit on the development machine:
+
+```bash
+npm.cmd run verify:tauri-clean-windows-kit -- --kit release\minflow-tauri-clean-windows-<timestamp>
+```
+
 Observed artifacts on 2026-06-19:
 
 ```text

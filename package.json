@@ -85,6 +85,7 @@
     "verify:tauri-release": "node scripts/verify-tauri-release-artifacts.mjs",
     "verify:tauri-release-launch": "node scripts/verify-tauri-release-launch.mjs",
     "verify:tauri-release-live-smoke": "node scripts/verify-tauri-release-live-smoke.mjs",
+    "verify:tauri-clean-windows-kit": "node scripts/verify-tauri-clean-windows-kit.mjs",
     "verify:desktop": "node scripts/verify-desktop-build.mjs"
   },
   "dependencies": {
