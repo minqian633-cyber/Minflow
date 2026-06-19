@@ -49,6 +49,18 @@ Before copying the kit to another computer, verify the generated kit on the deve
 npm.cmd run verify:tauri-clean-windows-kit -- --kit release\minflow-tauri-clean-windows-<timestamp>
 ```
 
+For a full development-machine release gate, run:
+
+```bash
+npm.cmd run verify:tauri-release-gate
+```
+
+To include the paid/network provider smoke, pass temporary live environment variables and add `--live`:
+
+```bash
+npm.cmd run verify:tauri-release-gate -- --live
+```
+
 Observed artifacts on 2026-06-19:
 
 ```text
