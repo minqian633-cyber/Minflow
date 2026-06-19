@@ -24,6 +24,7 @@ import { extractCodexApiImageRequests, type CodexApiImageRequest } from "@/lib/c
 import { createEmptyAgentChatSession, deriveAgentChatSessionTitle } from "@/lib/workflow-agent/agent-chat-sessions";
 import type { AgentImageGenerationSettings, AgentMessage, AgentMessageProcessBlock } from "@/lib/workflow-agent/agent-types";
 import { readCodexSidecarChat, writeCodexSidecarChat } from "./codex-sidecar-chat-client";
+import { detectCodexSidecarRuntime } from "./codex-sidecar-runtime-client";
 import {
   readCodexSidecarSettings,
   testCodexSidecarIndependentConnection,
@@ -2255,11 +2256,11 @@ export function useCodexSidecarAgent({
     setIsDetecting(true);
     setStatus((current) => (current === "ready" || current === "running" ? current : "checking"));
     try {
-      const payload = await fetchJson<{ info: CodexSidecarInfo }>("/api/codex-sidecar/detect");
-      setInfo(payload.info);
-      setError(payload.info.error && !payload.info.version ? payload.info.error : null);
-      setStatus(payload.info.version ? "available" : payload.info.found && payload.info.error ? "error" : "missing");
-      return payload.info;
+      const info = await detectCodexSidecarRuntime();
+      setInfo(info);
+      setError(info.error && !info.version ? info.error : null);
+      setStatus(info.version ? "available" : info.found && info.error ? "error" : "missing");
+      return info;
     } catch (detectError) {
       const message = detectError instanceof Error ? detectError.message : "Failed to detect Codex CLI.";
       setError(message);

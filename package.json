@@ -76,6 +76,7 @@
     "verify:tauri-outpaint": "node scripts/verify-tauri-outpaint-adapter.mjs",
     "verify:tauri-codex-agent-chat-storage": "node scripts/verify-tauri-codex-agent-chat-storage-adapter.mjs",
     "verify:tauri-codex-sidecar-settings": "node scripts/verify-tauri-codex-sidecar-settings-adapter.mjs",
+    "verify:tauri-codex-runtime-detect": "node scripts/verify-tauri-codex-runtime-detect-adapter.mjs",
     "verify:tauri-codex-history": "node scripts/verify-tauri-codex-generated-image-history.mjs",
     "verify:tauri-desktop": "node scripts/verify-tauri-desktop-build.mjs",
     "verify:tauri-release": "node scripts/verify-tauri-release-artifacts.mjs",

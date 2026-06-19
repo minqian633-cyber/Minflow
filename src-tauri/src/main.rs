@@ -7,6 +7,7 @@ mod api_settings;
 mod api_settings_test;
 mod assets;
 mod codex_images;
+mod codex_runtime;
 mod codex_settings;
 mod detail_page;
 mod image_composite;
@@ -138,6 +139,7 @@ fn main() {
             codex_settings::read_desktop_codex_sidecar_settings,
             codex_settings::write_desktop_codex_sidecar_settings,
             codex_settings::test_desktop_codex_sidecar_independent_connection,
+            codex_runtime::detect_desktop_codex_sidecar,
             api_settings::read_desktop_api_settings_status,
             api_settings::read_desktop_api_settings,
             api_settings::write_desktop_api_settings,
