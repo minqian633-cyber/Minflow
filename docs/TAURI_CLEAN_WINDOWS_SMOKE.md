@@ -1,10 +1,32 @@
-# Tauri Clean Windows Smoke Checklist
+# Tauri / WebView2 Clean Windows Acceptance Checklist
 
-Date: 2026-06-18
+Date: 2026-06-19
 
-This checklist is for validating the Minflow Tauri desktop build on another Windows computer. It is intentionally focused on release smoke testing, not development.
+This document is the release acceptance checklist for the Minflow Tauri desktop build. It is not a feature plan. It records the current verified build, the automated checks that already passed on the development machine, and the exact manual smoke test that must be run on another clean Windows computer before calling the desktop EXE release-ready.
 
-## Current Build
+## Release Goal
+
+Final desktop target:
+
+```text
+Web: Next.js
+Desktop: Tauri / WebView2
+Shared: React UI + core canvas business services + data protocol
+```
+
+The desktop build must keep the existing Web build usable and must match the Web canvas experience for:
+
+- project list, project open, project save, project restore
+- canvas pan / zoom / nodes / history
+- API settings persistence and saved-key redaction
+- provider model fetch and connection test
+- reasoning / chat model calls
+- image generation and image display on canvas
+- generated media restore after app restart
+- Agent and Codex-side runtime paths where the local machine supports them
+- fonts and first-screen UI matching the Web canvas
+
+## Current Verified Artifacts
 
 Use these artifacts from the development machine:
 
@@ -13,24 +35,24 @@ D:\AI\Suju\Minflow\src-tauri\target\release\minflow.exe
 D:\AI\Suju\Minflow\src-tauri\target\release\bundle\nsis\Minflow_0.1.0_x64-setup.exe
 ```
 
-Observed artifact sizes on 2026-06-18:
+Observed artifacts on 2026-06-19:
 
 ```text
-minflow.exe                         13,529,600 bytes
-Minflow_0.1.0_x64-setup.exe          3,729,248 bytes
+minflow.exe                         14,825,984 bytes
+Minflow_0.1.0_x64-setup.exe          4,067,769 bytes
 ```
 
-Observed SHA256 hashes on 2026-06-18:
+Observed SHA256 hashes on 2026-06-19:
 
 ```text
 minflow.exe
-C90BF7E91C6C0500EC48F693507047274B3DFBA0912776B115CED8D89AAC0379
+5698DF863297A41520E7AB32C33127D6834CB1D29D759E6A7E700FD467163875
 
 Minflow_0.1.0_x64-setup.exe
-12F5485EC25D50457D9606540FB391475E0054CBFF8B448CC1533AD204A001E6
+2090CC82987990259DEB88998F508EDD5E1609717A260DE4C10E8BDA931816AD
 ```
 
-Do not copy these files:
+Do not copy these files to the target computer:
 
 ```text
 .env.local
@@ -49,42 +71,117 @@ real API keys, tokens, cookies, or private settings
 
 ## Development Machine Baseline
 
-The following checks passed on the development machine before asking for clean-machine testing:
+The following checks passed on the development machine before clean-machine testing.
+
+Build and release checks:
 
 ```bash
-npm.cmd run dist:win:tauri
+npm.cmd run build
+npm.cmd run tauri:build
 npm.cmd run verify:tauri-release
 npm.cmd run verify:tauri-release-launch
-npm.cmd run verify:tauri-desktop
+npm.cmd run verify:tauri-release-live-smoke
+npm.cmd run verify:tauri-codex-app-server-live
+```
+
+Desktop bridge checks:
+
+```bash
 npm.cmd run verify:tauri-project-storage
-npm.cmd run verify:tauri-project-home
-npm.cmd run verify:tauri-workflow-route
-npm.cmd run verify:tauri-workflow-canvas
+npm.cmd run verify:tauri-api-settings
+npm.cmd run verify:tauri-provider-models
+npm.cmd run verify:tauri-provider-verify
+npm.cmd run verify:tauri-ai-reason
+npm.cmd run verify:tauri-ai-image
+```
+
+Asset and media checks:
+
+```bash
 npm.cmd run verify:tauri-asset-storage
 npm.cmd run verify:tauri-asset-history
 npm.cmd run verify:tauri-project-media-ref
 npm.cmd run verify:tauri-generated-assets
 npm.cmd run verify:tauri-crop-assets
-npm.cmd run verify:tauri-codex-history
-npm.cmd run verify:tauri-api-settings
-npm.cmd run verify:tauri-api-settings-test
-npm.cmd run verify:tauri-provider-models
-npm.cmd run verify:tauri-provider-verify
-npm.cmd run verify:tauri-ai-reason
-npm.cmd run verify:tauri-ai-image
-cargo test --manifest-path src-tauri/Cargo.toml -- --test-threads=1
+npm.cmd run verify:tauri-outpaint
+npm.cmd run verify:tauri-downloads
 ```
 
-Process-level smoke tests also passed:
+Canvas and UI checks:
 
-- `npm.cmd run verify:tauri-release-launch` opened `minflow.exe` with isolated `APPDATA`.
-- The launch produced a responsive `Minflow` window.
-- The isolated launch created desktop data directories for `projects` and `settings`.
-- The launch smoke reports `windowReadyMs` and `dataReadyMs` for startup comparison.
+```bash
+npm.cmd run verify:tauri-workflow-route
+npm.cmd run verify:tauri-project-home
+npm.cmd run verify:tauri-workflow-canvas
+npm.cmd run verify:tauri-workflow-ui-smoke
+npm.cmd run verify:tauri-navigation
+npm.cmd run verify:canvas-history
+npm.cmd run verify:clipboard-images
+npm.cmd run verify:node-snapping
+```
 
-Known automation limitation:
+Agent and Codex runtime checks:
 
-- The Windows UI screenshot/click helper failed in this Codex environment because its `@oai/sky` internal export path was unavailable. UI click-through must still be tested manually on the target computer.
+```bash
+npm.cmd run verify:tauri-agent-chat-storage
+npm.cmd run verify:tauri-workflow-agent-run
+npm.cmd run verify:tauri-image-question-media
+npm.cmd run verify:tauri-codex-agent-chat-storage
+npm.cmd run verify:tauri-codex-sidecar-settings
+npm.cmd run verify:tauri-codex-runtime-detect
+npm.cmd run verify:tauri-codex-runtime-session
+npm.cmd run verify:tauri-codex-history
+```
+
+Runtime unit checks:
+
+```bash
+npm.cmd run verify:tauri-api-settings-runtime
+npm.cmd run verify:tauri-api-settings-test-runtime
+npm.cmd run verify:tauri-provider-models-runtime
+npm.cmd run verify:tauri-ai-reason-runtime
+npm.cmd run verify:tauri-ai-image-runtime
+cargo test --manifest-path src-tauri\Cargo.toml codex_runtime::tests -- --test-threads=1
+```
+
+General checks:
+
+```bash
+npx.cmd tsc --noEmit
+npm.cmd run lint
+cargo check --manifest-path src-tauri\Cargo.toml
+git diff --check
+```
+
+Latest automated observations:
+
+- `verify:tauri-release-launch` opened the final `minflow.exe` with isolated app data.
+- The release window became responsive without a local Next.js server.
+- The launch smoke reported startup timing for comparison. Last observed timing was about 1.9s to window ready and about 2.4s to desktop data ready.
+- `verify:tauri-workflow-ui-smoke` confirmed the canvas remains pannable while image generation is running.
+- The UI smoke saw the expected font stack: `Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`.
+- `verify:tauri-release-live-smoke` passed with a disposable live provider key, fetched 5 models, generated a `gpt-image-2-2k` image, stored it, and restored the project media reference.
+- `verify:tauri-codex-app-server-live` passed on the development machine with local Codex CLI available.
+
+## Live Smoke Environment
+
+Only run live smoke tests with a temporary or disposable provider key. Do not commit, screenshot, paste, or log the real key.
+
+```powershell
+$env:MINFLOW_LIVE_API_BASE = "https://example-provider.test"
+$env:MINFLOW_LIVE_API_KEY = "<temporary-disposable-key>"
+$env:MINFLOW_LIVE_IMAGE_MODEL = "gpt-image-2-2k"
+$env:MINFLOW_LIVE_REASON_MODEL = "gpt-5.5"
+
+npm.cmd run verify:tauri-release-live-smoke
+
+Remove-Item Env:\MINFLOW_LIVE_API_BASE
+Remove-Item Env:\MINFLOW_LIVE_API_KEY
+Remove-Item Env:\MINFLOW_LIVE_IMAGE_MODEL
+Remove-Item Env:\MINFLOW_LIVE_REASON_MODEL
+```
+
+The release live smoke uses isolated app data and should not depend on the local project data directory.
 
 ## Clean Machine Test Matrix
 
@@ -100,7 +197,7 @@ Run both launch modes on the target computer if possible:
 1. Copy only the two release artifacts to the target computer.
 2. Run `minflow.exe`.
 3. Confirm the window title is `Minflow`.
-4. Confirm the first screen is not blank.
+4. Confirm the first screen is the project home, not a diagnostic page, blank page, or development shell.
 5. Confirm no WebView2 missing-runtime error appears.
 6. Close the window.
 7. Open `minflow.exe` again.
@@ -111,7 +208,8 @@ Pass criteria:
 - Startup does not crash.
 - The window is responsive.
 - The app does not require a local Next.js server.
-- The app does not ask for development files.
+- The app does not require source project files.
+- The first screen matches the expected Minflow desktop project home.
 
 ## Installer Test
 
@@ -134,17 +232,21 @@ Pass criteria:
 2. Create a test project.
 3. Open the project canvas.
 4. Confirm the canvas appears.
-5. Add one simple text node.
-6. Wait for save behavior, or use the existing save flow if visible.
-7. Close Minflow.
-8. Reopen Minflow and open the same project.
-9. Confirm the text node is still present.
+5. Pan and zoom the canvas.
+6. Add one simple text node.
+7. Confirm undo / redo still behaves normally for the added node.
+8. Wait for save behavior, or use the existing save flow if visible.
+9. Close Minflow.
+10. Reopen Minflow and open the same project.
+11. Confirm the text node is still present.
 
 Pass criteria:
 
 - Project list loads.
 - Project can be created or opened.
 - Canvas can be opened.
+- Pan / zoom works.
+- Basic history works.
 - Project content survives app restart.
 
 ## API Settings Test
@@ -152,33 +254,37 @@ Pass criteria:
 Do not paste real API keys into screenshots, chat, or logs.
 
 1. Open API settings.
-2. Add or edit one provider configuration.
+2. Add or edit one disposable provider configuration.
 3. Save the settings.
-4. Close Minflow.
-5. Reopen Minflow.
-6. Open API settings again.
-7. Confirm provider name, base URL, model IDs, and saved-key status persist.
-8. If using a disposable key, run model fetch or connection test.
+4. Fetch provider models.
+5. Run a connection test.
+6. Close Minflow.
+7. Reopen Minflow.
+8. Open API settings again.
+9. Confirm provider name, base URL, model IDs, and saved-key status persist.
 
 Pass criteria:
 
 - Settings persist after restart.
 - Saved keys are not displayed in full.
-- Model fetch and connection test do not require the Next.js server.
+- Model fetch works without the Next.js server.
+- Connection test works without the Next.js server.
 
 ## Image Generation Test
 
 Run this only after API settings pass.
 
-1. Use a low-cost image model.
-2. Generate one small image from text.
-3. Confirm the generated image appears on the canvas.
-4. Close and reopen the project.
-5. Confirm the generated image is still visible.
+1. Select `gpt-image-2-2k` or another disposable test image model.
+2. Generate one image from text.
+3. While generation is running, pan the canvas to confirm the UI is not locked.
+4. Confirm the generated image appears on the canvas.
+5. Close and reopen the project.
+6. Confirm the generated image is still visible.
 
 Pass criteria:
 
 - Text-to-image request succeeds.
+- The canvas remains interactive while generation is running.
 - Generated result lands on canvas.
 - Generated media is still visible after restart.
 
@@ -197,37 +303,35 @@ Pass criteria:
 - Media is stored through desktop asset storage.
 - Reopen does not lose image references.
 
-## Manual Redraw Test
+## Crop / Outpaint / Redraw Test
 
-1. Open redraw on an image node.
-2. Switch to manual mode if the UI exposes a mode switch.
-3. Paint a small mask area.
-4. Run the redraw.
-5. Confirm the result appears on canvas.
-6. Close and reopen the project.
-7. Confirm the redraw result is still visible.
+1. Run crop on one image node and confirm the result appears.
+2. Run outpaint on one image node and confirm the result appears.
+3. Run redraw or image edit if the current UI exposes it.
+4. Close and reopen the project.
+5. Confirm source and result images are still visible.
 
 Pass criteria:
 
-- Mask payload is accepted.
-- GPT image edit endpoint path works through Tauri.
-- Result is stored and restored.
+- Image operation results are stored through desktop asset storage.
+- Reopen does not lose image references.
+- No operation shows a desktop "not migrated" error.
 
-## Auto Pixel-Locked Redraw Test
+## Agent And Codex Test
 
-1. Open redraw on an image node.
-2. Use the default automatic / pixel-lock mode.
-3. Paint a small mask area.
-4. Run the redraw.
-5. Confirm only the masked area changes as much as possible.
-6. Close and reopen the project.
-7. Confirm the composite result is still visible.
+1. Open the Agent chat entry used by the workflow canvas.
+2. Send one simple normal chat message.
+3. Confirm the answer appears and is saved in desktop chat storage.
+4. Run a simple workflow-agent action if available.
+5. If Codex CLI is installed on the target computer, open Codex-related settings and confirm runtime detection.
+6. If Codex CLI is not installed, confirm only Codex-specific features degrade and the normal canvas still works.
 
 Pass criteria:
 
-- Auto redraw does not show a "not migrated" error.
-- Unmasked pixels are preserved as much as possible.
-- Result metadata should behave as a composite image, not only a raw provider edit.
+- Normal Agent chat does not block the canvas.
+- Agent history persists where expected.
+- Codex runtime detection works on machines that have Codex CLI installed.
+- Missing Codex CLI does not break the rest of Minflow.
 
 ## Failure Classification
 
@@ -236,14 +340,19 @@ Use this table to decide what failed:
 | Symptom | Likely area |
 | --- | --- |
 | App does not launch | Tauri/WebView2/runtime packaging |
+| First screen is a diagnostic page | Desktop route bootstrap |
 | Project list missing or project cannot save | Desktop project storage |
 | API settings disappear after restart | Desktop API settings storage |
+| Saved key is displayed in full | Key redaction / credential bridge |
 | Model fetch fails but settings persist | Provider model bridge |
+| Connection test fails for GPT-5 class models | Chat completion token parameter compatibility |
 | Text-to-image fails | AI image runtime bridge |
+| Canvas freezes during generation | UI async flow / generation overlay handling |
+| Image appears before restart but disappears after restart | Desktop mediaRef / asset storage |
 | Reference image fails | Reference image edit bridge |
-| Manual redraw fails | Mask edit bridge |
-| Auto redraw says not migrated or changes outside mask | Pixel-locked composite bridge |
-| Image works until restart, then disappears | Desktop mediaRef / asset storage |
+| Crop / outpaint / redraw result disappears | Image operation asset persistence |
+| Codex fails but normal canvas works | Codex runtime availability on that machine |
+| Codex failure breaks unrelated canvas features | Desktop runtime isolation bug |
 
 ## Result Template
 
@@ -254,20 +363,26 @@ Tester:
 Date:
 Windows version:
 WebView2 already installed: yes / no / unknown
+Artifact SHA256 matches this document: yes / no
 Artifact tested: minflow.exe / NSIS installer / both
 
 Basic launch:
 Installer:
 Project list:
 Canvas open:
+Canvas pan / zoom:
+Undo / redo:
 Project save and reopen:
 API settings persist:
-Model fetch / connection test:
+Model fetch:
+Connection test:
 Text-to-image:
+Canvas interactive during generation:
+Generated image visible after restart:
 Reference image:
-Manual redraw:
-Auto pixel-locked redraw:
-Media visible after restart:
+Crop / outpaint / redraw:
+Agent chat:
+Codex runtime, if installed:
 
 Startup time estimate:
 Errors shown:
@@ -275,11 +390,30 @@ Screenshots captured: yes / no
 Notes:
 ```
 
-## Next Decision
+## Release Decision
 
-After this clean-machine smoke test:
+This build is not accepted just because it opens. It is accepted only if the clean Windows test confirms:
 
-- If launch is slow but functional, do startup profiling next.
-- If API and generation work but media migration is awkward, build project export/import next.
-- If clean-machine launch fails, fix packaging/WebView2/runtime first.
-- If generation fails, fix the specific Tauri AI bridge before adding more desktop features.
+- portable EXE and installer can launch
+- project creation, canvas open, save, and reopen work
+- API settings persist and keys stay redacted
+- model fetch and connection test work with a disposable provider key
+- image generation appears on canvas and survives restart
+- canvas remains interactive during generation
+- Agent basics work, and Codex-specific failures stay isolated when Codex CLI is unavailable
+
+If any of these fail on the clean computer, fix that specific bridge or packaging issue before adding new desktop features.
+
+## Current Progress
+
+Current status after the 2026-06-19 automated pass:
+
+```text
+Development-machine automated validation: passed
+Final EXE generated: passed
+NSIS installer generated: passed
+Live provider smoke on development machine: passed
+Clean Windows target-machine acceptance: pending
+```
+
+The next release gate is target-machine validation using this checklist.
