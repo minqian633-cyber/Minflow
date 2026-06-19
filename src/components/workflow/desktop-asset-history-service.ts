@@ -1,4 +1,8 @@
-import { canUseDesktopAssetStorage, storeDesktopAssetMedia } from "./desktop-asset-storage";
+import {
+  canUseDesktopAssetStorage,
+  resolveDesktopMediaRefUrls as resolveDesktopStoredMediaRefUrls,
+  storeDesktopAssetMedia,
+} from "./desktop-asset-storage";
 import type {
   Asset,
   AssetCategory,
@@ -25,11 +29,6 @@ type DesktopStorePayload = {
   assets?: unknown;
   history?: unknown;
   usage?: unknown;
-};
-
-type DesktopResolvedMediaRef = {
-  mediaRef?: string;
-  filePath?: string;
 };
 
 type MediaBackedInput = {
@@ -112,21 +111,16 @@ function collectMediaRefs(record: MediaBackedInput) {
   );
 }
 
-async function resolveDesktopMediaRefUrls(records: MediaBackedInput[]) {
+async function resolveAssetHistoryMediaRefUrls(records: MediaBackedInput[]) {
   const refs = Array.from(new Set(records.flatMap(collectMediaRefs)));
   if (refs.length === 0) return new Map<string, string>();
 
-  const { convertFileSrc, invoke } = await getTauriCore();
-  const resolved = await invoke<DesktopResolvedMediaRef[]>("resolve_desktop_media_refs", {
-    input: { mediaRefs: refs },
+  return resolveDesktopStoredMediaRefUrls(refs, {
+    // Asset/history cards and previews use stable mediaRefs, but WebView2 can
+    // reject asset protocol URLs under some release APPDATA scopes. Prefer the
+    // same blob fallback used by canvas project hydration.
+    preferBlobUrl: true,
   });
-  const map = new Map<string, string>();
-  for (const item of resolved) {
-    const mediaRef = readString(item.mediaRef);
-    const filePath = readString(item.filePath);
-    if (mediaRef && filePath) map.set(mediaRef, convertFileSrc(filePath));
-  }
-  return map;
 }
 
 function displayUrl(value: string | undefined, ref: string | undefined, refUrls: ReadonlyMap<string, string>) {
@@ -136,7 +130,7 @@ function displayUrl(value: string | undefined, ref: string | undefined, refUrls:
 }
 
 async function hydrateAssets(assets: Asset[]) {
-  const refUrls = await resolveDesktopMediaRefUrls(assets);
+  const refUrls = await resolveAssetHistoryMediaRefUrls(assets);
   return assets.map((asset) => {
     const url = displayUrl(asset.url, asset.mediaRef, refUrls) ?? asset.url;
     const thumbnailUrl = displayUrl(asset.thumbnailUrl, asset.thumbnailRef, refUrls) ?? url;
@@ -146,7 +140,7 @@ async function hydrateAssets(assets: Asset[]) {
 }
 
 async function hydrateHistory(history: HistoryItem[]) {
-  const refUrls = await resolveDesktopMediaRefUrls(history);
+  const refUrls = await resolveAssetHistoryMediaRefUrls(history);
   return history.map((item) => {
     const url = displayUrl(item.url, item.mediaRef, refUrls);
     const thumbnailUrl = displayUrl(item.thumbnailUrl, item.thumbnailRef, refUrls) ?? url;

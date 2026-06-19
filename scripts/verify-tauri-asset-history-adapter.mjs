@@ -41,7 +41,8 @@ if (firstDesktopBranch < 0 || firstApiRequest < 0 || firstDesktopBranch > firstA
 const desktopService = readText("src/components/workflow/desktop-asset-history-service.ts");
 assertIncludes(desktopService, "read_desktop_asset_history_store", "desktop asset history read command");
 assertIncludes(desktopService, "write_desktop_asset_history_store", "desktop asset history write command");
-assertIncludes(desktopService, "resolve_desktop_media_refs", "desktop media ref resolver command");
+assertIncludes(desktopService, "resolveDesktopStoredMediaRefUrls", "desktop media ref resolver facade");
+assertIncludes(desktopService, "preferBlobUrl: true", "desktop asset/history mediaRef display should prefer blob fallback");
 assertIncludes(desktopService, "storeDesktopAssetMedia", "desktop media file storage");
 assertIncludes(desktopService, "prepareMediaBackedInput", "desktop media input preparation");
 assertIncludes(desktopService, "stripDataUrls", "desktop data url stripping");
