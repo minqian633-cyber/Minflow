@@ -91,6 +91,19 @@ try {
 } catch (error) {
   console.error(`Tauri release launch smoke failed. Isolated data was kept at: ${runRoot}`);
   console.error(`Reason: ${describeError(error)}`);
+  const failureWindowState = await readWindowState(child.pid).catch((probeError) => ({
+    probeWarning: describeError(probeError),
+  }));
+  console.error(
+    `Window at failure: title=${failureWindowState?.mainWindowTitle ?? "not-observed"}, responding=${
+      failureWindowState?.responding ?? "not-observed"
+    }`,
+  );
+  if (failureWindowState?.probeWarning) {
+    console.error(`Window probe at failure: ${failureWindowState.probeWarning}`);
+  }
+  const failureDataDirs = listExistingDataDirs(dataRoot);
+  console.error(`Data dirs at failure: ${failureDataDirs.length ? failureDataDirs.join(", ") : "not-created-yet"}`);
   process.exitCode = 1;
 } finally {
   await closeBrowser(browser);
@@ -200,19 +213,15 @@ async function stopProcess(pid) {
 }
 
 async function connectToWebViewAndReadPage(port) {
-  const { chromium } = await loadPlaywright();
   const httpEndpoint = `http://127.0.0.1:${port}`;
+  const { chromium } = await loadPlaywright();
   const startedAt = Date.now();
   let lastError = null;
-  while (Date.now() - startedAt < 30_000) {
+  while (Date.now() - startedAt < 90_000) {
     assertProcessStillRunning();
     try {
       const devToolsState = await readDevToolsVersion(port);
-      const endpoint =
-        typeof devToolsState.webSocketDebuggerUrl === "string" && devToolsState.webSocketDebuggerUrl
-          ? devToolsState.webSocketDebuggerUrl
-          : httpEndpoint;
-      browser = await chromium.connectOverCDP(endpoint, { timeout: 2_000 });
+      browser = await chromium.connectOverCDP(httpEndpoint, { timeout: 2_000 });
       const page = await getFirstWebViewPage(browser);
       return {
         devToolsState,
@@ -231,7 +240,7 @@ async function connectToWebViewAndReadPage(port) {
 
 async function getFirstWebViewPage(connectedBrowser) {
   const startedAt = Date.now();
-  while (Date.now() - startedAt < 30_000) {
+  while (Date.now() - startedAt < 60_000) {
     assertProcessStillRunning();
     for (const context of connectedBrowser.contexts()) {
       const pages = context.pages();

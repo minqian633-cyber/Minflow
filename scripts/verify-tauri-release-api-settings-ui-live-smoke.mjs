@@ -610,12 +610,8 @@ async function connectToWebView(debugPort, getExitStatus) {
       );
     }
     try {
-      const devToolsState = await readDevToolsVersion(debugPort);
-      const endpoint =
-        typeof devToolsState.webSocketDebuggerUrl === "string" && devToolsState.webSocketDebuggerUrl
-          ? devToolsState.webSocketDebuggerUrl
-          : httpEndpoint;
-      return await chromium.connectOverCDP(endpoint, { timeout: 2_000 });
+      await readDevToolsVersion(debugPort);
+      return await chromium.connectOverCDP(httpEndpoint, { timeout: 2_000 });
     } catch (error) {
       lastError = error;
       await sleep(500);
