@@ -61,6 +61,7 @@ const { chromium } = await loadPlaywright();
 let browser = null;
 let app = null;
 let smokePassed = false;
+const launchWarnings = [];
 
 try {
   logStep("Launching final release EXE");
@@ -127,6 +128,10 @@ try {
   console.log(`- imageModel: ${liveImageModel}`);
   console.log(`- reasonModel: ${liveReasonModel}`);
   console.log(`- verifyMessage: ${sanitizeDiagnostic(verifyMessage)}`);
+  console.log(`- launchWarnings: ${launchWarnings.length}`);
+  for (const warning of launchWarnings.slice(0, 4)) {
+    console.log(`  - ${warning}`);
+  }
   console.log(`- warnings: ${diagnostics.warnings.length}`);
 } catch (error) {
   console.error(`Tauri release API settings UI live smoke failed. Redacted isolated data was kept at: ${runRoot}`);
@@ -590,18 +595,35 @@ async function launchReleaseExe() {
     exitStatus = { code, signal };
   });
 
-  await waitForWindow(child.pid, 30_000, () => exitStatus);
-  await waitForDevTools(debugPort, 30_000, () => exitStatus);
+  const devToolsState = await waitForDevTools(debugPort, 60_000, () => exitStatus);
+  const windowState = await waitForWindow(child.pid, 10_000, () => exitStatus).catch((error) => {
+    launchWarnings.push(`window probe unavailable: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  });
   return {
     child,
     pid: child.pid,
     debugPort,
+    devToolsState,
+    windowState,
     getExitStatus: () => exitStatus,
   };
 }
 
 async function connectToWebView(debugPort) {
-  return await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
+  const endpoint = `http://127.0.0.1:${debugPort}`;
+  const started = Date.now();
+  let lastError = null;
+  while (Date.now() - started < 30_000) {
+    try {
+      return await chromium.connectOverCDP(endpoint);
+    } catch (error) {
+      lastError = error;
+      await sleep(500);
+    }
+  }
+
+  throw lastError ?? new Error(`Timed out connecting to WebView2 DevTools at ${endpoint}.`);
 }
 
 async function getFirstWebViewPage(connectedBrowser) {

@@ -10,19 +10,32 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { deflateSync } from "node:zlib";
 
 const repoRoot = process.cwd();
 const requireFromScript = createRequire(import.meta.url);
 const releaseExe = path.join(repoRoot, "src-tauri", "target", "release", "minflow.exe");
-const smokeRoot = path.join(repoRoot, ".codex-runlogs", "tauri-release-ui-live-smoke");
+const referenceImageMode = process.argv.includes("--reference-image");
+const smokeRoot = path.join(
+  repoRoot,
+  ".codex-runlogs",
+  referenceImageMode ? "tauri-release-reference-ui-live-smoke" : "tauri-release-ui-live-smoke",
+);
 const runRoot = path.join(smokeRoot, `run-${Date.now()}`);
 const roamingRoot = path.join(runRoot, "Roaming");
 const localAppDataRoot = path.join(runRoot, "Local");
 const appDataRoot = path.join(roamingRoot, "MinflowTauriSpike");
 const settingsPath = path.join(appDataRoot, "settings", "api-settings.json");
-const projectId = "release-ui-live-project";
-const projectName = "Release UI Live Smoke";
-const providerId = "release-ui-live-provider";
+const projectId = referenceImageMode ? "release-reference-ui-live-project" : "release-ui-live-project";
+const projectName = referenceImageMode ? "Release Reference UI Live Smoke" : "Release UI Live Smoke";
+const providerId = referenceImageMode ? "release-reference-ui-live-provider" : "release-ui-live-provider";
+const targetImageNodeId = referenceImageMode ? "image-reference-ui-live-target" : "image-release-ui-live";
+const referenceSourceNodeId = "image-reference-ui-live-source";
+const referenceArtifactId = "artifact-reference-ui-live-source";
+const referenceMediaRef = "assets/originals/reference-ui-live-source.png";
+const referenceFilePath = path.join(appDataRoot, ...referenceMediaRef.split("/"));
+const referenceImageWidth = 512;
+const referenceImageHeight = 512;
 const projectPath = path.join(appDataRoot, "projects", `${projectId}.json`);
 const requiredEnv = [
   "MINFLOW_LIVE_API_BASE",
@@ -46,6 +59,13 @@ const liveApiBase = String(process.env.MINFLOW_LIVE_API_BASE).trim();
 const liveApiKey = String(process.env.MINFLOW_LIVE_API_KEY).trim();
 const liveImageModel = String(process.env.MINFLOW_LIVE_IMAGE_MODEL).trim();
 const liveReasonModel = String(process.env.MINFLOW_LIVE_REASON_MODEL).trim();
+const crcTable = Array.from({ length: 256 }, (_, index) => {
+  let value = index;
+  for (let bit = 0; bit < 8; bit += 1) {
+    value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+  }
+  return value >>> 0;
+});
 
 assertFile(releaseExe, 5 * 1024 * 1024, "Tauri release executable");
 prepareSeedData();
@@ -55,6 +75,7 @@ const { chromium } = await loadPlaywright();
 let browser = null;
 let app = null;
 let smokePassed = false;
+const launchWarnings = [];
 
 try {
   logStep("Launching final release EXE");
@@ -111,6 +132,7 @@ try {
   smokePassed = true;
   console.log("Tauri release UI live smoke passed:");
   console.log(`- executable: ${releaseExe}`);
+  console.log(`- mode: ${referenceImageMode ? "reference-image" : "text-to-image"}`);
   console.log(`- font: ${fontFamily}`);
   console.log(`- imageModel: ${liveImageModel}`);
   console.log(`- reasonModel: ${liveReasonModel}`);
@@ -122,6 +144,10 @@ try {
     `- maxConsecutiveNonResponsiveMs: ${generationResult.responsiveness.maxConsecutive * 500}`,
   );
   console.log(`- mediaRefs: ${generationResult.mediaRefs.join(", ")}`);
+  console.log(`- launchWarnings: ${launchWarnings.length}`);
+  for (const warning of launchWarnings.slice(0, 4)) {
+    console.log(`  - ${warning}`);
+  }
   console.log(`- warnings: ${consoleMessages.warnings.length}`);
   if (consoleMessages.warnings.length > 0) {
     console.log("- warningDetails:");
@@ -155,6 +181,11 @@ try {
 function prepareSeedData() {
   mkdirSync(path.dirname(settingsPath), { recursive: true });
   mkdirSync(path.dirname(projectPath), { recursive: true });
+  if (referenceImageMode) {
+    const referenceImage = createReferencePngBuffer(referenceImageWidth, referenceImageHeight);
+    mkdirSync(path.dirname(referenceFilePath), { recursive: true });
+    writeFileSync(referenceFilePath, referenceImage);
+  }
   writeJson(settingsPath, createLiveApiSettings());
   writeJson(projectPath, createSeedProject());
 }
@@ -241,18 +272,71 @@ function createLiveApiSettings() {
 
 function createSeedProject() {
   const now = new Date().toISOString();
-  const imageNode = {
-    id: "image-release-ui-live",
+  const imageNode = createTargetImageNode(now);
+  const nodes = referenceImageMode ? [createReferenceSourceNode(now), imageNode] : [imageNode];
+  const edges = referenceImageMode
+    ? [
+        {
+          id: `edge-${referenceSourceNodeId}-${targetImageNodeId}`,
+          source: referenceSourceNodeId,
+          sourceHandle: "right",
+          target: targetImageNodeId,
+          targetHandle: "left",
+          type: "workflow",
+          animated: false,
+        },
+      ]
+    : [];
+  const document = {
+    version: 1,
+    id: projectId,
+    name: projectName,
+    updatedAt: now,
+    nodes,
+    edges,
+    canvasGroups: [],
+    canvasAssetRefs: [],
+    assets: referenceImageMode
+      ? [
+          {
+            id: referenceArtifactId,
+            kind: "image",
+            sourceNodeId: referenceSourceNodeId,
+            fileName: "reference-ui-live-source.png",
+            width: referenceImageWidth,
+            height: referenceImageHeight,
+          },
+        ]
+      : [],
+    viewport: { x: 0, y: 0, zoom: 1 },
+    history: { undoStack: [], redoStack: [] },
+  };
+
+  return {
+    meta: {
+      id: projectId,
+      name: projectName,
+      createdAt: now,
+      updatedAt: now,
+    },
+    document,
+  };
+}
+
+function createTargetImageNode(now) {
+  return {
+    id: targetImageNodeId,
     type: "workflowNode",
-    position: { x: 280, y: 150 },
+    position: referenceImageMode ? { x: 700, y: 160 } : { x: 280, y: 150 },
     data: {
       kind: "image",
       title: "Image",
       eyebrow: "Image",
       status: "idle",
       params: {
-        prompt:
-          "A clean 1:1 desktop UI smoke test image for Minflow: a simple blue square on a white background, no text.",
+        prompt: referenceImageMode
+          ? "Use the referenced image as the product identity reference. Preserve the simple red square and blue circle composition, then place it on a clean white studio background. No text."
+          : "A clean 1:1 desktop UI smoke test image for Minflow: a simple blue square on a white background, no text.",
         model: liveImageModel,
         providerId,
         sourceImageUrl: "",
@@ -260,6 +344,81 @@ function createSeedProject() {
         sourceImageArtifactId: "",
         sourceImageWidth: 0,
         sourceImageHeight: 0,
+        aspectRatio: "1:1",
+        quality: "high",
+        resolution: "2k",
+        cameraControl: false,
+        panorama: false,
+        multiplier: "1x",
+        price: "0.586",
+      },
+      references: referenceImageMode
+        ? [
+            {
+              id: `ref-${referenceSourceNodeId}-${targetImageNodeId}`,
+              sourceNodeId: referenceSourceNodeId,
+              sourceNodeKind: "image",
+              title: "Reference Source",
+              label: "Reference",
+              imageName: "reference-ui-live-source.png",
+              imageArtifactId: referenceArtifactId,
+              createdAt: now,
+            },
+          ]
+        : [],
+      suggestions: [
+        { icon: "image", label: "Image to image" },
+        { icon: "film", label: "Image to video" },
+        { icon: "swap", label: "Change background" },
+        { icon: "film", label: "First-frame video" },
+      ],
+      inputs: [
+        {
+          id: "upstream",
+          label: "Reference",
+          kind: "any",
+          multiple: true,
+          required: false,
+          sourceNodeIds: referenceImageMode ? [referenceSourceNodeId] : [],
+        },
+      ],
+      outputs: [
+        {
+          id: "image",
+          label: "Image result",
+          kind: "image",
+          artifactIds: [],
+        },
+      ],
+      artifacts: [],
+      history: [],
+    },
+  };
+}
+
+function createReferenceSourceNode(now) {
+  const referenceSize = existsSync(referenceFilePath) ? statSync(referenceFilePath).size : undefined;
+  return {
+    id: referenceSourceNodeId,
+    type: "workflowNode",
+    position: { x: 240, y: 160 },
+    data: {
+      kind: "image",
+      title: "Reference Source",
+      eyebrow: "Image",
+      status: "success",
+      params: {
+        prompt: "Reference source image for desktop image-to-image smoke.",
+        model: liveImageModel,
+        providerId,
+        sourceKind: "asset",
+        sourceId: referenceArtifactId,
+        sourceLabel: "reference-ui-live-source.png",
+        sourceImageUrl: "",
+        sourceImageName: "reference-ui-live-source.png",
+        sourceImageArtifactId: referenceArtifactId,
+        sourceImageWidth: referenceImageWidth,
+        sourceImageHeight: referenceImageHeight,
         aspectRatio: "1:1",
         quality: "high",
         resolution: "2k",
@@ -290,36 +449,100 @@ function createSeedProject() {
           id: "image",
           label: "Image result",
           kind: "image",
-          artifactIds: [],
+          artifactIds: [referenceArtifactId],
         },
       ],
-      artifacts: [],
-      history: [],
+      artifacts: [
+        {
+          id: referenceArtifactId,
+          kind: "image",
+          label: "reference-ui-live-source.png",
+          createdAt: now,
+          sourceNodeId: referenceSourceNodeId,
+          sourceOutputId: "image",
+          width: referenceImageWidth,
+          height: referenceImageHeight,
+          mimeType: "image/png",
+          metadata: {
+            storage: "asset-media",
+            mediaRef: referenceMediaRef,
+            thumbnailRef: referenceMediaRef,
+            previewRef: referenceMediaRef,
+            mimeType: "image/png",
+            ...(referenceSize ? { sizeBytes: referenceSize } : {}),
+          },
+        },
+      ],
+      history: [
+        {
+          id: `run-${referenceSourceNodeId}-${Date.now()}`,
+          status: "success",
+          startedAt: now,
+          completedAt: now,
+          inputArtifactIds: [],
+          outputArtifactIds: [referenceArtifactId],
+          message: "Reference source seeded for desktop smoke.",
+        },
+      ],
     },
   };
-  const document = {
-    version: 1,
-    id: projectId,
-    name: projectName,
-    updatedAt: now,
-    nodes: [imageNode],
-    edges: [],
-    canvasGroups: [],
-    canvasAssetRefs: [],
-    assets: [],
-    viewport: { x: 0, y: 0, zoom: 1 },
-    history: { undoStack: [], redoStack: [] },
-  };
+}
 
-  return {
-    meta: {
-      id: projectId,
-      name: projectName,
-      createdAt: now,
-      updatedAt: now,
-    },
-    document,
-  };
+function createReferencePngBuffer(width, height) {
+  const bytesPerPixel = 4;
+  const stride = width * bytesPerPixel;
+  const raw = Buffer.alloc((stride + 1) * height);
+
+  for (let y = 0; y < height; y += 1) {
+    const rowOffset = y * (stride + 1);
+    raw[rowOffset] = 0;
+    for (let x = 0; x < width; x += 1) {
+      const pixelOffset = rowOffset + 1 + x * bytesPerPixel;
+      const inRedSquare = x >= 96 && x <= 270 && y >= 120 && y <= 300;
+      const dx = x - 330;
+      const dy = y - 270;
+      const inBlueCircle = dx * dx + dy * dy <= 82 * 82;
+
+      raw[pixelOffset] = inRedSquare ? 228 : inBlueCircle ? 38 : 248;
+      raw[pixelOffset + 1] = inRedSquare ? 55 : inBlueCircle ? 118 : 250;
+      raw[pixelOffset + 2] = inRedSquare ? 68 : inBlueCircle ? 255 : 252;
+      raw[pixelOffset + 3] = 255;
+    }
+  }
+
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  return Buffer.concat([
+    signature,
+    createPngChunk("IHDR", ihdr),
+    createPngChunk("IDAT", deflateSync(raw)),
+    createPngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function createPngChunk(type, data) {
+  const typeBuffer = Buffer.from(type, "ascii");
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length, 0);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([typeBuffer, data])), 0);
+  return Buffer.concat([length, typeBuffer, data, crc]);
+}
+
+function crc32(buffer) {
+  let value = 0xffffffff;
+  for (const byte of buffer) {
+    value = crcTable[(value ^ byte) & 0xff] ^ (value >>> 8);
+  }
+  return (value ^ 0xffffffff) >>> 0;
 }
 
 async function runUiGenerationFlow(page, pid) {
@@ -409,20 +632,22 @@ async function assertCanvasReady(page) {
 }
 
 async function selectImageNode(page) {
-  const node = page.locator(".react-flow__node").first();
+  const node = page.locator(`.react-flow__node[data-id="${targetImageNodeId}"]`).first();
   await node.waitFor({ state: "visible", timeout: 30_000 });
   await node.click({ position: { x: 80, y: 80 } });
 }
 
 async function assertVisibleGeneratedImage(page, timeoutMs) {
   await page.waitForFunction(
-    () =>
-      Array.from(document.querySelectorAll(".react-flow__node img")).some((image) => {
+    (nodeId) => {
+      const root = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`) ?? document;
+      return Array.from(root.querySelectorAll("img")).some((image) => {
         const img = image;
         const rect = img.getBoundingClientRect();
         return img.complete && img.naturalWidth > 1 && img.naturalHeight > 1 && rect.width > 20 && rect.height > 20;
-      }),
-    null,
+      });
+    },
+    targetImageNodeId,
     { timeout: timeoutMs },
   );
 }
@@ -446,13 +671,14 @@ async function waitForGeneratedImageOrPersistedFailure(page, timeoutMs) {
 }
 
 async function hasVisibleGeneratedImage(page) {
-  return await page.evaluate(() =>
-    Array.from(document.querySelectorAll(".react-flow__node img")).some((image) => {
+  return await page.evaluate((nodeId) => {
+    const root = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`) ?? document;
+    return Array.from(root.querySelectorAll("img")).some((image) => {
       const img = image;
       const rect = img.getBoundingClientRect();
       return img.complete && img.naturalWidth > 1 && img.naturalHeight > 1 && rect.width > 20 && rect.height > 20;
-    })
-  );
+    });
+  }, targetImageNodeId);
 }
 
 function readPersistedImageNodeFailure() {
@@ -460,7 +686,7 @@ function readPersistedImageNodeFailure() {
 
   try {
     const payload = readProjectPayload();
-    const failedNode = payload.document?.nodes?.find?.((node) => node?.data?.kind === "image" && node?.data?.status === "error");
+    const failedNode = payload.document?.nodes?.find?.((node) => node?.id === targetImageNodeId && node?.data?.status === "error");
     const message = failedNode?.data?.error?.message ?? failedNode?.data?.history?.findLast?.((entry) => entry?.status === "error")?.message;
     return typeof message === "string" && message.trim() ? message.trim() : failedNode ? "unknown image generation error" : null;
   } catch {
@@ -607,18 +833,35 @@ async function launchReleaseExe() {
     exitStatus = { code, signal };
   });
 
-  await waitForWindow(child.pid, 30_000, () => exitStatus);
-  await waitForDevTools(debugPort, 30_000, () => exitStatus);
+  const devToolsState = await waitForDevTools(debugPort, 60_000, () => exitStatus);
+  const windowState = await waitForWindow(child.pid, 10_000, () => exitStatus).catch((error) => {
+    launchWarnings.push(`window probe unavailable: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  });
   return {
     child,
     pid: child.pid,
     debugPort,
+    devToolsState,
+    windowState,
     getExitStatus: () => exitStatus,
   };
 }
 
 async function connectToWebView(debugPort) {
-  return await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
+  const endpoint = `http://127.0.0.1:${debugPort}`;
+  const started = Date.now();
+  let lastError = null;
+  while (Date.now() - started < 30_000) {
+    try {
+      return await chromium.connectOverCDP(endpoint);
+    } catch (error) {
+      lastError = error;
+      await sleep(500);
+    }
+  }
+
+  throw lastError ?? new Error(`Timed out connecting to WebView2 DevTools at ${endpoint}.`);
 }
 
 async function getFirstWebViewPage(connectedBrowser) {

@@ -65,6 +65,24 @@ if (argSet.has("--ui-live")) {
   });
 }
 
+if (argSet.has("--reference-ui-live")) {
+  assert(process.env.MINFLOW_LIVE_API_BASE, "MINFLOW_LIVE_API_BASE is required for --reference-ui-live.");
+  assert(process.env.MINFLOW_LIVE_API_KEY, "MINFLOW_LIVE_API_KEY is required for --reference-ui-live.");
+  assert(process.env.MINFLOW_LIVE_IMAGE_MODEL, "MINFLOW_LIVE_IMAGE_MODEL is required for --reference-ui-live.");
+  assert(process.env.MINFLOW_LIVE_REASON_MODEL, "MINFLOW_LIVE_REASON_MODEL is required for --reference-ui-live.");
+  runStep("Run final EXE reference-image UI live smoke", npmCommand, [
+    "run",
+    "verify:tauri-release-reference-ui-live-smoke",
+  ]);
+} else {
+  steps.push({
+    name: "Run final EXE reference-image UI live smoke",
+    status: "skipped",
+    reason:
+      "Pass --reference-ui-live with temporary MINFLOW_LIVE_* environment variables to seed a desktop mediaRef reference image, click the final EXE UI, and run a paid/network image-to-image generation.",
+  });
+}
+
 if (argSet.has("--api-settings-ui-live")) {
   assert(process.env.MINFLOW_LIVE_API_BASE, "MINFLOW_LIVE_API_BASE is required for --api-settings-ui-live.");
   assert(process.env.MINFLOW_LIVE_API_KEY, "MINFLOW_LIVE_API_KEY is required for --api-settings-ui-live.");

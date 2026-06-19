@@ -67,6 +67,12 @@ To include the final EXE UI live smoke, which clicks the real desktop UI, trigge
 npm.cmd run verify:tauri-release-gate -- --live --ui-live
 ```
 
+To include the final EXE reference-image UI live smoke, which seeds a local desktop `asset-media` reference image, opens the real canvas UI, generates an image from that reference, checks window responsiveness and canvas panning during generation, and restarts the app to verify media restore, add `--reference-ui-live`:
+
+```bash
+npm.cmd run verify:tauri-release-gate -- --reference-ui-live
+```
+
 To include the final EXE API settings UI live smoke, which opens the real desktop API settings panel, checks saved-key redaction, fetches provider models, applies `MINFLOW_LIVE_IMAGE_MODEL` / `MINFLOW_LIVE_REASON_MODEL`, saves settings, and restarts the app to verify restore, add `--api-settings-ui-live`:
 
 ```bash
@@ -126,6 +132,7 @@ npm.cmd run verify:tauri-release
 npm.cmd run verify:tauri-release-launch
 npm.cmd run verify:tauri-release-live-smoke
 npm.cmd run verify:tauri-release-ui-live-smoke
+npm.cmd run verify:tauri-release-reference-ui-live-smoke
 npm.cmd run verify:tauri-release-api-settings-ui-live-smoke
 npm.cmd run verify:tauri-codex-app-server-live
 ```
@@ -219,6 +226,7 @@ Latest automated observations:
 - Later final-EXE UI live retries were blocked by provider `openai_error` responses before an image was produced. Treat that as an external live-provider failure, not a canvas display failure; rerun `--ui-live` with a healthy disposable provider key before final release signoff.
 - `verify:tauri-release-api-settings-ui-live-smoke` now covers the final EXE API settings UI path: it opens the real settings panel, verifies the saved provider key is not exposed in the DOM, runs the provider connection test, fetches models from the temporary live provider, applies `gpt-image-2-2k` and `gpt-5.5`, saves settings, restarts the EXE, and verifies the provider settings restore. The 2026-06-19 run found 5 provider models and completed with `0` warnings.
 - The current final-EXE UI live image smoke passed with the temporary `apihost.cn` provider: it generated `gpt-image-2-2k`, observed `69` animation frames during generation, `44` Windows responsiveness samples, `0` non-responsive samples, `maxConsecutiveNonResponsiveMs=0`, confirmed canvas panning during generation, persisted `assets/originals/53d1397996de716e-763907.png`, restarted the EXE, and verified the generated image stayed visible.
+- `verify:tauri-release-reference-ui-live-smoke` extends the final-EXE UI smoke into image-to-image coverage: it writes a synthetic PNG into the isolated desktop asset store, seeds a source image node backed by `asset-media`, connects it to a target image generation node, clicks the real canvas generate button, and requires the target node, not just the reference node, to display a generated image after restart.
 
 ## Live Smoke Environment
 
@@ -232,6 +240,7 @@ $env:MINFLOW_LIVE_REASON_MODEL = "gpt-5.5"
 
 npm.cmd run verify:tauri-release-live-smoke
 npm.cmd run verify:tauri-release-ui-live-smoke
+npm.cmd run verify:tauri-release-reference-ui-live-smoke
 npm.cmd run verify:tauri-release-api-settings-ui-live-smoke
 
 Remove-Item Env:\MINFLOW_LIVE_API_BASE

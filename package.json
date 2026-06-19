@@ -86,6 +86,7 @@
     "verify:tauri-release-launch": "node scripts/verify-tauri-release-launch.mjs",
     "verify:tauri-release-live-smoke": "node scripts/verify-tauri-release-live-smoke.mjs",
     "verify:tauri-release-ui-live-smoke": "node scripts/verify-tauri-release-ui-live-smoke.mjs",
+    "verify:tauri-release-reference-ui-live-smoke": "node scripts/verify-tauri-release-ui-live-smoke.mjs --reference-image",
     "verify:tauri-release-api-settings-ui-live-smoke": "node scripts/verify-tauri-release-api-settings-ui-live-smoke.mjs",
     "verify:tauri-clean-windows-kit": "node scripts/verify-tauri-clean-windows-kit.mjs",
     "verify:tauri-release-gate": "node scripts/run-tauri-release-gate.mjs",

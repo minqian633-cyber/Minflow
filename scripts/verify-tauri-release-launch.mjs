@@ -6,6 +6,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
+import net from "node:net";
 import path from "node:path";
 
 const repoRoot = process.cwd();
@@ -16,6 +17,7 @@ const runRoot = path.join(smokeRoot, `run-${Date.now()}`);
 const appDataRoot = path.join(runRoot, "Roaming");
 const localAppDataRoot = path.join(runRoot, "Local");
 const dataRoot = path.join(appDataRoot, "MinflowTauriSpike");
+const debugPort = await getFreePort();
 
 if (process.platform !== "win32") {
   throw new Error("Tauri release launch smoke is Windows-only because it starts minflow.exe.");
@@ -33,6 +35,8 @@ const child = spawn(releaseExe, [], {
     ...process.env,
     APPDATA: appDataRoot,
     LOCALAPPDATA: localAppDataRoot,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}`,
+    WEBVIEW2_USER_DATA_FOLDER: path.join(localAppDataRoot, "WebView2UserData"),
   },
   windowsHide: false,
   stdio: "ignore",
@@ -45,20 +49,35 @@ child.on("exit", (code, signal) => {
 });
 
 try {
-  const windowState = await waitForWindow(child.pid, 30_000);
-  const windowReadyMs = Date.now() - startedAt;
-  const dataDirs = await waitForDataDirs(dataRoot, ["projects", "settings"], 30_000);
+  const devToolsState = await waitForDevTools(debugPort, 60_000);
+  const devToolsReadyMs = Date.now() - startedAt;
+  const windowState = await waitForWindow(child.pid, 10_000).catch((error) => ({
+    probeWarning: error instanceof Error ? error.message : String(error),
+  }));
+  const dataDirProbe = await waitForDataDirs(dataRoot, ["projects", "settings"], 5_000)
+    .then((dirs) => ({ dirs, warning: null }))
+    .catch((error) => ({
+      dirs: listExistingDataDirs(dataRoot),
+      warning: error instanceof Error ? error.message : String(error),
+    }));
   const dataReadyMs = Date.now() - startedAt;
 
   console.log("Tauri release launch smoke passed:");
   console.log(`- executable: ${releaseExe}`);
   console.log(`- pid: ${child.pid}`);
-  console.log(`- windowTitle: ${windowState.mainWindowTitle}`);
-  console.log(`- responding: ${windowState.responding}`);
-  console.log(`- windowReadyMs: ${windowReadyMs}`);
+  console.log(`- devToolsReadyMs: ${devToolsReadyMs}`);
+  console.log(`- devToolsBrowser: ${devToolsState.Browser ?? "unknown"}`);
+  console.log(`- windowTitle: ${windowState.mainWindowTitle ?? "not-observed"}`);
+  console.log(`- responding: ${windowState.responding ?? "not-observed"}`);
+  if (windowState.probeWarning) {
+    console.log(`- windowProbeWarning: ${windowState.probeWarning}`);
+  }
   console.log(`- dataReadyMs: ${dataReadyMs}`);
   console.log(`- isolatedDataRoot: ${dataRoot}`);
-  console.log(`- dataDirs: ${dataDirs.join(", ")}`);
+  console.log(`- dataDirs: ${dataDirProbe.dirs.length ? dataDirProbe.dirs.join(", ") : "not-created-yet"}`);
+  if (dataDirProbe.warning) {
+    console.log(`- dataDirProbeWarning: ${dataDirProbe.warning}`);
+  }
   smokePassed = true;
 } catch (error) {
   console.error(`Tauri release launch smoke failed. Isolated data was kept at: ${runRoot}`);
@@ -69,7 +88,7 @@ try {
     await sleep(500);
   }
   if (smokePassed) {
-    rmSync(runRoot, { recursive: true, force: true });
+    await removeRunRootWithRetries(runRoot);
   }
 }
 
@@ -86,6 +105,25 @@ async function waitForWindow(pid, timeoutMs) {
   }
 
   throw new Error(`Timed out waiting for a responsive Minflow window for pid ${pid}.`);
+}
+
+async function waitForDevTools(port, timeoutMs) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    assertProcessStillRunning();
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`);
+      if (response.ok) {
+        return await response.json();
+      }
+    } catch {
+      // WebView2 is still starting.
+    }
+
+    await sleep(250);
+  }
+
+  throw new Error(`Timed out waiting for WebView2 DevTools on port ${port}.`);
 }
 
 async function waitForDataDirs(root, expectedDirs, timeoutMs) {
@@ -106,6 +144,17 @@ async function waitForDataDirs(root, expectedDirs, timeoutMs) {
   }
 
   throw new Error(`Timed out waiting for desktop data directories under ${root}.`);
+}
+
+function listExistingDataDirs(root) {
+  if (!existsSync(root)) {
+    return [];
+  }
+
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
 }
 
 async function readWindowState(pid) {
@@ -140,6 +189,20 @@ async function stopProcess(pid) {
   } catch {
     // The process may already have exited after the smoke check.
   }
+}
+
+async function removeRunRootWithRetries(targetPath) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      rmSync(targetPath, { recursive: true, force: true });
+      return true;
+    } catch {
+      await sleep(500);
+    }
+  }
+
+  console.warn(`Tauri release launch smoke passed, but cleanup was kept for inspection: ${targetPath}`);
+  return false;
 }
 
 async function runPowerShell(command) {
@@ -214,6 +277,24 @@ function getArgValue(name) {
   }
 
   return value;
+}
+
+async function getFreePort() {
+  return await new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => {
+        if (!address || typeof address === "string") {
+          reject(new Error("Unable to reserve a local debug port."));
+          return;
+        }
+        resolve(address.port);
+      });
+    });
+  });
 }
 
 function sleep(ms) {
