@@ -51,7 +51,10 @@ if (argSet.has("--live")) {
 }
 
 const needsFinalExeUiLive =
-  argSet.has("--ui-live") || argSet.has("--reference-ui-live") || argSet.has("--api-settings-ui-live");
+  argSet.has("--ui-live") ||
+  argSet.has("--reference-ui-live") ||
+  argSet.has("--api-settings-ui-live") ||
+  argSet.has("--asset-history-ui");
 
 if (needsFinalExeUiLive) {
   runStep("Run final EXE CDP launch preflight", npmCommand, ["run", "verify:tauri-release-cdp-launch"]);
@@ -60,7 +63,7 @@ if (needsFinalExeUiLive) {
     name: "Run final EXE CDP launch preflight",
     status: "skipped",
     reason:
-      "Pass --ui-live, --reference-ui-live, or --api-settings-ui-live to prove Playwright can attach to the final EXE WebView2 before paid/network UI live smoke.",
+      "Pass --ui-live, --reference-ui-live, --api-settings-ui-live, or --asset-history-ui to prove Playwright can attach to the final EXE WebView2 before UI smoke.",
   });
 }
 
@@ -121,6 +124,23 @@ if (argSet.has("--api-settings-ui-live")) {
     status: "skipped",
     reason:
       "Pass --api-settings-ui-live with temporary MINFLOW_LIVE_* environment variables to click API settings, fetch models, and test provider connection in the final EXE.",
+  });
+}
+
+if (argSet.has("--asset-history-ui")) {
+  runStep("Run final EXE asset/history UI smoke", npmCommand, [
+    "run",
+    "verify:tauri-release-asset-history-ui-smoke",
+  ], {
+    attempts: 2,
+    retryDelayMs: 2_000,
+  });
+} else {
+  steps.push({
+    name: "Run final EXE asset/history UI smoke",
+    status: "skipped",
+    reason:
+      "Pass --asset-history-ui to seed mediaRef-backed asset/history records, open the final EXE UI, and verify display plus desktop downloads.",
   });
 }
 
