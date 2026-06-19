@@ -23,6 +23,7 @@
     "tauri:build": "node scripts/build-tauri-nsis.mjs",
     "dist:win:tauri": "npm run tauri:build",
     "dist:win:tauri:exe": "npm run tauri:build:exe",
+    "package:tauri-clean-windows": "node scripts/package-tauri-clean-windows-kit.mjs",
     "tauri:check": "npm run tauri:frontend:build && cargo check --manifest-path src-tauri/Cargo.toml",
     "lint": "eslint",
     "check:media": "node scripts/check-media-integrity.mjs",

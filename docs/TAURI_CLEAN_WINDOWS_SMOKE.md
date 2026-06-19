@@ -35,6 +35,14 @@ D:\AI\Suju\Minflow\src-tauri\target\release\minflow.exe
 D:\AI\Suju\Minflow\src-tauri\target\release\bundle\nsis\Minflow_0.1.0_x64-setup.exe
 ```
 
+After a successful `npm.cmd run tauri:build`, generate a clean copy kit with:
+
+```bash
+npm.cmd run package:tauri-clean-windows
+```
+
+The generated kit is written under `D:\AI\Suju\Minflow\release\minflow-tauri-clean-windows-*` and includes the EXE, installer, SHA256 file, hash verification helper, and this checklist.
+
 Observed artifacts on 2026-06-19:
 
 ```text
