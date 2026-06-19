@@ -61,6 +61,12 @@ To include the paid/network provider smoke, pass temporary live environment vari
 npm.cmd run verify:tauri-release-gate -- --live
 ```
 
+To include the final EXE UI live smoke, which clicks the real desktop UI, triggers a live image generation, checks window responsiveness, checks canvas panning during generation, and reopens the app to verify media restore, add `--ui-live`:
+
+```bash
+npm.cmd run verify:tauri-release-gate -- --live --ui-live
+```
+
 Observed artifacts on 2026-06-19:
 
 ```text
@@ -113,6 +119,7 @@ npm.cmd run tauri:build
 npm.cmd run verify:tauri-release
 npm.cmd run verify:tauri-release-launch
 npm.cmd run verify:tauri-release-live-smoke
+npm.cmd run verify:tauri-release-ui-live-smoke
 npm.cmd run verify:tauri-codex-app-server-live
 ```
 
@@ -193,11 +200,16 @@ Latest automated observations:
 - `verify:tauri-workflow-ui-smoke` confirmed the canvas remains pannable while image generation is running.
 - The UI smoke saw the expected font stack: `Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`.
 - `verify:tauri-release-live-smoke` passed with a disposable live provider key, fetched 5 models, generated a `gpt-image-2-2k` image, stored it, restored the project media reference, and continuously sampled the final EXE window responsiveness during live generation.
+- `verify:tauri-release-ui-live-smoke` is the stricter final-EXE UI check: it starts `minflow.exe`, connects to the embedded WebView2 through a temporary DevTools port, opens a seeded project from the real project home, clicks the real canvas generate button, samples Windows responsiveness while the provider request is running, verifies the canvas can pan during generation, verifies the generated image is visible, and restarts the EXE to verify media restore.
 - `verify:tauri-codex-app-server-live` passed on the development machine with local Codex CLI available.
 - The full release gate `npm.cmd run verify:tauri-release-gate -- --out release\minflow-tauri-release-gate-live-smoke --build --live --codex-live` passed after rebuilding the final EXE and installer.
 - The latest live release gate generated a `gpt-image-2-2k` image, decoded it as `1254x1254`, stored `766,919` bytes, restored the project media reference, and verified Codex app-server startup.
 - The responsive live release gate `npm.cmd run verify:tauri-release-gate -- --out release\minflow-tauri-release-gate-responsive-live --live` passed with the rebuilt final EXE. It sampled the release window 47 times during real provider generation and observed `0` non-responsive samples.
 - The latest responsive live release gate generated a `gpt-image-2-2k` image, decoded it as `1254x1254`, stored `760,626` bytes, restored the project media reference, and produced `release\minflow-tauri-release-gate-responsive-live.zip`.
+- The final-EXE UI live smoke exposed the desktop image display bug: `convertFileSrc` can produce an `asset.localhost` URL that WebView2 rejects with `403`, leaving the image node as a visible broken image even though the PNG file and project `mediaRef` were saved correctly.
+- The desktop media display path now keeps `convertFileSrc` as the first choice and falls back to `read_desktop_media_ref` plus a tracked blob URL when the converted asset URL does not actually load. This keeps project JSON mediaRef-based and avoids persisting data URLs.
+- A post-fix final-EXE UI live run completed the real UI flow through image generation, persisted media, EXE restart, and restored image visibility. It observed `60` animation frames during generation, `29` Windows responsiveness samples, `0` non-responsive samples, and `maxConsecutiveNonResponsiveMs=0`. That run failed only during temporary run-directory cleanup because Windows still held a file handle; cleanup is now retry-based and redacts retained settings on cleanup failure.
+- Later final-EXE UI live retries were blocked by provider `openai_error` responses before an image was produced. Treat that as an external live-provider failure, not a canvas display failure; rerun `--ui-live` with a healthy disposable provider key before final release signoff.
 
 ## Live Smoke Environment
 
@@ -210,6 +222,7 @@ $env:MINFLOW_LIVE_IMAGE_MODEL = "gpt-image-2-2k"
 $env:MINFLOW_LIVE_REASON_MODEL = "gpt-5.5"
 
 npm.cmd run verify:tauri-release-live-smoke
+npm.cmd run verify:tauri-release-ui-live-smoke
 
 Remove-Item Env:\MINFLOW_LIVE_API_BASE
 Remove-Item Env:\MINFLOW_LIVE_API_KEY

@@ -1,0 +1,917 @@
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import net from "node:net";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+
+const repoRoot = process.cwd();
+const requireFromScript = createRequire(import.meta.url);
+const releaseExe = path.join(repoRoot, "src-tauri", "target", "release", "minflow.exe");
+const smokeRoot = path.join(repoRoot, ".codex-runlogs", "tauri-release-ui-live-smoke");
+const runRoot = path.join(smokeRoot, `run-${Date.now()}`);
+const roamingRoot = path.join(runRoot, "Roaming");
+const localAppDataRoot = path.join(runRoot, "Local");
+const appDataRoot = path.join(roamingRoot, "MinflowTauriSpike");
+const settingsPath = path.join(appDataRoot, "settings", "api-settings.json");
+const projectId = "release-ui-live-project";
+const projectName = "Release UI Live Smoke";
+const providerId = "release-ui-live-provider";
+const projectPath = path.join(appDataRoot, "projects", `${projectId}.json`);
+const requiredEnv = [
+  "MINFLOW_LIVE_API_BASE",
+  "MINFLOW_LIVE_API_KEY",
+  "MINFLOW_LIVE_IMAGE_MODEL",
+  "MINFLOW_LIVE_REASON_MODEL",
+];
+const keepRunRoot = process.argv.includes("--keep");
+
+if (process.platform !== "win32") {
+  throw new Error("Tauri release UI live smoke is Windows-only because it starts minflow.exe.");
+}
+
+for (const name of requiredEnv) {
+  if (!String(process.env[name] ?? "").trim()) {
+    throw new Error(`${name} is required for release UI live smoke validation.`);
+  }
+}
+
+const liveApiBase = String(process.env.MINFLOW_LIVE_API_BASE).trim();
+const liveApiKey = String(process.env.MINFLOW_LIVE_API_KEY).trim();
+const liveImageModel = String(process.env.MINFLOW_LIVE_IMAGE_MODEL).trim();
+const liveReasonModel = String(process.env.MINFLOW_LIVE_REASON_MODEL).trim();
+
+assertFile(releaseExe, 5 * 1024 * 1024, "Tauri release executable");
+prepareSeedData();
+logStep("Seeded isolated desktop project and API settings");
+
+const { chromium } = await loadPlaywright();
+let browser = null;
+let app = null;
+let smokePassed = false;
+
+try {
+  logStep("Launching final release EXE");
+  app = await launchReleaseExe();
+  logStep("Connecting to final EXE WebView2");
+  browser = await connectToWebView(app.debugPort);
+  const page = await getFirstWebViewPage(browser);
+  const consoleMessages = collectPageDiagnostics(page);
+
+  logStep("Opening seeded project from ProjectHome");
+  await openSeedProject(page);
+  await assertCanvasReady(page);
+
+  const fontFamily = await page
+    .getByTestId("workflow-canvas-root")
+    .evaluate((element) => getComputedStyle(element).fontFamily);
+  assert(
+    /Inter|PingFang|Microsoft YaHei|system-ui|sans-serif/i.test(fontFamily),
+    `Desktop canvas font should use the web font stack, got: ${fontFamily}`,
+  );
+  assert(
+    !/Times New Roman|Georgia|Cambria/i.test(fontFamily),
+    `Desktop canvas should not fall back to a default serif font, got: ${fontFamily}`,
+  );
+
+  logStep("Triggering real UI image generation");
+  const generationResult = await runUiGenerationFlow(page, app.pid);
+  logStep("Verifying persisted generated media");
+  await assertPersistedGeneratedMedia("initial generation");
+
+  logStep("Restarting final EXE for media restore check");
+  await browser.close().catch(() => undefined);
+  browser = null;
+  await stopProcess(app.pid);
+  app = null;
+
+  app = await launchReleaseExe();
+  browser = await connectToWebView(app.debugPort);
+  const restoredPage = await getFirstWebViewPage(browser);
+  collectPageDiagnostics(restoredPage, consoleMessages);
+
+  logStep("Reopening project after restart");
+  await openSeedProject(restoredPage);
+  await assertCanvasReady(restoredPage);
+  logStep("Verifying generated image is visible after restart");
+  await assertVisibleGeneratedImage(restoredPage, 60_000);
+  await assertPersistedGeneratedMedia("restart restore");
+
+  assert(
+    consoleMessages.errors.length === 0,
+    `Page errors during release UI live smoke:\n${consoleMessages.errors.join("\n")}`,
+  );
+
+  smokePassed = true;
+  console.log("Tauri release UI live smoke passed:");
+  console.log(`- executable: ${releaseExe}`);
+  console.log(`- font: ${fontFamily}`);
+  console.log(`- imageModel: ${liveImageModel}`);
+  console.log(`- reasonModel: ${liveReasonModel}`);
+  console.log(`- framesDuringGeneration: ${generationResult.framesDuringGeneration}`);
+  console.log(`- canvasPanDuringGeneration: ${generationResult.canvasPanChanged}`);
+  console.log(`- responsivenessSamples: ${generationResult.responsiveness.samples}`);
+  console.log(`- nonResponsiveSamples: ${generationResult.responsiveness.nonResponsiveSamples}`);
+  console.log(
+    `- maxConsecutiveNonResponsiveMs: ${generationResult.responsiveness.maxConsecutive * 500}`,
+  );
+  console.log(`- mediaRefs: ${generationResult.mediaRefs.join(", ")}`);
+  console.log(`- warnings: ${consoleMessages.warnings.length}`);
+} catch (error) {
+  console.error(`Tauri release UI live smoke failed. Redacted isolated data was kept at: ${runRoot}`);
+  throw error;
+} finally {
+  await browser?.close().catch(() => undefined);
+  if (app?.pid) {
+    await stopProcess(app.pid);
+  }
+
+  if (smokePassed && !keepRunRoot) {
+    const removed = await removeRunRootWithRetries(runRoot);
+    if (!removed) {
+      redactSettingsFile();
+      console.warn(`Tauri release UI live smoke passed, but cleanup was kept for inspection: ${runRoot}`);
+    }
+  } else {
+    redactSettingsFile();
+  }
+}
+
+function prepareSeedData() {
+  mkdirSync(path.dirname(settingsPath), { recursive: true });
+  mkdirSync(path.dirname(projectPath), { recursive: true });
+  writeJson(settingsPath, createLiveApiSettings());
+  writeJson(projectPath, createSeedProject());
+}
+
+function logStep(message) {
+  console.log(`[release-ui-live] ${message}`);
+}
+
+function createLiveApiSettings() {
+  return {
+    version: 1,
+    global: {
+      baseUrl: "",
+      apiKey: "",
+    },
+    selectedModelIds: {
+      chat: "release-ui-live-chat",
+      image: "release-ui-live-image",
+      video: "",
+    },
+    models: {
+      chat: {
+        "release-ui-live-chat": {
+          enabled: true,
+          modelId: liveReasonModel,
+          baseUrl: liveApiBase,
+          apiKey: liveApiKey,
+        },
+      },
+      image: {
+        "release-ui-live-image": {
+          enabled: true,
+          modelId: liveImageModel,
+          baseUrl: liveApiBase,
+          apiKey: liveApiKey,
+        },
+      },
+      video: {},
+    },
+    providers: [
+      {
+        id: providerId,
+        name: "Release UI Live Provider",
+        mark: "RL",
+        enabled: true,
+        primary: false,
+        baseUrl: liveApiBase,
+        protocol: "openai",
+        keyLabel: "API Key",
+        tags: ["Image", "Chat"],
+        capabilities: ["image", "chat"],
+        modelGroups: {
+          chat: [liveReasonModel],
+          image: [liveImageModel],
+          video: [],
+        },
+        modelProtocols: {},
+        loras: [],
+        runningHub: {
+          apps: [],
+          workflows: [],
+        },
+        volcengine: {
+          projectName: "",
+          region: "",
+        },
+        jimeng: {
+          localSession: false,
+        },
+        source: "custom",
+      },
+    ],
+    providerCredentials: {
+      [providerId]: {
+        apiKey: liveApiKey,
+        walletApiKey: "",
+        accessKeyId: "",
+        secretAccessKey: "",
+      },
+    },
+    updatedAt: String(Date.now()),
+  };
+}
+
+function createSeedProject() {
+  const now = new Date().toISOString();
+  const imageNode = {
+    id: "image-release-ui-live",
+    type: "workflowNode",
+    position: { x: 280, y: 150 },
+    data: {
+      kind: "image",
+      title: "Image",
+      eyebrow: "Image",
+      status: "idle",
+      params: {
+        prompt:
+          "A clean 1:1 desktop UI smoke test image for Minflow: a simple blue square on a white background, no text.",
+        model: liveImageModel,
+        providerId,
+        sourceImageUrl: "",
+        sourceImageName: "",
+        sourceImageArtifactId: "",
+        sourceImageWidth: 0,
+        sourceImageHeight: 0,
+        aspectRatio: "1:1",
+        quality: "high",
+        resolution: "2k",
+        cameraControl: false,
+        panorama: false,
+        multiplier: "1x",
+        price: "0.586",
+      },
+      references: [],
+      suggestions: [
+        { icon: "image", label: "Image to image" },
+        { icon: "film", label: "Image to video" },
+        { icon: "swap", label: "Change background" },
+        { icon: "film", label: "First-frame video" },
+      ],
+      inputs: [
+        {
+          id: "upstream",
+          label: "Reference",
+          kind: "any",
+          multiple: true,
+          required: false,
+          sourceNodeIds: [],
+        },
+      ],
+      outputs: [
+        {
+          id: "image",
+          label: "Image result",
+          kind: "image",
+          artifactIds: [],
+        },
+      ],
+      artifacts: [],
+      history: [],
+    },
+  };
+  const document = {
+    version: 1,
+    id: projectId,
+    name: projectName,
+    updatedAt: now,
+    nodes: [imageNode],
+    edges: [],
+    canvasGroups: [],
+    canvasAssetRefs: [],
+    assets: [],
+    viewport: { x: 0, y: 0, zoom: 1 },
+    history: { undoStack: [], redoStack: [] },
+  };
+
+  return {
+    meta: {
+      id: projectId,
+      name: projectName,
+      createdAt: now,
+      updatedAt: now,
+    },
+    document,
+  };
+}
+
+async function runUiGenerationFlow(page, pid) {
+  await selectImageNode(page);
+  const promptBar = page.locator(".mf-prompt-bar").first();
+  await promptBar.waitFor({ state: "visible", timeout: 30_000 });
+
+  const generateButton = promptBar.locator(".ml-auto button").last();
+  await generateButton.waitFor({ state: "visible", timeout: 30_000 });
+  await generateButton.evaluate((button) => {
+    if (button instanceof HTMLButtonElement && button.disabled) {
+      throw new Error("Generate button is disabled before release UI live smoke.");
+    }
+  });
+
+  const responsiveness = createResponsivenessTracker();
+  const monitor = startResponsivenessMonitor(pid, responsiveness);
+  const mediaRefsBefore = collectPersistedMediaRefs();
+
+  try {
+    const result = await Promise.race([
+      (async () => {
+        await generateButton.click();
+        await page.locator(".mf-node-running-overlay").first().waitFor({
+          state: "visible",
+          timeout: 30_000,
+        });
+
+        const framesDuringGeneration = await countAnimationFrames(page, 500);
+        assert(
+          framesDuringGeneration >= 6,
+          `Canvas browser thread should keep rendering during live generation, frames=${framesDuringGeneration}.`,
+        );
+
+        const transformBefore = await readViewportTransform(page);
+        await dragCanvasPane(page, -130, -52);
+        const transformAfter = await readViewportTransform(page);
+        assert(transformAfter !== transformBefore, "Canvas pane should remain pannable during live generation.");
+
+        await waitForGeneratedImageOrPersistedFailure(page, 8 * 60_000);
+        await page.locator(".mf-node-running-overlay").first().waitFor({
+          state: "detached",
+          timeout: 30_000,
+        });
+        const mediaRefsAfter = await waitForNewPersistedMediaRef(mediaRefsBefore, 60_000);
+
+        return {
+          framesDuringGeneration,
+          canvasPanChanged: true,
+          responsiveness,
+          mediaRefs: mediaRefsAfter,
+        };
+      })(),
+      monitor.promise,
+    ]);
+    return result;
+  } finally {
+    monitor.stop();
+    await monitor.promise.catch(() => undefined);
+  }
+}
+
+async function openSeedProject(page) {
+  await page.waitForLoadState("domcontentloaded", { timeout: 30_000 }).catch(() => undefined);
+
+  if (await isCanvasVisible(page, 2_000)) {
+    return;
+  }
+
+  await page.locator(".mf-project-home-surface").first().waitFor({
+    state: "visible",
+    timeout: 30_000,
+  });
+
+  const projectArticle = page.locator("article").filter({ hasText: projectName }).first();
+  await projectArticle.waitFor({ state: "visible", timeout: 30_000 });
+  await projectArticle.locator("button").first().click();
+  await assertCanvasReady(page);
+}
+
+async function assertCanvasReady(page) {
+  const canvasRoot = page.getByTestId("workflow-canvas-root");
+  await canvasRoot.waitFor({ state: "visible", timeout: 30_000 });
+  await page.locator(".react-flow__node").first().waitFor({ state: "visible", timeout: 30_000 });
+  const rootBox = await canvasRoot.boundingBox();
+  assert(rootBox && rootBox.width > 900 && rootBox.height > 520, "Workflow canvas root should fill the desktop viewport.");
+}
+
+async function selectImageNode(page) {
+  const node = page.locator(".react-flow__node").first();
+  await node.waitFor({ state: "visible", timeout: 30_000 });
+  await node.click({ position: { x: 80, y: 80 } });
+}
+
+async function assertVisibleGeneratedImage(page, timeoutMs) {
+  await page.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll(".react-flow__node img")).some((image) => {
+        const img = image;
+        const rect = img.getBoundingClientRect();
+        return img.complete && img.naturalWidth > 1 && img.naturalHeight > 1 && rect.width > 20 && rect.height > 20;
+      }),
+    null,
+    { timeout: timeoutMs },
+  );
+}
+
+async function waitForGeneratedImageOrPersistedFailure(page, timeoutMs) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (await hasVisibleGeneratedImage(page)) {
+      return;
+    }
+
+    const failure = readPersistedImageNodeFailure();
+    if (failure) {
+      throw new Error(`Live image generation failed before a visible image appeared: ${failure}`);
+    }
+
+    await sleep(500);
+  }
+
+  throw new Error("Timed out waiting for generated image to become visible in the final EXE UI.");
+}
+
+async function hasVisibleGeneratedImage(page) {
+  return await page.evaluate(() =>
+    Array.from(document.querySelectorAll(".react-flow__node img")).some((image) => {
+      const img = image;
+      const rect = img.getBoundingClientRect();
+      return img.complete && img.naturalWidth > 1 && img.naturalHeight > 1 && rect.width > 20 && rect.height > 20;
+    })
+  );
+}
+
+function readPersistedImageNodeFailure() {
+  if (!existsSync(projectPath)) return null;
+
+  try {
+    const payload = readProjectPayload();
+    const failedNode = payload.document?.nodes?.find?.((node) => node?.data?.kind === "image" && node?.data?.status === "error");
+    const message = failedNode?.data?.error?.message ?? failedNode?.data?.history?.findLast?.((entry) => entry?.status === "error")?.message;
+    return typeof message === "string" && message.trim() ? message.trim() : failedNode ? "unknown image generation error" : null;
+  } catch {
+    return null;
+  }
+}
+
+async function isCanvasVisible(page, timeoutMs) {
+  try {
+    await page.getByTestId("workflow-canvas-root").waitFor({ state: "visible", timeout: timeoutMs });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function countAnimationFrames(page, durationMs) {
+  return await page.evaluate(
+    (ms) =>
+      new Promise((resolve) => {
+        let frames = 0;
+        const startedAt = performance.now();
+
+        function tick() {
+          frames += 1;
+          if (performance.now() - startedAt >= ms) {
+            resolve(frames);
+            return;
+          }
+          requestAnimationFrame(tick);
+        }
+
+        requestAnimationFrame(tick);
+      }),
+    durationMs,
+  );
+}
+
+async function readViewportTransform(page) {
+  return await page
+    .locator(".react-flow__viewport")
+    .first()
+    .evaluate((element) => getComputedStyle(element).transform);
+}
+
+async function dragCanvasPane(page, deltaX, deltaY) {
+  const pane = page.locator(".react-flow__pane").first();
+  const paneBox = await pane.boundingBox();
+  assert(paneBox && paneBox.width > 500 && paneBox.height > 360, "Workflow canvas pane should be large enough to pan.");
+
+  const startX = paneBox.x + paneBox.width * 0.76;
+  const startY = paneBox.y + paneBox.height * 0.42;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + deltaX, startY + deltaY, { steps: 10 });
+  await page.mouse.up();
+}
+
+async function waitForNewPersistedMediaRef(previousRefs, timeoutMs) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const nextRefs = collectPersistedMediaRefs();
+    const newRefs = nextRefs.filter((ref) => !previousRefs.includes(ref));
+    if (newRefs.length > 0) {
+      for (const mediaRef of newRefs) {
+        assertMediaRefFileExists(mediaRef);
+      }
+      return newRefs;
+    }
+    await sleep(500);
+  }
+
+  throw new Error("Timed out waiting for generated mediaRef to be persisted to the project file.");
+}
+
+async function assertPersistedGeneratedMedia(label) {
+  const payload = readProjectPayload();
+  const serialized = JSON.stringify(payload.document);
+  assert(!serialized.includes("data:image/"), `${label}: saved project must not contain transient data URLs.`);
+  assert(!serialized.includes(liveApiKey), `${label}: saved project must not contain the live API key.`);
+
+  const refs = collectPersistedMediaRefs(payload);
+  assert(refs.length > 0, `${label}: saved project should contain at least one persisted mediaRef.`);
+  for (const mediaRef of refs) {
+    assertMediaRefFileExists(mediaRef);
+  }
+}
+
+function collectPersistedMediaRefs(payload = readProjectPayload()) {
+  const refs = new Set();
+  visitJson(payload.document, (value) => {
+    if (typeof value === "string" && /^(assets|history)\/(originals|thumbnails)\//.test(value)) {
+      refs.add(value.replace(/^\/+/, ""));
+    }
+  });
+  return Array.from(refs).sort();
+}
+
+function assertMediaRefFileExists(mediaRef) {
+  const parts = mediaRef.split(/[\\/]+/).filter(Boolean);
+  const filePath = path.join(appDataRoot, ...parts);
+  assertFile(filePath, 1024, `Generated media file for ${mediaRef}`);
+}
+
+function readProjectPayload() {
+  if (!existsSync(projectPath)) {
+    throw new Error(`Seed project file is missing: ${projectPath}`);
+  }
+  return JSON.parse(readFileSync(projectPath, "utf8"));
+}
+
+function visitJson(value, visitor) {
+  visitor(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      visitJson(item, visitor);
+    }
+    return;
+  }
+  if (value && typeof value === "object") {
+    for (const item of Object.values(value)) {
+      visitJson(item, visitor);
+    }
+  }
+}
+
+async function launchReleaseExe() {
+  const debugPort = await getFreePort();
+  const child = spawn(releaseExe, [], {
+    cwd: path.dirname(releaseExe),
+    env: {
+      ...process.env,
+      APPDATA: roamingRoot,
+      LOCALAPPDATA: localAppDataRoot,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}`,
+      WEBVIEW2_USER_DATA_FOLDER: path.join(localAppDataRoot, "WebView2UserData"),
+    },
+    windowsHide: false,
+    stdio: "ignore",
+  });
+
+  let exitStatus = null;
+  child.on("exit", (code, signal) => {
+    exitStatus = { code, signal };
+  });
+
+  await waitForWindow(child.pid, 30_000, () => exitStatus);
+  await waitForDevTools(debugPort, 30_000, () => exitStatus);
+  return {
+    child,
+    pid: child.pid,
+    debugPort,
+    getExitStatus: () => exitStatus,
+  };
+}
+
+async function connectToWebView(debugPort) {
+  return await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
+}
+
+async function getFirstWebViewPage(connectedBrowser) {
+  const started = Date.now();
+  while (Date.now() - started < 30_000) {
+    for (const context of connectedBrowser.contexts()) {
+      const pages = context.pages();
+      if (pages.length > 0) {
+        const page = pages[0];
+        await page.waitForLoadState("domcontentloaded", { timeout: 30_000 }).catch(() => undefined);
+        return page;
+      }
+    }
+    await sleep(250);
+  }
+
+  throw new Error("Timed out waiting for the WebView2 page from the final EXE.");
+}
+
+function collectPageDiagnostics(page, existing = { warnings: [], errors: [] }) {
+  page.on("console", (message) => {
+    if (message.type() !== "error" && message.type() !== "warning") return;
+    const text = sanitizeDiagnostic(message.text());
+    const locationUrl = message.location().url;
+    if (text.includes("ResizeObserver loop completed with undelivered notifications")) return;
+    if (
+      message.type() === "error" &&
+      text.includes("Failed to load resource") &&
+      text.includes("403") &&
+      (!locationUrl || locationUrl.includes("asset.localhost"))
+    ) {
+      existing.warnings.push(`ignored asset fallback 403: ${sanitizeDiagnostic(locationUrl)}`.slice(0, 900));
+      return;
+    }
+    if (message.type() === "error") {
+      existing.errors.push(`console: ${text}`.slice(0, 900));
+    } else {
+      existing.warnings.push(`console: ${text}`.slice(0, 900));
+    }
+  });
+  page.on("pageerror", (error) => {
+    const text = sanitizeDiagnostic(error.message);
+    if (text.includes("ResizeObserver loop completed with undelivered notifications")) return;
+    existing.errors.push(`pageerror: ${text}`.slice(0, 900));
+  });
+  return existing;
+}
+
+function sanitizeDiagnostic(value) {
+  return String(value).replaceAll(liveApiKey, "[redacted-api-key]");
+}
+
+function startResponsivenessMonitor(pid, tracker) {
+  let stopped = false;
+  const promise = (async () => {
+    while (!stopped) {
+      await assertWindowResponsive(pid, tracker);
+      await sleep(500);
+    }
+  })();
+
+  return {
+    promise,
+    stop() {
+      stopped = true;
+    },
+  };
+}
+
+function createResponsivenessTracker() {
+  return {
+    samples: 0,
+    nonResponsiveSamples: 0,
+    consecutive: 0,
+    maxConsecutive: 0,
+  };
+}
+
+async function assertWindowResponsive(pid, tracker) {
+  const state = await readWindowState(pid);
+  if (!state?.exists) {
+    throw new Error(`minflow.exe exited while the release UI live smoke was running: pid=${pid}`);
+  }
+  if (state.mainWindowTitle !== "Minflow") {
+    return;
+  }
+
+  tracker.samples += 1;
+  if (state.responding === false) {
+    tracker.nonResponsiveSamples += 1;
+    tracker.consecutive += 1;
+    tracker.maxConsecutive = Math.max(tracker.maxConsecutive, tracker.consecutive);
+    if (tracker.consecutive >= 10) {
+      throw new Error(
+        `Minflow window became unresponsive during UI-triggered live generation for at least ${
+          tracker.consecutive * 500
+        }ms.`,
+      );
+    }
+    return;
+  }
+
+  tracker.consecutive = 0;
+}
+
+async function waitForWindow(pid, timeoutMs, getExitStatus) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const exitStatus = getExitStatus?.();
+    if (exitStatus) {
+      throw new Error(
+        `minflow.exe exited before opening a window: code=${exitStatus.code}, signal=${exitStatus.signal}`,
+      );
+    }
+
+    const state = await readWindowState(pid);
+    if (state?.mainWindowTitle === "Minflow" && state.responding === true) {
+      return state;
+    }
+    await sleep(500);
+  }
+
+  throw new Error(`Timed out waiting for a responsive Minflow window for pid ${pid}.`);
+}
+
+async function waitForDevTools(debugPort, timeoutMs, getExitStatus) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const exitStatus = getExitStatus?.();
+    if (exitStatus) {
+      throw new Error(
+        `minflow.exe exited before WebView2 DevTools became available: code=${exitStatus.code}, signal=${exitStatus.signal}`,
+      );
+    }
+
+    try {
+      const response = await fetch(`http://127.0.0.1:${debugPort}/json/version`);
+      if (response.ok) {
+        return await response.json();
+      }
+    } catch {
+      // WebView2 is still starting.
+    }
+    await sleep(250);
+  }
+
+  throw new Error(`Timed out waiting for WebView2 DevTools on port ${debugPort}.`);
+}
+
+async function readWindowState(pid) {
+  const command = [
+    "$ErrorActionPreference = 'Stop';",
+    `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue;`,
+    "if ($null -eq $p) {",
+    "  '{\"exists\":false}'",
+    "} else {",
+    "  [PSCustomObject]@{",
+    "    exists = $true;",
+    "    id = $p.Id;",
+    "    processName = $p.ProcessName;",
+    "    mainWindowTitle = $p.MainWindowTitle;",
+    "    responding = $p.Responding",
+    "  } | ConvertTo-Json -Compress",
+    "}",
+  ].join(" ");
+
+  const output = await runPowerShell(command);
+  const trimmed = output.trim();
+  return trimmed ? JSON.parse(trimmed) : null;
+}
+
+async function stopProcess(pid) {
+  if (!pid) {
+    return;
+  }
+
+  try {
+    await runPowerShell(`Stop-Process -Id ${pid} -Force -ErrorAction SilentlyContinue`);
+  } catch {
+    // The process may already have exited.
+  }
+}
+
+async function removeRunRootWithRetries(targetPath) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      rmSync(targetPath, { recursive: true, force: true });
+      return true;
+    } catch {
+      await sleep(500);
+    }
+  }
+
+  return false;
+}
+
+async function runPowerShell(command) {
+  return new Promise((resolve, reject) => {
+    const childProcess = spawn(
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+      {
+        cwd: repoRoot,
+        windowsHide: true,
+      },
+    );
+
+    let stdout = "";
+    let stderr = "";
+    childProcess.stdout.on("data", (chunk) => {
+      stdout += chunk.toString();
+    });
+    childProcess.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+    });
+    childProcess.on("error", reject);
+    childProcess.on("close", (code) => {
+      if (code === 0) {
+        resolve(stdout);
+        return;
+      }
+
+      reject(new Error(`PowerShell exited with code ${code}: ${stderr.trim()}`));
+    });
+  });
+}
+
+async function getFreePort() {
+  return await new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => {
+        if (!address || typeof address === "string") {
+          reject(new Error("Unable to reserve a local debug port."));
+          return;
+        }
+        resolve(address.port);
+      });
+    });
+  });
+}
+
+async function loadPlaywright() {
+  try {
+    requireFromScript.resolve("playwright");
+    return await import("playwright");
+  } catch {
+    throw new Error(
+      "Playwright is not installed locally. Run `npm install --no-save --no-package-lock playwright` once, then rerun `npm run verify:tauri-release-ui-live-smoke`.",
+    );
+  }
+}
+
+function redactSettingsFile() {
+  if (!existsSync(settingsPath)) {
+    return;
+  }
+
+  try {
+    const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+    visitJson(settings, (value) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return;
+      for (const key of ["apiKey", "walletApiKey", "accessKeyId", "secretAccessKey"]) {
+        if (typeof value[key] === "string" && value[key]) {
+          value[key] = "[redacted]";
+        }
+      }
+    });
+    writeJson(settingsPath, settings);
+  } catch {
+    // Do not mask the original smoke failure with cleanup errors.
+  }
+}
+
+function writeJson(filePath, value) {
+  mkdirSync(path.dirname(filePath), { recursive: true });
+  writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+}
+
+function assertFile(filePath, minimumSizeBytes, label) {
+  if (!existsSync(filePath)) {
+    throw new Error(`${label} is missing: ${filePath}`);
+  }
+
+  const stats = statSync(filePath);
+  if (!stats.isFile()) {
+    throw new Error(`${label} is not a file: ${filePath}`);
+  }
+  if (stats.size < minimumSizeBytes) {
+    throw new Error(`${label} is unexpectedly small: ${stats.size} bytes`);
+  }
+}
+
+function assert(condition, message) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

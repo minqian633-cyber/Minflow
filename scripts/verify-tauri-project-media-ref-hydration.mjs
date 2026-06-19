@@ -27,7 +27,9 @@ if (packageJson.scripts?.["verify:tauri-project-media-ref"] !== "node scripts/ve
 const desktopAssetStorage = readText("src/components/workflow/desktop-asset-storage.ts");
 assertIncludes(desktopAssetStorage, "resolveDesktopMediaRefUrls", "desktop asset storage resolver export");
 assertIncludes(desktopAssetStorage, '"resolve_desktop_media_refs"', "desktop asset storage Rust resolver command");
-assertIncludes(desktopAssetStorage, "convertFileSrc(filePath)", "desktop asset storage WebView URL conversion");
+assertIncludes(desktopAssetStorage, "convertFileSrc", "desktop asset storage WebView URL conversion");
+assertIncludes(desktopAssetStorage, '"read_desktop_media_ref"', "desktop asset storage fallback media reader command");
+assertIncludes(desktopAssetStorage, "canLoadImageUrl", "desktop asset storage verifies converted media URLs");
 assertIncludes(desktopAssetStorage, "canUseDesktopAssetStorage()", "desktop asset storage runtime guard");
 assertNotIncludes(desktopAssetStorage, "import { invoke", "desktop asset storage must not use top-level Tauri imports");
 
@@ -42,6 +44,7 @@ assertIncludes(workflowData, "artifactMediaRefs", "workflow data passes mediaRef
 
 const hydration = readText("src/components/workflow/canvas-persistence/workflow-document-hydration.ts");
 assertIncludes(hydration, "resolveDesktopMediaRefUrls", "hydration uses desktop mediaRef resolver");
+assertIncludes(hydration, "{ trackObjectUrl }", "hydration tracks desktop mediaRef fallback object URLs");
 assertIncludes(hydration, "collectWorkflowArtifactsById", "hydration builds artifact lookup");
 assertIncludes(hydration, "loadDesktopAsset", "hydration prefers desktop mediaRef assets");
 assertIncludes(hydration, "shouldHydrateStoredImageUrl", "hydration detects missing or stripped URLs");

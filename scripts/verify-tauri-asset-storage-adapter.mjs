@@ -52,6 +52,10 @@ assert(
 
 assertIncludes(desktopAssetStorageSource, "import(\"@tauri-apps/api/core\")", "desktop asset storage dynamic Tauri import");
 assertIncludes(desktopAssetStorageSource, "convertFileSrc", "desktop asset storage converts file paths");
+assertIncludes(desktopAssetStorageSource, "createDesktopDisplayUrl", "desktop asset storage display URL resolver");
+assertIncludes(desktopAssetStorageSource, "canLoadImageUrl", "desktop asset storage verifies converted image URLs");
+assertIncludes(desktopAssetStorageSource, "\"read_desktop_media_ref\"", "desktop asset storage blob fallback command");
+assertIncludes(desktopAssetStorageSource, "trackObjectUrl", "desktop asset storage tracks fallback object URLs");
 assertIncludes(desktopAssetStorageSource, "\"store_desktop_image_source\"", "desktop asset storage invoke command");
 assertIncludes(desktopAssetStorageSource, "Array.from(new Uint8Array", "desktop asset storage sends bytes");
 assertIncludes(desktopAssetStorageSource, "storeDesktopAssetMediaFromUrl", "desktop generated result URL storage helper");

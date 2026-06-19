@@ -378,7 +378,8 @@ async function storeCropImageResult(input: {
       const storedMedia = await storeDesktopAssetMedia(
         input.blob.type ? input.blob : input.blob.slice(0, input.blob.size, mimeType),
         input.fileName,
-        mimeType
+        mimeType,
+        { trackObjectUrl: input.trackRuntimeDisplayUrl }
       );
 
       return {

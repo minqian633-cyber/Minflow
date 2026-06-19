@@ -1,4 +1,5 @@
 type TauriCoreApi = typeof import("@tauri-apps/api/core");
+type TauriInvoke = TauriCoreApi["invoke"];
 
 type DesktopImageSourcePayload = {
   filePath?: string;
@@ -12,10 +13,23 @@ type DesktopResolvedMediaRefPayload = {
   filePath?: string;
 };
 
+type DesktopMediaRefFilePayload = {
+  mediaRef?: string;
+  bytes?: unknown;
+  mimeType?: string;
+  sizeBytes?: number;
+};
+
 type DesktopDownloadPayload = {
   fileName?: string;
   filePath?: string;
   sizeBytes?: number;
+};
+
+type DesktopDisplayUrlOptions = {
+  trackObjectUrl?: (url: string) => string;
+  verifyImageLoad?: boolean;
+  allowBlobFallback?: boolean;
 };
 
 export type DesktopStableImageSourceResult = {
@@ -49,13 +63,96 @@ function readPayloadNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
+function readPayloadBytes(value: unknown) {
+  if (!Array.isArray(value)) return null;
+  const bytes = value.map((item) => (typeof item === "number" && Number.isInteger(item) ? item : -1));
+  if (bytes.some((item) => item < 0 || item > 255)) return null;
+
+  return new Uint8Array(bytes);
+}
+
 export function isDesktopMediaRef(value?: string | null) {
   if (!value) return false;
   const normalized = value.replace(/^\/+/, "");
   return /^(assets|history)\/(originals|thumbnails)\//.test(normalized);
 }
 
-export async function resolveDesktopMediaRefUrls(mediaRefs: readonly string[]) {
+function shouldVerifyImageLoad(options: DesktopDisplayUrlOptions) {
+  return options.verifyImageLoad !== false && typeof Image !== "undefined";
+}
+
+async function canLoadImageUrl(url: string, timeoutMs = 1500) {
+  if (!shouldVerifyImageLoad({})) return true;
+
+  return await new Promise<boolean>((resolve) => {
+    const image = new Image();
+    const timer = window.setTimeout(() => {
+      cleanup();
+      resolve(false);
+    }, timeoutMs);
+
+    function cleanup() {
+      window.clearTimeout(timer);
+      image.onload = null;
+      image.onerror = null;
+    }
+
+    image.onload = () => {
+      cleanup();
+      resolve(image.naturalWidth > 0 && image.naturalHeight > 0);
+    };
+    image.onerror = () => {
+      cleanup();
+      resolve(false);
+    };
+    image.src = url;
+  });
+}
+
+async function readDesktopMediaRefObjectUrl(
+  invoke: TauriInvoke,
+  mediaRef: string,
+  options: DesktopDisplayUrlOptions
+) {
+  const payload = await invoke<DesktopMediaRefFilePayload | null>("read_desktop_media_ref", {
+    input: { mediaRef },
+  });
+  const bytes = readPayloadBytes(payload?.bytes);
+  if (!bytes?.length) return "";
+
+  const mimeType = readPayloadString(payload?.mimeType) ?? "application/octet-stream";
+  const blob = new Blob([bytes], { type: mimeType });
+  const objectUrl = URL.createObjectURL(blob);
+
+  return options.trackObjectUrl ? options.trackObjectUrl(objectUrl) : objectUrl;
+}
+
+async function createDesktopDisplayUrl(
+  input: {
+    invoke: TauriInvoke;
+    convertFileSrc: TauriCoreApi["convertFileSrc"];
+    filePath?: string;
+    mediaRef?: string;
+  },
+  options: DesktopDisplayUrlOptions = {}
+) {
+  const assetUrl = input.filePath ? input.convertFileSrc(input.filePath) : "";
+  if (assetUrl && (!shouldVerifyImageLoad(options) || (await canLoadImageUrl(assetUrl)))) {
+    return assetUrl;
+  }
+
+  if (input.mediaRef && options.allowBlobFallback !== false) {
+    const objectUrl = await readDesktopMediaRefObjectUrl(input.invoke, input.mediaRef, options).catch(() => "");
+    if (objectUrl) return objectUrl;
+  }
+
+  return assetUrl;
+}
+
+export async function resolveDesktopMediaRefUrls(
+  mediaRefs: readonly string[],
+  options: DesktopDisplayUrlOptions = {}
+) {
   const urls = new Map<string, string>();
   const refs = Array.from(new Set(mediaRefs.filter(isDesktopMediaRef)));
   if (refs.length === 0 || !canUseDesktopAssetStorage()) return urls;
@@ -68,7 +165,10 @@ export async function resolveDesktopMediaRefUrls(mediaRefs: readonly string[]) {
   for (const item of resolved) {
     const mediaRef = readPayloadString(item.mediaRef);
     const filePath = readPayloadString(item.filePath);
-    if (mediaRef && filePath) urls.set(mediaRef, convertFileSrc(filePath));
+    if (mediaRef && filePath) {
+      const displayUrl = await createDesktopDisplayUrl({ invoke, convertFileSrc, filePath, mediaRef }, options);
+      if (displayUrl) urls.set(mediaRef, displayUrl);
+    }
   }
 
   return urls;
@@ -78,7 +178,8 @@ async function storeDesktopMedia(
   command: "store_desktop_asset_media" | "store_desktop_image_source",
   blob: Blob,
   fileName: string,
-  mimeType: string
+  mimeType: string,
+  options: DesktopDisplayUrlOptions = {}
 ): Promise<DesktopStableImageSourceResult> {
   const { convertFileSrc, invoke } = await getTauriCore();
   const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
@@ -91,14 +192,15 @@ async function storeDesktopMedia(
   });
 
   const filePath = readPayloadString(payload.filePath);
-  const imageUrl = filePath ? convertFileSrc(filePath) : "";
+  const mediaRef = readPayloadString(payload.mediaRef);
+  const imageUrl = await createDesktopDisplayUrl({ invoke, convertFileSrc, filePath, mediaRef }, options);
   if (!imageUrl) {
     throw new Error("desktop-image-source-missing-file-path");
   }
 
   return {
     imageUrl,
-    mediaRef: readPayloadString(payload.mediaRef),
+    mediaRef,
     mimeType: readPayloadString(payload.mimeType),
     sizeBytes: readPayloadNumber(payload.sizeBytes),
     previewUrl: imageUrl,
@@ -109,23 +211,26 @@ async function storeDesktopMedia(
 export async function storeDesktopWorkflowImageSource(
   blob: Blob,
   fileName: string,
-  mimeType: string
+  mimeType: string,
+  options: DesktopDisplayUrlOptions = {}
 ): Promise<DesktopStableImageSourceResult> {
-  return storeDesktopMedia("store_desktop_image_source", blob, fileName, mimeType);
+  return storeDesktopMedia("store_desktop_image_source", blob, fileName, mimeType, options);
 }
 
 export async function storeDesktopAssetMedia(
   blob: Blob,
   fileName: string,
-  mimeType: string
+  mimeType: string,
+  options: DesktopDisplayUrlOptions = {}
 ): Promise<DesktopStableImageSourceResult> {
-  return storeDesktopMedia("store_desktop_asset_media", blob, fileName, mimeType);
+  return storeDesktopMedia("store_desktop_asset_media", blob, fileName, mimeType, options);
 }
 
 export async function storeDesktopAssetMediaFromUrl(
   imageUrl: string,
   fileName: string,
-  mimeType?: string
+  mimeType?: string,
+  options: DesktopDisplayUrlOptions = {}
 ): Promise<DesktopStableImageSourceResult> {
   const { convertFileSrc, invoke } = await getTauriCore();
   const payload = await invoke<DesktopImageSourcePayload>("store_desktop_asset_media_from_url", {
@@ -137,14 +242,15 @@ export async function storeDesktopAssetMediaFromUrl(
   });
 
   const filePath = readPayloadString(payload.filePath);
-  const storedImageUrl = filePath ? convertFileSrc(filePath) : "";
+  const mediaRef = readPayloadString(payload.mediaRef);
+  const storedImageUrl = await createDesktopDisplayUrl({ invoke, convertFileSrc, filePath, mediaRef }, options);
   if (!storedImageUrl) {
     throw new Error("desktop-image-source-missing-file-path");
   }
 
   return {
     imageUrl: storedImageUrl,
-    mediaRef: readPayloadString(payload.mediaRef),
+    mediaRef,
     mimeType: readPayloadString(payload.mimeType),
     sizeBytes: readPayloadNumber(payload.sizeBytes),
     previewUrl: storedImageUrl,

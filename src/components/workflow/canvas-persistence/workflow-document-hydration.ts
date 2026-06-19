@@ -33,7 +33,10 @@ function collectWorkflowArtifactsById(nodes: readonly WorkflowCanvasNode[]) {
   return artifacts;
 }
 
-async function resolveWorkflowMediaRefUrls(artifactsById: ReadonlyMap<string, WorkflowArtifact>) {
+async function resolveWorkflowMediaRefUrls(
+  artifactsById: ReadonlyMap<string, WorkflowArtifact>,
+  trackObjectUrl: (url: string) => string
+) {
   const refs = Array.from(
     new Set(
       Array.from(artifactsById.values())
@@ -45,7 +48,7 @@ async function resolveWorkflowMediaRefUrls(artifactsById: ReadonlyMap<string, Wo
   if (refs.length === 0) return new globalThis.Map<string, string>();
 
   try {
-    return await resolveDesktopMediaRefUrls(refs);
+    return await resolveDesktopMediaRefUrls(refs, { trackObjectUrl });
   } catch {
     return new globalThis.Map<string, string>();
   }
@@ -80,7 +83,7 @@ export async function hydrateWorkflowNodeAssets(
 ): Promise<WorkflowCanvasNode[]> {
   const assetCache = new globalThis.Map<string, Promise<HydratedWorkflowAsset | null>>();
   const artifactsById = collectWorkflowArtifactsById(nodes);
-  const mediaRefUrls = await resolveWorkflowMediaRefUrls(artifactsById);
+  const mediaRefUrls = await resolveWorkflowMediaRefUrls(artifactsById, trackObjectUrl);
 
   const loadAsset = (assetId?: string) => {
     if (!assetId) return Promise.resolve(null);

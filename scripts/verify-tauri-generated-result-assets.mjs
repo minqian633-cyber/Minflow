@@ -30,6 +30,7 @@ const tauriMain = readText("src-tauri/src/main.rs");
 const tauriAssets = readText("src-tauri/src/assets.rs");
 assertIncludes(imageResultAsset, "canUseDesktopAssetStorage", "remote result asset desktop runtime guard");
 assertIncludes(imageResultAsset, "storeDesktopAssetMediaFromUrl", "remote result asset desktop URL media store");
+assertIncludes(imageResultAsset, "trackObjectUrl: input.trackAssetObjectUrl", "remote result asset tracks desktop fallback object URLs");
 assertNotIncludes(imageResultAsset, "storeDesktopAssetMedia(", "remote result asset must not serialize Blob bytes through JS IPC");
 assertNotIncludes(imageResultAsset, "Array.from(new Uint8Array", "remote result asset must not expand generated images into JS arrays");
 assertNotIncludes(imageResultAsset, "fetch(input.imageUrl)", "remote result asset must let Rust fetch/decode desktop generated images");
