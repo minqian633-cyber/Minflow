@@ -25,6 +25,7 @@ import {
 import { extractCodexApiImageRequests, type CodexApiImageRequest } from "@/lib/codex-sidecar/codex-api-image-request";
 import { createEmptyAgentChatSession, deriveAgentChatSessionTitle } from "@/lib/workflow-agent/agent-chat-sessions";
 import type { AgentImageGenerationSettings, AgentMessage, AgentMessageProcessBlock } from "@/lib/workflow-agent/agent-types";
+import { readCodexSidecarChat, writeCodexSidecarChat } from "./codex-sidecar-chat-client";
 import { getWorkflowAsset } from "../workflow-storage";
 
 type SendOptions = {
@@ -2188,10 +2189,8 @@ export function useCodexSidecarAgent({
   );
 
   const loadChat = useCallback(async () => {
-    const payload = await fetchJson<{ codexChat: CodexSidecarChatFile }>(
-      `/api/canvas-projects/${encodeURIComponent(effectiveProjectId)}/codex-agent-chat`
-    );
-    setChat(normalizeState(payload.codexChat));
+    const codexChat = await readCodexSidecarChat(effectiveProjectId);
+    setChat(normalizeState(codexChat));
     setLoadedProjectId(effectiveProjectId);
     setCodexModels([]);
     cursorRef.current = -1;
@@ -2202,22 +2201,14 @@ export function useCodexSidecarAgent({
   const saveChat = useCallback(
     async (nextChat: CodexSidecarState) => {
       if (loadedProjectId !== effectiveProjectId) return;
-      await fetchJson<{ codexChat: CodexSidecarChatFile }>(
-        `/api/canvas-projects/${encodeURIComponent(effectiveProjectId)}/codex-agent-chat`,
-        {
-          method: "PUT",
-          body: JSON.stringify({
-            codexChat: {
-              version: 1,
-              projectId: effectiveProjectId,
-              updatedAt: new Date().toISOString(),
-              activeSessionId: nextChat.activeSessionId,
-              sessions: nextChat.sessions,
-              messages: nextChat.messages,
-            },
-          }),
-        }
-      );
+      await writeCodexSidecarChat(effectiveProjectId, {
+        version: 1,
+        projectId: effectiveProjectId,
+        updatedAt: new Date().toISOString(),
+        activeSessionId: nextChat.activeSessionId,
+        sessions: nextChat.sessions,
+        messages: nextChat.messages,
+      });
     },
     [effectiveProjectId, loadedProjectId]
   );

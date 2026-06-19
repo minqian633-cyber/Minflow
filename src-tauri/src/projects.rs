@@ -65,6 +65,20 @@ pub struct DesktopProjectAgentChat {
     pub file_path: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteDesktopProjectCodexAgentChatInput {
+    pub project_id: String,
+    pub codex_chat: Value,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopProjectCodexAgentChat {
+    pub codex_chat: Value,
+    pub file_path: String,
+}
+
 fn is_project_id_char(value: char) -> bool {
     value.is_ascii_alphanumeric() || value == '.' || value == '_' || value == '-'
 }
@@ -105,6 +119,14 @@ fn agent_chat_file_path(project_id: &str) -> Result<(String, PathBuf), String> {
     let safe_project_id = assert_safe_project_id(project_id)?;
     let dir = projects_dir()?;
     let path = storage::safe_file_path(&dir, &format!("{safe_project_id}.agent-chat.json"))?;
+
+    Ok((safe_project_id, path))
+}
+
+fn codex_agent_chat_file_path(project_id: &str) -> Result<(String, PathBuf), String> {
+    let safe_project_id = assert_safe_project_id(project_id)?;
+    let dir = projects_dir()?;
+    let path = storage::safe_file_path(&dir, &format!("{safe_project_id}.codex-agent-chat.json"))?;
 
     Ok((safe_project_id, path))
 }
@@ -234,6 +256,43 @@ fn normalize_agent_chat(project_id: &str, value: Value) -> Value {
 
     json!({
         "version": 2,
+        "projectId": project_id,
+        "updatedAt": updated_at,
+        "activeSessionId": active_session_id,
+        "sessions": sessions,
+        "messages": messages
+    })
+}
+
+fn normalize_codex_agent_chat(project_id: &str, value: Value) -> Value {
+    let mut object = match sanitize_agent_chat_value(value) {
+        Value::Object(object) => object,
+        _ => Map::new(),
+    };
+    let updated_at = object
+        .get("updatedAt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(storage::now_stamp);
+    let active_session_id = object
+        .get("activeSessionId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let sessions = object
+        .remove("sessions")
+        .filter(Value::is_array)
+        .unwrap_or_else(|| json!([]));
+    let messages = object
+        .remove("messages")
+        .filter(Value::is_array)
+        .unwrap_or_else(|| json!([]));
+
+    json!({
+        "version": 1,
         "projectId": project_id,
         "updatedAt": updated_at,
         "activeSessionId": active_session_id,
@@ -417,7 +476,9 @@ pub fn list_desktop_projects() -> Result<DesktopProjectList, String> {
         if path
             .file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| name.ends_with(".agent-chat.json"))
+            .is_some_and(|name| {
+                name.ends_with(".agent-chat.json") || name.ends_with(".codex-agent-chat.json")
+            })
         {
             continue;
         }
@@ -476,6 +537,7 @@ pub fn write_desktop_project(
 pub fn delete_desktop_project(project_id: String) -> Result<DesktopProjectList, String> {
     let (_, path) = project_file_path(&project_id)?;
     let (_, agent_chat_path) = agent_chat_file_path(&project_id)?;
+    let (_, codex_agent_chat_path) = codex_agent_chat_file_path(&project_id)?;
     fs::remove_file(path)
         .or_else(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -494,6 +556,15 @@ pub fn delete_desktop_project(project_id: String) -> Result<DesktopProjectList, 
             }
         })
         .map_err(|err| format!("Unable to delete project agent chat file: {err}"))?;
+    fs::remove_file(codex_agent_chat_path)
+        .or_else(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })
+        .map_err(|err| format!("Unable to delete project Codex agent chat file: {err}"))?;
 
     list_desktop_projects()
 }
@@ -544,9 +615,57 @@ pub fn delete_desktop_project_agent_chat(project_id: String) -> Result<DesktopPr
     list_desktop_projects()
 }
 
+#[tauri::command]
+pub fn read_desktop_project_codex_agent_chat(
+    project_id: String,
+) -> Result<DesktopProjectCodexAgentChat, String> {
+    let (safe_project_id, path) = codex_agent_chat_file_path(&project_id)?;
+    let codex_chat = storage::read_json_file(&path)?
+        .map(|value| normalize_codex_agent_chat(&safe_project_id, value))
+        .unwrap_or_else(|| normalize_codex_agent_chat(&safe_project_id, json!({})));
+
+    Ok(DesktopProjectCodexAgentChat {
+        codex_chat,
+        file_path: path.display().to_string(),
+    })
+}
+
+#[tauri::command]
+pub fn write_desktop_project_codex_agent_chat(
+    input: WriteDesktopProjectCodexAgentChatInput,
+) -> Result<DesktopProjectCodexAgentChat, String> {
+    let (safe_project_id, path) = codex_agent_chat_file_path(&input.project_id)?;
+    let codex_chat = normalize_codex_agent_chat(&safe_project_id, input.codex_chat);
+
+    storage::write_json_file(&path, &codex_chat)?;
+
+    Ok(DesktopProjectCodexAgentChat {
+        codex_chat,
+        file_path: path.display().to_string(),
+    })
+}
+
+#[tauri::command]
+pub fn delete_desktop_project_codex_agent_chat(
+    project_id: String,
+) -> Result<DesktopProjectList, String> {
+    let (_, path) = codex_agent_chat_file_path(&project_id)?;
+    fs::remove_file(path)
+        .or_else(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })
+        .map_err(|err| format!("Unable to delete project Codex agent chat file: {err}"))?;
+
+    list_desktop_projects()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{normalize_agent_chat, sanitize_agent_chat_value};
+    use super::{normalize_agent_chat, normalize_codex_agent_chat, sanitize_agent_chat_value};
     use serde_json::json;
 
     #[test]
@@ -582,5 +701,41 @@ mod tests {
         let value = sanitize_agent_chat_value(json!("x".repeat(12_010)));
 
         assert_eq!(value.as_str().unwrap().len(), 12_000);
+    }
+
+    #[test]
+    fn normalize_codex_agent_chat_keeps_threads_and_redacts_inline_images() {
+        let codex_chat = normalize_codex_agent_chat(
+            "project_123",
+            json!({
+                "activeSessionId": "session_1",
+                "sessions": [
+                    {
+                        "id": "session_1",
+                        "threadIds": {
+                            "default": "thread_default",
+                            "independent": "thread_independent"
+                        },
+                        "messages": [
+                            {
+                                "role": "assistant",
+                                "content": "data:image/png;base64,abc123"
+                            }
+                        ]
+                    }
+                ]
+            }),
+        );
+
+        assert_eq!(codex_chat["version"], json!(1));
+        assert_eq!(codex_chat["projectId"], json!("project_123"));
+        assert_eq!(
+            codex_chat["sessions"][0]["threadIds"]["independent"],
+            json!("thread_independent")
+        );
+        assert_eq!(
+            codex_chat["sessions"][0]["messages"][0]["content"],
+            json!("[inline-image-redacted]")
+        );
     }
 }
