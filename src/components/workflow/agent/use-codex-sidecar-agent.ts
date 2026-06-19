@@ -11,10 +11,8 @@ import type {
 import type { CodexSidecarChatFile, CodexSidecarChatSession } from "@/lib/codex-sidecar/codex-chat-store";
 import type {
   CodexSidecarConnectionMode,
-  CodexSidecarConnectionTestResult,
   CodexSidecarModelInfo,
   CodexSidecarPublicSettings,
-  CodexSidecarRuntimePublicSettings,
 } from "@/lib/codex-sidecar/codex-settings-types";
 import {
   codexDiagnosticNow,
@@ -26,6 +24,12 @@ import { extractCodexApiImageRequests, type CodexApiImageRequest } from "@/lib/c
 import { createEmptyAgentChatSession, deriveAgentChatSessionTitle } from "@/lib/workflow-agent/agent-chat-sessions";
 import type { AgentImageGenerationSettings, AgentMessage, AgentMessageProcessBlock } from "@/lib/workflow-agent/agent-types";
 import { readCodexSidecarChat, writeCodexSidecarChat } from "./codex-sidecar-chat-client";
+import {
+  readCodexSidecarSettings,
+  testCodexSidecarIndependentConnection,
+  writeCodexSidecarSettings,
+  type CodexSidecarSettingsWriteInput,
+} from "./codex-sidecar-settings-client";
 import { getWorkflowAsset } from "../workflow-storage";
 
 type SendOptions = {
@@ -2215,10 +2219,10 @@ export function useCodexSidecarAgent({
 
   const loadConnectionSettings = useCallback(async () => {
     try {
-      const payload = await fetchJson<{ settings: CodexSidecarPublicSettings }>("/api/codex-sidecar/settings");
-      setConnectionSettings(payload.settings);
+      const settings = await readCodexSidecarSettings();
+      setConnectionSettings(settings);
       setConnectionSettingsLoaded(true);
-      return payload.settings;
+      return settings;
     } catch (settingsError) {
       setConnectionSettingsLoaded(true);
       setError(settingsError instanceof Error ? settingsError.message : "Failed to load Codex connection settings.");
@@ -2227,18 +2231,11 @@ export function useCodexSidecarAgent({
   }, []);
 
   const saveConnectionSettings = useCallback(
-    async (input: {
-      mode?: CodexSidecarConnectionMode;
-      runtime?: Partial<CodexSidecarRuntimePublicSettings>;
-      independent?: { baseUrl?: string; apiKey?: string; model?: string; clearApiKey?: boolean };
-    }) => {
-      const payload = await fetchJson<{ settings: CodexSidecarPublicSettings }>("/api/codex-sidecar/settings", {
-        method: "POST",
-        body: JSON.stringify(input),
-      });
-      setConnectionSettings(payload.settings);
+    async (input: CodexSidecarSettingsWriteInput) => {
+      const settings = await writeCodexSidecarSettings(input);
+      setConnectionSettings(settings);
       setConnectionSettingsLoaded(true);
-      return payload.settings;
+      return settings;
     },
     []
   );
@@ -2246,13 +2243,7 @@ export function useCodexSidecarAgent({
   const testIndependentConnection = useCallback(async (input: { baseUrl: string; apiKey?: string; model: string }) => {
     setIsTestingConnection(true);
     try {
-      const payload = await fetchJson<{
-        result: CodexSidecarConnectionTestResult;
-        settings?: CodexSidecarPublicSettings;
-      }>("/api/codex-sidecar/settings/test", {
-        method: "POST",
-        body: JSON.stringify(input),
-      });
+      const payload = await testCodexSidecarIndependentConnection(input);
       if (payload.settings) setConnectionSettings(payload.settings);
       return payload.result;
     } finally {
