@@ -176,6 +176,7 @@ const bridgeState = {
   storeUrlCalls: 0,
   storeBytesCalls: 0,
   resolveMediaRefCalls: 0,
+  readMediaRefCalls: 0,
   historyStore: {
     assets: [] as unknown[],
     history: [] as unknown[],
@@ -183,6 +184,8 @@ const bridgeState = {
   },
   agentChat: null as JsonRecord | null,
   agentChatWrites: [] as JsonRecord[],
+  codexChat: null as JsonRecord | null,
+  codexChatWrites: [] as JsonRecord[],
 };
 
 function getNowIso() {
@@ -248,12 +251,46 @@ function createEmptyAgentSession(projectId: string) {
   };
 }
 
+function createEmptyCodexChat(projectId: string) {
+  const now = getNowIso();
+  return {
+    version: 1,
+    projectId,
+    updatedAt: now,
+    activeSessionId: "codex-session-ui-smoke",
+    sessions: [
+      {
+        id: "codex-session-ui-smoke",
+        title: "Codex UI Smoke",
+        createdAt: now,
+        updatedAt: now,
+        messages: [],
+      },
+    ],
+    messages: [],
+  };
+}
+
 function getAgentChat() {
   if (!bridgeState.agentChat) {
     bridgeState.agentChat = createEmptyAgentSession(PROJECT_ID);
   }
 
   return bridgeState.agentChat;
+}
+
+function getCodexChat() {
+  if (!bridgeState.codexChat) {
+    bridgeState.codexChat = createEmptyCodexChat(PROJECT_ID);
+  }
+
+  return bridgeState.codexChat;
+}
+
+function tinyPngBytes() {
+  const base64 = TINY_PNG_DATA_URL.split(",", 2)[1] ?? "";
+  const binary = atob(base64);
+  return Array.from(binary, (character) => character.charCodeAt(0));
 }
 
 if (typeof window !== "undefined") {
@@ -271,24 +308,7 @@ if (typeof window !== "undefined") {
     }
 
     if (url.pathname.endsWith("/codex-agent-chat")) {
-      return responseJson({
-        codexChat: {
-          version: 1,
-          projectId: PROJECT_ID,
-          updatedAt: getNowIso(),
-          activeSessionId: "codex-session-ui-smoke",
-          sessions: [
-            {
-              id: "codex-session-ui-smoke",
-              title: "Codex UI Smoke",
-              createdAt: getNowIso(),
-              updatedAt: getNowIso(),
-              messages: [],
-            },
-          ],
-          messages: [],
-        },
-      });
+      throw new Error("Desktop Codex agent chat must use Tauri commands, not fetch: " + rawUrl);
     }
 
     if (url.pathname === "/api/codex-sidecar/settings") {
@@ -323,7 +343,7 @@ if (typeof window !== "undefined") {
 }
 
 export function convertFileSrc(_filePath: string) {
-  return TINY_PNG_DATA_URL;
+  return "http://127.0.0.1:9/minflow-unloadable-asset.png";
 }
 
 export async function invoke(command: string, args?: unknown) {
@@ -401,6 +421,39 @@ export async function invoke(command: string, args?: unknown) {
     };
   }
 
+  if (command === "read_desktop_project_codex_agent_chat") {
+    return {
+      codexChat: clone(getCodexChat()),
+      filePath: "C:\\\\MinflowSmoke\\\\projects\\\\ui-smoke-project.codex-agent-chat.json",
+    };
+  }
+
+  if (command === "write_desktop_project_codex_agent_chat") {
+    const input = readInput(args);
+    const codexChat = input.codexChat && typeof input.codexChat === "object" ? (input.codexChat as JsonRecord) : {};
+    const nextCodexChat = {
+      ...getCodexChat(),
+      ...clone(codexChat),
+      projectId: PROJECT_ID,
+      updatedAt: getNowIso(),
+    };
+    bridgeState.codexChat = nextCodexChat;
+    bridgeState.codexChatWrites.push(clone(nextCodexChat));
+    return {
+      codexChat: clone(nextCodexChat),
+      filePath: "C:\\\\MinflowSmoke\\\\projects\\\\ui-smoke-project.codex-agent-chat.json",
+    };
+  }
+
+  if (command === "delete_desktop_project_codex_agent_chat") {
+    bridgeState.codexChat = null;
+    bridgeState.codexChatWrites = [];
+    return {
+      dataDir: "C:\\\\MinflowSmoke\\\\projects",
+      projects: [getProjectMeta()],
+    };
+  }
+
   if (command === "read_desktop_api_settings_status") {
     return {
       filePath: "C:\\\\MinflowSmoke\\\\api-settings.json",
@@ -454,6 +507,19 @@ export async function invoke(command: string, args?: unknown) {
       mediaRef,
       filePath: "C:\\\\MinflowSmoke\\\\media\\\\generated.png",
     }));
+  }
+
+  if (command === "read_desktop_media_ref") {
+    bridgeState.readMediaRefCalls += 1;
+    const input = readInput(args);
+    const mediaRef = typeof input.mediaRef === "string" ? input.mediaRef : "assets/originals/ui-smoke-generated.png";
+    const bytes = tinyPngBytes();
+    return {
+      mediaRef,
+      bytes,
+      mimeType: "image/png",
+      sizeBytes: bytes.length,
+    };
   }
 
   if (command === "run_desktop_ai_reason") {
@@ -629,6 +695,22 @@ async function ensureAgentPanelOpen(page) {
   return panel;
 }
 
+async function launchChromiumWithFallback(chromium) {
+  const configuredChannel = process.env.MINFLOW_PLAYWRIGHT_CHANNEL?.trim();
+  const candidates = configuredChannel ? [configuredChannel, null] : ["msedge", "chrome", null];
+  let lastError = null;
+
+  for (const channel of candidates) {
+    try {
+      return await chromium.launch(channel ? { channel, headless: true } : { headless: true });
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  throw lastError ?? new Error("Unable to launch a Playwright Chromium browser.");
+}
+
 await prepareProbeFiles();
 
 const { chromium } = await loadPlaywright();
@@ -666,7 +748,7 @@ await server.listen();
 const url = server.resolvedUrls?.local?.[0];
 assert(url, "Vite probe server did not expose a local URL.");
 
-const browser = await chromium.launch({ headless: true });
+const browser = await launchChromiumWithFallback(chromium);
 const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
 const consoleMessages = [];
 const pageErrors = [];
@@ -674,6 +756,8 @@ page.on("console", (message) => {
   if (message.type() === "error" || message.type() === "warning") {
     const text = message.text();
     if (text.includes("mock-openai-error")) return;
+    if (text.includes("minflow-unloadable-asset") || text.includes("127.0.0.1:9")) return;
+    if (text.includes("ERR_UNSAFE_PORT") || text.includes("404 (Not Found)")) return;
     if (text.includes("ResizeObserver loop completed with undelivered notifications")) return;
     consoleMessages.push(`${message.type()}: ${text}`.slice(0, 700));
   }
@@ -716,7 +800,7 @@ try {
     "Canvas pane should remain pannable while image generation is running."
   );
 
-  await page.locator('.react-flow__node img[src^="data:image/png"]').waitFor({ state: "visible", timeout: 30_000 });
+  await page.locator('.react-flow__node img[src^="blob:"]').waitFor({ state: "visible", timeout: 30_000 });
   await page.locator(".mf-node-running-overlay").waitFor({ state: "detached", timeout: 30_000 });
   await page.waitForFunction(
     () =>
@@ -738,6 +822,7 @@ try {
   );
   assert(state.storeUrlCalls === 1, "Generated image result should be stored through the URL-based desktop asset command.");
   assert(state.storeBytesCalls === 0, "Generated image result should not send image bytes through the old desktop IPC path.");
+  assert(state.readMediaRefCalls >= 1, "Generated image display should fall back to read_desktop_media_ref when convertFileSrc is unloadable.");
   assert(state.historyStore.history.length >= 1, "Image generation should write desktop history entries.");
 
   const lastWrite = state.projectWrites[state.projectWrites.length - 1];
@@ -766,7 +851,7 @@ try {
   assert(failureState.storeUrlCalls === 1, "Failed generation should not store a new generated image.");
   assert(failureState.storeBytesCalls === 0, "Failed generation should not use the old desktop IPC byte path.");
 
-  const dataImageCountBeforeAgent = await page.locator('.react-flow__node img[src^="data:image/png"]').count();
+  const imageCountBeforeAgent = await page.locator('.react-flow__node img[src^="blob:"]').count();
   const agentPanel = await ensureAgentPanelOpen(page);
   await page.waitForFunction(
     () => document.querySelector(".mf-agent-panel .mf-agent-image-model")?.textContent?.includes("gpt-image-2-2k"),
@@ -807,8 +892,8 @@ try {
 
   await page.waitForFunction(
     (previousCount) =>
-      document.querySelectorAll('.react-flow__node img[src^="data:image/png"]').length > previousCount,
-    dataImageCountBeforeAgent,
+      document.querySelectorAll('.react-flow__node img[src^="blob:"]').length > previousCount,
+    imageCountBeforeAgent,
     { timeout: 30_000 }
   );
   await page.waitForFunction(() => window.__MINFLOW_TAURI_WORKFLOW_UI_SMOKE__?.getState?.().activeImageRequests === 0, null, {
@@ -839,8 +924,10 @@ try {
   assert(agentImageRequest.providerId === "newapi", "Agent-triggered image request should keep the provider id.");
   assert(agentImageRequest.resolution === "2k", "Agent-triggered image request should keep the 2K resolution setting.");
   assert(agentState.storeUrlCalls === 2, "Agent-triggered generated image should be stored through the desktop asset command.");
+  assert(agentState.readMediaRefCalls >= 2, "Agent-triggered generated image should also use the desktop mediaRef blob fallback.");
   assert(agentState.historyStore.history.length >= 2, "Agent-triggered image generation should write desktop history entries.");
   assert(agentState.agentChatWrites.length >= 1, "Agent-triggered generation should persist desktop Agent chat.");
+  assert(agentState.codexChatWrites.length >= 1, "Workflow UI smoke should persist Codex sidecar chat through desktop storage.");
   assert(
     serializedAgentLastWrite.includes("assets/originals/ui-smoke-generated-2.png"),
     "Saved project should persist the Agent-generated mediaRef."
@@ -858,11 +945,16 @@ try {
       `  framesDuringAgentGeneration=${framesDuringAgentGeneration}`,
       `  reasoningCalls=${agentState.reasonInputs.length}`,
       `  imageRequests=${agentState.imageRequests.length}`,
+      `  mediaRefFallbackReads=${agentState.readMediaRefCalls}`,
+      `  codexChatWrites=${agentState.codexChatWrites.length}`,
       `  projectWrites=${agentState.projectWrites.length}`,
       `  historyItems=${agentState.historyStore.history.length}`,
     ].join("\n")
   );
   if (consoleMessages.length > 0) {
+    if (process.env.MINFLOW_SMOKE_DEBUG_CONSOLE === "1") {
+      console.log(consoleMessages.join("\n"));
+    }
     console.log(`Workflow UI smoke console warnings/errors observed: ${consoleMessages.length}`);
   }
 } finally {
