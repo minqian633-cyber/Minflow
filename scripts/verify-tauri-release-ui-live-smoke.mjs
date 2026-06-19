@@ -80,7 +80,7 @@ try {
   logStep("Launching final release EXE");
   app = await launchReleaseExe();
   logStep("Connecting to final EXE WebView2");
-  browser = await connectToWebView(app.debugPort);
+  browser = await connectToWebView(app.debugPort, app.getExitStatus);
   const page = await getFirstWebViewPage(browser);
   const consoleMessages = collectPageDiagnostics(page);
 
@@ -112,7 +112,7 @@ try {
   app = null;
 
   app = await launchReleaseExe();
-  browser = await connectToWebView(app.debugPort);
+  browser = await connectToWebView(app.debugPort, app.getExitStatus);
   const restoredPage = await getFirstWebViewPage(browser);
   collectPageDiagnostics(restoredPage, consoleMessages);
 
@@ -828,22 +828,31 @@ async function launchReleaseExe() {
     exitStatus = { code, signal };
   });
 
-  const devToolsState = await waitForDevTools(debugPort, 60_000, () => exitStatus);
   return {
     child,
     pid: child.pid,
     debugPort,
-    devToolsState,
     getExitStatus: () => exitStatus,
   };
 }
 
-async function connectToWebView(debugPort) {
-  const endpoint = `http://127.0.0.1:${debugPort}`;
+async function connectToWebView(debugPort, getExitStatus) {
+  const httpEndpoint = `http://127.0.0.1:${debugPort}`;
   const started = Date.now();
   let lastError = null;
-  while (Date.now() - started < 30_000) {
+  while (Date.now() - started < 60_000) {
+    const exitStatus = getExitStatus?.();
+    if (exitStatus) {
+      throw new Error(
+        `minflow.exe exited before WebView2 CDP connected: code=${exitStatus.code}, signal=${exitStatus.signal}`,
+      );
+    }
     try {
+      const devToolsState = await readDevToolsVersion(debugPort);
+      const endpoint =
+        typeof devToolsState.webSocketDebuggerUrl === "string" && devToolsState.webSocketDebuggerUrl
+          ? devToolsState.webSocketDebuggerUrl
+          : httpEndpoint;
       return await chromium.connectOverCDP(endpoint, { timeout: 2_000 });
     } catch (error) {
       lastError = error;
@@ -851,7 +860,7 @@ async function connectToWebView(debugPort) {
     }
   }
 
-  throw lastError ?? new Error(`Timed out connecting to WebView2 DevTools at ${endpoint}.`);
+  throw lastError ?? new Error(`Timed out connecting to WebView2 DevTools at ${httpEndpoint}.`);
 }
 
 async function getFirstWebViewPage(connectedBrowser) {
@@ -957,30 +966,6 @@ async function assertWindowResponsive(pid, tracker) {
   tracker.consecutive = 0;
 }
 
-async function waitForDevTools(debugPort, timeoutMs, getExitStatus) {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const exitStatus = getExitStatus?.();
-    if (exitStatus) {
-      throw new Error(
-        `minflow.exe exited before WebView2 DevTools became available: code=${exitStatus.code}, signal=${exitStatus.signal}`,
-      );
-    }
-
-    try {
-      const response = await fetch(`http://127.0.0.1:${debugPort}/json/version`);
-      if (response.ok) {
-        return await response.json();
-      }
-    } catch {
-      // WebView2 is still starting.
-    }
-    await sleep(250);
-  }
-
-  throw new Error(`Timed out waiting for WebView2 DevTools on port ${debugPort}.`);
-}
-
 async function readWindowState(pid) {
   const command = [
     "$ErrorActionPreference = 'Stop';",
@@ -1060,6 +1045,13 @@ async function runPowerShell(command) {
 }
 
 async function getFreePort() {
+  for (let attempt = 0; attempt < 64; attempt += 1) {
+    const port = 45_000 + Math.floor(Math.random() * 16_000);
+    if (await canBindPort(port)) {
+      return port;
+    }
+  }
+
   return await new Promise((resolve, reject) => {
     const server = net.createServer();
     server.unref();
@@ -1075,6 +1067,25 @@ async function getFreePort() {
       });
     });
   });
+}
+
+async function canBindPort(port) {
+  return await new Promise((resolve) => {
+    const server = net.createServer();
+    server.unref();
+    server.once("error", () => resolve(false));
+    server.listen(port, "127.0.0.1", () => {
+      server.close(() => resolve(true));
+    });
+  });
+}
+
+async function readDevToolsVersion(debugPort) {
+  const response = await fetch(`http://127.0.0.1:${debugPort}/json/version`);
+  if (!response.ok) {
+    throw new Error(`WebView2 DevTools version probe returned HTTP ${response.status}.`);
+  }
+  return await response.json();
 }
 
 async function loadPlaywright() {

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import {
   existsSync,
   mkdirSync,
@@ -10,8 +11,10 @@ import net from "node:net";
 import path from "node:path";
 
 const repoRoot = process.cwd();
+const requireFromScript = createRequire(import.meta.url);
 const args = process.argv.slice(2);
 const releaseExe = resolveExePath();
+const shouldConnectCdp = args.includes("--cdp-connect");
 const smokeRoot = path.join(repoRoot, ".codex-runlogs", "tauri-release-launch-smoke");
 const runRoot = path.join(smokeRoot, `run-${Date.now()}`);
 const appDataRoot = path.join(runRoot, "Roaming");
@@ -44,12 +47,14 @@ const child = spawn(releaseExe, [], {
 
 let exitStatus = null;
 let smokePassed = false;
+let browser = null;
 child.on("exit", (code, signal) => {
   exitStatus = { code, signal };
 });
 
 try {
-  const devToolsState = await waitForDevTools(debugPort, 60_000);
+  const cdpProbe = shouldConnectCdp ? await connectToWebViewAndReadPage(debugPort) : null;
+  const devToolsState = cdpProbe?.devToolsState ?? (await waitForDevTools(debugPort, 60_000));
   const devToolsReadyMs = Date.now() - startedAt;
   const windowState = await waitForWindow(child.pid, 10_000).catch((error) => ({
     probeWarning: error instanceof Error ? error.message : String(error),
@@ -67,6 +72,10 @@ try {
   console.log(`- pid: ${child.pid}`);
   console.log(`- devToolsReadyMs: ${devToolsReadyMs}`);
   console.log(`- devToolsBrowser: ${devToolsState.Browser ?? "unknown"}`);
+  if (cdpProbe) {
+    console.log(`- cdpPageTitle: ${cdpProbe.title || "untitled"}`);
+    console.log(`- cdpPageUrl: ${cdpProbe.url || "unknown"}`);
+  }
   console.log(`- windowTitle: ${windowState.mainWindowTitle ?? "not-observed"}`);
   console.log(`- responding: ${windowState.responding ?? "not-observed"}`);
   if (windowState.probeWarning) {
@@ -81,8 +90,10 @@ try {
   smokePassed = true;
 } catch (error) {
   console.error(`Tauri release launch smoke failed. Isolated data was kept at: ${runRoot}`);
-  throw error;
+  console.error(`Reason: ${describeError(error)}`);
+  process.exitCode = 1;
 } finally {
+  await closeBrowser(browser);
   await stopProcess(child.pid);
   if (!exitStatus) {
     await sleep(500);
@@ -112,10 +123,7 @@ async function waitForDevTools(port, timeoutMs) {
   while (Date.now() - startedAt < timeoutMs) {
     assertProcessStillRunning();
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/version`);
-      if (response.ok) {
-        return await response.json();
-      }
+      return await readDevToolsVersion(port);
     } catch {
       // WebView2 is still starting.
     }
@@ -191,6 +199,54 @@ async function stopProcess(pid) {
   }
 }
 
+async function connectToWebViewAndReadPage(port) {
+  const { chromium } = await loadPlaywright();
+  const httpEndpoint = `http://127.0.0.1:${port}`;
+  const startedAt = Date.now();
+  let lastError = null;
+  while (Date.now() - startedAt < 30_000) {
+    assertProcessStillRunning();
+    try {
+      const devToolsState = await readDevToolsVersion(port);
+      const endpoint =
+        typeof devToolsState.webSocketDebuggerUrl === "string" && devToolsState.webSocketDebuggerUrl
+          ? devToolsState.webSocketDebuggerUrl
+          : httpEndpoint;
+      browser = await chromium.connectOverCDP(endpoint, { timeout: 2_000 });
+      const page = await getFirstWebViewPage(browser);
+      return {
+        devToolsState,
+        title: await page.title().catch(() => ""),
+        url: page.url(),
+      };
+    } catch (error) {
+      lastError = error;
+      await sleep(500);
+    }
+  }
+
+  const suffix = lastError ? ` Last error: ${describeError(lastError)}` : "";
+  throw new Error(`Timed out connecting to WebView2 DevTools at ${httpEndpoint}.${suffix}`);
+}
+
+async function getFirstWebViewPage(connectedBrowser) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < 30_000) {
+    assertProcessStillRunning();
+    for (const context of connectedBrowser.contexts()) {
+      const pages = context.pages();
+      if (pages.length > 0) {
+        const page = pages[0];
+        await page.waitForLoadState("domcontentloaded", { timeout: 30_000 }).catch(() => undefined);
+        return page;
+      }
+    }
+    await sleep(250);
+  }
+
+  throw new Error("Timed out waiting for the WebView2 page from the final EXE.");
+}
+
 async function removeRunRootWithRetries(targetPath) {
   for (let attempt = 0; attempt < 8; attempt += 1) {
     try {
@@ -218,6 +274,10 @@ async function runPowerShell(command) {
 
     let stdout = "";
     let stderr = "";
+    const timer = setTimeout(() => {
+      childProcess.kill();
+      reject(new Error(`PowerShell timed out while running: ${command}`));
+    }, 10_000);
     childProcess.stdout.on("data", (chunk) => {
       stdout += chunk.toString();
     });
@@ -226,6 +286,7 @@ async function runPowerShell(command) {
     });
     childProcess.on("error", reject);
     childProcess.on("close", (code) => {
+      clearTimeout(timer);
       if (code === 0) {
         resolve(stdout);
         return;
@@ -234,6 +295,30 @@ async function runPowerShell(command) {
       reject(new Error(`PowerShell exited with code ${code}: ${stderr.trim()}`));
     });
   });
+}
+
+async function closeBrowser(instance) {
+  if (!instance) {
+    return;
+  }
+
+  await withTimeout(instance.close(), 5_000, "closing WebView2 CDP browser").catch(() => undefined);
+}
+
+async function withTimeout(promise, timeoutMs, label) {
+  let timer = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Timed out while ${label}.`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 function assertProcessStillRunning() {
@@ -280,6 +365,13 @@ function getArgValue(name) {
 }
 
 async function getFreePort() {
+  for (let attempt = 0; attempt < 64; attempt += 1) {
+    const port = 45_000 + Math.floor(Math.random() * 16_000);
+    if (await canBindPort(port)) {
+      return port;
+    }
+  }
+
   return await new Promise((resolve, reject) => {
     const server = net.createServer();
     server.unref();
@@ -295,6 +387,57 @@ async function getFreePort() {
       });
     });
   });
+}
+
+async function canBindPort(port) {
+  return await new Promise((resolve) => {
+    const server = net.createServer();
+    server.unref();
+    server.once("error", () => resolve(false));
+    server.listen(port, "127.0.0.1", () => {
+      server.close(() => resolve(true));
+    });
+  });
+}
+
+async function readDevToolsVersion(port) {
+  let response = null;
+  try {
+    response = await fetch(`http://127.0.0.1:${port}/json/version`);
+  } catch (error) {
+    throw new Error(`WebView2 DevTools version probe failed: ${describeError(error)}`);
+  }
+  if (!response.ok) {
+    throw new Error(`WebView2 DevTools version probe returned HTTP ${response.status}.`);
+  }
+  return await response.json();
+}
+
+async function loadPlaywright() {
+  try {
+    requireFromScript.resolve("playwright");
+    return await import("playwright");
+  } catch {
+    throw new Error(
+      "Playwright is not installed locally. Run `npm install --no-save --no-package-lock playwright` once, then rerun `npm run verify:tauri-release-cdp-launch`.",
+    );
+  }
+}
+
+function describeError(error) {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+
+  const cause = error.cause;
+  if (cause && typeof cause === "object" && "code" in cause) {
+    const code = "code" in cause ? cause.code : "unknown";
+    const address = "address" in cause ? cause.address : "unknown-host";
+    const port = "port" in cause ? cause.port : "unknown-port";
+    return `${error.message} (${code} ${address}:${port})`;
+  }
+
+  return error.message;
 }
 
 function sleep(ms) {

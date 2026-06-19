@@ -53,9 +53,10 @@ Tauri 路线已经从早期 Spike 进入“核心链路迁移 + 发布验收”�
 本轮新增并提交：
 
 - `verify:tauri-release-reference-ui-live-smoke`
+- `verify:tauri-release-cdp-launch`
 - `verify:tauri-release-gate -- --reference-ui-live`
 - release launch smoke 改为优先等待 WebView2 DevTools，窗口标题/Responding 改成诊断信息，减少当前自动化会话误判。
-- final EXE UI live smoke 和 API settings UI live smoke 增加 WebView2 CDP 连接重试。
+- final EXE UI live smoke 和 API settings UI live smoke 增加 WebView2 CDP 连接重试，并避免启动后先等待不可观察的窗口标题。
 
 本轮通过：
 
@@ -72,13 +73,14 @@ Tauri 路线已经从早期 Spike 进入“核心链路迁移 + 发布验收”�
 本轮未通过：
 
 - `npm.cmd run verify:tauri-release-reference-ui-live-smoke`
-- `npm.cmd run verify:tauri-release-launch` was intermittent in the current Codex session.
+- `npm.cmd run verify:tauri-release-cdp-launch`
+- `npm.cmd run verify:tauri-release-launch` is usable as a basic EXE/WebView2 preflight, but window-title probing remains unavailable in the current Codex session.
 
-失败点发生在 WebView2 DevTools / GUI 启动阶段，reference-image smoke 没有进入画布页面，也没有开始真实 API 生图调用。当前判断：这是本会话 EXE/WebView2 GUI 自动化环境不稳定，不是 reference-image 业务链路已经失败。
+失败点发生在 WebView2 CDP attach 阶段，reference-image smoke 没有进入画布页面，也没有开始真实 API 生图调用。当前判断：这是本会话 EXE/WebView2 GUI 自动化环境不稳定，不是 reference-image 业务链路已经失败。
 
 ## 下一步顺序
 
-1. 在 GUI 稳定的本机会话复跑不计费 preflight：`npm.cmd run verify:tauri-release-launch`。
+1. 在 GUI 稳定的本机会话复跑不计费 preflight：`npm.cmd run verify:tauri-release-launch` 和 `npm.cmd run verify:tauri-release-cdp-launch`。
 2. 用临时 provider 复跑最终 EXE live smoke：
    - `npm.cmd run verify:tauri-release-ui-live-smoke`
    - `npm.cmd run verify:tauri-release-reference-ui-live-smoke`

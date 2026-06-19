@@ -130,6 +130,7 @@ npm.cmd run build
 npm.cmd run tauri:build
 npm.cmd run verify:tauri-release
 npm.cmd run verify:tauri-release-launch
+npm.cmd run verify:tauri-release-cdp-launch
 npm.cmd run verify:tauri-release-live-smoke
 npm.cmd run verify:tauri-release-ui-live-smoke
 npm.cmd run verify:tauri-release-reference-ui-live-smoke
@@ -209,8 +210,9 @@ git diff --check
 Latest automated observations:
 
 - `verify:tauri-release-launch` opened the final `minflow.exe` with isolated app data.
-- The release window became responsive without a local Next.js server.
-- The launch smoke reported startup timing for comparison. Last observed timing was about 1.2s to window ready and about 1.2s to desktop data ready.
+- `verify:tauri-release-cdp-launch` is the no-API preflight for final-EXE UI automation: it opens `minflow.exe`, waits for WebView2 DevTools, and verifies Playwright can attach to the embedded WebView before any paid/network live smoke is attempted.
+- `verify:tauri-release-launch` currently passes as a basic EXE/WebView2 preflight without requiring a local Next.js server; in the current Codex session, window-title probing may remain unavailable and is treated as diagnostic only.
+- The launch smoke reports startup timing for comparison. The latest basic run observed WebView2 DevTools readiness in about 6.4s; UI/CDP live validation must pass `verify:tauri-release-cdp-launch` before any paid/network final-EXE UI smoke is trusted.
 - `verify:tauri-workflow-ui-smoke` confirmed the canvas remains pannable while image generation is running.
 - The UI smoke saw the expected font stack: `Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`.
 - `verify:tauri-release-live-smoke` passed with a disposable live provider key, fetched 5 models, generated a `gpt-image-2-2k` image, stored it, restored the project media reference, and continuously sampled the final EXE window responsiveness during live generation.
@@ -227,6 +229,7 @@ Latest automated observations:
 - `verify:tauri-release-api-settings-ui-live-smoke` now covers the final EXE API settings UI path: it opens the real settings panel, verifies the saved provider key is not exposed in the DOM, runs the provider connection test, fetches models from the temporary live provider, applies `gpt-image-2-2k` and `gpt-5.5`, saves settings, restarts the EXE, and verifies the provider settings restore. The 2026-06-19 run found 5 provider models and completed with `0` warnings.
 - The current final-EXE UI live image smoke passed with the temporary `apihost.cn` provider: it generated `gpt-image-2-2k`, observed `69` animation frames during generation, `44` Windows responsiveness samples, `0` non-responsive samples, `maxConsecutiveNonResponsiveMs=0`, confirmed canvas panning during generation, persisted `assets/originals/53d1397996de716e-763907.png`, restarted the EXE, and verified the generated image stayed visible.
 - `verify:tauri-release-reference-ui-live-smoke` extends the final-EXE UI smoke into image-to-image coverage: it writes a synthetic PNG into the isolated desktop asset store, seeds a source image node backed by `asset-media`, connects it to a target image generation node, clicks the real canvas generate button, and requires the target node, not just the reference node, to display a generated image after restart.
+- Current Codex-session blocker: `verify:tauri-release-cdp-launch` cannot attach to the final EXE WebView2 DevTools port (`ECONNREFUSED`) before page automation starts. This blocks trusted final-EXE UI live smoke in this session; it does not prove the reference-image business path failed because the smoke does not reach the canvas or provider call.
 
 ## Live Smoke Environment
 
@@ -239,6 +242,7 @@ $env:MINFLOW_LIVE_IMAGE_MODEL = "gpt-image-2-2k"
 $env:MINFLOW_LIVE_REASON_MODEL = "gpt-5.5"
 
 npm.cmd run verify:tauri-release-live-smoke
+npm.cmd run verify:tauri-release-cdp-launch
 npm.cmd run verify:tauri-release-ui-live-smoke
 npm.cmd run verify:tauri-release-reference-ui-live-smoke
 npm.cmd run verify:tauri-release-api-settings-ui-live-smoke

@@ -50,6 +50,20 @@ if (argSet.has("--live")) {
   });
 }
 
+const needsFinalExeUiLive =
+  argSet.has("--ui-live") || argSet.has("--reference-ui-live") || argSet.has("--api-settings-ui-live");
+
+if (needsFinalExeUiLive) {
+  runStep("Run final EXE CDP launch preflight", npmCommand, ["run", "verify:tauri-release-cdp-launch"]);
+} else {
+  steps.push({
+    name: "Run final EXE CDP launch preflight",
+    status: "skipped",
+    reason:
+      "Pass --ui-live, --reference-ui-live, or --api-settings-ui-live to prove Playwright can attach to the final EXE WebView2 before paid/network UI live smoke.",
+  });
+}
+
 if (argSet.has("--ui-live")) {
   assert(process.env.MINFLOW_LIVE_API_BASE, "MINFLOW_LIVE_API_BASE is required for --ui-live.");
   assert(process.env.MINFLOW_LIVE_API_KEY, "MINFLOW_LIVE_API_KEY is required for --ui-live.");

@@ -84,6 +84,7 @@
     "verify:tauri-desktop": "node scripts/verify-tauri-desktop-build.mjs",
     "verify:tauri-release": "node scripts/verify-tauri-release-artifacts.mjs",
     "verify:tauri-release-launch": "node scripts/verify-tauri-release-launch.mjs",
+    "verify:tauri-release-cdp-launch": "node scripts/verify-tauri-release-launch.mjs --cdp-connect",
     "verify:tauri-release-live-smoke": "node scripts/verify-tauri-release-live-smoke.mjs",
     "verify:tauri-release-ui-live-smoke": "node scripts/verify-tauri-release-ui-live-smoke.mjs",
     "verify:tauri-release-reference-ui-live-smoke": "node scripts/verify-tauri-release-ui-live-smoke.mjs --reference-image",
