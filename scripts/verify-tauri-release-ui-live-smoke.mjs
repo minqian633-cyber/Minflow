@@ -732,12 +732,66 @@ async function dragCanvasPane(page, deltaX, deltaY) {
   const paneBox = await pane.boundingBox();
   assert(paneBox && paneBox.width > 500 && paneBox.height > 360, "Workflow canvas pane should be large enough to pan.");
 
-  const startX = paneBox.x + paneBox.width * 0.76;
-  const startY = paneBox.y + paneBox.height * 0.42;
+  const dragStart = await findCanvasPaneDragStart(page);
+  const startX = dragStart.x;
+  const startY = dragStart.y;
   await page.mouse.move(startX, startY);
   await page.mouse.down();
   await page.mouse.move(startX + deltaX, startY + deltaY, { steps: 10 });
   await page.mouse.up();
+}
+
+async function findCanvasPaneDragStart(page) {
+  const result = await page.evaluate(() => {
+    const pane = document.querySelector(".react-flow__pane");
+    if (!(pane instanceof HTMLElement)) {
+      return { ok: false, reason: "missing-pane" };
+    }
+
+    const paneBox = pane.getBoundingClientRect();
+    const candidates = [
+      [0.76, 0.42],
+      [0.58, 0.32],
+      [0.36, 0.58],
+      [0.84, 0.72],
+      [0.28, 0.30],
+      [0.50, 0.78],
+    ];
+    const blockedSelector = [
+      ".react-flow__node",
+      ".mf-prompt-bar",
+      ".mf-agent-panel",
+      ".mf-node-running-overlay",
+      "button",
+      "input",
+      "textarea",
+      "select",
+      "[role='dialog']",
+    ].join(",");
+    const hits = [];
+
+    for (const [ratioX, ratioY] of candidates) {
+      const x = paneBox.left + paneBox.width * ratioX;
+      const y = paneBox.top + paneBox.height * ratioY;
+      const element = document.elementFromPoint(x, y);
+      const descriptor = element
+        ? `${element.tagName.toLowerCase()}${element.id ? `#${element.id}` : ""}${
+            element.className ? `.${String(element.className).trim().replace(/\s+/g, ".")}` : ""
+          }`
+        : "null";
+      hits.push(descriptor);
+      if (!(element instanceof HTMLElement)) continue;
+      if (element.closest(blockedSelector)) continue;
+      if (element === pane || pane.contains(element) || element.closest(".react-flow")) {
+        return { ok: true, x, y, hit: descriptor };
+      }
+    }
+
+    return { ok: false, reason: `no-free-pane-point; hits=${hits.join(" | ")}` };
+  });
+
+  assert(result.ok, `Workflow canvas pane should expose a free drag point: ${result.reason ?? "unknown"}`);
+  return result;
 }
 
 async function waitForNewPersistedMediaRef(previousRefs, timeoutMs) {
