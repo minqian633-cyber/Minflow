@@ -212,6 +212,7 @@ Latest automated observations:
 
 - `npm.cmd run verify:tauri-release-gate -- --out release\minflow-tauri-release-gate-nonlive-current` passed after rebuilding the final EXE and installer. It verified release artifacts, basic EXE/WebView2 launch, workflow UI smoke, packaged a clean Windows kit, verified hashes, and launch-smoked the copied kit.
 - `verify:tauri-release-cdp-launch` still fails in the current Codex session with `ECONNREFUSED` before page automation starts, so paid/network final-EXE UI live smoke remains blocked here.
+- A real-provider non-UI live attempt with the temporary provider was blocked before image generation because this environment could not open TCP 443 to `apihost.cn`; the Rust live main-flow stopped at provider model fetch.
 - `verify:tauri-release-launch` opened the final `minflow.exe` with isolated app data.
 - `verify:tauri-release-cdp-launch` is the no-API preflight for final-EXE UI automation: it opens `minflow.exe`, waits for WebView2 DevTools, and verifies Playwright can attach to the embedded WebView before any paid/network live smoke is attempted.
 - `verify:tauri-release-launch` currently passes as a basic EXE/WebView2 preflight without requiring a local Next.js server; in the current Codex session, window-title probing may remain unavailable and is treated as diagnostic only.

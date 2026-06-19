@@ -59,7 +59,11 @@ child.on("exit", (code, signal) => {
 });
 
 try {
-  const windowState = await waitForWindow(child.pid, 30_000);
+  const windowState = await waitForWindow(child.pid, 30_000).catch((error) => ({
+    mainWindowTitle: "not-observed",
+    responding: "not-observed",
+    probeWarning: error instanceof Error ? error.message : String(error),
+  }));
   const responsiveness = createResponsivenessTracker();
   const result = await waitForSmokeResult(outputPath, 8 * 60_000, child.pid, responsiveness);
   const elapsedMs = Date.now() - startedAt;
@@ -77,6 +81,9 @@ try {
   console.log(`- pid: ${child.pid}`);
   console.log(`- windowTitle: ${windowState.mainWindowTitle}`);
   console.log(`- responding: ${windowState.responding}`);
+  if (windowState.probeWarning) {
+    console.log(`- windowProbeWarning: ${windowState.probeWarning}`);
+  }
   console.log(`- responsivenessSamples: ${responsiveness.samples}`);
   console.log(`- nonResponsiveSamples: ${responsiveness.nonResponsiveSamples}`);
   console.log(`- maxConsecutiveNonResponsiveMs: ${responsiveness.maxConsecutive * 500}`);

@@ -7,6 +7,7 @@
 - Current non-live kit: `D:\AI\Suju\Minflow\release\minflow-tauri-release-gate-nonlive-current.zip`.
 - Strengthened `verify:tauri-workflow-ui-smoke` to cover generated-image mediaRef blob fallback when `convertFileSrc` is unloadable, canvas panning during generation, font stack, Agent-triggered API image generation, and Codex sidecar chat desktop storage.
 - `verify:tauri-release-cdp-launch` still fails in this Codex session before page automation starts (`ECONNREFUSED` to the WebView2 DevTools port). Do not treat paid/network final-EXE UI live smoke as verified until this preflight passes in a stable GUI session.
+- A real-provider non-UI live attempt was blocked by network reachability: DNS for `apihost.cn` resolved, but TCP 443 failed from this environment, and Rust live main-flow stopped at provider model fetch before image generation.
 
 本文件记录 Minflow Tauri / WebView2 桌面版的真实完成度。它不是宣传页，只用于回答一个问题：现在离“交给用户使用的完整桌面 EXE”还差什么。
 
