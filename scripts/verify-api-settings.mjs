@@ -182,7 +182,9 @@ assertNotIncludes(providerProbeAsyncRouteSource, "console.", "provider probe-asy
 assertIncludes(testRouteSource, "resolveApiSettingsModelForTest", "test resolver usage");
 assertIncludes(testRouteSource, "/v1/chat/completions", "chat test endpoint");
 assertIncludes(testRouteSource, "/v1/models", "image lightweight model probe");
-assertIncludes(testRouteSource, "max_tokens: 1", "minimal chat test token budget");
+assertIncludes(testRouteSource, "TEST_CHAT_MAX_TOKENS = 8", "minimal chat test token budget");
+assertIncludes(testRouteSource, "max_completion_tokens", "GPT-5 chat test uses max_completion_tokens");
+assertIncludes(testRouteSource, "max_tokens", "legacy chat test keeps max_tokens");
 assertIncludes(testRouteSource, "Video 模型连接测试暂未实现", "video unsupported response");
 assertNotIncludes(testRouteSource, "await response.text()", "test route should not echo upstream body");
 assertNotIncludes(testRouteSource, "console.", "test route logging");

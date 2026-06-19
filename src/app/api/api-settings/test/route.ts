@@ -24,7 +24,7 @@ type ApiSettingsTestResult = {
 const noStoreHeaders = {
   "Cache-Control": "no-store, max-age=0",
 };
-const TEST_TIMEOUT_MS = 10_000;
+const TEST_TIMEOUT_MS = 45_000;
 const TEST_CHAT_MAX_TOKENS = 8;
 
 function jsonResult(result: ApiSettingsTestResult, init?: ResponseInit) {

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const SAVED_CREDENTIAL_VALUE: &str = "__minflow_saved_provider_credential__";
-const TEST_TIMEOUT_MS: u64 = 10_000;
+const TEST_TIMEOUT_MS: u64 = 45_000;
 const TEST_CHAT_MAX_TOKENS: u32 = 8;
 
 #[derive(Debug, Deserialize)]
