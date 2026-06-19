@@ -1,5 +1,13 @@
 # Tauri Desktop Gap Audit
 
+## Latest Status (2026-06-19 17:04)
+
+- Rebuilt the final Tauri EXE and NSIS installer with `npm.cmd run tauri:build`.
+- Non-live release gate passed with `npm.cmd run verify:tauri-release-gate -- --out release\minflow-tauri-release-gate-nonlive-current`.
+- Current non-live kit: `D:\AI\Suju\Minflow\release\minflow-tauri-release-gate-nonlive-current.zip`.
+- Strengthened `verify:tauri-workflow-ui-smoke` to cover generated-image mediaRef blob fallback when `convertFileSrc` is unloadable, canvas panning during generation, font stack, Agent-triggered API image generation, and Codex sidecar chat desktop storage.
+- `verify:tauri-release-cdp-launch` still fails in this Codex session before page automation starts (`ECONNREFUSED` to the WebView2 DevTools port). Do not treat paid/network final-EXE UI live smoke as verified until this preflight passes in a stable GUI session.
+
 本文件记录 Minflow Tauri / WebView2 桌面版的真实完成度。它不是宣传页，只用于回答一个问题：现在离“交给用户使用的完整桌面 EXE”还差什么。
 
 更新日期：2026-06-19

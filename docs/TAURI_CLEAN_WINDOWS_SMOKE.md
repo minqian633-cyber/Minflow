@@ -82,24 +82,25 @@ npm.cmd run verify:tauri-release-gate -- --api-settings-ui-live
 Observed artifacts on 2026-06-19:
 
 ```text
-minflow.exe                         14,825,984 bytes
-Minflow_0.1.0_x64-setup.exe          4,066,413 bytes
+minflow.exe                         15,195,136 bytes
+Minflow_0.1.0_x64-setup.exe          4,115,764 bytes
 ```
 
 Observed SHA256 hashes on 2026-06-19:
 
 ```text
 minflow.exe
-04E5B8B3E113576490677E3249C5AAB73D2B59E6BE145E121403617B2EBEE02F
+FDD3D86579986F4D5490059C7A762BCCFF086CA5870D90C039B257989D4CD4BE
 
 Minflow_0.1.0_x64-setup.exe
-5DD21BF8B6B0AB1B92A0EDD0C07BA0E588A0C014B02DF6B96FFAEAD4009A1D47
+CD1AC46CC12D503B745B2B4AB1C82CF3FB7C6C7D605F6615DDADD565C35CE625
 ```
 
-Latest generated clean Windows acceptance kit after the 2026-06-19 live release gate:
+Latest generated clean Windows acceptance kit after the 2026-06-19 non-live release gate:
 
 ```text
-D:\AI\Suju\Minflow\release\minflow-tauri-release-gate-live-smoke.zip
+D:\AI\Suju\Minflow\release\minflow-tauri-release-gate-nonlive-current.zip
+SHA256: 4B246FD3621E7A224592BBE4E43354EDA23A64CA443641DD1B97F8E98AF50059
 ```
 
 Do not copy these files to the target computer:
@@ -209,6 +210,8 @@ git diff --check
 
 Latest automated observations:
 
+- `npm.cmd run verify:tauri-release-gate -- --out release\minflow-tauri-release-gate-nonlive-current` passed after rebuilding the final EXE and installer. It verified release artifacts, basic EXE/WebView2 launch, workflow UI smoke, packaged a clean Windows kit, verified hashes, and launch-smoked the copied kit.
+- `verify:tauri-release-cdp-launch` still fails in the current Codex session with `ECONNREFUSED` before page automation starts, so paid/network final-EXE UI live smoke remains blocked here.
 - `verify:tauri-release-launch` opened the final `minflow.exe` with isolated app data.
 - `verify:tauri-release-cdp-launch` is the no-API preflight for final-EXE UI automation: it opens `minflow.exe`, waits for WebView2 DevTools, and verifies Playwright can attach to the embedded WebView before any paid/network live smoke is attempted.
 - `verify:tauri-release-launch` currently passes as a basic EXE/WebView2 preflight without requiring a local Next.js server; in the current Codex session, window-title probing may remain unavailable and is treated as diagnostic only.
