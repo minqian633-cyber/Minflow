@@ -65,17 +65,23 @@ Observed artifacts on 2026-06-19:
 
 ```text
 minflow.exe                         14,825,984 bytes
-Minflow_0.1.0_x64-setup.exe          4,067,769 bytes
+Minflow_0.1.0_x64-setup.exe          4,066,413 bytes
 ```
 
 Observed SHA256 hashes on 2026-06-19:
 
 ```text
 minflow.exe
-5698DF863297A41520E7AB32C33127D6834CB1D29D759E6A7E700FD467163875
+04E5B8B3E113576490677E3249C5AAB73D2B59E6BE145E121403617B2EBEE02F
 
 Minflow_0.1.0_x64-setup.exe
-2090CC82987990259DEB88998F508EDD5E1609717A260DE4C10E8BDA931816AD
+5DD21BF8B6B0AB1B92A0EDD0C07BA0E588A0C014B02DF6B96FFAEAD4009A1D47
+```
+
+Latest generated clean Windows acceptance kit after the 2026-06-19 live release gate:
+
+```text
+D:\AI\Suju\Minflow\release\minflow-tauri-release-gate-live-smoke.zip
 ```
 
 Do not copy these files to the target computer:
@@ -188,6 +194,8 @@ Latest automated observations:
 - The UI smoke saw the expected font stack: `Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`.
 - `verify:tauri-release-live-smoke` passed with a disposable live provider key, fetched 5 models, generated a `gpt-image-2-2k` image, stored it, and restored the project media reference.
 - `verify:tauri-codex-app-server-live` passed on the development machine with local Codex CLI available.
+- The full release gate `npm.cmd run verify:tauri-release-gate -- --out release\minflow-tauri-release-gate-live-smoke --build --live --codex-live` passed after rebuilding the final EXE and installer.
+- The latest live release gate generated a `gpt-image-2-2k` image, decoded it as `1254x1254`, stored `766,919` bytes, restored the project media reference, and verified Codex app-server startup.
 
 ## Live Smoke Environment
 
@@ -439,6 +447,7 @@ Development-machine automated validation: passed
 Final EXE generated: passed
 NSIS installer generated: passed
 Live provider smoke on development machine: passed
+Full release gate with build/live/Codex live checks: passed
 Clean Windows target-machine acceptance: pending
 ```
 
