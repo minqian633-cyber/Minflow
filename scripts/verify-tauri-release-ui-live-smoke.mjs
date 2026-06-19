@@ -75,7 +75,6 @@ const { chromium } = await loadPlaywright();
 let browser = null;
 let app = null;
 let smokePassed = false;
-const launchWarnings = [];
 
 try {
   logStep("Launching final release EXE");
@@ -144,10 +143,6 @@ try {
     `- maxConsecutiveNonResponsiveMs: ${generationResult.responsiveness.maxConsecutive * 500}`,
   );
   console.log(`- mediaRefs: ${generationResult.mediaRefs.join(", ")}`);
-  console.log(`- launchWarnings: ${launchWarnings.length}`);
-  for (const warning of launchWarnings.slice(0, 4)) {
-    console.log(`  - ${warning}`);
-  }
   console.log(`- warnings: ${consoleMessages.warnings.length}`);
   if (consoleMessages.warnings.length > 0) {
     console.log("- warningDetails:");
@@ -834,16 +829,11 @@ async function launchReleaseExe() {
   });
 
   const devToolsState = await waitForDevTools(debugPort, 60_000, () => exitStatus);
-  const windowState = await waitForWindow(child.pid, 10_000, () => exitStatus).catch((error) => {
-    launchWarnings.push(`window probe unavailable: ${error instanceof Error ? error.message : String(error)}`);
-    return null;
-  });
   return {
     child,
     pid: child.pid,
     debugPort,
     devToolsState,
-    windowState,
     getExitStatus: () => exitStatus,
   };
 }
@@ -854,7 +844,7 @@ async function connectToWebView(debugPort) {
   let lastError = null;
   while (Date.now() - started < 30_000) {
     try {
-      return await chromium.connectOverCDP(endpoint);
+      return await chromium.connectOverCDP(endpoint, { timeout: 2_000 });
     } catch (error) {
       lastError = error;
       await sleep(500);
@@ -965,26 +955,6 @@ async function assertWindowResponsive(pid, tracker) {
   }
 
   tracker.consecutive = 0;
-}
-
-async function waitForWindow(pid, timeoutMs, getExitStatus) {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const exitStatus = getExitStatus?.();
-    if (exitStatus) {
-      throw new Error(
-        `minflow.exe exited before opening a window: code=${exitStatus.code}, signal=${exitStatus.signal}`,
-      );
-    }
-
-    const state = await readWindowState(pid);
-    if (state?.mainWindowTitle === "Minflow" && state.responding === true) {
-      return state;
-    }
-    await sleep(500);
-  }
-
-  throw new Error(`Timed out waiting for a responsive Minflow window for pid ${pid}.`);
 }
 
 async function waitForDevTools(debugPort, timeoutMs, getExitStatus) {

@@ -61,7 +61,6 @@ const { chromium } = await loadPlaywright();
 let browser = null;
 let app = null;
 let smokePassed = false;
-const launchWarnings = [];
 
 try {
   logStep("Launching final release EXE");
@@ -128,10 +127,6 @@ try {
   console.log(`- imageModel: ${liveImageModel}`);
   console.log(`- reasonModel: ${liveReasonModel}`);
   console.log(`- verifyMessage: ${sanitizeDiagnostic(verifyMessage)}`);
-  console.log(`- launchWarnings: ${launchWarnings.length}`);
-  for (const warning of launchWarnings.slice(0, 4)) {
-    console.log(`  - ${warning}`);
-  }
   console.log(`- warnings: ${diagnostics.warnings.length}`);
 } catch (error) {
   console.error(`Tauri release API settings UI live smoke failed. Redacted isolated data was kept at: ${runRoot}`);
@@ -596,16 +591,11 @@ async function launchReleaseExe() {
   });
 
   const devToolsState = await waitForDevTools(debugPort, 60_000, () => exitStatus);
-  const windowState = await waitForWindow(child.pid, 10_000, () => exitStatus).catch((error) => {
-    launchWarnings.push(`window probe unavailable: ${error instanceof Error ? error.message : String(error)}`);
-    return null;
-  });
   return {
     child,
     pid: child.pid,
     debugPort,
     devToolsState,
-    windowState,
     getExitStatus: () => exitStatus,
   };
 }
@@ -616,7 +606,7 @@ async function connectToWebView(debugPort) {
   let lastError = null;
   while (Date.now() - started < 30_000) {
     try {
-      return await chromium.connectOverCDP(endpoint);
+      return await chromium.connectOverCDP(endpoint, { timeout: 2_000 });
     } catch (error) {
       lastError = error;
       await sleep(500);
@@ -662,26 +652,6 @@ function collectPageDiagnostics(page, existing = { warnings: [], errors: [] }) {
   return existing;
 }
 
-async function waitForWindow(pid, timeoutMs, getExitStatus) {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const exitStatus = getExitStatus?.();
-    if (exitStatus) {
-      throw new Error(
-        `minflow.exe exited before opening a window: code=${exitStatus.code}, signal=${exitStatus.signal}`,
-      );
-    }
-
-    const state = await readWindowState(pid);
-    if (state?.mainWindowTitle === "Minflow" && state.responding === true) {
-      return state;
-    }
-    await sleep(500);
-  }
-
-  throw new Error(`Timed out waiting for a responsive Minflow window for pid ${pid}.`);
-}
-
 async function waitForDevTools(debugPort, timeoutMs, getExitStatus) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
@@ -704,28 +674,6 @@ async function waitForDevTools(debugPort, timeoutMs, getExitStatus) {
   }
 
   throw new Error(`Timed out waiting for WebView2 DevTools on port ${debugPort}.`);
-}
-
-async function readWindowState(pid) {
-  const command = [
-    "$ErrorActionPreference = 'Stop';",
-    `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue;`,
-    "if ($null -eq $p) {",
-    "  '{\"exists\":false}'",
-    "} else {",
-    "  [PSCustomObject]@{",
-    "    exists = $true;",
-    "    id = $p.Id;",
-    "    processName = $p.ProcessName;",
-    "    mainWindowTitle = $p.MainWindowTitle;",
-    "    responding = $p.Responding",
-    "  } | ConvertTo-Json -Compress",
-    "}",
-  ].join(" ");
-
-  const output = await runPowerShell(command);
-  const trimmed = output.trim();
-  return trimmed ? JSON.parse(trimmed) : null;
 }
 
 async function stopProcess(pid) {
