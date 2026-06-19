@@ -6,6 +6,8 @@ use std::time::Duration;
 
 const SETTINGS_FILE_NAME: &str = "codex-sidecar-settings.json";
 const DEFAULT_INDEPENDENT_MODEL: &str = "gpt-5.5";
+const INDEPENDENT_PROVIDER_ID: &str = "minflow_independent";
+const INDEPENDENT_API_KEY_ENV: &str = "MINFLOW_CODEX_API_KEY";
 const TEST_TIMEOUT_MS: u64 = 10_000;
 
 #[derive(Clone, Debug)]
@@ -29,6 +31,16 @@ struct CodexSettingsFile {
     runtime: CodexRuntimeSettings,
     independent: CodexIndependentSettings,
     updated_at: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CodexRuntimeConfig {
+    pub mode: String,
+    pub model: String,
+    pub reasoning_effort: String,
+    pub service_tier: String,
+    pub env: Vec<(String, String)>,
+    pub args: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -382,6 +394,104 @@ fn settings_fingerprint(input: &CodexIndependentSettings) -> String {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     format!("{hash:016x}")
+}
+
+fn quote_toml_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+fn build_codex_config_args(settings: &CodexIndependentSettings) -> Vec<String> {
+    vec![
+        "-c".to_string(),
+        format!(
+            "model_provider={}",
+            quote_toml_string(INDEPENDENT_PROVIDER_ID)
+        ),
+        "-c".to_string(),
+        format!("model={}", quote_toml_string(&settings.model)),
+        "-c".to_string(),
+        format!(
+            "model_providers.{}.name={}",
+            INDEPENDENT_PROVIDER_ID,
+            quote_toml_string("Minflow Independent API")
+        ),
+        "-c".to_string(),
+        format!(
+            "model_providers.{}.base_url={}",
+            INDEPENDENT_PROVIDER_ID,
+            quote_toml_string(&settings.base_url)
+        ),
+        "-c".to_string(),
+        format!(
+            "model_providers.{}.env_key={}",
+            INDEPENDENT_PROVIDER_ID,
+            quote_toml_string(INDEPENDENT_API_KEY_ENV)
+        ),
+        "-c".to_string(),
+        format!(
+            "model_providers.{}.wire_api={}",
+            INDEPENDENT_PROVIDER_ID,
+            quote_toml_string("responses")
+        ),
+    ]
+}
+
+pub(crate) fn active_codex_runtime_config() -> Result<CodexRuntimeConfig, String> {
+    let settings = read_settings_file();
+    if settings.mode != "independent" {
+        return Ok(CodexRuntimeConfig {
+            mode: "default".to_string(),
+            model: settings.runtime.model,
+            reasoning_effort: settings.runtime.reasoning_effort,
+            service_tier: settings.runtime.service_tier,
+            env: Vec::new(),
+            args: Vec::new(),
+        });
+    }
+
+    let fingerprint = settings_fingerprint(&settings.independent);
+    if settings.independent.base_url.is_empty()
+        || settings.independent.api_key.is_empty()
+        || settings.independent.model.is_empty()
+    {
+        return Err(
+            "Independent Codex mode is missing API base URL, API key, or model.".to_string(),
+        );
+    }
+    if !settings
+        .independent
+        .test
+        .as_ref()
+        .is_some_and(|test| test.ok && test.fingerprint.as_deref() == Some(fingerprint.as_str()))
+    {
+        return Err(
+            "Independent Codex mode must pass connection test before reconnecting.".to_string(),
+        );
+    }
+
+    let codex_home = storage::app_data_root()?
+        .join("codex-sidecar")
+        .join("independent-codex-home");
+    std::fs::create_dir_all(&codex_home)
+        .map_err(|err| format!("Unable to create independent Codex home: {err}"))?;
+
+    Ok(CodexRuntimeConfig {
+        mode: "independent".to_string(),
+        model: settings.independent.model.clone(),
+        reasoning_effort: settings.runtime.reasoning_effort,
+        service_tier: settings.runtime.service_tier,
+        env: vec![
+            (
+                "CODEX_HOME".to_string(),
+                codex_home.to_string_lossy().to_string(),
+            ),
+            (
+                INDEPENDENT_API_KEY_ENV.to_string(),
+                settings.independent.api_key.clone(),
+            ),
+        ],
+        args: build_codex_config_args(&settings.independent),
+    })
 }
 
 fn result(

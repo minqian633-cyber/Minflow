@@ -24,7 +24,15 @@ import { extractCodexApiImageRequests, type CodexApiImageRequest } from "@/lib/c
 import { createEmptyAgentChatSession, deriveAgentChatSessionTitle } from "@/lib/workflow-agent/agent-chat-sessions";
 import type { AgentImageGenerationSettings, AgentMessage, AgentMessageProcessBlock } from "@/lib/workflow-agent/agent-types";
 import { readCodexSidecarChat, writeCodexSidecarChat } from "./codex-sidecar-chat-client";
-import { detectCodexSidecarRuntime } from "./codex-sidecar-runtime-client";
+import {
+  detectCodexSidecarRuntime,
+  interruptCodexSidecar,
+  listCodexSidecarModels,
+  readCodexSidecarEvents,
+  sendCodexSidecarMessage,
+  startCodexSidecarSession,
+  stopCodexSidecarSession,
+} from "./codex-sidecar-runtime-client";
 import {
   readCodexSidecarSettings,
   testCodexSidecarIndependentConnection,
@@ -62,13 +70,6 @@ type CodexSidecarState = {
   sessions: CodexSidecarChatSession[];
   messages: AgentMessage[];
 };
-
-type CodexSidecarSessionSnapshot = {
-  projectId: string;
-  sessionId: string;
-  threadId: string;
-  status: CodexSidecarStatus;
-} | null;
 
 type UseCodexSidecarAgentOptions = {
   projectId?: string;
@@ -2104,22 +2105,6 @@ async function prepareCodexReferenceImages(
   return preparedReferences;
 }
 
-async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message = typeof payload.error === "string" ? payload.error : `Request failed: ${response.status}`;
-    throw new Error(message);
-  }
-  return payload as T;
-}
-
 export function useCodexSidecarAgent({
   projectId,
   enabled,
@@ -2273,11 +2258,9 @@ export function useCodexSidecarAgent({
 
   const refreshModels = useCallback(async () => {
     try {
-      const payload = await fetchJson<{ models: CodexSidecarModelInfo[] }>(
-        `/api/codex-sidecar/models?projectId=${encodeURIComponent(effectiveProjectId)}`
-      );
-      setCodexModels(Array.isArray(payload.models) ? payload.models : []);
-      return payload.models;
+      const models = await listCodexSidecarModels(effectiveProjectId);
+      setCodexModels(models);
+      return models;
     } catch {
       setCodexModels([]);
       return [];
@@ -2316,26 +2299,23 @@ export function useCodexSidecarAgent({
       mode,
       hasThreadId: Boolean(threadId),
     });
-    const payload = await fetchJson<{ session: { threadId: string; status: CodexSidecarStatus } }>("/api/codex-sidecar/session", {
-      method: "POST",
-      body: JSON.stringify({
-        projectId: effectiveProjectId,
-        sessionId: activeSession.id,
-        threadId: threadId || null,
-        diagnosticTraceId,
-      }),
+    const session = await startCodexSidecarSession({
+      projectId: effectiveProjectId,
+      sessionId: activeSession.id,
+      threadId: threadId || null,
+      diagnosticTraceId,
     });
     logCodexDiagnosticDuration(diagnosticTraceId, "client.session.ready", startedAt, {
       mode,
-      status: payload.session.status,
-      returnedThreadId: Boolean(payload.session.threadId),
+      status: session.status,
+      returnedThreadId: Boolean(session.threadId),
     });
     cursorRef.current = -1;
-    startKeyRef.current = `${effectiveProjectId}:${activeSession.id}:${mode}:${payload.session.threadId}`;
-    setStatus(payload.session.status === "running" ? "running" : "ready");
+    startKeyRef.current = `${effectiveProjectId}:${activeSession.id}:${mode}:${session.threadId}`;
+    setStatus(session.status === "running" ? "running" : "ready");
     setChat((current) =>
       current.activeSessionId === activeSession.id
-        ? syncActiveSession(current, current.messages, threadPatchForConnectionMode(activeSession, mode, payload.session.threadId))
+        ? syncActiveSession(current, current.messages, threadPatchForConnectionMode(activeSession, mode, session.threadId))
         : current
     );
     void refreshModels();
@@ -3020,9 +3000,7 @@ export function useCodexSidecarAgent({
   }, [startActiveApiImageRequest]);
 
   const pollEvents = useCallback(async () => {
-    const payload = await fetchJson<{ events: CodexSidecarEventEnvelope[]; cursor: number; session: CodexSidecarSessionSnapshot }>(
-      `/api/codex-sidecar/events?projectId=${encodeURIComponent(effectiveProjectId)}&cursor=${cursorRef.current}`
-    );
+    const payload = await readCodexSidecarEvents(effectiveProjectId, cursorRef.current);
     cursorRef.current = payload.cursor;
     handleEvents(payload.events);
     const snapshotStatus = payload.session?.status ?? null;
@@ -3073,9 +3051,7 @@ export function useCodexSidecarAgent({
 
   const primeEventCursor = useCallback(async () => {
     if (cursorRef.current >= 0) return;
-    const payload = await fetchJson<{ cursor: number }>(
-      `/api/codex-sidecar/events?projectId=${encodeURIComponent(effectiveProjectId)}&cursor=-1`
-    );
+    const payload = await readCodexSidecarEvents(effectiveProjectId, -1);
     cursorRef.current = payload.cursor;
   }, [effectiveProjectId]);
 
@@ -3407,21 +3383,18 @@ export function useCodexSidecarAgent({
           imageExecutionMode,
           imageDeliveryMode,
         });
-        await fetchJson("/api/codex-sidecar/send", {
-          method: "POST",
-          body: JSON.stringify({
-            projectId: effectiveProjectId,
-            sessionId: activeSession.id,
-            messageId: userMessage.id,
-            text: requestText,
-            referenceImages,
-            anticipatedImagePlaceholderId,
-            imageExecutionMode,
-            imageDeliveryMode,
-            imageReferencesRequired: readableImageReferencesRequired,
-            diagnosticTraceId,
-            ...(options?.attachments?.length ? { attachments: options.attachments } : {}),
-          }),
+        await sendCodexSidecarMessage({
+          projectId: effectiveProjectId,
+          sessionId: activeSession.id,
+          messageId: userMessage.id,
+          text: requestText,
+          referenceImages,
+          anticipatedImagePlaceholderId,
+          imageExecutionMode,
+          imageDeliveryMode,
+          imageReferencesRequired: readableImageReferencesRequired,
+          diagnosticTraceId,
+          ...(options?.attachments?.length ? { attachments: options.attachments } : {}),
         });
         logCodexDiagnosticDuration(diagnosticTraceId, "client.sidecar_send.accepted", sendRouteStartedAt, {
           totalElapsedMs: codexDiagnosticNow() - sendStartedAt,
@@ -3507,10 +3480,7 @@ export function useCodexSidecarAgent({
       chatRef.current = next;
       return next;
     });
-    await fetchJson("/api/codex-sidecar/interrupt", {
-      method: "POST",
-      body: JSON.stringify({ projectId: effectiveProjectId }),
-    }).catch(() => undefined);
+    await interruptCodexSidecar(effectiveProjectId).catch(() => undefined);
   }, [effectiveProjectId]);
 
   const stopSession = useCallback(async () => {
@@ -3530,10 +3500,7 @@ export function useCodexSidecarAgent({
     startKeyRef.current = "";
     autoDetectKeyRef.current = "";
     cursorRef.current = -1;
-    await fetchJson("/api/codex-sidecar/session", {
-      method: "DELETE",
-      body: JSON.stringify({ projectId: effectiveProjectId }),
-    }).catch(() => undefined);
+    await stopCodexSidecarSession(effectiveProjectId).catch(() => undefined);
     setStatus("stopped");
     logCodexDiagnosticDuration(diagnosticTraceId, "client.session.stopped", diagnosticStartedAt);
   }, [effectiveProjectId]);

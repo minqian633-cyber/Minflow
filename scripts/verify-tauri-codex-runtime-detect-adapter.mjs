@@ -33,11 +33,8 @@ assert.equal(
   "package.json must expose verify:tauri-codex-runtime-detect"
 );
 
-assertIncludes(
-  sidecarAgentSource,
-  'import { detectCodexSidecarRuntime } from "./codex-sidecar-runtime-client";',
-  "Codex hook imports runtime detect facade"
-);
+assertIncludes(sidecarAgentSource, "detectCodexSidecarRuntime", "Codex hook imports runtime detect facade");
+assertIncludes(sidecarAgentSource, '"./codex-sidecar-runtime-client"', "Codex hook imports runtime client facade");
 assertIncludes(sidecarAgentSource, "await detectCodexSidecarRuntime()", "Codex hook detects through runtime facade");
 assertNotIncludes(sidecarAgentSource, '"/api/codex-sidecar/detect"', "Codex hook must not fetch detect route directly");
 assertNotIncludes(sidecarAgentSource, "@tauri-apps/api", "Codex hook must not import Tauri APIs directly");
