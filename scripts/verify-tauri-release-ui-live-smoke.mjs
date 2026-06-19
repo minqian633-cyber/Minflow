@@ -123,6 +123,15 @@ try {
   );
   console.log(`- mediaRefs: ${generationResult.mediaRefs.join(", ")}`);
   console.log(`- warnings: ${consoleMessages.warnings.length}`);
+  if (consoleMessages.warnings.length > 0) {
+    console.log("- warningDetails:");
+    for (const warning of consoleMessages.warnings.slice(0, 8)) {
+      console.log(`  - ${warning}`);
+    }
+    if (consoleMessages.warnings.length > 8) {
+      console.log(`  - ... ${consoleMessages.warnings.length - 8} more warning(s) omitted`);
+    }
+  }
 } catch (error) {
   console.error(`Tauri release UI live smoke failed. Redacted isolated data was kept at: ${runRoot}`);
   throw error;
