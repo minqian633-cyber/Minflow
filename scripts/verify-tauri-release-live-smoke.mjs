@@ -60,7 +60,8 @@ child.on("exit", (code, signal) => {
 
 try {
   const windowState = await waitForWindow(child.pid, 30_000);
-  const result = await waitForSmokeResult(outputPath, 8 * 60_000);
+  const responsiveness = createResponsivenessTracker();
+  const result = await waitForSmokeResult(outputPath, 8 * 60_000, child.pid, responsiveness);
   const elapsedMs = Date.now() - startedAt;
 
   if (!result.enabled) {
@@ -76,6 +77,9 @@ try {
   console.log(`- pid: ${child.pid}`);
   console.log(`- windowTitle: ${windowState.mainWindowTitle}`);
   console.log(`- responding: ${windowState.responding}`);
+  console.log(`- responsivenessSamples: ${responsiveness.samples}`);
+  console.log(`- nonResponsiveSamples: ${responsiveness.nonResponsiveSamples}`);
+  console.log(`- maxConsecutiveNonResponsiveMs: ${responsiveness.maxConsecutive * 500}`);
   console.log(`- elapsedMs: ${elapsedMs}`);
   console.log(`- commandElapsedMs: ${result.elapsedMs}`);
   console.log(`- modelCount: ${result.modelCount}`);
@@ -100,10 +104,11 @@ try {
   }
 }
 
-async function waitForSmokeResult(filePath, timeoutMs) {
+async function waitForSmokeResult(filePath, timeoutMs, pid, responsiveness) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     assertProcessStillRunning();
+    await assertWindowResponsive(pid, responsiveness);
     if (existsSync(filePath)) {
       const raw = readFileSync(filePath, "utf8");
       if (raw.trim()) {
@@ -114,6 +119,39 @@ async function waitForSmokeResult(filePath, timeoutMs) {
   }
 
   throw new Error(`Timed out waiting for release smoke result: ${filePath}`);
+}
+
+function createResponsivenessTracker() {
+  return {
+    samples: 0,
+    nonResponsiveSamples: 0,
+    consecutive: 0,
+    maxConsecutive: 0,
+  };
+}
+
+async function assertWindowResponsive(pid, tracker) {
+  const state = await readWindowState(pid);
+  if (state?.mainWindowTitle !== "Minflow") {
+    return;
+  }
+
+  tracker.samples += 1;
+  if (state.responding === false) {
+    tracker.nonResponsiveSamples += 1;
+    tracker.consecutive += 1;
+    tracker.maxConsecutive = Math.max(tracker.maxConsecutive, tracker.consecutive);
+    if (tracker.consecutive >= 10) {
+      throw new Error(
+        `Minflow window became unresponsive during live generation for at least ${
+          tracker.consecutive * 500
+        }ms.`,
+      );
+    }
+    return;
+  }
+
+  tracker.consecutive = 0;
 }
 
 async function waitForWindow(pid, timeoutMs) {

@@ -691,25 +691,49 @@ fn probe_provider_protocol(input: DesktopProviderModelsInput) -> DesktopProvider
     )
 }
 
-#[tauri::command]
-pub fn fetch_desktop_provider_models(
+pub fn fetch_desktop_provider_models_blocking(
     input: DesktopProviderModelsInput,
 ) -> Result<DesktopProviderModelsResult, String> {
     Ok(fetch_provider_models(input))
 }
 
 #[tauri::command]
-pub fn test_desktop_provider_connection(
+pub async fn fetch_desktop_provider_models(
+    input: DesktopProviderModelsInput,
+) -> Result<DesktopProviderModelsResult, String> {
+    tauri::async_runtime::spawn_blocking(move || fetch_desktop_provider_models_blocking(input))
+        .await
+        .map_err(|err| format!("Desktop provider model fetch task failed: {err}"))?
+}
+
+pub fn test_desktop_provider_connection_blocking(
     input: DesktopProviderModelsInput,
 ) -> Result<DesktopProviderVerifyResult, String> {
     Ok(verify_result_from_models(fetch_provider_models(input)))
 }
 
 #[tauri::command]
-pub fn probe_desktop_provider_protocol(
+pub async fn test_desktop_provider_connection(
+    input: DesktopProviderModelsInput,
+) -> Result<DesktopProviderVerifyResult, String> {
+    tauri::async_runtime::spawn_blocking(move || test_desktop_provider_connection_blocking(input))
+        .await
+        .map_err(|err| format!("Desktop provider connection test task failed: {err}"))?
+}
+
+pub fn probe_desktop_provider_protocol_blocking(
     input: DesktopProviderModelsInput,
 ) -> Result<DesktopProviderVerifyResult, String> {
     Ok(probe_provider_protocol(input))
+}
+
+#[tauri::command]
+pub async fn probe_desktop_provider_protocol(
+    input: DesktopProviderModelsInput,
+) -> Result<DesktopProviderVerifyResult, String> {
+    tauri::async_runtime::spawn_blocking(move || probe_desktop_provider_protocol_blocking(input))
+        .await
+        .map_err(|err| format!("Desktop provider protocol probe task failed: {err}"))?
 }
 
 #[cfg(test)]
@@ -831,7 +855,7 @@ mod tests {
             r#"{"data":[{"id":"gpt-5.4"},{"id":"qwen-image-plus"},{"id":"seedance-video"}]}"#,
         );
 
-        let result = fetch_desktop_provider_models(DesktopProviderModelsInput {
+        let result = fetch_desktop_provider_models_blocking(DesktopProviderModelsInput {
             provider_id: "custom-provider-1".to_string(),
             provider: provider_fixture(base_url, "openai"),
             credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),
@@ -858,7 +882,7 @@ mod tests {
         let _lock = ENV_LOCK.lock().expect("lock isolated APPDATA mutation");
         let _env = EnvGuard::new("missing-key");
 
-        let result = fetch_desktop_provider_models(DesktopProviderModelsInput {
+        let result = fetch_desktop_provider_models_blocking(DesktopProviderModelsInput {
             provider_id: "custom-provider-1".to_string(),
             provider: provider_fixture("https://provider.example.com".to_string(), "openai"),
             credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),
@@ -872,7 +896,7 @@ mod tests {
 
     #[test]
     fn jimeng_models_do_not_require_network_or_key() {
-        let result = fetch_desktop_provider_models(DesktopProviderModelsInput {
+        let result = fetch_desktop_provider_models_blocking(DesktopProviderModelsInput {
             provider_id: "jimeng-local".to_string(),
             provider: provider_fixture("".to_string(), "jimeng"),
             credential: json!({}),
@@ -907,7 +931,7 @@ mod tests {
         let (base_url, handle) =
             spawn_model_server(r#"{"data":[{"id":"gpt-5.4"},{"id":"qwen-image-plus"}]}"#);
 
-        let result = test_desktop_provider_connection(DesktopProviderModelsInput {
+        let result = test_desktop_provider_connection_blocking(DesktopProviderModelsInput {
             provider_id: "custom-provider-1".to_string(),
             provider: provider_fixture(base_url, "openai"),
             credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),
@@ -947,7 +971,7 @@ mod tests {
         .expect("write saved provider credential");
         let (base_url, handle) = spawn_server(400, r#"{"error":"expected probe"}"#);
 
-        let result = probe_desktop_provider_protocol(DesktopProviderModelsInput {
+        let result = probe_desktop_provider_protocol_blocking(DesktopProviderModelsInput {
             provider_id: "custom-provider-1".to_string(),
             provider: provider_fixture(base_url, "apimart"),
             credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),

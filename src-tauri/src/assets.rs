@@ -749,8 +749,7 @@ fn media_ref_path(media_ref: &str) -> Result<Option<PathBuf>, String> {
     Ok(path.exists().then_some(path))
 }
 
-#[tauri::command]
-pub fn store_desktop_image_source(
+pub fn store_desktop_image_source_blocking(
     input: StoreDesktopImageSourceInput,
 ) -> Result<DesktopImageSource, String> {
     store_desktop_media(
@@ -762,7 +761,15 @@ pub fn store_desktop_image_source(
 }
 
 #[tauri::command]
-pub fn store_desktop_asset_media(
+pub async fn store_desktop_image_source(
+    input: StoreDesktopImageSourceInput,
+) -> Result<DesktopImageSource, String> {
+    tauri::async_runtime::spawn_blocking(move || store_desktop_image_source_blocking(input))
+        .await
+        .map_err(|err| format!("Desktop image source storage task failed: {err}"))?
+}
+
+pub fn store_desktop_asset_media_blocking(
     input: StoreDesktopImageSourceInput,
 ) -> Result<DesktopImageSource, String> {
     store_desktop_media(
@@ -774,12 +781,29 @@ pub fn store_desktop_asset_media(
 }
 
 #[tauri::command]
-pub fn store_desktop_asset_media_from_url(
+pub async fn store_desktop_asset_media(
+    input: StoreDesktopImageSourceInput,
+) -> Result<DesktopImageSource, String> {
+    tauri::async_runtime::spawn_blocking(move || store_desktop_asset_media_blocking(input))
+        .await
+        .map_err(|err| format!("Desktop asset storage task failed: {err}"))?
+}
+
+pub fn store_desktop_asset_media_from_url_blocking(
     input: StoreDesktopImageUrlInput,
 ) -> Result<DesktopImageSource, String> {
     let (bytes, mime_type) = read_desktop_image_url(&input.image_url, input.mime_type.as_deref())?;
 
     store_desktop_media(&bytes, &input.file_name, Some(&mime_type), true)
+}
+
+#[tauri::command]
+pub async fn store_desktop_asset_media_from_url(
+    input: StoreDesktopImageUrlInput,
+) -> Result<DesktopImageSource, String> {
+    tauri::async_runtime::spawn_blocking(move || store_desktop_asset_media_from_url_blocking(input))
+        .await
+        .map_err(|err| format!("Desktop asset URL storage task failed: {err}"))?
 }
 
 #[tauri::command]
@@ -973,7 +997,7 @@ mod tests {
     fn stores_generated_asset_media_from_data_url() {
         let _env = EnvGuard::new("data-url");
 
-        let stored = store_desktop_asset_media_from_url(StoreDesktopImageUrlInput {
+        let stored = store_desktop_asset_media_from_url_blocking(StoreDesktopImageUrlInput {
             image_url: tiny_png_data_url().to_string(),
             file_name: "generated.png".to_string(),
             mime_type: None,
@@ -1012,7 +1036,7 @@ mod tests {
         let _env = EnvGuard::new("generic-content-type");
         let (url, handle) = spawn_binary_server("application/octet-stream", tiny_png_bytes());
 
-        let stored = store_desktop_asset_media_from_url(StoreDesktopImageUrlInput {
+        let stored = store_desktop_asset_media_from_url_blocking(StoreDesktopImageUrlInput {
             image_url: url,
             file_name: "generated-from-url.bin".to_string(),
             mime_type: None,
@@ -1054,7 +1078,7 @@ mod tests {
     fn saves_download_from_media_ref() {
         let _env = EnvGuard::new("download-media-ref");
 
-        let stored = store_desktop_asset_media(StoreDesktopImageSourceInput {
+        let stored = store_desktop_asset_media_blocking(StoreDesktopImageSourceInput {
             bytes: tiny_png_bytes(),
             file_name: "asset.png".to_string(),
             mime_type: Some("image/png".to_string()),
@@ -1081,7 +1105,7 @@ mod tests {
     fn rejects_non_image_data_url_asset_media() {
         let _env = EnvGuard::new("reject-non-image");
 
-        let result = store_desktop_asset_media_from_url(StoreDesktopImageUrlInput {
+        let result = store_desktop_asset_media_from_url_blocking(StoreDesktopImageUrlInput {
             image_url: "data:text/plain;base64,aGVsbG8=".to_string(),
             file_name: "generated.txt".to_string(),
             mime_type: None,

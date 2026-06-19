@@ -590,9 +590,19 @@ fn run_reasoning(input: DesktopAiReasonInput) -> DesktopAiReasonResult {
     success(text, "comfly")
 }
 
-#[tauri::command]
-pub fn run_desktop_ai_reason(input: DesktopAiReasonInput) -> Result<DesktopAiReasonResult, String> {
+pub fn run_desktop_ai_reason_blocking(
+    input: DesktopAiReasonInput,
+) -> Result<DesktopAiReasonResult, String> {
     Ok(run_reasoning(input))
+}
+
+#[tauri::command]
+pub async fn run_desktop_ai_reason(
+    input: DesktopAiReasonInput,
+) -> Result<DesktopAiReasonResult, String> {
+    tauri::async_runtime::spawn_blocking(move || run_desktop_ai_reason_blocking(input))
+        .await
+        .map_err(|err| format!("Desktop reasoning task failed: {err}"))?
 }
 
 #[cfg(test)]
@@ -704,7 +714,7 @@ mod tests {
 
     #[test]
     fn mock_reasoning_returns_without_settings() {
-        let result = run_desktop_ai_reason(DesktopAiReasonInput {
+        let result = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
             prompt: Some("prompt".to_string()),
             image_urls: None,
             messages: None,
@@ -745,7 +755,7 @@ mod tests {
             "providerCredentials": {}
         }));
 
-        let result = run_desktop_ai_reason(DesktopAiReasonInput {
+        let result = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
             prompt: Some("Describe this image".to_string()),
             image_urls: Some(vec!["data:image/png;base64,abc".to_string()]),
             messages: None,
@@ -814,7 +824,7 @@ mod tests {
             }
         }));
 
-        let result = run_desktop_ai_reason(DesktopAiReasonInput {
+        let result = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
             prompt: Some("Describe".to_string()),
             image_urls: None,
             messages: None,
@@ -843,7 +853,7 @@ mod tests {
         let _env = EnvGuard::new("missing-config");
         write_settings(json!({}));
 
-        let result = run_desktop_ai_reason(DesktopAiReasonInput {
+        let result = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
             prompt: Some("Describe".to_string()),
             image_urls: None,
             messages: None,

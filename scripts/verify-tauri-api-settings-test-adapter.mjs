@@ -48,7 +48,17 @@ assertNotIncludes(clientSource, "桌面版连接测试还在 P2 迁移中", "des
 assertIncludes(mainSource, "mod api_settings_test;", "Tauri model connection test module registration");
 assertIncludes(mainSource, "api_settings_test::test_desktop_api_settings_connection", "Tauri model connection test command registration");
 
-assertIncludes(rustSource, "test_desktop_api_settings_connection", "Rust model connection test command implementation");
+assertIncludes(
+  rustSource,
+  "pub async fn test_desktop_api_settings_connection",
+  "Rust model connection test command implementation"
+);
+assertIncludes(
+  rustSource,
+  "test_desktop_api_settings_connection_blocking",
+  "Rust model connection test keeps a blocking inner runtime"
+);
+assertIncludes(rustSource, "spawn_blocking", "Rust model connection test must not block the Tauri UI thread");
 assertIncludes(rustSource, "/v1/chat/completions", "Rust chat test endpoint");
 assertIncludes(rustSource, "/v1/models", "Rust image test endpoint");
 assertIncludes(rustSource, "max_tokens", "Rust chat test keeps minimal token budget");

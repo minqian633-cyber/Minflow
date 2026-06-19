@@ -307,11 +307,21 @@ fn test_settings_connection(input: DesktopApiSettingsTestInput) -> DesktopApiSet
     result(false, "unsupported", "Video 模型连接测试暂未实现。")
 }
 
-#[tauri::command]
-pub fn test_desktop_api_settings_connection(
+pub fn test_desktop_api_settings_connection_blocking(
     input: DesktopApiSettingsTestInput,
 ) -> Result<DesktopApiSettingsTestResult, String> {
     Ok(test_settings_connection(input))
+}
+
+#[tauri::command]
+pub async fn test_desktop_api_settings_connection(
+    input: DesktopApiSettingsTestInput,
+) -> Result<DesktopApiSettingsTestResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        test_desktop_api_settings_connection_blocking(input)
+    })
+    .await
+    .map_err(|err| format!("Desktop API settings connection test task failed: {err}"))?
 }
 
 #[cfg(test)]
@@ -437,7 +447,7 @@ mod tests {
             }
         }));
 
-        let result = test_desktop_api_settings_connection(DesktopApiSettingsTestInput {
+        let result = test_desktop_api_settings_connection_blocking(DesktopApiSettingsTestInput {
             tab: "chat".to_string(),
             model_config_id: "chat-gpt-5-4".to_string(),
         })
@@ -482,7 +492,7 @@ mod tests {
             }
         }));
 
-        let result = test_desktop_api_settings_connection(DesktopApiSettingsTestInput {
+        let result = test_desktop_api_settings_connection_blocking(DesktopApiSettingsTestInput {
             tab: "image".to_string(),
             model_config_id: "image-gpt-image-2".to_string(),
         })
@@ -506,7 +516,7 @@ mod tests {
         let _env = EnvGuard::new("missing-config");
         write_settings(json!({}));
 
-        let result = test_desktop_api_settings_connection(DesktopApiSettingsTestInput {
+        let result = test_desktop_api_settings_connection_blocking(DesktopApiSettingsTestInput {
             tab: "chat".to_string(),
             model_config_id: "chat-gpt-5-4".to_string(),
         })
@@ -539,7 +549,7 @@ mod tests {
             }
         }));
 
-        let result = test_desktop_api_settings_connection(DesktopApiSettingsTestInput {
+        let result = test_desktop_api_settings_connection_blocking(DesktopApiSettingsTestInput {
             tab: "video".to_string(),
             model_config_id: "video-custom".to_string(),
         })

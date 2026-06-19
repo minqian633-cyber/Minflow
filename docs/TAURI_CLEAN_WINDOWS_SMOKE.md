@@ -189,13 +189,15 @@ Latest automated observations:
 
 - `verify:tauri-release-launch` opened the final `minflow.exe` with isolated app data.
 - The release window became responsive without a local Next.js server.
-- The launch smoke reported startup timing for comparison. Last observed timing was about 1.9s to window ready and about 2.4s to desktop data ready.
+- The launch smoke reported startup timing for comparison. Last observed timing was about 1.2s to window ready and about 1.2s to desktop data ready.
 - `verify:tauri-workflow-ui-smoke` confirmed the canvas remains pannable while image generation is running.
 - The UI smoke saw the expected font stack: `Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`.
-- `verify:tauri-release-live-smoke` passed with a disposable live provider key, fetched 5 models, generated a `gpt-image-2-2k` image, stored it, and restored the project media reference.
+- `verify:tauri-release-live-smoke` passed with a disposable live provider key, fetched 5 models, generated a `gpt-image-2-2k` image, stored it, restored the project media reference, and continuously sampled the final EXE window responsiveness during live generation.
 - `verify:tauri-codex-app-server-live` passed on the development machine with local Codex CLI available.
 - The full release gate `npm.cmd run verify:tauri-release-gate -- --out release\minflow-tauri-release-gate-live-smoke --build --live --codex-live` passed after rebuilding the final EXE and installer.
 - The latest live release gate generated a `gpt-image-2-2k` image, decoded it as `1254x1254`, stored `766,919` bytes, restored the project media reference, and verified Codex app-server startup.
+- The responsive live release gate `npm.cmd run verify:tauri-release-gate -- --out release\minflow-tauri-release-gate-responsive-live --live` passed with the rebuilt final EXE. It sampled the release window 47 times during real provider generation and observed `0` non-responsive samples.
+- The latest responsive live release gate generated a `gpt-image-2-2k` image, decoded it as `1254x1254`, stored `760,626` bytes, restored the project media reference, and produced `release\minflow-tauri-release-gate-responsive-live.zip`.
 
 ## Live Smoke Environment
 

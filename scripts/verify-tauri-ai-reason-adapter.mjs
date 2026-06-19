@@ -57,7 +57,9 @@ assertNotIncludes(workflowCanvas, "@tauri-apps/api", "WorkflowCanvas must not im
 
 assertIncludes(tauriMain, "mod ai_reason;", "Tauri main registers AI reason module");
 assertIncludes(tauriMain, "ai_reason::run_desktop_ai_reason", "Tauri main registers AI reason command");
-assertIncludes(tauriAiReason, "pub fn run_desktop_ai_reason", "Rust AI reason command implementation");
+assertIncludes(tauriAiReason, "pub async fn run_desktop_ai_reason", "Rust AI reason command implementation");
+assertIncludes(tauriAiReason, "run_desktop_ai_reason_blocking", "Rust AI reason keeps a blocking inner runtime");
+assertIncludes(tauriAiReason, "spawn_blocking", "Rust AI reason command must not block the Tauri UI thread");
 assertIncludes(tauriAiReason, "resolve_settings_runtime_config", "Rust AI reason resolves saved settings");
 assertIncludes(tauriAiReason, "providerCredentials", "Rust AI reason reads provider credentials server-side");
 assertIncludes(tauriAiReason, "reqwest::header::AUTHORIZATION", "Rust AI reason sends auth header server-side");

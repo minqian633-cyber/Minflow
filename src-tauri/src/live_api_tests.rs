@@ -1,15 +1,18 @@
-use crate::ai_image::{run_desktop_ai_image, DesktopAiImageInput};
-use crate::ai_reason::{run_desktop_ai_reason, DesktopAiReasonInput};
+use crate::ai_image::{run_desktop_ai_image_blocking, DesktopAiImageInput};
+use crate::ai_reason::{run_desktop_ai_reason_blocking, DesktopAiReasonInput};
 use crate::api_provider_models::{
-    fetch_desktop_provider_models, test_desktop_provider_connection, DesktopProviderModelsInput,
+    fetch_desktop_provider_models_blocking, test_desktop_provider_connection_blocking,
+    DesktopProviderModelsInput,
 };
 use crate::api_settings::{
     read_desktop_api_settings, write_desktop_api_settings, DesktopApiSettingsWriteInput,
 };
-use crate::api_settings_test::{test_desktop_api_settings_connection, DesktopApiSettingsTestInput};
+use crate::api_settings_test::{
+    test_desktop_api_settings_connection_blocking, DesktopApiSettingsTestInput,
+};
 use crate::assets::{
-    resolve_desktop_media_refs, store_desktop_asset_media_from_url, ResolveDesktopMediaRefsInput,
-    StoreDesktopImageUrlInput,
+    resolve_desktop_media_refs, store_desktop_asset_media_from_url_blocking,
+    ResolveDesktopMediaRefsInput, StoreDesktopImageUrlInput,
 };
 use crate::projects::{
     list_desktop_projects, read_desktop_project, write_desktop_project, CanvasProjectMetaPatch,
@@ -212,7 +215,7 @@ fn generate_and_store_live_image(
                 thread::sleep(Duration::from_secs(6));
             }
 
-            let generated = run_desktop_ai_image(DesktopAiImageInput {
+            let generated = run_desktop_ai_image_blocking(DesktopAiImageInput {
                 prompt: "A clean 1:1 test image for Minflow desktop validation: a simple blue square on a white background, no text.".to_string(),
                 ratio: Some("1:1".to_string()),
                 resolution: Some("2K".to_string()),
@@ -253,7 +256,7 @@ fn generate_and_store_live_image(
         "live desktop image bridge returned an empty image URL"
     );
 
-    let stored = store_desktop_asset_media_from_url(StoreDesktopImageUrlInput {
+    let stored = store_desktop_asset_media_from_url_blocking(StoreDesktopImageUrlInput {
         image_url: first.url.clone(),
         file_name: "live-gpt-image-2k.png".to_string(),
         mime_type: None,
@@ -308,7 +311,7 @@ fn live_gpt_reasoning_bridge_returns_text() {
     let reason_model = live_env("MINFLOW_LIVE_REASON_MODEL");
     let _env = install_live_env("reason");
 
-    let result = run_desktop_ai_reason(DesktopAiReasonInput {
+    let result = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
         prompt: Some(
             "Return one short Chinese sentence confirming Minflow desktop GPT bridge is alive."
                 .to_string(),
@@ -388,7 +391,7 @@ fn live_desktop_main_flow_settings_models_generation_project_restore() {
     let read_settings = read_desktop_api_settings().expect("read live desktop API settings");
     assert_public_settings_redacted(&read_settings.settings, &api_key);
 
-    let models = fetch_desktop_provider_models(DesktopProviderModelsInput {
+    let models = fetch_desktop_provider_models_blocking(DesktopProviderModelsInput {
         provider_id: provider_id.to_string(),
         provider: provider.clone(),
         credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),
@@ -410,7 +413,7 @@ fn live_desktop_main_flow_settings_models_generation_project_restore() {
         models.image_models
     );
 
-    let provider_check = test_desktop_provider_connection(DesktopProviderModelsInput {
+    let provider_check = test_desktop_provider_connection_blocking(DesktopProviderModelsInput {
         provider_id: provider_id.to_string(),
         provider,
         credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),
@@ -422,18 +425,19 @@ fn live_desktop_main_flow_settings_models_generation_project_restore() {
         provider_check.message
     );
 
-    let chat_connection = test_desktop_api_settings_connection(DesktopApiSettingsTestInput {
-        tab: "chat".to_string(),
-        model_config_id: "live-chat".to_string(),
-    })
-    .expect("test live chat model connection from desktop settings");
+    let chat_connection =
+        test_desktop_api_settings_connection_blocking(DesktopApiSettingsTestInput {
+            tab: "chat".to_string(),
+            model_config_id: "live-chat".to_string(),
+        })
+        .expect("test live chat model connection from desktop settings");
     assert!(
         chat_connection.ok,
         "live chat settings connection failed: {}",
         chat_connection.message
     );
 
-    let reason = run_desktop_ai_reason(DesktopAiReasonInput {
+    let reason = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
         prompt: Some(
             "Return one short Chinese sentence for Minflow desktop main-flow validation."
                 .to_string(),

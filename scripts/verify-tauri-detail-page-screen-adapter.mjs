@@ -62,9 +62,15 @@ assertIncludes(tauriMainSource, "mod detail_page;", "Tauri detail page module re
 assertIncludes(tauriMainSource, "detail_page::generate_desktop_detail_page_screen", "Tauri detail page command registration");
 assertIncludes(tauriMainSource, "detail_page::stitch_desktop_long_image", "Tauri long-image stitch command registration");
 assertIncludes(tauriDetailPageSource, "include_str!(\"../../tishici/", "Tauri detail page prompt templates are embedded");
-assertIncludes(tauriDetailPageSource, "run_desktop_ai_image", "Tauri detail page reuses desktop AI image runtime");
+assertIncludes(tauriDetailPageSource, "run_desktop_ai_image_blocking", "Tauri detail page reuses desktop AI image runtime");
+assertIncludes(
+  tauriDetailPageSource,
+  "pub async fn generate_desktop_detail_page_screen",
+  "Tauri detail page command implementation"
+);
+assertIncludes(tauriDetailPageSource, "spawn_blocking", "Tauri detail page commands must not block the Tauri UI thread");
 assertIncludes(tauriDetailPageSource, "provider_id: input.provider_id", "Tauri detail page forwards selected provider");
-assertIncludes(tauriDetailPageSource, "store_desktop_asset_media", "Tauri detail stitch stores output in desktop assets");
+assertIncludes(tauriDetailPageSource, "store_desktop_asset_media_blocking", "Tauri detail stitch stores output in desktop assets");
 assertIncludes(tauriDetailPageSource, "MAX_STITCH_OUTPUT_PIXELS", "Tauri detail stitch output guard");
 assertIncludes(tauriDetailPageSource, "Hard product lock", "Tauri detail page preserves product-lock guidance");
 assertIncludes(tauriDetailPageSource, "MAX_DETAIL_REFERENCE_IMAGES", "Tauri detail page reference guard");

@@ -61,7 +61,9 @@ assertNotIncludes(workflowCanvas, "@tauri-apps/api", "WorkflowCanvas must not im
 assertIncludes(tauriMain, "mod ai_image;", "Tauri main registers AI image module");
 assertIncludes(tauriMain, "mod image_composite;", "Tauri main registers image composite module");
 assertIncludes(tauriMain, "ai_image::run_desktop_ai_image", "Tauri main registers AI image command");
-assertIncludes(tauriAiImage, "pub fn run_desktop_ai_image", "Rust AI image command implementation");
+assertIncludes(tauriAiImage, "pub async fn run_desktop_ai_image", "Rust AI image command implementation");
+assertIncludes(tauriAiImage, "run_desktop_ai_image_blocking", "Rust AI image keeps a blocking inner runtime");
+assertIncludes(tauriAiImage, "spawn_blocking", "Rust AI image command must not block the Tauri UI thread");
 assertIncludes(tauriAiImage, "resolve_settings_runtime_config", "Rust AI image resolves saved settings");
 assertIncludes(tauriAiImage, "providerCredentials", "Rust AI image reads provider credentials server-side");
 assertIncludes(tauriAiImage, "reqwest::header::AUTHORIZATION", "Rust AI image sends auth header server-side");

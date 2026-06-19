@@ -1,15 +1,18 @@
-use crate::ai_image::{run_desktop_ai_image, DesktopAiImageInput};
-use crate::ai_reason::{run_desktop_ai_reason, DesktopAiReasonInput};
+use crate::ai_image::{run_desktop_ai_image_blocking, DesktopAiImageInput};
+use crate::ai_reason::{run_desktop_ai_reason_blocking, DesktopAiReasonInput};
 use crate::api_provider_models::{
-    fetch_desktop_provider_models, test_desktop_provider_connection, DesktopProviderModelsInput,
+    fetch_desktop_provider_models_blocking, test_desktop_provider_connection_blocking,
+    DesktopProviderModelsInput,
 };
 use crate::api_settings::{
     read_desktop_api_settings, write_desktop_api_settings, DesktopApiSettingsWriteInput,
 };
-use crate::api_settings_test::{test_desktop_api_settings_connection, DesktopApiSettingsTestInput};
+use crate::api_settings_test::{
+    test_desktop_api_settings_connection_blocking, DesktopApiSettingsTestInput,
+};
 use crate::assets::{
-    resolve_desktop_media_refs, store_desktop_asset_media_from_url, ResolveDesktopMediaRefsInput,
-    StoreDesktopImageUrlInput,
+    resolve_desktop_media_refs, store_desktop_asset_media_from_url_blocking,
+    ResolveDesktopMediaRefsInput, StoreDesktopImageUrlInput,
 };
 use crate::projects::{
     list_desktop_projects, read_desktop_project, write_desktop_project, CanvasProjectMetaPatch,
@@ -275,7 +278,7 @@ fn generate_and_store_image(
                 thread::sleep(Duration::from_secs(6));
             }
 
-            let result = run_desktop_ai_image(DesktopAiImageInput {
+            let result = run_desktop_ai_image_blocking(DesktopAiImageInput {
                 prompt: "A clean 1:1 test image for Minflow packaged desktop validation: a simple blue square on a white background, no text.".to_string(),
                 ratio: Some("1:1".to_string()),
                 resolution: Some("2K".to_string()),
@@ -320,7 +323,7 @@ fn generate_and_store_image(
         return Err("live desktop image bridge returned an empty image URL".to_string());
     }
 
-    let stored = store_desktop_asset_media_from_url(StoreDesktopImageUrlInput {
+    let stored = store_desktop_asset_media_from_url_blocking(StoreDesktopImageUrlInput {
         image_url: first.url.clone(),
         file_name: "release-smoke-gpt-image-2k.png".to_string(),
         mime_type: None,
@@ -388,7 +391,7 @@ fn run_release_smoke_inner(config: &ReleaseSmokeEnv) -> Result<ReleaseSmokeResul
 
     let provider = provider(provider_id, config);
     let models = retry_network_step("provider model fetch", || {
-        let models = fetch_desktop_provider_models(DesktopProviderModelsInput {
+        let models = fetch_desktop_provider_models_blocking(DesktopProviderModelsInput {
             provider_id: provider_id.to_string(),
             provider: provider.clone(),
             credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),
@@ -414,11 +417,12 @@ fn run_release_smoke_inner(config: &ReleaseSmokeEnv) -> Result<ReleaseSmokeResul
     steps.push("provider-models-fetched".to_string());
 
     retry_network_step("provider connection check", || {
-        let provider_check = test_desktop_provider_connection(DesktopProviderModelsInput {
-            provider_id: provider_id.to_string(),
-            provider: provider.clone(),
-            credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),
-        })?;
+        let provider_check =
+            test_desktop_provider_connection_blocking(DesktopProviderModelsInput {
+                provider_id: provider_id.to_string(),
+                provider: provider.clone(),
+                credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),
+            })?;
         if provider_check.ok {
             Ok(())
         } else {
@@ -428,10 +432,11 @@ fn run_release_smoke_inner(config: &ReleaseSmokeEnv) -> Result<ReleaseSmokeResul
     steps.push("provider-connection-ok".to_string());
 
     retry_network_step("chat settings connection", || {
-        let chat_connection = test_desktop_api_settings_connection(DesktopApiSettingsTestInput {
-            tab: "chat".to_string(),
-            model_config_id: "release-smoke-chat".to_string(),
-        })?;
+        let chat_connection =
+            test_desktop_api_settings_connection_blocking(DesktopApiSettingsTestInput {
+                tab: "chat".to_string(),
+                model_config_id: "release-smoke-chat".to_string(),
+            })?;
         if chat_connection.ok {
             Ok(())
         } else {
@@ -441,7 +446,7 @@ fn run_release_smoke_inner(config: &ReleaseSmokeEnv) -> Result<ReleaseSmokeResul
     steps.push("chat-settings-connection-ok".to_string());
 
     let reason = retry_network_step("desktop reasoning", || {
-        let reason = run_desktop_ai_reason(DesktopAiReasonInput {
+        let reason = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
             prompt: Some(
                 "Return one short Chinese sentence for Minflow packaged desktop validation."
                     .to_string(),
@@ -587,8 +592,7 @@ fn run_release_smoke_inner(config: &ReleaseSmokeEnv) -> Result<ReleaseSmokeResul
     })
 }
 
-#[tauri::command]
-pub fn run_desktop_release_smoke() -> Result<ReleaseSmokeResult, String> {
+pub fn run_desktop_release_smoke_blocking() -> Result<ReleaseSmokeResult, String> {
     if !release_smoke_enabled() {
         return Ok(ReleaseSmokeResult::disabled());
     }
@@ -609,4 +613,11 @@ pub fn run_desktop_release_smoke() -> Result<ReleaseSmokeResult, String> {
     };
     write_output(&config.output_path, &result)?;
     Ok(result)
+}
+
+#[tauri::command]
+pub async fn run_desktop_release_smoke() -> Result<ReleaseSmokeResult, String> {
+    tauri::async_runtime::spawn_blocking(run_desktop_release_smoke_blocking)
+        .await
+        .map_err(|err| format!("Desktop release smoke task failed: {err}"))?
 }

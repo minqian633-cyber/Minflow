@@ -67,8 +67,14 @@ assertIncludes(tauriMainSource, "assets::store_desktop_image_source", "Tauri ass
 assertIncludes(tauriMainSource, "assets::store_desktop_asset_media_from_url", "Tauri asset URL command registration");
 assertIncludes(tauriStorageSource, "ASSETS_DIR_NAME", "Tauri storage asset directory constant");
 assertIncludes(tauriAssetsSource, "MAX_DESKTOP_IMAGE_SOURCE_BYTES", "Tauri asset upload size guard");
-assertIncludes(tauriAssetsSource, "store_desktop_image_source", "Tauri asset store command");
-assertIncludes(tauriAssetsSource, "store_desktop_asset_media_from_url", "Tauri asset URL store command");
+assertIncludes(tauriAssetsSource, "pub async fn store_desktop_image_source", "Tauri asset store command");
+assertIncludes(
+  tauriAssetsSource,
+  "pub async fn store_desktop_asset_media_from_url",
+  "Tauri asset URL store command"
+);
+assertIncludes(tauriAssetsSource, "store_desktop_asset_media_from_url_blocking", "Tauri asset URL keeps a blocking inner runtime");
+assertIncludes(tauriAssetsSource, "spawn_blocking", "Tauri asset commands must not block the Tauri UI thread");
 assertIncludes(tauriAssetsSource, "parse_data_image_url", "Tauri asset URL command decodes data URLs");
 assertIncludes(tauriAssetsSource, "assets/originals", "Tauri asset mediaRef shape");
 assertIncludes(tauriAssetsSource, "fnv1a_64", "Tauri asset stable file name hash");

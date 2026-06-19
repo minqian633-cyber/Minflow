@@ -1,5 +1,5 @@
-use crate::ai_image::{run_desktop_ai_image, DesktopAiImageInput};
-use crate::assets::{store_desktop_asset_media, StoreDesktopImageSourceInput};
+use crate::ai_image::{run_desktop_ai_image_blocking, DesktopAiImageInput};
+use crate::assets::{store_desktop_asset_media_blocking, StoreDesktopImageSourceInput};
 use base64::Engine as _;
 use image::{
     imageops::FilterType, DynamicImage, GenericImage, GenericImageView, ImageBuffer, Rgba,
@@ -331,8 +331,7 @@ fn success(screen_index: u8, image_url: String) -> DesktopDetailPageScreenResult
     }
 }
 
-#[tauri::command]
-pub fn generate_desktop_detail_page_screen(
+pub fn generate_desktop_detail_page_screen_blocking(
     input: DesktopDetailPageScreenInput,
 ) -> Result<DesktopDetailPageScreenResult, String> {
     let reference_images = input
@@ -353,7 +352,7 @@ pub fn generate_desktop_detail_page_screen(
         Ok(prompt) => prompt,
         Err(message) => return Ok(failure(input.screen_index, message)),
     };
-    let image_result = run_desktop_ai_image(DesktopAiImageInput {
+    let image_result = run_desktop_ai_image_blocking(DesktopAiImageInput {
         prompt,
         ratio: Some(normalize_aspect_ratio(input.aspect_ratio.as_ref())),
         resolution: Some(normalize_resolution(input.resolution.as_ref())),
@@ -387,6 +386,17 @@ pub fn generate_desktop_detail_page_screen(
     };
 
     Ok(success(input.screen_index, image.url))
+}
+
+#[tauri::command]
+pub async fn generate_desktop_detail_page_screen(
+    input: DesktopDetailPageScreenInput,
+) -> Result<DesktopDetailPageScreenResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        generate_desktop_detail_page_screen_blocking(input)
+    })
+    .await
+    .map_err(|err| format!("Desktop detail page generation task failed: {err}"))?
 }
 
 fn stitch_failure(message: String) -> DesktopLongImageStitchResult {
@@ -547,15 +557,14 @@ fn stitch_image_bytes(image_urls: &[String]) -> Result<Vec<u8>, String> {
     encode_png(canvas)
 }
 
-#[tauri::command]
-pub fn stitch_desktop_long_image(
+pub fn stitch_desktop_long_image_blocking(
     input: DesktopLongImageStitchInput,
 ) -> Result<DesktopLongImageStitchResult, String> {
     let bytes = match stitch_image_bytes(&input.image_urls) {
         Ok(bytes) => bytes,
         Err(message) => return Ok(stitch_failure(message)),
     };
-    let stored = store_desktop_asset_media(StoreDesktopImageSourceInput {
+    let stored = store_desktop_asset_media_blocking(StoreDesktopImageSourceInput {
         bytes,
         file_name: "detail-long-page.png".to_string(),
         mime_type: Some("image/png".to_string()),
@@ -568,6 +577,15 @@ pub fn stitch_desktop_long_image(
         media_ref: Some(stored.media_ref),
         error: None,
     })
+}
+
+#[tauri::command]
+pub async fn stitch_desktop_long_image(
+    input: DesktopLongImageStitchInput,
+) -> Result<DesktopLongImageStitchResult, String> {
+    tauri::async_runtime::spawn_blocking(move || stitch_desktop_long_image_blocking(input))
+        .await
+        .map_err(|err| format!("Desktop long image stitch task failed: {err}"))?
 }
 
 #[cfg(test)]
@@ -675,7 +693,8 @@ mod tests {
         let mut request = input();
         request.reference_images = Vec::new();
 
-        let result = generate_desktop_detail_page_screen(request).expect("detail screen result");
+        let result =
+            generate_desktop_detail_page_screen_blocking(request).expect("detail screen result");
         assert!(!result.success);
         assert!(result.error.unwrap_or_default().contains("reference image"));
     }
@@ -683,7 +702,7 @@ mod tests {
     #[test]
     fn stitches_data_url_images_to_desktop_asset() {
         let _env = EnvGuard::new("stitch");
-        let result = stitch_desktop_long_image(DesktopLongImageStitchInput {
+        let result = stitch_desktop_long_image_blocking(DesktopLongImageStitchInput {
             image_urls: vec![
                 test_png_data_url(4, 2, [255, 0, 0, 255]),
                 test_png_data_url(2, 2, [0, 0, 255, 255]),
@@ -705,7 +724,7 @@ mod tests {
 
     #[test]
     fn rejects_empty_stitch_input() {
-        let result = stitch_desktop_long_image(DesktopLongImageStitchInput {
+        let result = stitch_desktop_long_image_blocking(DesktopLongImageStitchInput {
             image_urls: Vec::new(),
         })
         .expect("stitch empty result");
@@ -739,7 +758,8 @@ mod tests {
         request.resolution = Some("1K".to_string());
         request.model = Some(model);
 
-        let result = generate_desktop_detail_page_screen(request).expect("live detail page result");
+        let result =
+            generate_desktop_detail_page_screen_blocking(request).expect("live detail page result");
         assert!(result.success, "live generation failed: {:?}", result.error);
         assert!(result.data_url.is_some() || result.url.is_some());
     }

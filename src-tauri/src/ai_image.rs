@@ -1514,9 +1514,19 @@ fn run_image_generation(input: DesktopAiImageInput) -> DesktopAiImageResult {
     }
 }
 
-#[tauri::command]
-pub fn run_desktop_ai_image(input: DesktopAiImageInput) -> Result<DesktopAiImageResult, String> {
+pub fn run_desktop_ai_image_blocking(
+    input: DesktopAiImageInput,
+) -> Result<DesktopAiImageResult, String> {
     Ok(run_image_generation(input))
+}
+
+#[tauri::command]
+pub async fn run_desktop_ai_image(
+    input: DesktopAiImageInput,
+) -> Result<DesktopAiImageResult, String> {
+    tauri::async_runtime::spawn_blocking(move || run_desktop_ai_image_blocking(input))
+        .await
+        .map_err(|err| format!("Desktop image generation task failed: {err}"))?
 }
 
 #[cfg(test)]
@@ -1683,7 +1693,7 @@ mod tests {
             "providerCredentials": {}
         }));
 
-        let result = run_desktop_ai_image(input("gpt-image-2")).expect("image result");
+        let result = run_desktop_ai_image_blocking(input("gpt-image-2")).expect("image result");
         let request = handle.join().expect("join image server");
 
         assert!(result.ok);
@@ -1723,7 +1733,7 @@ mod tests {
             "providerCredentials": {}
         }));
 
-        let result = run_desktop_ai_image(input("gpt-image-2")).expect("image result");
+        let result = run_desktop_ai_image_blocking(input("gpt-image-2")).expect("image result");
         let _request = handle.join().expect("join image server");
 
         assert!(result.ok);
@@ -1752,7 +1762,8 @@ mod tests {
             "providerCredentials": {}
         }));
 
-        let result = run_desktop_ai_image(input("nano banana pro")).expect("chat image result");
+        let result =
+            run_desktop_ai_image_blocking(input("nano banana pro")).expect("chat image result");
         let request = handle.join().expect("join chat image server");
 
         assert!(result.ok);
@@ -1806,7 +1817,7 @@ mod tests {
         request_input.provider_id = Some("custom-image-provider".to_string());
         request_input.model = None;
 
-        let result = run_desktop_ai_image(request_input).expect("provider image result");
+        let result = run_desktop_ai_image_blocking(request_input).expect("provider image result");
         let request = handle.join().expect("join provider image server");
 
         assert!(result.ok);
@@ -1844,7 +1855,7 @@ mod tests {
         let mut request_input = input("gpt-image-2");
         request_input.image_urls = Some(vec!["data:image/png;base64,aW1hZ2U=".to_string()]);
 
-        let result = run_desktop_ai_image(request_input).expect("reference edit result");
+        let result = run_desktop_ai_image_blocking(request_input).expect("reference edit result");
         let request = handle.join().expect("join reference edit server");
 
         assert!(result.ok);
@@ -1886,7 +1897,7 @@ mod tests {
         let mut request_input = input("nano banana pro");
         request_input.image_urls = Some(vec!["https://example.test/reference.png".to_string()]);
 
-        let result = run_desktop_ai_image(request_input).expect("reference chat result");
+        let result = run_desktop_ai_image_blocking(request_input).expect("reference chat result");
         let request = handle.join().expect("join reference chat server");
 
         assert!(result.ok);
@@ -1928,7 +1939,7 @@ mod tests {
         request_input.redraw_process_mode = Some("manual".to_string());
         request_input.lock_unmasked_pixels = Some(false);
 
-        let result = run_desktop_ai_image(request_input).expect("manual redraw result");
+        let result = run_desktop_ai_image_blocking(request_input).expect("manual redraw result");
         let request = handle.join().expect("join manual redraw server");
         let serialized_result = serde_json::to_string(&result).expect("serialize result");
 
@@ -1988,7 +1999,8 @@ mod tests {
         request_input.lock_unmasked_pixels = Some(true);
         request_input.pixel_lock_source_image_url = Some(source_image);
 
-        let result = run_desktop_ai_image(request_input).expect("pixel-locked redraw result");
+        let result =
+            run_desktop_ai_image_blocking(request_input).expect("pixel-locked redraw result");
         let request = handle.join().expect("join pixel-locked redraw server");
         let serialized_result = serde_json::to_string(&result).expect("serialize result");
         let composite_image =
@@ -2038,7 +2050,7 @@ mod tests {
         request_input.lock_unmasked_pixels = Some(false);
         request_input.edit_size = Some("128x112".to_string());
 
-        let result = run_desktop_ai_image(request_input).expect("custom edit size result");
+        let result = run_desktop_ai_image_blocking(request_input).expect("custom edit size result");
         let request = handle.join().expect("join custom edit size server");
 
         assert!(result.ok);
@@ -2056,7 +2068,8 @@ mod tests {
         let _env = EnvGuard::new("missing-config");
         write_settings(json!({}));
 
-        let result = run_desktop_ai_image(input("gpt-image-2")).expect("missing config result");
+        let result =
+            run_desktop_ai_image_blocking(input("gpt-image-2")).expect("missing config result");
 
         assert!(!result.ok);
         assert_eq!(

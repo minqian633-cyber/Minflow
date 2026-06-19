@@ -54,7 +54,9 @@ assertIncludes(cargoToml, "reqwest", "Tauri provider model command needs Rust HT
 
 assertIncludes(rustSource, "SAVED_CREDENTIAL_VALUE", "Rust provider model command preserves saved credential placeholder");
 assertIncludes(rustSource, "resolve_provider_credential", "Rust provider model command resolves credentials server-side");
-assertIncludes(rustSource, "fetch_desktop_provider_models", "Rust provider model command implementation");
+assertIncludes(rustSource, "pub async fn fetch_desktop_provider_models", "Rust provider model command implementation");
+assertIncludes(rustSource, "fetch_desktop_provider_models_blocking", "Rust provider model keeps a blocking inner runtime");
+assertIncludes(rustSource, "spawn_blocking", "Rust provider model command must not block the Tauri UI thread");
 assertIncludes(rustSource, "models_url", "Rust provider model command builds protocol-specific model URLs");
 assertIncludes(rustSource, "classify_upstream_model", "Rust provider model command classifies model categories");
 assertIncludes(rustSource, "VOLCENGINE_DEFAULT_VIDEO_MODELS", "Rust provider model command keeps Volcengine fallback");
