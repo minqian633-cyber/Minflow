@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -13,6 +13,8 @@ const expectedFiles = [
   "minflow.exe",
   expectedInstallerName,
   "TAURI_CLEAN_WINDOWS_SMOKE.md",
+  "CLEAN_WINDOWS_PREFLIGHT.ps1",
+  "RUN_CLEAN_WINDOWS_PREFLIGHT.cmd",
   "README.txt",
   "VERIFY_HASHES.ps1",
   "SHA256SUMS.txt",
@@ -33,7 +35,7 @@ assertNoForbiddenFiles(kitRoot);
 verifySha256Sums(path.join(kitRoot, "SHA256SUMS.txt"));
 
 if (!args.includes("--no-launch")) {
-  runReleaseLaunchSmoke(path.join(kitRoot, "minflow.exe"));
+  runPackagedPortablePreflight();
 }
 
 console.log("Tauri clean Windows acceptance kit verified:");
@@ -41,7 +43,7 @@ console.log(`- kit: ${kitRoot}`);
 console.log(`- files: ${expectedFiles.join(", ")}`);
 console.log("- hashes: passed");
 if (!args.includes("--no-launch")) {
-  console.log("- launch smoke: passed");
+  console.log("- packaged clean-profile portable preflight: passed");
 }
 
 function resolveKitRoot() {
@@ -143,14 +145,36 @@ function walkFiles(root) {
   return files;
 }
 
-function runReleaseLaunchSmoke(exePath) {
-  const result = spawnSync(process.execPath, ["scripts/verify-tauri-release-launch.mjs", "--exe", exePath], {
+function runPackagedPortablePreflight() {
+  const resultDir = path.join(repoRoot, ".codex-runlogs", "tauri-clean-windows-kit-preflight");
+  const resultPath = path.join(resultDir, `result-${Date.now()}.json`);
+  const scriptPath = path.join(kitRoot, "CLEAN_WINDOWS_PREFLIGHT.ps1");
+  mkdirSync(resultDir, { recursive: true });
+
+  const result = spawnSync("powershell.exe", [
+    "-NoProfile",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    scriptPath,
+    "-ResultPath",
+    resultPath,
+  ], {
     cwd: repoRoot,
     env: process.env,
     stdio: "inherit",
   });
 
-  assert(result.status === 0, `Launch smoke failed for acceptance kit exe: ${exePath}`);
+  assert(result.status === 0, `Packaged clean-profile portable preflight failed for: ${kitRoot}`);
+  assertFile(resultPath, 64, "packaged preflight JSON result");
+
+  const preflight = JSON.parse(readFileSync(resultPath, "utf8").replace(/^\uFEFF/, ""));
+  assert(preflight.status === "passed", `Packaged preflight result did not pass: ${preflight.error ?? "unknown error"}`);
+  assert(preflight.hashesVerified === true, "Packaged preflight did not verify acceptance kit hashes.");
+  assert(preflight.isolatedProfile === true, "Packaged preflight did not use an isolated Windows profile.");
+  assert(preflight.pageTitle === "Minflow", `Unexpected packaged preflight page title: ${preflight.pageTitle}`);
+  assert(preflight.responding === true, "Packaged preflight did not observe a responsive Minflow window.");
+  assert(preflight.projectStoreReady === true, "Packaged preflight did not observe the isolated project store.");
 }
 
 function sha256File(filePath) {

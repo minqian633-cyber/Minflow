@@ -43,6 +43,14 @@ npm.cmd run package:tauri-clean-windows
 
 The generated kit is written under `D:\AI\Suju\Minflow\release\minflow-tauri-clean-windows-*` and includes the EXE, installer, SHA256 file, hash verification helper, and this checklist.
 
+The kit also includes a dependency-free clean-profile portable preflight. On the target computer, double-click:
+
+```text
+RUN_CLEAN_WINDOWS_PREFLIGHT.cmd
+```
+
+It verifies all hashes, launches only the copied `minflow.exe` with isolated temporary `APPDATA` / `LOCALAPPDATA`, confirms the embedded Tauri/WebView2 page and responsive window, checks desktop project-store bootstrap, and writes `MINFLOW_CLEAN_WINDOWS_PREFLIGHT_RESULT.json`. It does not read API settings or include keys in the result.
+
 Before copying the kit to another computer, verify the generated kit on the development machine:
 
 ```bash
@@ -211,12 +219,12 @@ git diff --check
 Latest automated observations:
 
 - `npm.cmd run verify:tauri-release-gate -- --out release\minflow-tauri-release-gate-nonlive-current` passed after rebuilding the final EXE and installer. It verified release artifacts, basic EXE/WebView2 launch, workflow UI smoke, packaged a clean Windows kit, verified hashes, and launch-smoked the copied kit.
-- `verify:tauri-release-cdp-launch` still fails in the current Codex session with `ECONNREFUSED` before page automation starts, so paid/network final-EXE UI live smoke remains blocked here.
-- A real-provider non-UI live attempt with the temporary provider was blocked before image generation because this environment could not open TCP 443 to `apihost.cn`; the Rust live main-flow stopped at provider model fetch.
+- `verify:tauri-release-cdp-launch` now passes in the current Codex session and can attach Playwright to the final EXE WebView2 before UI smoke.
+- The complete live release gate reached the temporary provider, fetched the model list, completed real image generation, and restored the persisted desktop media reference.
 - `verify:tauri-release-launch` opened the final `minflow.exe` with isolated app data.
 - `verify:tauri-release-cdp-launch` is the no-API preflight for final-EXE UI automation: it opens `minflow.exe`, waits for WebView2 DevTools, and verifies Playwright can attach to the embedded WebView before any paid/network live smoke is attempted.
 - `verify:tauri-release-launch` currently passes as a basic EXE/WebView2 preflight without requiring a local Next.js server; in the current Codex session, window-title probing may remain unavailable and is treated as diagnostic only.
-- The launch smoke reports startup timing for comparison. The latest basic run observed WebView2 DevTools readiness in about 6.4s; UI/CDP live validation must pass `verify:tauri-release-cdp-launch` before any paid/network final-EXE UI smoke is trusted.
+- The launch smoke reports startup timing for comparison. The latest basic gate observed WebView2 DevTools readiness in about `0.9s`; the copied-kit clean-profile preflight completed in about `3.2s` including hash verification and project-store bootstrap.
 - `verify:tauri-workflow-ui-smoke` confirmed the canvas remains pannable while image generation is running.
 - The UI smoke saw the expected font stack: `Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`.
 - `verify:tauri-release-live-smoke` passed with a disposable live provider key, fetched 5 models, generated a `gpt-image-2-2k` image, stored it, restored the project media reference, and continuously sampled the final EXE window responsiveness during live generation.
@@ -229,11 +237,12 @@ Latest automated observations:
 - The final-EXE UI live smoke exposed the desktop image display bug: `convertFileSrc` can produce an `asset.localhost` URL that WebView2 rejects with `403`, leaving the image node as a visible broken image even though the PNG file and project `mediaRef` were saved correctly.
 - The desktop media display path now keeps `convertFileSrc` as the first choice and falls back to `read_desktop_media_ref` plus a tracked blob URL when the converted asset URL does not actually load. This keeps project JSON mediaRef-based and avoids persisting data URLs.
 - A post-fix final-EXE UI live run completed the real UI flow through image generation, persisted media, EXE restart, and restored image visibility. It observed `60` animation frames during generation, `29` Windows responsiveness samples, `0` non-responsive samples, and `maxConsecutiveNonResponsiveMs=0`. That run failed only during temporary run-directory cleanup because Windows still held a file handle; cleanup is now retry-based and redacts retained settings on cleanup failure.
-- Later final-EXE UI live retries were blocked by provider `openai_error` responses before an image was produced. Treat that as an external live-provider failure, not a canvas display failure; rerun `--ui-live` with a healthy disposable provider key before final release signoff.
+- Provider `openai_error` responses can still occur transiently. The complete release gate needed one text-to-image UI retry and then passed; provider failures remain distinguishable from canvas responsiveness or media-display failures.
 - `verify:tauri-release-api-settings-ui-live-smoke` now covers the final EXE API settings UI path: it opens the real settings panel, verifies the saved provider key is not exposed in the DOM, runs the provider connection test, fetches models from the temporary live provider, applies `gpt-image-2-2k` and `gpt-5.5`, saves settings, restarts the EXE, and verifies the provider settings restore. The 2026-06-19 run found 5 provider models and completed with `0` warnings.
 - The current final-EXE UI live image smoke passed with the temporary `apihost.cn` provider: it generated `gpt-image-2-2k`, observed `69` animation frames during generation, `44` Windows responsiveness samples, `0` non-responsive samples, `maxConsecutiveNonResponsiveMs=0`, confirmed canvas panning during generation, persisted `assets/originals/53d1397996de716e-763907.png`, restarted the EXE, and verified the generated image stayed visible.
+- The latest complete release gate also passed the reference-image UI smoke, API settings UI smoke, and asset/history UI display plus download smoke. The text-to-image UI smoke needed one retry after a provider-side `openai_error`; its second attempt passed without a non-responsive window sample.
 - `verify:tauri-release-reference-ui-live-smoke` extends the final-EXE UI smoke into image-to-image coverage: it writes a synthetic PNG into the isolated desktop asset store, seeds a source image node backed by `asset-media`, connects it to a target image generation node, clicks the real canvas generate button, and requires the target node, not just the reference node, to display a generated image after restart.
-- Current Codex-session blocker: `verify:tauri-release-cdp-launch` cannot attach to the final EXE WebView2 DevTools port (`ECONNREFUSED`) before page automation starts. This blocks trusted final-EXE UI live smoke in this session; it does not prove the reference-image business path failed because the smoke does not reach the canvas or provider call.
+- No current development-machine CDP blocker remains. The outstanding release decision is the clean second-Windows acceptance described below.
 
 ## Live Smoke Environment
 
@@ -269,6 +278,16 @@ Run both launch modes on the target computer if possible:
 | NSIS installer | `Minflow_0.1.0_x64-setup.exe` | Confirms the normal Windows install path works. |
 
 ## Basic Launch Test
+
+### Automated Portable Preflight
+
+1. Extract the complete acceptance ZIP to a normal writable folder.
+2. Double-click `RUN_CLEAN_WINDOWS_PREFLIGHT.cmd`.
+3. Wait for the Minflow window to open and close automatically.
+4. Open `MINFLOW_CLEAN_WINDOWS_PREFLIGHT_RESULT.json` and confirm `status` is `passed`.
+5. Keep that JSON with the test record; it contains startup/runtime diagnostics but no API key.
+
+This automated check proves the copied portable EXE can start from an isolated empty profile without Node.js, npm, a Next.js server, or the source repository. It does not replace the feature tests below or the NSIS installer test.
 
 1. Copy only the two release artifacts to the target computer.
 2. Run `minflow.exe`.
@@ -441,6 +460,9 @@ Windows version:
 WebView2 already installed: yes / no / unknown
 Artifact SHA256 matches this document: yes / no
 Artifact tested: minflow.exe / NSIS installer / both
+Automated portable preflight: passed / failed
+Automated preflight startupMs:
+Automated preflight result attached: yes / no
 
 Basic launch:
 Installer:
@@ -490,6 +512,7 @@ Final EXE generated: passed
 NSIS installer generated: passed
 Live provider smoke on development machine: passed
 Full release gate with build/live/Codex live checks: passed
+Packaged isolated-profile portable preflight on development machine: passed
 Clean Windows target-machine acceptance: pending
 ```
 

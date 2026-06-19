@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, rmSync, statSync } from "node:fs";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -19,12 +19,14 @@ const exePath = path.join(releaseDir, "minflow.exe");
 const installerName = `${tauriConfig.productName}_${packageJson.version}_x64-setup.exe`;
 const installerPath = path.join(releaseDir, "bundle", "nsis", installerName);
 const checklistPath = path.join(repoRoot, "docs", "TAURI_CLEAN_WINDOWS_SMOKE.md");
+const preflightPath = path.join(repoRoot, "scripts", "tauri-clean-windows-preflight.ps1");
 const kitRoot = getOutputPath();
 const zipPath = `${kitRoot}.zip`;
 
 assertFile(exePath, 5 * 1024 * 1024, "Tauri portable exe");
 assertFile(installerPath, 1024 * 1024, "Tauri NSIS installer");
 assertFile(checklistPath, 1024, "clean Windows checklist");
+assertFile(preflightPath, 1024, "clean Windows portable preflight");
 
 if (existsSync(kitRoot) || existsSync(zipPath)) {
   assert(argSet.has("--force"), `Output already exists. Pass --force to replace: ${kitRoot}`);
@@ -39,6 +41,7 @@ const filesToCopy = [
   { from: exePath, to: "minflow.exe" },
   { from: installerPath, to: copiedInstallerName },
   { from: checklistPath, to: "TAURI_CLEAN_WINDOWS_SMOKE.md" },
+  { from: preflightPath, to: "CLEAN_WINDOWS_PREFLIGHT.ps1" },
 ];
 
 for (const file of filesToCopy) {
@@ -47,7 +50,16 @@ for (const file of filesToCopy) {
 
 await writeFile(path.join(kitRoot, "README.txt"), buildReadme(copiedInstallerName), "ascii");
 await writeFile(path.join(kitRoot, "VERIFY_HASHES.ps1"), buildVerifyScript(), "ascii");
-await writeSha256Sums(["minflow.exe", copiedInstallerName, "TAURI_CLEAN_WINDOWS_SMOKE.md", "README.txt", "VERIFY_HASHES.ps1"]);
+await writeFile(path.join(kitRoot, "RUN_CLEAN_WINDOWS_PREFLIGHT.cmd"), buildPreflightCommand(), "ascii");
+await writeSha256Sums([
+  "minflow.exe",
+  copiedInstallerName,
+  "TAURI_CLEAN_WINDOWS_SMOKE.md",
+  "CLEAN_WINDOWS_PREFLIGHT.ps1",
+  "RUN_CLEAN_WINDOWS_PREFLIGHT.cmd",
+  "README.txt",
+  "VERIFY_HASHES.ps1",
+]);
 
 if (!argSet.has("--no-zip")) {
   compressKit(kitRoot, zipPath);
@@ -110,13 +122,33 @@ function compressKit(sourceDir, destinationZip) {
     `Compress-Archive -Path ${quotePowerShellPath(path.join(sourceDir, "*"))} -DestinationPath ${quotePowerShellPath(destinationZip)} -Force`,
   ].join("; ");
 
-  const result = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command], {
-    cwd: repoRoot,
-    stdio: "inherit",
-  });
+  for (let attempt = 1; attempt <= 6; attempt += 1) {
+    rmSync(destinationZip, { force: true });
+    const result = spawnSync(
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+      {
+        cwd: repoRoot,
+        stdio: "inherit",
+      },
+    );
 
-  assert(result.status === 0, `Failed to create zip package: ${destinationZip}`);
-  assertFile(destinationZip, 1024 * 1024, "acceptance kit zip");
+    if (result.status === 0) {
+      assertFile(destinationZip, 1024 * 1024, "acceptance kit zip");
+      return;
+    }
+
+    if (attempt < 6) {
+      console.warn(`Acceptance kit compression failed on attempt ${attempt}/6; retrying after the file lock clears.`);
+      sleepSync(1_500);
+    }
+  }
+
+  throw new Error(`Failed to create zip package after 6 attempts: ${destinationZip}`);
+}
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 function quotePowerShellPath(value) {
@@ -135,15 +167,35 @@ function buildReadme(installerFileName) {
     `- ${installerFileName}: NSIS installer`,
     "- SHA256SUMS.txt: hashes for copied files",
     "- VERIFY_HASHES.ps1: hash verification helper",
+    "- RUN_CLEAN_WINDOWS_PREFLIGHT.cmd: one-click isolated portable launch check",
+    "- CLEAN_WINDOWS_PREFLIGHT.ps1: dependency-free portable launch check",
     "- TAURI_CLEAN_WINDOWS_SMOKE.md: acceptance checklist",
     "",
     "Test order:",
-    "1. Verify hashes with: powershell -ExecutionPolicy Bypass -File .\\VERIFY_HASHES.ps1",
-    "2. Run minflow.exe.",
+    "1. Double-click RUN_CLEAN_WINDOWS_PREFLIGHT.cmd.",
+    "2. Confirm MINFLOW_CLEAN_WINDOWS_PREFLIGHT_RESULT.json says passed.",
     "3. Run the installer and launch installed Minflow.",
-    "4. Follow TAURI_CLEAN_WINDOWS_SMOKE.md exactly.",
+    "4. Follow TAURI_CLEAN_WINDOWS_SMOKE.md for feature acceptance.",
     "",
     "The build is accepted only after launch, project save/restore, API settings, model fetch, image generation, media restore, and canvas interactivity pass on the target computer.",
+    "",
+  ].join("\r\n");
+}
+
+function buildPreflightCommand() {
+  return [
+    "@echo off",
+    "setlocal",
+    'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0CLEAN_WINDOWS_PREFLIGHT.ps1"',
+    'set "EXIT_CODE=%ERRORLEVEL%"',
+    "echo.",
+    'if "%EXIT_CODE%"=="0" (',
+    "  echo Minflow portable preflight passed.",
+    ") else (",
+    "  echo Minflow portable preflight failed. See the JSON result in this folder.",
+    ")",
+    "pause",
+    'exit /b %EXIT_CODE%',
     "",
   ].join("\r\n");
 }
