@@ -942,7 +942,7 @@ function collectPageDiagnostics(page, existing = { warnings: [], errors: [] }) {
       text.includes("403") &&
       (!locationUrl || locationUrl.includes("asset.localhost"))
     ) {
-      existing.warnings.push(`ignored asset fallback 403: ${sanitizeDiagnostic(locationUrl)}`.slice(0, 900));
+      existing.errors.push(`asset protocol 403: ${sanitizeDiagnostic(locationUrl)}`.slice(0, 900));
       return;
     }
     if (message.type() === "error") {
