@@ -65,6 +65,24 @@ if (argSet.has("--ui-live")) {
   });
 }
 
+if (argSet.has("--api-settings-ui-live")) {
+  assert(process.env.MINFLOW_LIVE_API_BASE, "MINFLOW_LIVE_API_BASE is required for --api-settings-ui-live.");
+  assert(process.env.MINFLOW_LIVE_API_KEY, "MINFLOW_LIVE_API_KEY is required for --api-settings-ui-live.");
+  assert(process.env.MINFLOW_LIVE_IMAGE_MODEL, "MINFLOW_LIVE_IMAGE_MODEL is required for --api-settings-ui-live.");
+  assert(process.env.MINFLOW_LIVE_REASON_MODEL, "MINFLOW_LIVE_REASON_MODEL is required for --api-settings-ui-live.");
+  runStep("Run final EXE API settings UI live smoke", npmCommand, [
+    "run",
+    "verify:tauri-release-api-settings-ui-live-smoke",
+  ]);
+} else {
+  steps.push({
+    name: "Run final EXE API settings UI live smoke",
+    status: "skipped",
+    reason:
+      "Pass --api-settings-ui-live with temporary MINFLOW_LIVE_* environment variables to click API settings, fetch models, and test provider connection in the final EXE.",
+  });
+}
+
 if (argSet.has("--codex-live")) {
   runStep("Run Codex app-server live smoke", npmCommand, ["run", "verify:tauri-codex-app-server-live"]);
 } else {
