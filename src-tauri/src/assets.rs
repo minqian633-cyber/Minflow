@@ -465,7 +465,7 @@ fn save_download_media_ref(
     })
 }
 
-fn store_desktop_media(
+pub(crate) fn store_desktop_media(
     bytes: &[u8],
     file_name: &str,
     mime_type: Option<&str>,

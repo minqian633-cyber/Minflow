@@ -6,6 +6,7 @@ mod api_provider_models;
 mod api_settings;
 mod api_settings_test;
 mod assets;
+mod codex_images;
 mod detail_page;
 mod image_composite;
 #[cfg(test)]
@@ -129,6 +130,7 @@ fn main() {
             assets::resolve_desktop_media_refs,
             assets::read_desktop_media_ref,
             assets::save_desktop_media_to_downloads,
+            codex_images::load_desktop_codex_generated_image,
             api_settings::read_desktop_api_settings_status,
             api_settings::read_desktop_api_settings,
             api_settings::write_desktop_api_settings,

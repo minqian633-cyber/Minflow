@@ -17,6 +17,7 @@ import type {
   WorkflowModal,
 } from "../workflow-types";
 import { isFinalCodexCanvasImageEvent } from "./codex-canvas-image-event-helpers";
+import { loadCodexGeneratedImage } from "./codex-generated-image-loader";
 import { buildCodexGeneratedImageCanvasPayload } from "./codex-generated-image-payload-helpers";
 import { findCodexPlaceholderNode, getCodexResultNodePosition } from "./use-codex-image-placeholder-actions";
 
@@ -60,35 +61,6 @@ type UseCodexGeneratedImageInsertActionsOptions = {
   trackAssetObjectUrl: (url: string) => string;
 };
 
-async function loadCodexGeneratedImage(projectId: string, event: CodexSidecarGeneratedImageEvent) {
-  if (!isFinalCodexCanvasImageEvent(event)) {
-    throw new Error("Codex image is not a final Minflow image.");
-  }
-
-  const response = await fetch("/api/codex-sidecar/image", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      projectId,
-      savedPath: event.savedPath ?? null,
-      result: event.result ?? null,
-    }),
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message = typeof payload.error === "string" ? payload.error : "Failed to load Codex image.";
-    throw new Error(message);
-  }
-
-  const dataUrl = typeof payload.dataUrl === "string" ? payload.dataUrl : "";
-  if (!dataUrl.startsWith("data:image/")) throw new Error("Codex image response is not an image.");
-
-  return {
-    dataUrl,
-    fileName: typeof payload.fileName === "string" && payload.fileName.trim() ? payload.fileName.trim() : "codex-generated.png",
-  };
-}
-
 export function useCodexGeneratedImageInsertActions({
   activeCanvasId,
   activeModal,
@@ -126,22 +98,38 @@ export function useCodexGeneratedImageInsertActions({
       });
       const targetProjectId = projectId ?? workflowIdRef.current ?? defaultCanvasId;
       const loadedImage = await loadCodexGeneratedImage(targetProjectId, event);
-      const dimensions: { width?: number; height?: number } = await readImageDimensions(loadedImage.dataUrl).catch(() => ({}));
-      let displayUrl = loadedImage.dataUrl;
+      const sourceImageUrl = loadedImage.imageUrl ?? loadedImage.dataUrl ?? "";
+      if (!sourceImageUrl) throw new Error("Codex image response is missing an image URL.");
+      const dimensions: { width?: number; height?: number } = await readImageDimensions(sourceImageUrl).catch(() => ({}));
+      let displayUrl = sourceImageUrl;
       let artifactId: string | undefined;
       let stableImage: StableWorkflowImageUploadResult | null = null;
 
-      try {
-        const generatedBlob = await fetch(loadedImage.dataUrl).then((response) => response.blob());
-        stableImage = await uploadWorkflowStableImageSource(generatedBlob, loadedImage.fileName);
-        displayUrl = stableImage.imageUrl;
-      } catch {
+      if (loadedImage.imageUrl && loadedImage.mediaRef) {
+        stableImage = {
+          imageUrl: loadedImage.imageUrl,
+          width: dimensions.width,
+          height: dimensions.height,
+          mimeType: loadedImage.mimeType,
+          sizeBytes: loadedImage.sizeBytes,
+          mediaRef: loadedImage.mediaRef,
+          thumbnailUrl: loadedImage.thumbnailUrl ?? loadedImage.imageUrl,
+          thumbnailRef: loadedImage.thumbnailRef ?? loadedImage.mediaRef,
+          previewUrl: loadedImage.previewUrl ?? loadedImage.imageUrl,
+        };
+      } else if (loadedImage.dataUrl) {
         try {
-          const asset = await storeWorkflowImageUrl(loadedImage.dataUrl, loadedImage.fileName, dimensions, "generated");
-          displayUrl = trackAssetObjectUrl(createWorkflowAssetObjectUrl(asset));
-          artifactId = asset.id;
+          const generatedBlob = await fetch(loadedImage.dataUrl).then((response) => response.blob());
+          stableImage = await uploadWorkflowStableImageSource(generatedBlob, loadedImage.fileName);
+          displayUrl = stableImage.imageUrl;
         } catch {
-          displayUrl = loadedImage.dataUrl;
+          try {
+            const asset = await storeWorkflowImageUrl(loadedImage.dataUrl, loadedImage.fileName, dimensions, "generated");
+            displayUrl = trackAssetObjectUrl(createWorkflowAssetObjectUrl(asset));
+            artifactId = asset.id;
+          } catch {
+            displayUrl = loadedImage.dataUrl;
+          }
         }
       }
 
@@ -185,7 +173,7 @@ export function useCodexGeneratedImageInsertActions({
         displayUrl,
         event,
         fileName: loadedImage.fileName,
-        historySourceUrl: loadedImage.dataUrl,
+        historySourceUrl: loadedImage.dataUrl ?? sourceImageUrl,
         node,
         position,
         sourceNode,

@@ -28,6 +28,7 @@ if (
 }
 
 const payloadHelper = readText("src/components/workflow/canvas-operations/codex-generated-image-payload-helpers.ts");
+const imageLoader = readText("src/components/workflow/canvas-operations/codex-generated-image-loader.ts");
 assertIncludes(payloadHelper, "historyMedia: CodexGeneratedImageHistoryMediaFields", "Codex payload exposes history media fields");
 assertIncludes(payloadHelper, "buildCodexGeneratedImageHistoryMediaFields", "Codex payload owns history media mapping");
 assertIncludes(payloadHelper, "historySourceUrl: string", "Codex payload keeps old fallback source URL");
@@ -40,16 +41,24 @@ assertIncludes(payloadHelper, "mimeType: input.stableImage.mimeType", "Codex pay
 assertIncludes(payloadHelper, "sizeBytes: input.stableImage.sizeBytes", "Codex payload carries sizeBytes");
 
 const insertActions = readText("src/components/workflow/canvas-operations/use-codex-generated-image-insert-actions.ts");
-assertIncludes(insertActions, 'fetch("/api/codex-sidecar/image"', "Codex sidecar image fetch remains in place");
+assertIncludes(insertActions, 'import { loadCodexGeneratedImage } from "./codex-generated-image-loader";', "Codex insert action uses image loader facade");
 assertIncludes(insertActions, "historyMedia", "Codex insert action consumes history media fields");
-assertIncludes(insertActions, "historySourceUrl: loadedImage.dataUrl", "Codex insert action passes old fallback data URL");
+assertIncludes(insertActions, "historySourceUrl: loadedImage.dataUrl ?? sourceImageUrl", "Codex insert action passes stable history source fallback");
+assertIncludes(insertActions, "loadedImage.mediaRef", "Codex insert action consumes desktop media refs");
+assertIncludes(insertActions, "loadedImage.imageUrl", "Codex insert action consumes desktop asset URLs");
 assertIncludes(insertActions, "...historyMedia", "Codex history create uses mapped media fields");
 assertIncludes(insertActions, "uploadWorkflowStableImageSource", "Codex insert action keeps stable image upload");
+assertNotIncludes(insertActions, 'fetch("/api/codex-sidecar/image"', "Codex insert action must not call sidecar image route directly");
 assertNotIncludes(insertActions, "url: loadedImage.dataUrl", "Codex history must not directly store data URL");
 assertNotIncludes(insertActions, "thumbnailUrl: loadedImage.dataUrl", "Codex history must not directly store thumbnail data URL");
 assertNotIncludes(insertActions, "previewUrl: loadedImage.dataUrl", "Codex history must not directly store preview data URL");
 assertNotIncludes(insertActions, "storeDesktopAssetMedia", "Codex insert action must not own desktop media storage");
 assertNotIncludes(insertActions, "canUseDesktopAssetStorage", "Codex insert action must not branch on desktop runtime");
+
+assertIncludes(imageLoader, '"load_desktop_codex_generated_image"', "Codex image loader invokes Tauri desktop image bridge");
+assertIncludes(imageLoader, 'fetch("/api/codex-sidecar/image"', "Codex image loader preserves Web route fallback");
+assertIncludes(imageLoader, "convertFileSrc(filePath)", "Codex image loader converts desktop file path to asset URL");
+assertIncludes(imageLoader, "mediaRef", "Codex image loader returns desktop mediaRef");
 
 const workflowCanvas = readText("src/components/workflow/WorkflowCanvas.tsx");
 assertNotIncludes(workflowCanvas, "buildCodexGeneratedImageHistoryMediaFields", "WorkflowCanvas must not own Codex history media mapping");
