@@ -53,6 +53,8 @@ assert(
 assertIncludes(desktopAssetStorageSource, "import(\"@tauri-apps/api/core\")", "desktop asset storage dynamic Tauri import");
 assertIncludes(desktopAssetStorageSource, "convertFileSrc", "desktop asset storage converts file paths");
 assertIncludes(desktopAssetStorageSource, "createDesktopDisplayUrl", "desktop asset storage display URL resolver");
+assertIncludes(desktopAssetStorageSource, "resolveDesktopAssetDisplayUrl", "desktop asset storage shared display URL export");
+assertIncludes(desktopAssetStorageSource, "preferBlobUrl", "desktop asset storage supports warning-free blob-first display URLs");
 assertIncludes(desktopAssetStorageSource, "canLoadImageUrl", "desktop asset storage verifies converted image URLs");
 assertIncludes(desktopAssetStorageSource, "\"read_desktop_media_ref\"", "desktop asset storage blob fallback command");
 assertIncludes(desktopAssetStorageSource, "trackObjectUrl", "desktop asset storage tracks fallback object URLs");

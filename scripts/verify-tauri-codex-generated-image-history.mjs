@@ -46,6 +46,7 @@ assertIncludes(insertActions, "historyMedia", "Codex insert action consumes hist
 assertIncludes(insertActions, "historySourceUrl: loadedImage.dataUrl ?? sourceImageUrl", "Codex insert action passes stable history source fallback");
 assertIncludes(insertActions, "loadedImage.mediaRef", "Codex insert action consumes desktop media refs");
 assertIncludes(insertActions, "loadedImage.imageUrl", "Codex insert action consumes desktop asset URLs");
+assertIncludes(insertActions, "trackObjectUrl: trackAssetObjectUrl", "Codex insert action tracks desktop generated image object URLs");
 assertIncludes(insertActions, "...historyMedia", "Codex history create uses mapped media fields");
 assertIncludes(insertActions, "uploadWorkflowStableImageSource", "Codex insert action keeps stable image upload");
 assertNotIncludes(insertActions, 'fetch("/api/codex-sidecar/image"', "Codex insert action must not call sidecar image route directly");
@@ -57,7 +58,8 @@ assertNotIncludes(insertActions, "canUseDesktopAssetStorage", "Codex insert acti
 
 assertIncludes(imageLoader, '"load_desktop_codex_generated_image"', "Codex image loader invokes Tauri desktop image bridge");
 assertIncludes(imageLoader, 'fetch("/api/codex-sidecar/image"', "Codex image loader preserves Web route fallback");
-assertIncludes(imageLoader, "convertFileSrc(filePath)", "Codex image loader converts desktop file path to asset URL");
+assertIncludes(imageLoader, "resolveDesktopAssetDisplayUrl", "Codex image loader uses shared desktop display URL resolver");
+assertIncludes(imageLoader, "preferBlobUrl: true", "Codex image loader avoids asset protocol 403s for canvas display");
 assertIncludes(imageLoader, "mediaRef", "Codex image loader returns desktop mediaRef");
 
 const workflowCanvas = readText("src/components/workflow/WorkflowCanvas.tsx");

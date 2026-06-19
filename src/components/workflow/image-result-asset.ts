@@ -86,6 +86,7 @@ export async function prepareRemoteImageResultAsset(
     try {
       const storedMedia = await storeDesktopAssetMediaFromUrl(input.imageUrl, input.imageName, undefined, {
         trackObjectUrl: input.trackAssetObjectUrl,
+        preferBlobUrl: true,
       });
 
       return {

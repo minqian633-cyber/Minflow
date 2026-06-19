@@ -97,7 +97,9 @@ export function useCodexGeneratedImageInsertActions({
         placeholderId: event.placeholderId,
       });
       const targetProjectId = projectId ?? workflowIdRef.current ?? defaultCanvasId;
-      const loadedImage = await loadCodexGeneratedImage(targetProjectId, event);
+      const loadedImage = await loadCodexGeneratedImage(targetProjectId, event, {
+        trackObjectUrl: trackAssetObjectUrl,
+      });
       const sourceImageUrl = loadedImage.imageUrl ?? loadedImage.dataUrl ?? "";
       if (!sourceImageUrl) throw new Error("Codex image response is missing an image URL.");
       const dimensions: { width?: number; height?: number } = await readImageDimensions(sourceImageUrl).catch(() => ({}));

@@ -44,7 +44,8 @@ assertIncludes(workflowData, "artifactMediaRefs", "workflow data passes mediaRef
 
 const hydration = readText("src/components/workflow/canvas-persistence/workflow-document-hydration.ts");
 assertIncludes(hydration, "resolveDesktopMediaRefUrls", "hydration uses desktop mediaRef resolver");
-assertIncludes(hydration, "{ trackObjectUrl }", "hydration tracks desktop mediaRef fallback object URLs");
+assertIncludes(hydration, "trackObjectUrl", "hydration tracks desktop mediaRef fallback object URLs");
+assertIncludes(hydration, "preferBlobUrl: true", "hydration avoids asset protocol 403s for restored desktop mediaRefs");
 assertIncludes(hydration, "collectWorkflowArtifactsById", "hydration builds artifact lookup");
 assertIncludes(hydration, "loadDesktopAsset", "hydration prefers desktop mediaRef assets");
 assertIncludes(hydration, "shouldHydrateStoredImageUrl", "hydration detects missing or stripped URLs");

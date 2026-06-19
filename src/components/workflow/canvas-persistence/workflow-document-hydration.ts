@@ -48,7 +48,7 @@ async function resolveWorkflowMediaRefUrls(
   if (refs.length === 0) return new globalThis.Map<string, string>();
 
   try {
-    return await resolveDesktopMediaRefUrls(refs, { trackObjectUrl });
+    return await resolveDesktopMediaRefUrls(refs, { trackObjectUrl, preferBlobUrl: true });
   } catch {
     return new globalThis.Map<string, string>();
   }

@@ -30,6 +30,7 @@ type DesktopDisplayUrlOptions = {
   trackObjectUrl?: (url: string) => string;
   verifyImageLoad?: boolean;
   allowBlobFallback?: boolean;
+  preferBlobUrl?: boolean;
 };
 
 export type DesktopStableImageSourceResult = {
@@ -136,6 +137,11 @@ async function createDesktopDisplayUrl(
   },
   options: DesktopDisplayUrlOptions = {}
 ) {
+  if (input.mediaRef && options.preferBlobUrl && options.allowBlobFallback !== false) {
+    const objectUrl = await readDesktopMediaRefObjectUrl(input.invoke, input.mediaRef, options).catch(() => "");
+    if (objectUrl) return objectUrl;
+  }
+
   const assetUrl = input.filePath ? input.convertFileSrc(input.filePath) : "";
   if (assetUrl && (!shouldVerifyImageLoad(options) || (await canLoadImageUrl(assetUrl)))) {
     return assetUrl;
@@ -147,6 +153,27 @@ async function createDesktopDisplayUrl(
   }
 
   return assetUrl;
+}
+
+export async function resolveDesktopAssetDisplayUrl(
+  input: {
+    filePath?: string;
+    mediaRef?: string;
+  },
+  options: DesktopDisplayUrlOptions = {}
+) {
+  if (!canUseDesktopAssetStorage()) return "";
+
+  const { convertFileSrc, invoke } = await getTauriCore();
+  return createDesktopDisplayUrl(
+    {
+      invoke,
+      convertFileSrc,
+      filePath: input.filePath,
+      mediaRef: input.mediaRef,
+    },
+    options
+  );
 }
 
 export async function resolveDesktopMediaRefUrls(

@@ -379,7 +379,7 @@ async function storeCropImageResult(input: {
         input.blob.type ? input.blob : input.blob.slice(0, input.blob.size, mimeType),
         input.fileName,
         mimeType,
-        { trackObjectUrl: input.trackRuntimeDisplayUrl }
+        { trackObjectUrl: input.trackRuntimeDisplayUrl, preferBlobUrl: true }
       );
 
       return {

@@ -27,6 +27,7 @@ if (packageJson.scripts?.["verify:tauri-crop-assets"] !== "node scripts/verify-t
 const cropExecutor = readText("src/components/workflow/crop/crop-command-executor.ts");
 assertIncludes(cropExecutor, "canUseDesktopAssetStorage", "crop executor desktop runtime guard");
 assertIncludes(cropExecutor, "storeDesktopAssetMedia", "crop executor desktop media store");
+assertIncludes(cropExecutor, "preferBlobUrl: true", "crop executor avoids asset protocol 403s for canvas display");
 assertIncludes(cropExecutor, "storeCropImageResult", "crop executor storage bridge");
 assertIncludes(cropExecutor, "storage: \"asset-media\"", "crop executor returns asset-media storage");
 assertIncludes(cropExecutor, "mediaRef: storedMedia.mediaRef", "crop executor returns mediaRef");

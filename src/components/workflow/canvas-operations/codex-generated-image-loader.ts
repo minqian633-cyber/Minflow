@@ -1,4 +1,5 @@
 import type { CodexSidecarGeneratedImageEvent } from "@/lib/codex-sidecar/codex-events";
+import { resolveDesktopAssetDisplayUrl } from "../desktop-asset-storage";
 import { isFinalCodexCanvasImageEvent } from "./codex-canvas-image-event-helpers";
 
 type TauriCoreApi = typeof import("@tauri-apps/api/core");
@@ -9,6 +10,10 @@ type DesktopCodexGeneratedImagePayload = {
   mediaRef?: string;
   mimeType?: string;
   sizeBytes?: number;
+};
+
+type CodexGeneratedImageLoaderOptions = {
+  trackObjectUrl?: (url: string) => string;
 };
 
 export type LoadedCodexGeneratedImage = {
@@ -42,9 +47,10 @@ function readPayloadNumber(value: unknown) {
 
 async function loadDesktopCodexGeneratedImage(
   projectId: string,
-  event: CodexSidecarGeneratedImageEvent
+  event: CodexSidecarGeneratedImageEvent,
+  options: CodexGeneratedImageLoaderOptions = {}
 ): Promise<LoadedCodexGeneratedImage> {
-  const { convertFileSrc, invoke } = await getTauriCore();
+  const { invoke } = await getTauriCore();
   const payload = await invoke<DesktopCodexGeneratedImagePayload>("load_desktop_codex_generated_image", {
     input: {
       projectId,
@@ -54,10 +60,19 @@ async function loadDesktopCodexGeneratedImage(
   });
 
   const filePath = readPayloadString(payload.filePath);
-  const imageUrl = filePath ? convertFileSrc(filePath) : "";
+  const mediaRef = readPayloadString(payload.mediaRef);
+  const imageUrl = await resolveDesktopAssetDisplayUrl(
+    {
+      filePath,
+      mediaRef,
+    },
+    {
+      trackObjectUrl: options.trackObjectUrl,
+      preferBlobUrl: true,
+    }
+  );
   if (!imageUrl) throw new Error("Codex desktop image response is missing a file path.");
 
-  const mediaRef = readPayloadString(payload.mediaRef);
   return {
     fileName: readPayloadString(payload.fileName) ?? "codex-generated.png",
     imageUrl,
@@ -104,14 +119,15 @@ async function loadWebCodexGeneratedImage(
 // action can remain focused on node placement, history, and selection changes.
 export async function loadCodexGeneratedImage(
   projectId: string,
-  event: CodexSidecarGeneratedImageEvent
+  event: CodexSidecarGeneratedImageEvent,
+  options: CodexGeneratedImageLoaderOptions = {}
 ): Promise<LoadedCodexGeneratedImage> {
   if (!isFinalCodexCanvasImageEvent(event)) {
     throw new Error("Codex image is not a final Minflow image.");
   }
 
   if (canUseDesktopCodexImageBridge()) {
-    return loadDesktopCodexGeneratedImage(projectId, event);
+    return loadDesktopCodexGeneratedImage(projectId, event, options);
   }
 
   return loadWebCodexGeneratedImage(projectId, event);
