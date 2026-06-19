@@ -33,6 +33,8 @@ const LIVE_API_KEY_ENV: &str = "MINFLOW_LIVE_API_KEY";
 const LIVE_IMAGE_MODEL_ENV: &str = "MINFLOW_LIVE_IMAGE_MODEL";
 const LIVE_REASON_MODEL_ENV: &str = "MINFLOW_LIVE_REASON_MODEL";
 const SAVED_CREDENTIAL_VALUE: &str = "__minflow_saved_provider_credential__";
+const NETWORK_RETRY_ATTEMPTS: usize = 3;
+const NETWORK_RETRY_DELAY_SECONDS: u64 = 5;
 
 static RELEASE_SMOKE_RAN: AtomicBool = AtomicBool::new(false);
 
@@ -240,6 +242,28 @@ fn write_output(path: &PathBuf, result: &ReleaseSmokeResult) -> Result<(), Strin
     fs::write(path, payload).map_err(|err| format!("write release smoke output: {err}"))
 }
 
+fn retry_network_step<T, F>(label: &str, mut operation: F) -> Result<T, String>
+where
+    F: FnMut() -> Result<T, String>,
+{
+    let mut last_error = None;
+    for attempt in 0..NETWORK_RETRY_ATTEMPTS {
+        if attempt > 0 {
+            thread::sleep(Duration::from_secs(NETWORK_RETRY_DELAY_SECONDS));
+        }
+
+        match operation() {
+            Ok(value) => return Ok(value),
+            Err(error) => last_error = Some(error),
+        }
+    }
+
+    Err(format!(
+        "{label} failed after {NETWORK_RETRY_ATTEMPTS} attempts: {}",
+        last_error.unwrap_or_else(|| "unknown error".to_string())
+    ))
+}
+
 fn generate_and_store_image(
     provider_id: &str,
     config: &ReleaseSmokeEnv,
@@ -363,14 +387,18 @@ fn run_release_smoke_inner(config: &ReleaseSmokeEnv) -> Result<ReleaseSmokeResul
     steps.push("api-settings-read-redacted".to_string());
 
     let provider = provider(provider_id, config);
-    let models = fetch_desktop_provider_models(DesktopProviderModelsInput {
-        provider_id: provider_id.to_string(),
-        provider: provider.clone(),
-        credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),
+    let models = retry_network_step("provider model fetch", || {
+        let models = fetch_desktop_provider_models(DesktopProviderModelsInput {
+            provider_id: provider_id.to_string(),
+            provider: provider.clone(),
+            credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),
+        })?;
+        if models.ok {
+            Ok(models)
+        } else {
+            Err(models.message)
+        }
     })?;
-    if !models.ok {
-        return Err(format!("provider model fetch failed: {}", models.message));
-    }
     if !models.chat_models.contains(&config.reason_model) {
         return Err(format!(
             "provider model list did not include reasoning model {}",
@@ -385,54 +413,57 @@ fn run_release_smoke_inner(config: &ReleaseSmokeEnv) -> Result<ReleaseSmokeResul
     }
     steps.push("provider-models-fetched".to_string());
 
-    let provider_check = test_desktop_provider_connection(DesktopProviderModelsInput {
-        provider_id: provider_id.to_string(),
-        provider,
-        credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),
+    retry_network_step("provider connection check", || {
+        let provider_check = test_desktop_provider_connection(DesktopProviderModelsInput {
+            provider_id: provider_id.to_string(),
+            provider: provider.clone(),
+            credential: json!({ "apiKey": SAVED_CREDENTIAL_VALUE }),
+        })?;
+        if provider_check.ok {
+            Ok(())
+        } else {
+            Err(provider_check.message)
+        }
     })?;
-    if !provider_check.ok {
-        return Err(format!(
-            "provider connection check failed: {}",
-            provider_check.message
-        ));
-    }
     steps.push("provider-connection-ok".to_string());
 
-    let chat_connection = test_desktop_api_settings_connection(DesktopApiSettingsTestInput {
-        tab: "chat".to_string(),
-        model_config_id: "release-smoke-chat".to_string(),
+    retry_network_step("chat settings connection", || {
+        let chat_connection = test_desktop_api_settings_connection(DesktopApiSettingsTestInput {
+            tab: "chat".to_string(),
+            model_config_id: "release-smoke-chat".to_string(),
+        })?;
+        if chat_connection.ok {
+            Ok(())
+        } else {
+            Err(chat_connection.message)
+        }
     })?;
-    if !chat_connection.ok {
-        return Err(format!(
-            "chat settings connection failed: {}",
-            chat_connection.message
-        ));
-    }
     steps.push("chat-settings-connection-ok".to_string());
 
-    let reason = run_desktop_ai_reason(DesktopAiReasonInput {
-        prompt: Some(
-            "Return one short Chinese sentence for Minflow packaged desktop validation."
-                .to_string(),
-        ),
-        image_urls: None,
-        messages: None,
-        model: Some(config.reason_model.clone()),
-        provider_id: Some(provider_id.to_string()),
-        model_config_id: None,
-        mock: None,
-    })?;
-    if !reason.ok {
-        return Err(format!(
-            "desktop reasoning failed: {}",
-            reason
+    let reason = retry_network_step("desktop reasoning", || {
+        let reason = run_desktop_ai_reason(DesktopAiReasonInput {
+            prompt: Some(
+                "Return one short Chinese sentence for Minflow packaged desktop validation."
+                    .to_string(),
+            ),
+            image_urls: None,
+            messages: None,
+            model: Some(config.reason_model.clone()),
+            provider_id: Some(provider_id.to_string()),
+            model_config_id: None,
+            mock: None,
+        })?;
+        if !reason.ok {
+            return Err(reason
                 .error_message
-                .unwrap_or_else(|| "unknown error".to_string())
-        ));
-    }
-    if reason.text.trim().is_empty() {
-        return Err("desktop reasoning returned empty text".to_string());
-    }
+                .unwrap_or_else(|| "unknown error".to_string()));
+        }
+        if reason.text.trim().is_empty() {
+            return Err("desktop reasoning returned empty text".to_string());
+        }
+
+        Ok(reason)
+    })?;
     steps.push("reasoning-ok".to_string());
 
     let (media_ref, file_path, mime_type, size_bytes, width, height, bytes) =

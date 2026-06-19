@@ -6,6 +6,7 @@ use std::time::Duration;
 
 const SAVED_CREDENTIAL_VALUE: &str = "__minflow_saved_provider_credential__";
 const TEST_TIMEOUT_MS: u64 = 10_000;
+const TEST_CHAT_MAX_TOKENS: u32 = 8;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +62,29 @@ fn normalize_base_url(value: &str) -> String {
 fn build_endpoint(base_url: &str, path: &str) -> String {
     let separator = if path.starts_with('/') { "" } else { "/" };
     format!("{base_url}{separator}{path}")
+}
+
+fn uses_max_completion_tokens(model_id: &str) -> bool {
+    model_id.trim().to_lowercase().starts_with("gpt-5")
+}
+
+fn chat_probe_payload(model_id: &str) -> Value {
+    let mut payload = json!({
+        "model": model_id,
+        "messages": [{ "role": "user", "content": "ping" }],
+    });
+    if let Some(payload) = payload.as_object_mut() {
+        if uses_max_completion_tokens(model_id) {
+            payload.insert(
+                "max_completion_tokens".to_string(),
+                json!(TEST_CHAT_MAX_TOKENS),
+            );
+        } else {
+            payload.insert("max_tokens".to_string(), json!(TEST_CHAT_MAX_TOKENS));
+        }
+    }
+
+    payload
 }
 
 fn default_model_id(tab: &str, model_config_id: &str) -> String {
@@ -188,12 +212,8 @@ fn test_chat_connection(input: &ResolvedModelConfig) -> DesktopApiSettingsTestRe
         )
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(
-            serde_json::to_string(&json!({
-            "model": input.model_id,
-            "messages": [{ "role": "user", "content": "ping" }],
-            "max_tokens": 1
-            }))
-            .unwrap_or_else(|_| "{}".to_string()),
+            serde_json::to_string(&chat_probe_payload(&input.model_id))
+                .unwrap_or_else(|_| "{}".to_string()),
         )
         .send();
 
@@ -431,6 +451,8 @@ mod tests {
             .to_lowercase()
             .contains("authorization: bearer chat-secret"));
         assert!(request.contains("\"model\":\"gpt-5.4\""));
+        assert!(request.contains("\"max_completion_tokens\":8"));
+        assert!(!request.contains("\"max_tokens\""));
         assert!(!serde_json::to_string(&result)
             .expect("serialize result")
             .contains("chat-secret"));

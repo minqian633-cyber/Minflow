@@ -25,6 +25,7 @@ const noStoreHeaders = {
   "Cache-Control": "no-store, max-age=0",
 };
 const TEST_TIMEOUT_MS = 10_000;
+const TEST_CHAT_MAX_TOKENS = 8;
 
 function jsonResult(result: ApiSettingsTestResult, init?: ResponseInit) {
   return NextResponse.json(result, {
@@ -38,6 +39,24 @@ function jsonResult(result: ApiSettingsTestResult, init?: ResponseInit) {
 
 function buildEndpoint(baseUrl: string, path: string) {
   return `${baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+function usesMaxCompletionTokens(modelId: string) {
+  return modelId.trim().toLowerCase().startsWith("gpt-5");
+}
+
+function buildChatProbePayload(input: { modelId: string }) {
+  const payload: Record<string, unknown> = {
+    model: input.modelId,
+    messages: [{ role: "user", content: "ping" }],
+  };
+  if (usesMaxCompletionTokens(input.modelId)) {
+    payload.max_completion_tokens = TEST_CHAT_MAX_TOKENS;
+  } else {
+    payload.max_tokens = TEST_CHAT_MAX_TOKENS;
+  }
+
+  return payload;
 }
 
 function isAbortError(error: unknown) {
@@ -78,11 +97,7 @@ async function testChatConnection(input: { baseUrl: string; apiKey: string; mode
         Authorization: `Bearer ${input.apiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        model: input.modelId,
-        messages: [{ role: "user", content: "ping" }],
-        max_tokens: 1,
-      }),
+      body: JSON.stringify(buildChatProbePayload({ modelId: input.modelId })),
     });
 
     if (response.ok) {

@@ -13,6 +13,7 @@ import { resolveApiSettingsRuntimeConfig, type ApiSettingsRuntimeConfig } from "
 type ComflyJson = Record<string, unknown>;
 const DEFAULT_COMFLY_IMAGE_TIMEOUT_MS = 12 * 60 * 1000;
 const MAX_COMFLY_REFERENCE_IMAGE_BYTES = 8 * 1024 * 1024;
+const REASON_MAX_COMPLETION_TOKENS = 2048;
 
 export class ComflyApiError extends Error {
   status: number;
@@ -162,6 +163,16 @@ function endpoint(path: string, config: ComflyProviderConfig) {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
 
   return `${config.baseUrl}${normalizedPath}`;
+}
+
+function usesMaxCompletionTokens(modelId: string) {
+  return modelId.trim().toLowerCase().startsWith("gpt-5");
+}
+
+function applyReasoningTokenLimit(payload: ComflyJson, modelId: string) {
+  if (usesMaxCompletionTokens(modelId)) {
+    payload.max_completion_tokens = REASON_MAX_COMPLETION_TOKENS;
+  }
 }
 
 async function parseResponse(response: Response) {
@@ -1234,10 +1245,13 @@ export async function runReasoning(input: ReasoningInput) {
       ? input.messages
       : [{ role: "user" as const, content: input.prompt || "" }];
 
-  const payload = await comflyPost("/v1/chat/completions", {
+  const body: ComflyJson = {
     model: runtimeConfig.modelId,
     messages,
-  }, { timeoutMs: input.timeoutMs, runtimeConfig });
+  };
+  applyReasoningTokenLimit(body, runtimeConfig.modelId);
+
+  const payload = await comflyPost("/v1/chat/completions", body, { timeoutMs: input.timeoutMs, runtimeConfig });
 
   const choices = Array.isArray(payload.choices) ? payload.choices : [];
   const firstChoice = choices[0];

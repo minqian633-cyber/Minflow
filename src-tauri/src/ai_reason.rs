@@ -6,6 +6,7 @@ use std::time::Duration;
 use crate::storage;
 
 const REASON_REQUEST_TIMEOUT_MS: u64 = 180_000;
+const REASON_MAX_COMPLETION_TOKENS: u32 = 2048;
 const MAX_REASON_IMAGE_URL_CHARS: usize = 12 * 1024 * 1024;
 const MAX_REASON_IMAGE_URLS_TOTAL_CHARS: usize = 24 * 1024 * 1024;
 
@@ -319,6 +320,23 @@ fn endpoint(base_url: &str, path: &str) -> String {
     format!("{base}{path}")
 }
 
+fn uses_max_completion_tokens(model_id: &str) -> bool {
+    model_id.trim().to_lowercase().starts_with("gpt-5")
+}
+
+fn apply_reasoning_token_limit(payload: &mut Value, model_id: &str) {
+    if !uses_max_completion_tokens(model_id) {
+        return;
+    }
+
+    if let Some(payload) = payload.as_object_mut() {
+        payload.insert(
+            "max_completion_tokens".to_string(),
+            json!(REASON_MAX_COMPLETION_TOKENS),
+        );
+    }
+}
+
 fn success(text: String, source: &str) -> DesktopAiReasonResult {
     DesktopAiReasonResult {
         ok: true,
@@ -491,10 +509,11 @@ fn run_reasoning(input: DesktopAiReasonInput) -> DesktopAiReasonResult {
             )
         }
     };
-    let payload = json!({
+    let mut payload = json!({
         "model": runtime_config.model_id,
         "messages": messages,
     });
+    apply_reasoning_token_limit(&mut payload, &runtime_config.model_id);
     let url = endpoint(&runtime_config.base_url, "/v1/chat/completions");
 
     let response = match client
@@ -745,6 +764,7 @@ mod tests {
             .to_lowercase()
             .contains("authorization: bearer reason-secret"));
         assert!(request.contains("\"model\":\"gpt-5.5\""));
+        assert!(request.contains("\"max_completion_tokens\":2048"));
         assert!(request.contains("\"image_url\""));
         assert!(!serde_json::to_string(&result)
             .expect("serialize result")

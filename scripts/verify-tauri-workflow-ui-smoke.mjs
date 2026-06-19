@@ -603,6 +603,23 @@ async function countAnimationFrames(page, durationMs) {
   }, durationMs);
 }
 
+async function readViewportTransform(page) {
+  return await page.locator(".react-flow__viewport").evaluate((element) => getComputedStyle(element).transform);
+}
+
+async function dragCanvasPane(page, deltaX, deltaY) {
+  const pane = page.locator(".react-flow__pane").first();
+  const paneBox = await pane.boundingBox();
+  assert(paneBox && paneBox.width > 300 && paneBox.height > 300, "Workflow canvas pane should be large enough for pan regression.");
+
+  const startX = paneBox.x + paneBox.width * 0.72;
+  const startY = paneBox.y + paneBox.height * 0.42;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + deltaX, startY + deltaY, { steps: 8 });
+  await page.mouse.up();
+}
+
 async function ensureAgentPanelOpen(page) {
   const panel = page.locator(".mf-agent-panel").first();
   if ((await panel.count()) === 0) {
@@ -690,6 +707,14 @@ try {
 
   const framesDuringGeneration = await countAnimationFrames(page, 300);
   assert(framesDuringGeneration >= 5, `Canvas browser thread should stay responsive during generation, frames=${framesDuringGeneration}.`);
+
+  const transformBeforeGenerationPan = await readViewportTransform(page);
+  await dragCanvasPane(page, -120, -48);
+  const transformAfterGenerationPan = await readViewportTransform(page);
+  assert(
+    transformAfterGenerationPan !== transformBeforeGenerationPan,
+    "Canvas pane should remain pannable while image generation is running."
+  );
 
   await page.locator('.react-flow__node img[src^="data:image/png"]').waitFor({ state: "visible", timeout: 30_000 });
   await page.locator(".mf-node-running-overlay").waitFor({ state: "detached", timeout: 30_000 });
