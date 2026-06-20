@@ -1,7 +1,13 @@
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex as StdMutex, OnceLock,
+};
 use std::time::Duration;
 
 use crate::image_composite::{
@@ -11,6 +17,8 @@ use crate::image_composite::{
 use crate::storage;
 
 const IMAGE_REQUEST_TIMEOUT_MS: u64 = 12 * 60 * 1000;
+const IMAGE_CANCEL_POLL_MS: u64 = 50;
+const MAX_IMAGE_REQUEST_ID_CHARS: usize = 200;
 const MAX_PROMPT_CHARS: usize = 32_000;
 const MAX_TEXT_TO_IMAGE_COUNT: usize = 8;
 const MAX_REFERENCE_IMAGE_URL_CHARS: usize = 18 * 1024 * 1024;
@@ -18,6 +26,106 @@ const MAX_REFERENCE_IMAGE_URLS_TOTAL_CHARS: usize = 36 * 1024 * 1024;
 const MAX_MASK_DATA_URL_CHARS: usize = 8 * 1024 * 1024;
 const MAX_CUSTOM_EDIT_DIMENSION: u32 = 4096;
 const MAX_CUSTOM_EDIT_PIXELS: u32 = 4096 * 4096;
+
+type ActiveImageRequests = HashMap<String, Arc<AtomicBool>>;
+
+static ACTIVE_IMAGE_REQUESTS: OnceLock<StdMutex<ActiveImageRequests>> = OnceLock::new();
+
+#[derive(Clone, Default)]
+struct ImageRequestCancellation {
+    cancelled: Arc<AtomicBool>,
+}
+
+impl ImageRequestCancellation {
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    async fn cancelled(&self) {
+        while !self.is_cancelled() {
+            tokio::time::sleep(Duration::from_millis(IMAGE_CANCEL_POLL_MS)).await;
+        }
+    }
+}
+
+struct ActiveImageRequestGuard {
+    request_id: Option<String>,
+    cancellation: ImageRequestCancellation,
+}
+
+impl Drop for ActiveImageRequestGuard {
+    fn drop(&mut self) {
+        let Some(request_id) = self.request_id.as_deref() else {
+            return;
+        };
+        let Ok(mut requests) = active_image_requests().lock() else {
+            return;
+        };
+        if requests
+            .get(request_id)
+            .is_some_and(|value| Arc::ptr_eq(value, &self.cancellation.cancelled))
+        {
+            requests.remove(request_id);
+        }
+    }
+}
+
+fn active_image_requests() -> &'static StdMutex<ActiveImageRequests> {
+    ACTIVE_IMAGE_REQUESTS.get_or_init(|| StdMutex::new(HashMap::new()))
+}
+
+fn normalize_image_request_id(value: Option<String>) -> Option<String> {
+    value
+        .map(|item| item.trim().to_string())
+        .filter(|item| !item.is_empty() && item.len() <= MAX_IMAGE_REQUEST_ID_CHARS)
+}
+
+fn register_image_request(request_id: Option<String>) -> ActiveImageRequestGuard {
+    let request_id = normalize_image_request_id(request_id);
+    let cancellation = ImageRequestCancellation::default();
+    if let Some(value) = request_id.as_ref() {
+        if let Ok(mut requests) = active_image_requests().lock() {
+            requests.insert(value.clone(), cancellation.cancelled.clone());
+        }
+    }
+    ActiveImageRequestGuard {
+        request_id,
+        cancellation,
+    }
+}
+
+fn cancelled_failure() -> DesktopAiImageResult {
+    failure("Image generation cancelled.")
+}
+
+async fn await_cancellable_request<T, F>(
+    future: F,
+    cancellation: &ImageRequestCancellation,
+    timeout_message: &'static str,
+    failure_message: &'static str,
+) -> Result<T, DesktopAiImageResult>
+where
+    F: Future<Output = Result<T, reqwest::Error>>,
+{
+    if cancellation.is_cancelled() {
+        return Err(cancelled_failure());
+    }
+
+    tokio::select! {
+        result = future => result.map_err(|error| {
+            if error.is_timeout() {
+                failure(timeout_message)
+            } else {
+                failure(failure_message)
+            }
+        }),
+        _ = cancellation.cancelled() => Err(cancelled_failure()),
+    }
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1023,51 +1131,57 @@ fn reference_extension_for_mime(mime_type: &str) -> &'static str {
     }
 }
 
-fn generate_with_images_endpoint(
+async fn generate_with_images_endpoint(
     input: &DesktopAiImageInput,
     config: &RuntimeConfig,
     layout: ImageLayout,
+    cancellation: &ImageRequestCancellation,
 ) -> DesktopAiImageResult {
-    let Some((width, height)) = parse_size_pair(layout.size) else {
-        return failure("Image layout size is invalid.");
-    };
-    let body = json!({
-        "model": config.model_id,
-        "prompt": prompt_with_layout_instruction(&input.prompt, layout),
-        "size": layout.size,
-        "quality": normalize_quality(input.quality.as_ref()),
-        "n": count_for(input),
-        "width": width,
-        "height": height,
-        "image_size_pixels": layout.size,
-        "imageSizePixels": {
+    let mut request_input = input.clone();
+    let mut retried = false;
+    loop {
+        let Some((width, height)) = parse_size_pair(layout.size) else {
+            return failure("Image layout size is invalid.");
+        };
+        let body = json!({
+            "model": config.model_id,
+            "prompt": prompt_with_layout_instruction(&request_input.prompt, layout),
+            "size": layout.size,
+            "quality": normalize_quality(request_input.quality.as_ref()),
+            "n": count_for(&request_input),
             "width": width,
-            "height": height
-        },
-        "aspect_ratio": layout.ratio,
-        "ratio": layout.ratio,
-        "aspectRatio": layout.ratio,
-        "resolution": layout.resolution.to_lowercase(),
-        "resolution_label": layout.resolution,
-        "image_size": layout.resolution,
-        "imageSize": layout.resolution,
-    });
-    let payload = match post_json(config, "/v1/images/generations", body) {
-        Ok(payload) => payload,
-        Err(result) => {
-            if should_retry_with_high_quality(input, config, &result) {
-                let retry_input = with_high_quality(input);
-                return generate_with_images_endpoint(&retry_input, config, layout);
+            "height": height,
+            "image_size_pixels": layout.size,
+            "imageSizePixels": {
+                "width": width,
+                "height": height
+            },
+            "aspect_ratio": layout.ratio,
+            "ratio": layout.ratio,
+            "aspectRatio": layout.ratio,
+            "resolution": layout.resolution.to_lowercase(),
+            "resolution_label": layout.resolution,
+            "image_size": layout.resolution,
+            "imageSize": layout.resolution,
+        });
+        let payload = match post_json(config, "/v1/images/generations", body, cancellation).await {
+            Ok(payload) => payload,
+            Err(result) => {
+                if !retried && should_retry_with_high_quality(&request_input, config, &result) {
+                    request_input = with_high_quality(&request_input);
+                    retried = true;
+                    continue;
+                }
+                return result;
             }
-            return result;
+        };
+        let images = extract_images_payload(&payload);
+        if images.is_empty() {
+            return failure("Image generation provider returned no usable image.");
         }
-    };
-    let images = extract_images_payload(&payload);
-    if images.is_empty() {
-        return failure("Image generation provider returned no usable image.");
-    }
 
-    success(images)
+        return success(images);
+    }
 }
 
 fn parse_data_reference_image(url: &str) -> Result<ReferenceImageFile, DesktopAiImageResult> {
@@ -1104,17 +1218,18 @@ fn parse_data_reference_image(url: &str) -> Result<ReferenceImageFile, DesktopAi
     })
 }
 
-fn download_reference_image(
-    client: &reqwest::blocking::Client,
+async fn download_reference_image(
+    client: &reqwest::Client,
     url: &str,
+    cancellation: &ImageRequestCancellation,
 ) -> Result<ReferenceImageFile, DesktopAiImageResult> {
-    let response = client.get(url).send().map_err(|error| {
-        if error.is_timeout() {
-            failure("Reference image download timed out.")
-        } else {
-            failure("Reference image could not be downloaded.")
-        }
-    })?;
+    let response = await_cancellable_request(
+        client.get(url).send(),
+        cancellation,
+        "Reference image download timed out.",
+        "Reference image could not be downloaded.",
+    )
+    .await?;
     if !response.status().is_success() {
         return Err(failure("Reference image could not be downloaded."));
     }
@@ -1132,10 +1247,14 @@ fn download_reference_image(
         return Err(failure("Reference image URL did not return an image."));
     }
 
-    let bytes = response
-        .bytes()
-        .map_err(|_| failure("Reference image response could not be read."))?
-        .to_vec();
+    let bytes = await_cancellable_request(
+        response.bytes(),
+        cancellation,
+        "Reference image response timed out.",
+        "Reference image response could not be read.",
+    )
+    .await?
+    .to_vec();
 
     Ok(ReferenceImageFile {
         bytes,
@@ -1144,39 +1263,38 @@ fn download_reference_image(
     })
 }
 
-fn reference_image_part(
-    client: &reqwest::blocking::Client,
+async fn reference_image_part(
+    client: &reqwest::Client,
     url: &str,
     index: usize,
-) -> Result<reqwest::blocking::multipart::Part, DesktopAiImageResult> {
+    cancellation: &ImageRequestCancellation,
+) -> Result<reqwest::multipart::Part, DesktopAiImageResult> {
     let image = if url.starts_with("data:image/") {
         parse_data_reference_image(url)?
     } else if url.starts_with("http://") || url.starts_with("https://") {
-        download_reference_image(client, url)?
+        download_reference_image(client, url, cancellation).await?
     } else {
         return Err(failure(
             "Reference image URL must be http, https, or an image data URL.",
         ));
     };
     let filename = format!("reference-{}.{}", index + 1, image.extension);
-    reqwest::blocking::multipart::Part::bytes(image.bytes)
+    reqwest::multipart::Part::bytes(image.bytes)
         .file_name(filename)
         .mime_str(&image.mime_type)
         .map_err(|_| failure("Reference image mime type is invalid."))
 }
 
-fn mask_image_part(
-    mask_data_url: &str,
-) -> Result<reqwest::blocking::multipart::Part, DesktopAiImageResult> {
+fn mask_image_part(mask_data_url: &str) -> Result<reqwest::multipart::Part, DesktopAiImageResult> {
     let image = parse_data_reference_image(mask_data_url)?;
-    reqwest::blocking::multipart::Part::bytes(image.bytes)
+    reqwest::multipart::Part::bytes(image.bytes)
         .file_name("mask.png")
         .mime_str("image/png")
         .map_err(|_| failure("Manual redraw mask mime type is invalid."))
 }
 
-fn http_client() -> Result<reqwest::blocking::Client, DesktopAiImageResult> {
-    reqwest::blocking::Client::builder()
+fn http_client() -> Result<reqwest::Client, DesktopAiImageResult> {
+    reqwest::Client::builder()
         .timeout(Duration::from_millis(IMAGE_REQUEST_TIMEOUT_MS))
         .build()
         .map_err(|_| failure("Desktop network client initialization failed."))
@@ -1203,15 +1321,18 @@ fn create_provider_mask_data_url(
     ))
 }
 
-fn read_image_bytes_from_url(
-    client: &reqwest::blocking::Client,
+async fn read_image_bytes_from_url(
+    client: &reqwest::Client,
     url: &str,
+    cancellation: &ImageRequestCancellation,
 ) -> Result<Vec<u8>, DesktopAiImageResult> {
     if url.starts_with("data:image/") {
         return parse_data_reference_image(url).map(|image| image.bytes);
     }
     if url.starts_with("http://") || url.starts_with("https://") {
-        return download_reference_image(client, url).map(|image| image.bytes);
+        return download_reference_image(client, url, cancellation)
+            .await
+            .map(|image| image.bytes);
     }
 
     Err(failure(
@@ -1263,13 +1384,14 @@ fn apply_metadata_value(image: &mut DesktopGeneratedImage, metadata: Value) {
     image.metadata = Some(existing);
 }
 
-fn apply_pixel_locked_redraw_composite(
+async fn apply_pixel_locked_redraw_composite(
     input: &DesktopAiImageInput,
     image_urls: &[String],
     composite_mask_data_url: &str,
     profile: RedrawCompositeProfile,
     profile_reason: &str,
     mut result: DesktopAiImageResult,
+    cancellation: &ImageRequestCancellation,
 ) -> DesktopAiImageResult {
     if !result.ok {
         return result;
@@ -1284,17 +1406,19 @@ fn apply_pixel_locked_redraw_composite(
         Ok(client) => client,
         Err(result) => return result,
     };
-    let original_bytes = match read_image_bytes_from_url(&client, &source_image_url) {
-        Ok(bytes) => bytes,
-        Err(result) => return result,
-    };
+    let original_bytes =
+        match read_image_bytes_from_url(&client, &source_image_url, cancellation).await {
+            Ok(bytes) => bytes,
+            Err(result) => return result,
+        };
     let mask_bytes = match parse_data_reference_image(composite_mask_data_url) {
         Ok(mask) => mask.bytes,
         Err(result) => return result,
     };
 
     for image in &mut result.images {
-        let edited_bytes = match read_image_bytes_from_url(&client, &image.url) {
+        let edited_bytes = match read_image_bytes_from_url(&client, &image.url, cancellation).await
+        {
             Ok(bytes) => bytes,
             Err(result) => return result,
         };
@@ -1319,33 +1443,37 @@ fn apply_pixel_locked_redraw_composite(
     result
 }
 
-fn post_json(
+async fn post_json(
     config: &RuntimeConfig,
     path: &str,
     body: Value,
+    cancellation: &ImageRequestCancellation,
 ) -> Result<Value, DesktopAiImageResult> {
     let client = http_client()?;
-    let response = client
-        .post(endpoint(&config.base_url, path))
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {}", config.api_key),
-        )
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body.to_string())
-        .send()
-        .map_err(|error| {
-            if error.is_timeout() {
-                failure("Image generation provider request timed out.")
-            } else {
-                failure("Image generation provider request failed.")
-            }
-        })?;
+    let response = await_cancellable_request(
+        client
+            .post(endpoint(&config.base_url, path))
+            .header(
+                reqwest::header::AUTHORIZATION,
+                format!("Bearer {}", config.api_key),
+            )
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_string())
+            .send(),
+        cancellation,
+        "Image generation provider request timed out.",
+        "Image generation provider request failed.",
+    )
+    .await?;
     let status = response.status();
     let is_success = status.is_success();
-    let text = response
-        .text()
-        .map_err(|_| failure("Image generation provider response could not be read."))?;
+    let text = await_cancellable_request(
+        response.text(),
+        cancellation,
+        "Image generation provider response timed out.",
+        "Image generation provider response could not be read.",
+    )
+    .await?;
     let payload: Value = match serde_json::from_str(&text) {
         Ok(payload) => payload,
         Err(_) if !is_success => {
@@ -1364,32 +1492,36 @@ fn post_json(
     Ok(payload)
 }
 
-fn post_multipart(
-    client: &reqwest::blocking::Client,
+async fn post_multipart(
+    client: &reqwest::Client,
     config: &RuntimeConfig,
     path: &str,
-    form: reqwest::blocking::multipart::Form,
+    form: reqwest::multipart::Form,
+    cancellation: &ImageRequestCancellation,
 ) -> Result<Value, DesktopAiImageResult> {
-    let response = client
-        .post(endpoint(&config.base_url, path))
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {}", config.api_key),
-        )
-        .multipart(form)
-        .send()
-        .map_err(|error| {
-            if error.is_timeout() {
-                failure("Image generation provider request timed out.")
-            } else {
-                failure("Image generation provider request failed.")
-            }
-        })?;
+    let response = await_cancellable_request(
+        client
+            .post(endpoint(&config.base_url, path))
+            .header(
+                reqwest::header::AUTHORIZATION,
+                format!("Bearer {}", config.api_key),
+            )
+            .multipart(form)
+            .send(),
+        cancellation,
+        "Image generation provider request timed out.",
+        "Image generation provider request failed.",
+    )
+    .await?;
     let status = response.status();
     let is_success = status.is_success();
-    let text = response
-        .text()
-        .map_err(|_| failure("Image generation provider response could not be read."))?;
+    let text = await_cancellable_request(
+        response.text(),
+        cancellation,
+        "Image generation provider response timed out.",
+        "Image generation provider response could not be read.",
+    )
+    .await?;
     let payload: Value = match serde_json::from_str(&text) {
         Ok(payload) => payload,
         Err(_) if !is_success => {
@@ -1408,140 +1540,150 @@ fn post_multipart(
     Ok(payload)
 }
 
-fn generate_with_edit_endpoint(
+async fn generate_with_edit_endpoint(
     input: &DesktopAiImageInput,
     config: &RuntimeConfig,
     layout: ImageLayout,
     image_urls: &[String],
     mask_data_url: Option<&str>,
     prompt: &str,
+    cancellation: &ImageRequestCancellation,
 ) -> DesktopAiImageResult {
-    let client = match http_client() {
-        Ok(client) => client,
-        Err(result) => return result,
-    };
-    let edit_size = match normalize_custom_edit_size(input) {
-        Ok(Some(size)) => size,
-        Ok(None) => layout.size.to_string(),
-        Err(result) => return result,
-    };
-    let mut form = reqwest::blocking::multipart::Form::new()
-        .text("model", config.model_id.clone())
-        .text("prompt", prompt.trim().to_string())
-        .text("size", edit_size)
-        .text(
-            "quality",
-            normalize_quality(input.quality.as_ref()).to_string(),
-        )
-        .text("n", count_for(input).to_string());
-
-    for (index, image_url) in image_urls.iter().enumerate() {
-        let image_part = match reference_image_part(&client, image_url, index) {
-            Ok(part) => part,
+    let mut request_input = input.clone();
+    let mut retried = false;
+    loop {
+        let client = match http_client() {
+            Ok(client) => client,
             Err(result) => return result,
         };
-        form = form.part("image", image_part);
-    }
-    if let Some(mask_data_url) = mask_data_url {
-        let mask_part = match mask_image_part(mask_data_url) {
-            Ok(part) => part,
+        let edit_size = match normalize_custom_edit_size(&request_input) {
+            Ok(Some(size)) => size,
+            Ok(None) => layout.size.to_string(),
             Err(result) => return result,
         };
-        form = form.part("mask", mask_part);
-    }
+        let mut form = reqwest::multipart::Form::new()
+            .text("model", config.model_id.clone())
+            .text("prompt", prompt.trim().to_string())
+            .text("size", edit_size)
+            .text(
+                "quality",
+                normalize_quality(request_input.quality.as_ref()).to_string(),
+            )
+            .text("n", count_for(&request_input).to_string());
 
-    let payload = match post_multipart(&client, config, "/v1/images/edits", form) {
-        Ok(payload) => payload,
-        Err(result) => {
-            if should_retry_with_high_quality(input, config, &result) {
-                let retry_input = with_high_quality(input);
-                return generate_with_edit_endpoint(
-                    &retry_input,
-                    config,
-                    layout,
-                    image_urls,
-                    mask_data_url,
-                    prompt,
-                );
-            }
-            return result;
+        for (index, image_url) in image_urls.iter().enumerate() {
+            let image_part =
+                match reference_image_part(&client, image_url, index, cancellation).await {
+                    Ok(part) => part,
+                    Err(result) => return result,
+                };
+            form = form.part("image", image_part);
         }
-    };
-    let images = extract_images_payload(&payload);
-    if images.is_empty() {
-        return failure("Image generation provider returned no usable image.");
-    }
+        if let Some(mask_data_url) = mask_data_url {
+            let mask_part = match mask_image_part(mask_data_url) {
+                Ok(part) => part,
+                Err(result) => return result,
+            };
+            form = form.part("mask", mask_part);
+        }
 
-    success(images)
+        let payload =
+            match post_multipart(&client, config, "/v1/images/edits", form, cancellation).await {
+                Ok(payload) => payload,
+                Err(result) => {
+                    if !retried && should_retry_with_high_quality(&request_input, config, &result) {
+                        request_input = with_high_quality(&request_input);
+                        retried = true;
+                        continue;
+                    }
+                    return result;
+                }
+            };
+        let images = extract_images_payload(&payload);
+        if images.is_empty() {
+            return failure("Image generation provider returned no usable image.");
+        }
+
+        return success(images);
+    }
 }
 
-fn generate_with_chat_endpoint(
+async fn generate_with_chat_endpoint(
     input: &DesktopAiImageInput,
     config: &RuntimeConfig,
     layout: ImageLayout,
     image_urls: &[String],
+    cancellation: &ImageRequestCancellation,
 ) -> DesktopAiImageResult {
-    let Some((width, height)) = parse_size_pair(layout.size) else {
-        return failure("Image layout size is invalid.");
-    };
-    let mut content = vec![json!({
-        "type": "text",
-        "text": prompt_with_layout_instruction(&input.prompt, layout),
-    })];
-    for image_url in image_urls {
-        content.push(json!({
-            "type": "image_url",
-            "image_url": {
-                "url": image_url,
-            },
-        }));
-    }
-
-    let body = json!({
-        "model": config.model_id,
-        "messages": [
-            {
-                "role": "user",
-                "content": content
-            }
-        ],
-        "quality": normalize_quality(input.quality.as_ref()),
-        "n": count_for(input),
-        "size": layout.size,
-        "width": width,
-        "height": height,
-        "image_size_pixels": layout.size,
-        "imageSizePixels": {
-            "width": width,
-            "height": height
-        },
-        "aspect_ratio": layout.ratio,
-        "ratio": layout.ratio,
-        "aspectRatio": layout.ratio,
-        "resolution": layout.resolution.to_lowercase(),
-        "resolution_label": layout.resolution,
-        "image_size": layout.resolution,
-        "imageSize": layout.resolution,
-    });
-    let payload = match post_json(config, "/v1/chat/completions", body) {
-        Ok(payload) => payload,
-        Err(result) => {
-            if should_retry_with_high_quality(input, config, &result) {
-                let retry_input = with_high_quality(input);
-                return generate_with_chat_endpoint(&retry_input, config, layout, image_urls);
-            }
-            return result;
+    let mut request_input = input.clone();
+    let mut retried = false;
+    loop {
+        let Some((width, height)) = parse_size_pair(layout.size) else {
+            return failure("Image layout size is invalid.");
+        };
+        let mut content = vec![json!({
+            "type": "text",
+            "text": prompt_with_layout_instruction(&request_input.prompt, layout),
+        })];
+        for image_url in image_urls {
+            content.push(json!({
+                "type": "image_url",
+                "image_url": {
+                    "url": image_url,
+                },
+            }));
         }
-    };
-    let images = extract_chat_images(&payload);
-    if images.is_empty() {
-        return failure("Image generation provider returned no usable image.");
-    }
 
-    success(images)
+        let body = json!({
+            "model": config.model_id,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": content
+                }
+            ],
+            "quality": normalize_quality(request_input.quality.as_ref()),
+            "n": count_for(&request_input),
+            "size": layout.size,
+            "width": width,
+            "height": height,
+            "image_size_pixels": layout.size,
+            "imageSizePixels": {
+                "width": width,
+                "height": height
+            },
+            "aspect_ratio": layout.ratio,
+            "ratio": layout.ratio,
+            "aspectRatio": layout.ratio,
+            "resolution": layout.resolution.to_lowercase(),
+            "resolution_label": layout.resolution,
+            "image_size": layout.resolution,
+            "imageSize": layout.resolution,
+        });
+        let payload = match post_json(config, "/v1/chat/completions", body, cancellation).await {
+            Ok(payload) => payload,
+            Err(result) => {
+                if !retried && should_retry_with_high_quality(&request_input, config, &result) {
+                    request_input = with_high_quality(&request_input);
+                    retried = true;
+                    continue;
+                }
+                return result;
+            }
+        };
+        let images = extract_chat_images(&payload);
+        if images.is_empty() {
+            return failure("Image generation provider returned no usable image.");
+        }
+
+        return success(images);
+    }
 }
 
-fn run_image_generation(input: DesktopAiImageInput) -> DesktopAiImageResult {
+async fn run_image_generation(
+    input: DesktopAiImageInput,
+    cancellation: &ImageRequestCancellation,
+) -> DesktopAiImageResult {
     if input.prompt.trim().is_empty() {
         return failure("Prompt is required.");
     }
@@ -1593,7 +1735,9 @@ fn run_image_generation(input: DesktopAiImageInput) -> DesktopAiImageResult {
                 &image_urls,
                 Some(&provider_mask_data_url),
                 &prompt,
-            );
+                cancellation,
+            )
+            .await;
 
             return apply_pixel_locked_redraw_composite(
                 &input,
@@ -1602,17 +1746,23 @@ fn run_image_generation(input: DesktopAiImageInput) -> DesktopAiImageResult {
                 profile,
                 profile_reason,
                 result,
-            );
+                cancellation,
+            )
+            .await;
         }
 
-        return with_manual_redraw_metadata(generate_with_edit_endpoint(
-            &input,
-            &config,
-            layout,
-            &image_urls,
-            Some(mask_data_url),
-            &prompt,
-        ));
+        return with_manual_redraw_metadata(
+            generate_with_edit_endpoint(
+                &input,
+                &config,
+                layout,
+                &image_urls,
+                Some(mask_data_url),
+                &prompt,
+                cancellation,
+            )
+            .await,
+        );
     }
 
     if !image_urls.is_empty() {
@@ -1629,32 +1779,57 @@ fn run_image_generation(input: DesktopAiImageInput) -> DesktopAiImageResult {
                 &image_urls,
                 None,
                 &input.prompt,
-            );
+                cancellation,
+            )
+            .await;
         }
 
-        return generate_with_chat_endpoint(&input, &config, layout, &image_urls);
+        return generate_with_chat_endpoint(&input, &config, layout, &image_urls, cancellation)
+            .await;
     }
 
     if should_use_chat_image_payload(&config) {
-        generate_with_chat_endpoint(&input, &config, layout, &[])
+        generate_with_chat_endpoint(&input, &config, layout, &[], cancellation).await
     } else {
-        generate_with_images_endpoint(&input, &config, layout)
+        generate_with_images_endpoint(&input, &config, layout, cancellation).await
     }
 }
 
 pub fn run_desktop_ai_image_blocking(
     input: DesktopAiImageInput,
 ) -> Result<DesktopAiImageResult, String> {
-    Ok(run_image_generation(input))
+    Ok(tauri::async_runtime::block_on(run_image_generation(
+        input,
+        &ImageRequestCancellation::default(),
+    )))
 }
 
 #[tauri::command]
 pub async fn run_desktop_ai_image(
     input: DesktopAiImageInput,
+    request_id: Option<String>,
 ) -> Result<DesktopAiImageResult, String> {
-    tauri::async_runtime::spawn_blocking(move || run_desktop_ai_image_blocking(input))
-        .await
-        .map_err(|err| format!("Desktop image generation task failed: {err}"))?
+    let guard = register_image_request(request_id);
+    Ok(run_image_generation(input, &guard.cancellation).await)
+}
+
+#[tauri::command]
+pub fn cancel_desktop_ai_image(request_id: String) -> bool {
+    let request_id = request_id.trim();
+    if request_id.is_empty() || request_id.len() > MAX_IMAGE_REQUEST_ID_CHARS {
+        return false;
+    }
+    let Ok(requests) = active_image_requests().lock() else {
+        return false;
+    };
+    let Some(cancellation) = requests.get(request_id) else {
+        return false;
+    };
+    ImageRequestCancellation {
+        cancelled: cancellation.clone(),
+    }
+    .cancel();
+    true
 }
 
 #[cfg(test)]
@@ -1664,10 +1839,11 @@ mod tests {
     use std::ffi::OsString;
     use std::fs;
     use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
     use std::path::PathBuf;
-    use std::sync::Mutex;
+    use std::sync::{mpsc, Mutex};
     use std::thread;
+    use std::time::Instant;
 
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -1743,15 +1919,43 @@ mod tests {
         storage::write_json_file(&path, &value).expect("write settings");
     }
 
+    fn read_http_request(stream: &mut TcpStream) -> String {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("set test request read timeout");
+        let mut request = Vec::new();
+        let mut buffer = [0; 8192];
+        loop {
+            let size = stream.read(&mut buffer).expect("read test request");
+            if size == 0 {
+                break;
+            }
+            request.extend_from_slice(&buffer[..size]);
+            let Some(header_end) = request.windows(4).position(|value| value == b"\r\n\r\n") else {
+                continue;
+            };
+            let headers = String::from_utf8_lossy(&request[..header_end]);
+            let content_length = headers.lines().find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                if !name.trim().eq_ignore_ascii_case("content-length") {
+                    return None;
+                }
+                value.trim().parse::<usize>().ok()
+            });
+            if content_length.is_none_or(|length| request.len() >= header_end + 4 + length) {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&request).to_string()
+    }
+
     fn spawn_server(status: u16, body: impl Into<String>) -> (String, thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind local test server");
         let address = listener.local_addr().expect("local test server address");
         let body = body.into();
         let handle = thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept test request");
-            let mut buffer = [0; 32768];
-            let size = stream.read(&mut buffer).expect("read test request");
-            let request = String::from_utf8_lossy(&buffer[..size]).to_string();
+            let request = read_http_request(&mut stream);
             let response = format!(
                 "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(),
@@ -1774,9 +1978,7 @@ mod tests {
             let mut requests = Vec::new();
             for (status, body) in responses {
                 let (mut stream, _) = listener.accept().expect("accept test request");
-                let mut buffer = [0; 32768];
-                let size = stream.read(&mut buffer).expect("read test request");
-                requests.push(String::from_utf8_lossy(&buffer[..size]).to_string());
+                requests.push(read_http_request(&mut stream));
                 let response = format!(
                     "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     body.len(),
@@ -1789,6 +1991,21 @@ mod tests {
             requests
         });
         (format!("http://{address}"), handle)
+    }
+
+    fn spawn_hanging_server() -> (String, mpsc::Receiver<()>, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind hanging test server");
+        let address = listener.local_addr().expect("hanging test server address");
+        let (accepted_tx, accepted_rx) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept hanging test request");
+            let _ = read_http_request(&mut stream);
+            accepted_tx
+                .send(())
+                .expect("signal hanging request accepted");
+            thread::sleep(Duration::from_secs(2));
+        });
+        (format!("http://{address}"), accepted_rx, handle)
     }
 
     fn png_data_url(width: u32, height: u32, mut pixel: impl FnMut(u32, u32) -> [u8; 4]) -> String {
@@ -1838,6 +2055,60 @@ mod tests {
         ] {
             assert_eq!(size_for(ratio, "2K", false), expected_size);
         }
+    }
+
+    #[test]
+    fn cancels_in_flight_desktop_provider_request() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("cancel-in-flight");
+        let (base_url, accepted_rx, server_handle) = spawn_hanging_server();
+        write_settings(json!({
+            "global": {
+                "baseUrl": base_url,
+                "apiKey": "cancel-in-flight-secret"
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [],
+            "providerCredentials": {}
+        }));
+
+        let request_id = "cancel-in-flight-request".to_string();
+        let request_id_for_task = request_id.clone();
+        let request_id_for_cancel = request_id.clone();
+        let (result, cancel_elapsed) = tauri::async_runtime::block_on(async move {
+            let task = tauri::async_runtime::spawn(run_desktop_ai_image(
+                input("gpt-image-2"),
+                Some(request_id_for_task),
+            ));
+            tauri::async_runtime::spawn_blocking(move || {
+                accepted_rx
+                    .recv_timeout(Duration::from_secs(3))
+                    .expect("provider should receive cancellable request");
+            })
+            .await
+            .expect("join provider accept wait");
+
+            let cancel_started = Instant::now();
+            assert!(cancel_desktop_ai_image(request_id_for_cancel));
+            let result = task
+                .await
+                .expect("join cancellable image command")
+                .expect("cancellable image command result");
+            (result, cancel_started.elapsed())
+        });
+
+        assert!(!result.ok);
+        assert_eq!(result.error.as_deref(), Some("Image generation cancelled."));
+        assert!(
+            cancel_elapsed < Duration::from_secs(1),
+            "cancelled request should stop promptly, got {cancel_elapsed:?}"
+        );
+        assert!(!cancel_desktop_ai_image(request_id));
+        server_handle.join().expect("join hanging test server");
     }
 
     #[test]

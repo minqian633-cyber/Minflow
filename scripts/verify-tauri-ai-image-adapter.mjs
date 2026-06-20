@@ -49,6 +49,9 @@ assertIncludes(aiImageClient, "\"__TAURI_INTERNALS__\" in window", "desktop AI i
 assertIncludes(aiImageClient, "import(\"@tauri-apps/api/core\")", "desktop AI image dynamic Tauri import");
 assertNotIncludes(aiImageClient, "import { invoke", "desktop AI image should not use top-level Tauri imports");
 assertIncludes(aiImageClient, "\"run_desktop_ai_image\"", "desktop AI image command invocation");
+assertIncludes(aiImageClient, "createDesktopImageRequestId", "desktop AI image request id creation");
+assertIncludes(aiImageClient, "\"cancel_desktop_ai_image\"", "desktop AI image cancellation command invocation");
+assertIncludes(aiImageClient, "requestId", "desktop AI image request id transport");
 assertIncludes(aiImageClient, "IMAGE_GENERATION_CANCELLED", "desktop AI image bridge should map aborts to the workflow cancellation sentinel");
 assertIncludes(aiImageClient, "Promise.race", "desktop AI image bridge should not keep the workflow waiting after abort");
 assertIncludes(aiImageClient, "addEventListener(\"abort\"", "desktop AI image bridge should listen for workflow aborts");
@@ -65,9 +68,12 @@ assertNotIncludes(workflowCanvas, "@tauri-apps/api", "WorkflowCanvas must not im
 assertIncludes(tauriMain, "mod ai_image;", "Tauri main registers AI image module");
 assertIncludes(tauriMain, "mod image_composite;", "Tauri main registers image composite module");
 assertIncludes(tauriMain, "ai_image::run_desktop_ai_image", "Tauri main registers AI image command");
+assertIncludes(tauriMain, "ai_image::cancel_desktop_ai_image", "Tauri main registers AI image cancellation command");
 assertIncludes(tauriAiImage, "pub async fn run_desktop_ai_image", "Rust AI image command implementation");
-assertIncludes(tauriAiImage, "run_desktop_ai_image_blocking", "Rust AI image keeps a blocking inner runtime");
-assertIncludes(tauriAiImage, "spawn_blocking", "Rust AI image command must not block the Tauri UI thread");
+assertIncludes(tauriAiImage, "pub fn cancel_desktop_ai_image", "Rust AI image cancellation command implementation");
+assertIncludes(tauriAiImage, "await_cancellable_request", "Rust AI image network requests are cancellable");
+assertIncludes(tauriAiImage, "tokio::select!", "Rust AI image races provider I/O with cancellation");
+assertNotIncludes(tauriAiImage, "reqwest::blocking", "Rust AI image should not use non-cancellable blocking reqwest");
 assertIncludes(tauriAiImage, "resolve_settings_runtime_config", "Rust AI image resolves saved settings");
 assertIncludes(tauriAiImage, "providerCredentials", "Rust AI image reads provider credentials server-side");
 assertIncludes(tauriAiImage, "reqwest::header::AUTHORIZATION", "Rust AI image sends auth header server-side");

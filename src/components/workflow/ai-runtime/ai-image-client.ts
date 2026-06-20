@@ -32,23 +32,34 @@ function createDesktopAbortError() {
   return error;
 }
 
+function createDesktopImageRequestId() {
+  const randomId = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
+  return `image-${Date.now()}-${randomId}`;
+}
+
 function throwIfAborted(signal: AbortSignal | undefined) {
   if (signal?.aborted) {
     throw createDesktopAbortError();
   }
 }
 
-async function raceDesktopInvokeWithAbort<T>(invokePromise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+async function raceDesktopInvokeWithAbort<T>(
+  invokePromise: Promise<T>,
+  signal: AbortSignal | undefined,
+  cancelDesktopRequest: () => Promise<unknown>
+): Promise<T> {
   if (!signal) return invokePromise;
 
   let cleanup = () => {};
   const abortPromise = new Promise<never>((_, reject) => {
     if (signal.aborted) {
+      void cancelDesktopRequest().catch(() => undefined);
       reject(createDesktopAbortError());
       return;
     }
 
     const handleAbort = () => {
+      void cancelDesktopRequest().catch(() => undefined);
       reject(createDesktopAbortError());
     };
     signal.addEventListener("abort", handleAbort, { once: true });
@@ -90,8 +101,14 @@ export async function requestAiImageForWorkflow(
     throwIfAborted(options?.signal);
     const invoke = await getTauriInvoke();
     throwIfAborted(options?.signal);
-    const invokePromise = invoke<DesktopImagePayload>("run_desktop_ai_image", { input: request });
-    const payload = await raceDesktopInvokeWithAbort(invokePromise, options?.signal);
+    const requestId = createDesktopImageRequestId();
+    const invokePromise = invoke<DesktopImagePayload>("run_desktop_ai_image", {
+      input: request,
+      requestId,
+    });
+    const payload = await raceDesktopInvokeWithAbort(invokePromise, options?.signal, () =>
+      invoke<boolean>("cancel_desktop_ai_image", { requestId })
+    );
     return normalizeDesktopPayload(payload);
   }
 

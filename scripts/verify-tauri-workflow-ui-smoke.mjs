@@ -172,6 +172,7 @@ const bridgeState = {
   imageRequests: [] as JsonRecord[],
   reasonInputs: [] as JsonRecord[],
   activeImageRequests: 0,
+  cancelledImageRequestIds: [] as string[],
   failNextImageRequest: false,
   nextImageDelayMs: 0,
   storeUrlCalls: 0,
@@ -188,6 +189,8 @@ const bridgeState = {
   codexChat: null as JsonRecord | null,
   codexChatWrites: [] as JsonRecord[],
 };
+
+const activeImageRequestCancellers = new Map<string, () => void>();
 
 function getNowIso() {
   return new Date().toISOString();
@@ -214,6 +217,12 @@ function readInput(args: unknown): JsonRecord {
   if (!args || typeof args !== "object") return {};
   const input = (args as JsonRecord).input;
   return input && typeof input === "object" && !Array.isArray(input) ? (input as JsonRecord) : {};
+}
+
+function readRequestId(args: unknown) {
+  if (!args || typeof args !== "object") return "";
+  const value = (args as JsonRecord).requestId;
+  return typeof value === "string" ? value.trim() : "";
 }
 
 function getReasoningMessagesText(input: JsonRecord) {
@@ -546,12 +555,27 @@ export async function invoke(command: string, args?: unknown) {
 
   if (command === "run_desktop_ai_image") {
     const input = readInput(args);
+    const requestId = readRequestId(args);
     bridgeState.imageRequests.push(clone(input));
     bridgeState.activeImageRequests += 1;
     const delayMs = bridgeState.nextImageDelayMs || 900;
     bridgeState.nextImageDelayMs = 0;
     try {
-      await new Promise((resolve) => window.setTimeout(resolve, delayMs));
+      const outcome = await new Promise<"completed" | "cancelled">((resolve) => {
+        const timeoutId = window.setTimeout(() => resolve("completed"), delayMs);
+        if (requestId) {
+          activeImageRequestCancellers.set(requestId, () => {
+            window.clearTimeout(timeoutId);
+            resolve("cancelled");
+          });
+        }
+      });
+      if (outcome === "cancelled") {
+        return {
+          ok: false,
+          error: "Image generation cancelled.",
+        };
+      }
       if (bridgeState.failNextImageRequest) {
         bridgeState.failNextImageRequest = false;
         return {
@@ -569,8 +593,18 @@ export async function invoke(command: string, args?: unknown) {
         ],
       };
     } finally {
+      if (requestId) activeImageRequestCancellers.delete(requestId);
       bridgeState.activeImageRequests = Math.max(0, bridgeState.activeImageRequests - 1);
     }
+  }
+
+  if (command === "cancel_desktop_ai_image") {
+    const requestId = readRequestId(args);
+    if (!requestId) return false;
+    bridgeState.cancelledImageRequestIds.push(requestId);
+    const cancelRequest = activeImageRequestCancellers.get(requestId);
+    cancelRequest?.();
+    return Boolean(cancelRequest);
   }
 
   if (command === "store_desktop_asset_media_from_url") {
@@ -933,6 +967,8 @@ try {
 
   const cancelledState = await readProbeState(page);
   assert(cancelledState.imageRequests.length === expectedCancelledRequestCount, "Cancelled generation should still issue exactly one desktop bridge request.");
+  assert(cancelledState.cancelledImageRequestIds.length === 1, "Cancelled generation should call the desktop cancellation command exactly once.");
+  assert(Boolean(cancelledState.cancelledImageRequestIds[0]), "Cancelled generation should send a non-empty desktop request id.");
   assert(cancelledState.storeUrlCalls === 1, "Cancelled generation should not store a generated image.");
   assert(cancelledState.storeBytesCalls === 0, "Cancelled generation should not use the old desktop IPC byte path.");
 
@@ -1029,6 +1065,7 @@ try {
       `  framesDuringFailure=${framesDuringFailure}`,
       `  framesDuringAgentGeneration=${framesDuringAgentGeneration}`,
       `  cancelUnlockMs=${cancelUnlockMs}`,
+      `  backendCancelRequests=${agentState.cancelledImageRequestIds.length}`,
       `  reasoningCalls=${agentState.reasonInputs.length}`,
       `  imageRequests=${agentState.imageRequests.length}`,
       `  mediaRefFallbackReads=${agentState.readMediaRefCalls}`,
