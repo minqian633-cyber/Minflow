@@ -131,7 +131,7 @@ export function useCodexApiImageGenerationRunner({
         const requestModelConfigId = providerId ? undefined : getImageModelConfigId(modelName);
         const aspectRatio = getCodexApiImageAspectRatio(settings.aspectRatio);
         const resolution = settings.resolution ?? "1k";
-        const quality = settings.quality ?? "medium";
+        const quality = settings.quality ?? "high";
         const multiplier = getCodexApiImageMultiplier(request.count, settings.multiplier ?? "1x");
         const imageAttachments = (request.attachments ?? []).filter((attachment) => attachment.type === "image");
         const selectedAttachments =

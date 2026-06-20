@@ -13,8 +13,8 @@ body {
   margin: 0;
 }
 
-button,
-textarea {
+.app-shell button,
+.app-shell textarea {
   font: inherit;
 }
 

@@ -19,7 +19,7 @@ const MAX_MASK_DATA_URL_CHARS: usize = 8 * 1024 * 1024;
 const MAX_CUSTOM_EDIT_DIMENSION: u32 = 4096;
 const MAX_CUSTOM_EDIT_PIXELS: u32 = 4096 * 4096;
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopAiImageInput {
     pub prompt: String,
@@ -373,8 +373,39 @@ fn normalize_quality(value: Option<&String>) -> &'static str {
     match value.map(|item| item.trim().to_lowercase()).as_deref() {
         Some("low") => "low",
         Some("high") => "high",
-        _ => "medium",
+        _ => "high",
     }
+}
+
+fn quality_compatibility_requires_high(message: &str) -> bool {
+    let normalized = message.trim().to_lowercase();
+    normalized.contains("quality")
+        && (normalized.contains("high")
+            || normalized.contains("support")
+            || normalized.contains("unsupported")
+            || normalized.contains("invalid"))
+}
+
+fn should_retry_with_high_quality(
+    input: &DesktopAiImageInput,
+    config: &RuntimeConfig,
+    result: &DesktopAiImageResult,
+) -> bool {
+    if normalize_quality(input.quality.as_ref()) == "high" || !is_gpt_image_model(&config.model_id)
+    {
+        return false;
+    }
+
+    match result.error.as_deref() {
+        Some(message) => quality_compatibility_requires_high(message),
+        None => false,
+    }
+}
+
+fn with_high_quality(input: &DesktopAiImageInput) -> DesktopAiImageInput {
+    let mut next = input.clone();
+    next.quality = Some("high".to_string());
+    next
 }
 
 fn size_for(ratio: &str, resolution: &str, reference_size: bool) -> &'static str {
@@ -969,7 +1000,13 @@ fn generate_with_images_endpoint(
     });
     let payload = match post_json(config, "/v1/images/generations", body) {
         Ok(payload) => payload,
-        Err(result) => return result,
+        Err(result) => {
+            if should_retry_with_high_quality(input, config, &result) {
+                let retry_input = with_high_quality(input);
+                return generate_with_images_endpoint(&retry_input, config, layout);
+            }
+            return result;
+        }
     };
     let images = extract_images_payload(&payload);
     if images.is_empty() {
@@ -1343,7 +1380,20 @@ fn generate_with_edit_endpoint(
 
     let payload = match post_multipart(&client, config, "/v1/images/edits", form) {
         Ok(payload) => payload,
-        Err(result) => return result,
+        Err(result) => {
+            if should_retry_with_high_quality(input, config, &result) {
+                let retry_input = with_high_quality(input);
+                return generate_with_edit_endpoint(
+                    &retry_input,
+                    config,
+                    layout,
+                    image_urls,
+                    mask_data_url,
+                    prompt,
+                );
+            }
+            return result;
+        }
     };
     let images = extract_images_payload(&payload);
     if images.is_empty() {
@@ -1403,7 +1453,13 @@ fn generate_with_chat_endpoint(
     });
     let payload = match post_json(config, "/v1/chat/completions", body) {
         Ok(payload) => payload,
-        Err(result) => return result,
+        Err(result) => {
+            if should_retry_with_high_quality(input, config, &result) {
+                let retry_input = with_high_quality(input);
+                return generate_with_chat_endpoint(&retry_input, config, layout, image_urls);
+            }
+            return result;
+        }
     };
     let images = extract_chat_images(&payload);
     if images.is_empty() {
@@ -1637,6 +1693,32 @@ mod tests {
         (format!("http://{address}"), handle)
     }
 
+    fn spawn_server_sequence(
+        responses: Vec<(u16, String)>,
+    ) -> (String, thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind local test server");
+        let address = listener.local_addr().expect("local test server address");
+        let handle = thread::spawn(move || {
+            let mut requests = Vec::new();
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().expect("accept test request");
+                let mut buffer = [0; 32768];
+                let size = stream.read(&mut buffer).expect("read test request");
+                requests.push(String::from_utf8_lossy(&buffer[..size]).to_string());
+                let response = format!(
+                    "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("write test response");
+            }
+            requests
+        });
+        (format!("http://{address}"), handle)
+    }
+
     fn png_data_url(width: u32, height: u32, mut pixel: impl FnMut(u32, u32) -> [u8; 4]) -> String {
         let mut data = Vec::with_capacity(width as usize * height as usize * 4);
         for y in 0..height {
@@ -1738,6 +1820,46 @@ mod tests {
 
         assert!(result.ok);
         assert_eq!(result.images[0].url, "data:image/png;base64,aW1hZ2U=");
+    }
+
+    #[test]
+    fn retries_gpt_image_quality_compatibility_with_high() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("quality-retry");
+        let (base_url, handle) = spawn_server_sequence(vec![
+            (
+                400,
+                r#"{"error":{"message":"This model only supports quality=high."}}"#.to_string(),
+            ),
+            (200, r#"{"data":[{"b64_json":"aW1hZ2U="}]}"#.to_string()),
+        ]);
+        write_settings(json!({
+            "global": {
+                "baseUrl": base_url,
+                "apiKey": "image-secret"
+            },
+            "selectedModelIds": {
+                "image": "image-gpt-image-2"
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [],
+            "providerCredentials": {}
+        }));
+        let mut request_input = input("gpt-image-2");
+        request_input.quality = Some("low".to_string());
+
+        let result = run_desktop_ai_image_blocking(request_input).expect("image result");
+        let requests = handle.join().expect("join image server");
+
+        assert!(result.ok);
+        assert_eq!(result.images[0].url, "data:image/png;base64,aW1hZ2U=");
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].contains("\"quality\":\"low\""));
+        assert!(requests[1].contains("\"quality\":\"high\""));
     }
 
     #[test]

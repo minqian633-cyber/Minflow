@@ -99,6 +99,7 @@ try {
     !/Times New Roman|Georgia|Cambria/i.test(fontFamily),
     `Desktop canvas should not fall back to a default serif font, got: ${fontFamily}`,
   );
+  await assertDesktopCanvasTypography(page);
 
   logStep("Triggering real UI image generation");
   const generationResult = await runUiGenerationFlow(page, app.pid);
@@ -845,6 +846,53 @@ function readProjectPayload() {
     throw new Error(`Seed project file is missing: ${projectPath}`);
   }
   return JSON.parse(readFileSync(projectPath, "utf8"));
+}
+
+async function assertDesktopCanvasTypography(page) {
+  const metrics = await page.evaluate(() => {
+    function readStyle(selector) {
+      const element = document.querySelector(selector);
+      if (!(element instanceof HTMLElement)) return null;
+      const style = getComputedStyle(element);
+      return {
+        fontSize: Number.parseFloat(style.fontSize),
+        fontWeight: Number.parseInt(style.fontWeight, 10),
+        scrollHeight: element.scrollHeight,
+        clientHeight: element.clientHeight,
+      };
+    }
+
+    return {
+      canvasMenu: readStyle('button[aria-label="打开我的画布菜单"]'),
+      assetsDock: readStyle('[data-testid="workflow-dock-assets"]'),
+      workflowsDock: readStyle('[data-testid="workflow-dock-workflows"]'),
+      directorDock: readStyle('[data-testid="workflow-dock-director"]'),
+      apiSettings: readStyle('button[title="API 设置"]'),
+      version: readStyle('button[title="版本"]'),
+    };
+  });
+
+  assert(metrics.canvasMenu, "Desktop canvas menu button should be visible.");
+  assert(metrics.canvasMenu.fontSize <= 11, `Desktop canvas menu button font should stay compact, got ${metrics.canvasMenu.fontSize}px.`);
+  assert(metrics.canvasMenu.fontWeight >= 800, `Desktop canvas menu button should keep bold web styling, got ${metrics.canvasMenu.fontWeight}.`);
+
+  for (const [label, item] of [
+    ["assets dock", metrics.assetsDock],
+    ["workflows dock", metrics.workflowsDock],
+    ["director dock", metrics.directorDock],
+  ]) {
+    assert(item, `Desktop ${label} button should be visible.`);
+    assert(item.fontSize <= 10, `Desktop ${label} font should stay at the web size, got ${item.fontSize}px.`);
+    assert(item.scrollHeight <= item.clientHeight + 1, `Desktop ${label} text should not overflow vertically.`);
+  }
+
+  assert(metrics.apiSettings, "Desktop API settings footer button should be visible.");
+  assert(metrics.apiSettings.fontSize <= 13, `Desktop API settings footer font should stay compact, got ${metrics.apiSettings.fontSize}px.`);
+  assert(metrics.apiSettings.fontWeight >= 700, `Desktop API settings footer should keep bold web styling, got ${metrics.apiSettings.fontWeight}.`);
+
+  assert(metrics.version, "Desktop version footer button should be visible.");
+  assert(metrics.version.fontSize <= 10, `Desktop version footer font should stay compact, got ${metrics.version.fontSize}px.`);
+  assert(metrics.version.scrollHeight <= metrics.version.clientHeight + 2, "Desktop version footer text should not overflow vertically.");
 }
 
 function visitJson(value, visitor) {

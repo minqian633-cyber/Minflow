@@ -944,7 +944,7 @@ function normalizeCodexImageGenerationSettings(settings?: AgentImageGenerationSe
   const resolution = includesOption(CODEX_IMAGE_SETTING_RESOLUTIONS, settings?.resolution)
     ? settings.resolution
     : CODEX_FALLBACK_RESOLUTION;
-  const quality = includesOption(CODEX_IMAGE_SETTING_QUALITIES, settings?.quality) ? settings.quality : "medium";
+  const quality = includesOption(CODEX_IMAGE_SETTING_QUALITIES, settings?.quality) ? settings.quality : "high";
   const multiplier = includesOption(CODEX_IMAGE_SETTING_MULTIPLIERS, settings?.multiplier) ? settings.multiplier : "1x";
   const model = typeof settings?.model === "string" && settings.model.trim() ? settings.model.trim() : "";
   const count = Math.min(Math.max(Number.parseInt(multiplier, 10) || 1, 1), 8);

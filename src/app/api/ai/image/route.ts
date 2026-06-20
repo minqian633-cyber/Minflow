@@ -153,7 +153,23 @@ function normalizeResolution(value: unknown): ImageResolution {
 
 function normalizeQuality(value: unknown): ImageQuality {
   const quality = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return quality === "low" || quality === "high" ? quality : "medium";
+  return quality === "low" || quality === "medium" || quality === "high" ? quality : "high";
+}
+
+function isQualityCompatibilityError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  const normalized = message.trim().toLowerCase();
+  return (
+    normalized.includes("quality") &&
+    (normalized.includes("high") ||
+      normalized.includes("support") ||
+      normalized.includes("unsupported") ||
+      normalized.includes("invalid"))
+  );
+}
+
+function shouldRetryWithHighQuality(input: ImageGenerationRouteInput, error: unknown) {
+  return input.quality !== "high" && isGptImageModel(input.model) && isQualityCompatibilityError(error);
 }
 
 function getOutputSize(
@@ -498,6 +514,22 @@ async function runImageGenerationRequest(input: ImageGenerationRouteInput): Prom
   return generateImage(input);
 }
 
+async function runImageGenerationRequestWithFallback(input: ImageGenerationRouteInput): Promise<ImageGenerationRouteResult> {
+  try {
+    return await runImageGenerationRequest(input);
+  } catch (error) {
+    if (!shouldRetryWithHighQuality(input, error)) {
+      throw error;
+    }
+
+    console.info("[api/ai/image] retrying GPT image request with high quality after provider compatibility error", {
+      model: input.model,
+      originalQuality: input.quality,
+    });
+    return await runImageGenerationRequest({ ...input, quality: "high" });
+  }
+}
+
 function mergeGeneratedImages(results: ImageGenerationRouteResult[]) {
   const seen = new Set<string>();
   const images: GeneratedImage[] = [];
@@ -521,7 +553,7 @@ async function runSequentialImageGenerationRequests(input: ImageGenerationRouteI
   for (let index = 0; index < input.count; index += 1) {
     try {
       results.push(
-        await runImageGenerationRequest({
+        await runImageGenerationRequestWithFallback({
           ...input,
           count: 1,
         })
@@ -566,7 +598,7 @@ async function fillMissingGeneratedImages(input: ImageGenerationRouteInput, init
 
   for (let attempt = 1; images.length < input.count && attempt < input.count; attempt += 1) {
     const missingCount = input.count - images.length;
-    const retry = await runImageGenerationRequest({
+    const retry = await runImageGenerationRequestWithFallback({
       ...input,
       count: missingCount,
     });
@@ -792,7 +824,7 @@ export async function POST(request: NextRequest) {
       count > 1 && imageUrls.length > 0
         ? await runSequentialImageGenerationRequests(generationInput)
         : await (async () => {
-            const initialResult = await runImageGenerationRequest(generationInput);
+            const initialResult = await runImageGenerationRequestWithFallback(generationInput);
             return count > 1 && initialResult.images.length < count
               ? fillMissingGeneratedImages(generationInput, initialResult)
               : initialResult;

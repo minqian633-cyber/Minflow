@@ -53,7 +53,7 @@ export default function ImageRedrawPromptBar({
   const [countOpen, setCountOpen] = useState(false);
   const selectedImageModel = imageModels.includes(imageParams.model) ? imageParams.model : "gpt-image-2";
   const selectedImageCount = normalizeRedrawImageMultiplier(imageParams.multiplier);
-  const qualityLabel = qualityOptions.find((option) => option.value === imageParams.quality)?.label ?? "中";
+  const qualityLabel = qualityOptions.find((option) => option.value === imageParams.quality)?.label ?? "高";
   const imageCountLabel = imageCountOptions.find((option) => option.value === selectedImageCount)?.label ?? "1张";
 
   useEffect(() => {

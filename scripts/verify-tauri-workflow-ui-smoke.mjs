@@ -673,6 +673,57 @@ async function readViewportTransform(page) {
   return await page.locator(".react-flow__viewport").evaluate((element) => getComputedStyle(element).transform);
 }
 
+async function assertDesktopCanvasTypography(page) {
+  const metrics = await page.evaluate(() => {
+    function readStyle(selector) {
+      const element = document.querySelector(selector);
+      if (!(element instanceof HTMLElement)) return null;
+      const style = getComputedStyle(element);
+      return {
+        fontSize: Number.parseFloat(style.fontSize),
+        fontWeight: Number.parseInt(style.fontWeight, 10),
+        lineHeight: Number.parseFloat(style.lineHeight),
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+        scrollHeight: element.scrollHeight,
+        clientHeight: element.clientHeight,
+        text: element.textContent?.trim() ?? "",
+      };
+    }
+
+    return {
+      canvasMenu: readStyle('button[aria-label="打开我的画布菜单"]'),
+      assetsDock: readStyle('[data-testid="workflow-dock-assets"]'),
+      workflowsDock: readStyle('[data-testid="workflow-dock-workflows"]'),
+      directorDock: readStyle('[data-testid="workflow-dock-director"]'),
+      apiSettings: readStyle('button[title="API 设置"]'),
+      version: readStyle('button[title="版本"]'),
+    };
+  });
+
+  assert(metrics.canvasMenu, "Desktop canvas menu button should be visible.");
+  assert(metrics.canvasMenu.fontSize <= 11, `Desktop canvas menu button font should stay compact, got ${metrics.canvasMenu.fontSize}px.`);
+  assert(metrics.canvasMenu.fontWeight >= 800, `Desktop canvas menu button should keep bold web styling, got ${metrics.canvasMenu.fontWeight}.`);
+
+  for (const [label, item] of [
+    ["assets dock", metrics.assetsDock],
+    ["workflows dock", metrics.workflowsDock],
+    ["director dock", metrics.directorDock],
+  ]) {
+    assert(item, `Desktop ${label} button should be visible.`);
+    assert(item.fontSize <= 10, `Desktop ${label} font should stay at the web size, got ${item.fontSize}px.`);
+    assert(item.scrollHeight <= item.clientHeight + 1, `Desktop ${label} text should not overflow vertically.`);
+  }
+
+  assert(metrics.apiSettings, "Desktop API settings footer button should be visible.");
+  assert(metrics.apiSettings.fontSize <= 13, `Desktop API settings footer font should stay compact, got ${metrics.apiSettings.fontSize}px.`);
+  assert(metrics.apiSettings.fontWeight >= 700, `Desktop API settings footer should keep bold web styling, got ${metrics.apiSettings.fontWeight}.`);
+
+  assert(metrics.version, "Desktop version footer button should be visible.");
+  assert(metrics.version.fontSize <= 10, `Desktop version footer font should stay compact, got ${metrics.version.fontSize}px.`);
+  assert(metrics.version.scrollHeight <= metrics.version.clientHeight + 2, "Desktop version footer text should not overflow vertically.");
+}
+
 async function dragCanvasPane(page, deltaX, deltaY) {
   const pane = page.locator(".react-flow__pane").first();
   const paneBox = await pane.boundingBox();
@@ -779,6 +830,7 @@ try {
   const fontFamily = await canvasRoot.evaluate((element) => getComputedStyle(element).fontFamily);
   assert(/Inter|PingFang|Microsoft YaHei|system-ui|sans-serif/i.test(fontFamily), `Desktop canvas font should use the web font stack, got: ${fontFamily}`);
   assert(!/Times New Roman|Georgia|Cambria/i.test(fontFamily), `Desktop canvas should not fall back to a default serif font, got: ${fontFamily}`);
+  await assertDesktopCanvasTypography(page);
 
   await page.locator(".react-flow__node").first().click({ position: { x: 80, y: 80 } });
   await page.locator(".mf-prompt-bar").waitFor({ state: "visible", timeout: 30_000 });

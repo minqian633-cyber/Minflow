@@ -17,7 +17,7 @@ export type AgentImageModelOption = {
 export const DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS: CompleteAgentImageGenerationSettings = {
   model: "gpt-image-2",
   aspectRatio: "auto",
-  quality: "medium",
+  quality: "high",
   resolution: "1k",
   multiplier: "1x",
 };
@@ -108,7 +108,7 @@ export default function AgentImageSettingsPopover({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const settings = normalizeAgentImageGenerationSettings(value);
   const supportsImageQualityControl = isGptImage2Model(settings.model);
-  const qualityLabel = qualityOptions.find((option) => option.value === settings.quality)?.label ?? "中";
+  const qualityLabel = qualityOptions.find((option) => option.value === settings.quality)?.label ?? "高";
   const countLabel = imageCountOptions.find((option) => option.value === settings.multiplier)?.label ?? "1张";
 
   const updateSettings = (patch: Partial<AgentImageGenerationSettings>) => {

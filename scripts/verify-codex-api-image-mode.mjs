@@ -158,11 +158,11 @@ assertIncludes(agentSource, "attachments: codexApiImageRequestAttachments", "dir
 assertIncludes(agentSource, "referenceImageIndexes: codexApiImageReferenceIndexes", "direct API runner receives numbered reference indexes");
 assertIncludes(agentSource, "activeApiImageTurnRef.current = null;", "API marker sidecar path disabled");
 assertIncludes(agentSource, "cursorRef.current = -1;\n    startKeyRef.current =", "session start resets event cursor");
-assertIncludes(agentSource, "cursorRef.current = -1;\n    await fetchJson(\"/api/codex-sidecar/session\"", "session stop resets event cursor");
+assertIncludes(agentSource, "cursorRef.current = -1;\n    await stopCodexSidecarSession(effectiveProjectId).catch(() => undefined);", "session stop resets event cursor");
 assertBefore(
   agentSource,
   "await primeEventCursor();",
-  'await fetchJson("/api/codex-sidecar/send"',
+  "await sendCodexSidecarMessage({",
   "sidecar event cursor is primed before sending"
 );
 assertIncludes(
@@ -187,13 +187,13 @@ assertNotMatches(
 assertBefore(
   agentSource,
   "if (missingRequiredApiImageReferences)",
-  'await fetchJson("/api/codex-sidecar/send"',
+  "await sendCodexSidecarMessage({",
   "missing-reference response before sidecar send"
 );
 assertBefore(
   agentSource,
   "if (useDirectApiImageRequest)",
-  'await fetchJson("/api/codex-sidecar/send"',
+  "await sendCodexSidecarMessage({",
   "direct API runner before sidecar send"
 );
 
@@ -328,6 +328,11 @@ assertIncludes(
 );
 assertIncludes(
   imageSettingsPopoverSource,
+  'quality: "high"',
+  "Agent image settings popover should default image generation quality to high"
+);
+assertIncludes(
+  imageSettingsPopoverSource,
   "const supportsImageQualityControl = isGptImage2Model(settings.model);",
   "Agent image settings popover derives image quality support from selected model"
 );
@@ -365,6 +370,16 @@ assertIncludes(
   assistantPanelSource,
   "const [composerImageGenerationSettings, setComposerImageGenerationSettings] = useState<AgentImageGenerationSettings>",
   "AssistantPanel preserves composer image settings across panel close"
+);
+assertIncludes(
+  agentSource,
+  'settings?.quality) ? settings.quality : "high"',
+  "Codex sidecar should default image quality to high"
+);
+assertIncludes(
+  runnerSource,
+  'settings.quality ?? "high"',
+  "Codex API image runner should default image quality to high"
 );
 assertIncludes(
   assistantPanelSource,

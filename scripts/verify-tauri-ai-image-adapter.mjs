@@ -80,6 +80,9 @@ assertIncludes(tauriAiImage, "create_provider_mask_data_url", "Rust AI image cre
 assertIncludes(tauriAiImage, "apply_pixel_locked_redraw_composite", "Rust AI image applies pixel-locked redraw composites");
 assertIncludes(tauriAiImage, "redrawCompositeProfileReason", "Rust AI image records redraw composite profile reason");
 assertIncludes(tauriAiImage, "\"image_url\"", "Rust AI image supports chat image URL payloads");
+assertIncludes(tauriAiImage, "quality_compatibility_requires_high", "Rust AI image detects provider quality compatibility failures");
+assertIncludes(tauriAiImage, "should_retry_with_high_quality", "Rust AI image retries GPT image requests with high quality");
+assertIncludes(tauriAiImage, "with_high_quality", "Rust AI image builds high-quality retry input");
 assertNotIncludes(tauriAiImage, "SAVED_CREDENTIAL_VALUE", "Rust AI image must read saved private settings, not public placeholders");
 assertIncludes(tauriImageComposite, "create_provider_inpaint_mask", "Rust image composite module creates provider masks");
 assertIncludes(tauriImageComposite, "compose_inpaint_result", "Rust image composite module composes pixel-locked redraw results");

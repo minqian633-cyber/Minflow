@@ -340,6 +340,9 @@ assertNotIncludes(reasonRouteSource, "apiKey", "reason route diagnostics should 
 assertNotIncludes(imageRouteSource, "apiKey", "image route diagnostics should not expose api key");
 assertNotIncludes(projectStorageSource, "api-settings", "canvas project storage should not persist API settings");
 assertNotIncludes(workflowDataSource, "apiSettings", "workflow document should not persist API settings");
+assertIncludes(imageRouteSource, "return quality === \"low\" || quality === \"medium\" || quality === \"high\" ? quality : \"high\";", "image route should default unknown image quality to high");
+assertIncludes(imageRouteSource, "runImageGenerationRequestWithFallback", "image route should retry provider quality compatibility failures");
+assertIncludes(imageRouteSource, "shouldRetryWithHighQuality", "image route should guard GPT image high-quality retry");
 assertIncludes(workflowDataSource, "quality: \"high\"", "default image node quality should be high");
 assertIncludes(bottomPromptBarSource, "isGptImage2Model", "prompt bar gates image quality controls to GPT Image 2 models");
 assertIncludes(bottomPromptBarSource, "disabled={!supportsImageQualityControl}", "prompt bar disables quality controls for non-GPT Image 2 models");
