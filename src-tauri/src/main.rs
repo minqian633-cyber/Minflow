@@ -112,6 +112,14 @@ fn write_probe_document(content: String) -> Result<ProbeDocument, String> {
 
 fn main() {
     tauri::Builder::default()
+        .setup(|_app| {
+            if release_smoke::release_smoke_enabled() {
+                std::thread::spawn(|| {
+                    let _ = release_smoke::run_desktop_release_smoke_blocking();
+                });
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_desktop_probe,
             read_probe_document,

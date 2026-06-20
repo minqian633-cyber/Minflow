@@ -24,6 +24,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::env;
 use std::fs;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -131,11 +132,21 @@ impl ReleaseSmokeResult {
     }
 }
 
-fn release_smoke_enabled() -> bool {
+pub fn release_smoke_enabled() -> bool {
     env::var(RELEASE_SMOKE_ENABLED_ENV)
         .unwrap_or_default()
         .trim()
         == "1"
+}
+
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "unknown panic".to_string()
+    }
 }
 
 fn required_env(name: &str) -> Result<String, String> {
@@ -603,10 +614,21 @@ pub fn run_desktop_release_smoke_blocking() -> Result<ReleaseSmokeResult, String
 
     let started_at = Instant::now();
     let config = release_env()?;
-    let result = match run_release_smoke_inner(&config) {
-        Ok(result) => result,
-        Err(error) => ReleaseSmokeResult::failure(
+    let result = match catch_unwind(AssertUnwindSafe(|| run_release_smoke_inner(&config))) {
+        Ok(Ok(result)) => result,
+        Ok(Err(error)) => ReleaseSmokeResult::failure(
             redact(error, &config.api_key),
+            Some(config.output_path.display().to_string()),
+            started_at.elapsed().as_millis(),
+        ),
+        Err(payload) => ReleaseSmokeResult::failure(
+            redact(
+                format!(
+                    "release smoke panicked: {}",
+                    panic_message(payload.as_ref())
+                ),
+                &config.api_key,
+            ),
             Some(config.output_path.display().to_string()),
             started_at.elapsed().as_millis(),
         ),
