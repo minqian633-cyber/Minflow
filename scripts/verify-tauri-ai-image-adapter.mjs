@@ -49,6 +49,10 @@ assertIncludes(aiImageClient, "\"__TAURI_INTERNALS__\" in window", "desktop AI i
 assertIncludes(aiImageClient, "import(\"@tauri-apps/api/core\")", "desktop AI image dynamic Tauri import");
 assertNotIncludes(aiImageClient, "import { invoke", "desktop AI image should not use top-level Tauri imports");
 assertIncludes(aiImageClient, "\"run_desktop_ai_image\"", "desktop AI image command invocation");
+assertIncludes(aiImageClient, "IMAGE_GENERATION_CANCELLED", "desktop AI image bridge should map aborts to the workflow cancellation sentinel");
+assertIncludes(aiImageClient, "Promise.race", "desktop AI image bridge should not keep the workflow waiting after abort");
+assertIncludes(aiImageClient, "addEventListener(\"abort\"", "desktop AI image bridge should listen for workflow aborts");
+assertIncludes(aiImageClient, "removeEventListener(\"abort\"", "desktop AI image bridge should clean up abort listeners");
 assertIncludes(aiImageClient, "fetch(\"/api/ai/image\"", "web AI image fallback");
 
 assertIncludes(imageExecutor, "requestAiImageForWorkflow", "image generation executor uses AI image facade");

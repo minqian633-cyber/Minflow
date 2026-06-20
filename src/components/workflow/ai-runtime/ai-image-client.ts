@@ -26,6 +26,42 @@ function normalizeDesktopPayload(payload: DesktopImagePayload): ImageGenerationA
   };
 }
 
+function createDesktopAbortError() {
+  const error = new Error("IMAGE_GENERATION_CANCELLED");
+  error.name = "AbortError";
+  return error;
+}
+
+function throwIfAborted(signal: AbortSignal | undefined) {
+  if (signal?.aborted) {
+    throw createDesktopAbortError();
+  }
+}
+
+async function raceDesktopInvokeWithAbort<T>(invokePromise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return invokePromise;
+
+  let cleanup = () => {};
+  const abortPromise = new Promise<never>((_, reject) => {
+    if (signal.aborted) {
+      reject(createDesktopAbortError());
+      return;
+    }
+
+    const handleAbort = () => {
+      reject(createDesktopAbortError());
+    };
+    signal.addEventListener("abort", handleAbort, { once: true });
+    cleanup = () => signal.removeEventListener("abort", handleAbort);
+  });
+
+  try {
+    return await Promise.race([invokePromise, abortPromise]);
+  } finally {
+    cleanup();
+  }
+}
+
 async function requestWebImageGeneration(
   request: ImageGenerationApiRequestBody,
   options?: { signal?: AbortSignal }
@@ -51,8 +87,11 @@ export async function requestAiImageForWorkflow(
   options?: { signal?: AbortSignal }
 ): Promise<ImageGenerationApiResponse> {
   if (canUseDesktopAiImageBridge()) {
+    throwIfAborted(options?.signal);
     const invoke = await getTauriInvoke();
-    const payload = await invoke<DesktopImagePayload>("run_desktop_ai_image", { input: request });
+    throwIfAborted(options?.signal);
+    const invokePromise = invoke<DesktopImagePayload>("run_desktop_ai_image", { input: request });
+    const payload = await raceDesktopInvokeWithAbort(invokePromise, options?.signal);
     return normalizeDesktopPayload(payload);
   }
 

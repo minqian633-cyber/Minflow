@@ -173,6 +173,7 @@ const bridgeState = {
   reasonInputs: [] as JsonRecord[],
   activeImageRequests: 0,
   failNextImageRequest: false,
+  nextImageDelayMs: 0,
   storeUrlCalls: 0,
   storeBytesCalls: 0,
   resolveMediaRefCalls: 0,
@@ -338,6 +339,9 @@ if (typeof window !== "undefined") {
     getState: () => clone(bridgeState),
     failNextImageRequest: () => {
       bridgeState.failNextImageRequest = true;
+    },
+    delayNextImageRequest: (delayMs: number) => {
+      bridgeState.nextImageDelayMs = Math.max(0, Number(delayMs) || 0);
     },
   };
 }
@@ -544,8 +548,10 @@ export async function invoke(command: string, args?: unknown) {
     const input = readInput(args);
     bridgeState.imageRequests.push(clone(input));
     bridgeState.activeImageRequests += 1;
+    const delayMs = bridgeState.nextImageDelayMs || 900;
+    bridgeState.nextImageDelayMs = 0;
     try {
-      await new Promise((resolve) => window.setTimeout(resolve, 900));
+      await new Promise((resolve) => window.setTimeout(resolve, delayMs));
       if (bridgeState.failNextImageRequest) {
         bridgeState.failNextImageRequest = false;
         return {
@@ -903,6 +909,33 @@ try {
   assert(failureState.storeUrlCalls === 1, "Failed generation should not store a new generated image.");
   assert(failureState.storeBytesCalls === 0, "Failed generation should not use the old desktop IPC byte path.");
 
+  await page.evaluate(() => {
+    const probe = window.__MINFLOW_TAURI_WORKFLOW_UI_SMOKE__;
+    if (!probe || typeof probe.delayNextImageRequest !== "function") {
+      throw new Error("Missing delayNextImageRequest probe hook.");
+    }
+    probe.delayNextImageRequest(4_500);
+  });
+  const expectedCancelledRequestCount = failureState.imageRequests.length + 1;
+  await page.locator(".mf-prompt-bar .ml-auto button").last().click();
+  await page.waitForFunction((expected) => window.__MINFLOW_TAURI_WORKFLOW_UI_SMOKE__?.getState?.().imageRequests?.length === expected, expectedCancelledRequestCount, {
+    timeout: 30_000,
+  });
+  await page.locator(".mf-node-running-overlay").waitFor({ state: "visible", timeout: 10_000 });
+  const cancelStartedAt = Date.now();
+  await page.locator(".mf-node-running-cancel").click();
+  await page.locator(".mf-node-running-overlay").waitFor({ state: "detached", timeout: 2_500 });
+  const cancelUnlockMs = Date.now() - cancelStartedAt;
+  assert(cancelUnlockMs < 2_500, `Desktop image cancellation should unlock the node quickly, got ${cancelUnlockMs}ms.`);
+  await page.waitForFunction(() => window.__MINFLOW_TAURI_WORKFLOW_UI_SMOKE__?.getState?.().activeImageRequests === 0, null, {
+    timeout: 10_000,
+  });
+
+  const cancelledState = await readProbeState(page);
+  assert(cancelledState.imageRequests.length === expectedCancelledRequestCount, "Cancelled generation should still issue exactly one desktop bridge request.");
+  assert(cancelledState.storeUrlCalls === 1, "Cancelled generation should not store a generated image.");
+  assert(cancelledState.storeBytesCalls === 0, "Cancelled generation should not use the old desktop IPC byte path.");
+
   const imageCountBeforeAgent = await page.locator('.react-flow__node img[src^="blob:"]').count();
   const agentPanel = await ensureAgentPanelOpen(page);
   await page.waitForFunction(
@@ -914,7 +947,7 @@ try {
   await agentPanel.locator(".mf-agent-composer button").nth(1).click();
   await page.locator(".mf-agent-image-settings-popover").waitFor({ state: "visible", timeout: 10_000 });
   await page.locator(".mf-agent-image-settings-popover button").filter({ hasText: "2K" }).click();
-  const expectedAgentImageRequestCount = failureState.imageRequests.length + 1;
+  const expectedAgentImageRequestCount = cancelledState.imageRequests.length + 1;
   const expectedAgentReasoningRequestCount = failureState.reasonInputs.length + 2;
   await agentTextarea.fill("Generate a compact smoke-test product render with crisp studio lighting.");
   await agentTextarea.press("Enter");
@@ -965,7 +998,7 @@ try {
   const agentImageRequest = agentState.imageRequests[agentState.imageRequests.length - 1];
   const agentLastWrite = agentState.projectWrites[agentState.projectWrites.length - 1];
   const serializedAgentLastWrite = JSON.stringify(agentLastWrite);
-  assert(agentState.imageRequests.length === 3, "Agent UI smoke should call the desktop image bridge after Agent submission.");
+  assert(agentState.imageRequests.length === expectedAgentImageRequestCount, "Agent UI smoke should call the desktop image bridge after Agent submission.");
   assert(agentReasoningText.includes("semantic agent turn brain"), "Agent UI smoke should call the semantic turn brain through desktop reasoning.");
   assert(agentReasoningText.includes("Canvas Text-to-Image Planner"), "Agent UI smoke should call the text-to-image planner through desktop reasoning.");
   assert(
@@ -995,6 +1028,7 @@ try {
       `  framesDuringGeneration=${framesDuringGeneration}`,
       `  framesDuringFailure=${framesDuringFailure}`,
       `  framesDuringAgentGeneration=${framesDuringAgentGeneration}`,
+      `  cancelUnlockMs=${cancelUnlockMs}`,
       `  reasoningCalls=${agentState.reasonInputs.length}`,
       `  imageRequests=${agentState.imageRequests.length}`,
       `  mediaRefFallbackReads=${agentState.readMediaRefCalls}`,
