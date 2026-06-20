@@ -952,6 +952,50 @@ fn extract_error_message(payload: &Value) -> String {
     "Image generation provider request failed.".to_string()
 }
 
+fn provider_status_hint(status: u16) -> Option<&'static str> {
+    match status {
+        408 | 504 | 524 => {
+            Some("The upstream image service timed out before returning a generated image.")
+        }
+        429 => Some("The provider is rate limited or temporarily overloaded."),
+        500..=599 => Some("The upstream image service returned a server error."),
+        _ => None,
+    }
+}
+
+fn provider_json_error_message(status: u16, payload: &Value) -> String {
+    let raw_message = extract_error_message(payload);
+    let mut parts = vec![format!("Image generation provider returned HTTP {status}.")];
+
+    if raw_message.eq_ignore_ascii_case("openai_error") {
+        parts.push("The upstream image service reported openai_error.".to_string());
+    } else if raw_message.trim().is_empty()
+        || raw_message == "Image generation provider request failed."
+    {
+        parts.push("The provider did not return a specific error message.".to_string());
+    } else {
+        parts.push(raw_message);
+    }
+
+    if let Some(hint) = provider_status_hint(status) {
+        parts.push(hint.to_string());
+    }
+
+    parts.join(" ")
+}
+
+fn provider_non_json_error_message(status: u16) -> String {
+    let mut parts = vec![format!("Image generation provider returned HTTP {status}.")];
+
+    if let Some(hint) = provider_status_hint(status) {
+        parts.push(hint.to_string());
+    } else {
+        parts.push("The provider response was not valid JSON.".to_string());
+    }
+
+    parts.join(" ")
+}
+
 struct ReferenceImageFile {
     bytes: Vec<u8>,
     mime_type: String,
@@ -1287,15 +1331,24 @@ fn post_json(
                 failure("Image generation provider request failed.")
             }
         })?;
-    let is_success = response.status().is_success();
+    let status = response.status();
+    let is_success = status.is_success();
     let text = response
         .text()
         .map_err(|_| failure("Image generation provider response could not be read."))?;
-    let payload: Value = serde_json::from_str(&text)
-        .map_err(|_| failure("Image generation provider returned invalid JSON."))?;
+    let payload: Value = match serde_json::from_str(&text) {
+        Ok(payload) => payload,
+        Err(_) if !is_success => {
+            return Err(failure(&provider_non_json_error_message(status.as_u16())));
+        }
+        Err(_) => return Err(failure("Image generation provider returned invalid JSON.")),
+    };
 
     if !is_success {
-        return Err(failure(&extract_error_message(&payload)));
+        return Err(failure(&provider_json_error_message(
+            status.as_u16(),
+            &payload,
+        )));
     }
 
     Ok(payload)
@@ -1322,15 +1375,24 @@ fn post_multipart(
                 failure("Image generation provider request failed.")
             }
         })?;
-    let is_success = response.status().is_success();
+    let status = response.status();
+    let is_success = status.is_success();
     let text = response
         .text()
         .map_err(|_| failure("Image generation provider response could not be read."))?;
-    let payload: Value = serde_json::from_str(&text)
-        .map_err(|_| failure("Image generation provider returned invalid JSON."))?;
+    let payload: Value = match serde_json::from_str(&text) {
+        Ok(payload) => payload,
+        Err(_) if !is_success => {
+            return Err(failure(&provider_non_json_error_message(status.as_u16())));
+        }
+        Err(_) => return Err(failure("Image generation provider returned invalid JSON.")),
+    };
 
     if !is_success {
-        return Err(failure(&extract_error_message(&payload)));
+        return Err(failure(&provider_json_error_message(
+            status.as_u16(),
+            &payload,
+        )));
     }
 
     Ok(payload)
@@ -1860,6 +1922,66 @@ mod tests {
         assert_eq!(requests.len(), 2);
         assert!(requests[0].contains("\"quality\":\"low\""));
         assert!(requests[1].contains("\"quality\":\"high\""));
+    }
+
+    #[test]
+    fn provider_http_error_keeps_status_and_safe_hint() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("provider-http-error");
+        let (base_url, handle) = spawn_server(524, r#"{"error":{"message":"openai_error"}}"#);
+        write_settings(json!({
+            "global": {
+                "baseUrl": base_url,
+                "apiKey": "image-secret"
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [],
+            "providerCredentials": {}
+        }));
+
+        let result = run_desktop_ai_image_blocking(input("gpt-image-2")).expect("image result");
+        let _request = handle.join().expect("join image server");
+        let error = result.error.expect("provider error");
+
+        assert!(!result.ok);
+        assert!(error.contains("HTTP 524"));
+        assert!(error.contains("openai_error"));
+        assert!(error.contains("timed out"));
+        assert!(!error.contains("image-secret"));
+    }
+
+    #[test]
+    fn provider_non_json_http_error_keeps_status() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("provider-non-json-error");
+        let (base_url, handle) = spawn_server(524, "<html>cloud timeout</html>");
+        write_settings(json!({
+            "global": {
+                "baseUrl": base_url,
+                "apiKey": "image-secret"
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [],
+            "providerCredentials": {}
+        }));
+
+        let result = run_desktop_ai_image_blocking(input("gpt-image-2")).expect("image result");
+        let _request = handle.join().expect("join image server");
+        let error = result.error.expect("provider error");
+
+        assert!(!result.ok);
+        assert!(error.contains("HTTP 524"));
+        assert!(error.contains("timed out"));
+        assert!(!error.contains("invalid JSON"));
+        assert!(!error.contains("image-secret"));
     }
 
     #[test]
