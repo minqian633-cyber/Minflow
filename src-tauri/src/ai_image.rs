@@ -1430,7 +1430,7 @@ fn generate_with_edit_endpoint(
             Ok(part) => part,
             Err(result) => return result,
         };
-        form = form.part("image[]", image_part);
+        form = form.part("image", image_part);
     }
     if let Some(mask_data_url) = mask_data_url {
         let mask_part = match mask_image_part(mask_data_url) {
@@ -2108,7 +2108,8 @@ mod tests {
         assert!(request
             .to_lowercase()
             .contains("content-type: multipart/form-data"));
-        assert!(request.contains("name=\"image[]\""));
+        assert!(request.contains("name=\"image\""));
+        assert!(!request.contains("name=\"image[]\""));
         assert!(request.contains("filename=\"reference-1.png\""));
         assert!(request.contains("name=\"model\""));
         assert!(request.contains("gpt-image-2"));
@@ -2190,7 +2191,8 @@ mod tests {
         assert!(result.ok);
         assert_eq!(result.images[0].url, "data:image/png;base64,cmVkcmF3");
         assert!(request.contains("POST /v1/images/edits HTTP/1.1"));
-        assert!(request.contains("name=\"image[]\""));
+        assert!(request.contains("name=\"image\""));
+        assert!(!request.contains("name=\"image[]\""));
         assert!(request.contains("name=\"mask\""));
         assert!(request.contains("filename=\"mask.png\""));
         assert!(request.contains("Edit only the selected masked area"));

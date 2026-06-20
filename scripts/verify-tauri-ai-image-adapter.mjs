@@ -74,7 +74,8 @@ assertIncludes(tauriAiImage, "reqwest::header::AUTHORIZATION", "Rust AI image se
 assertIncludes(tauriAiImage, "normalized_reference_image_urls", "Rust AI image normalizes reference image URLs");
 assertIncludes(tauriAiImage, "\"/v1/images/edits\"", "Rust AI image supports GPT image edit endpoint");
 assertIncludes(tauriAiImage, "multipart::Form", "Rust AI image sends reference images as multipart form data");
-assertIncludes(tauriAiImage, "\"image[]\"", "Rust AI image appends reference images with the expected form field");
+assertIncludes(tauriAiImage, "form.part(\"image\", image_part)", "Rust AI image appends reference images with the provider-compatible form field");
+assertNotIncludes(tauriAiImage, "form.part(\"image[]\", image_part)", "Rust AI image should not use the provider-incompatible image[] form field");
 assertIncludes(tauriAiImage, "mask_data_url", "Rust AI image accepts manual redraw mask payloads");
 assertIncludes(tauriAiImage, "\"mask\"", "Rust AI image appends manual redraw masks with the expected form field");
 assertIncludes(tauriAiImage, "edit_size", "Rust AI image accepts custom edit size payloads");
