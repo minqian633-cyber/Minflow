@@ -221,7 +221,7 @@ for (const callerBoundaryNeedle of [
 }
 
 for (const realExecutionNeedle of [
-  'fetch("/api/ai/image"',
+  "requestAiImageForWorkflow",
   "resolveModelImageUrl",
   "prepareRemoteImageResultAsset",
   "buildImageGenerationSuccessPayload",
@@ -246,6 +246,11 @@ for (const realExecutionNeedle of [
 ]) {
   assertIncludes(executorSource, realExecutionNeedle, `image generation executor should own real execution detail ${realExecutionNeedle}`);
 }
+assertNotIncludes(
+  executorSource,
+  'fetch("/api/ai/image"',
+  "image generation executor should use the AI image facade instead of calling the Next route directly"
+);
 
 const pilotDiagnosticTypeSource = getBetween(
   executorSource,
@@ -659,7 +664,8 @@ assertInOrder(
     "await executeImageGenerationCommand({",
     "buildImageGenerationCommandResolvedModelImagesDiagnostics({",
     "buildImageGenerationCommandSuccessHistoryWriteRequests({",
-    "const currentSnapshot = getCurrentCanvasSnapshot();",
+    "const liveCurrentSnapshot = getCurrentCanvasSnapshot();",
+    "const currentSnapshot =",
     "buildImageGenerationCommandSuccessOperation({",
     "applyCanvasStateChange(operation.historyLabel",
     "showNotice(operation.noticeMessage)",
@@ -677,14 +683,22 @@ assertIncludes(runImageGenerationSource, "await executeImageGenerationCommand({"
 assertIncludes(runImageGenerationSource, "historyService.createHistoryItem", "WorkflowCanvas should keep history writes");
 assertIncludes(runImageGenerationSource, "buildImageGenerationCommandHistoryParams({", "WorkflowCanvas should delegate image generation history params construction");
 assertIncludes(runImageGenerationSource, "buildImageGenerationCommandRequestParams({", "WorkflowCanvas should delegate image generation request params construction");
-assertIncludes(runImageGenerationSource, "model: getImageModelId(imageParams.model)", "WorkflowCanvas should keep API settings model resolution");
-assertIncludes(runImageGenerationSource, "modelConfigId: getImageModelConfigId(imageParams.model)", "WorkflowCanvas should keep API settings model config resolution");
+assertIncludes(
+  runImageGenerationSource,
+  "model: imageParams.providerId ? imageParams.model : getImageModelId(imageParams.model)",
+  "WorkflowCanvas should keep API settings model resolution"
+);
+assertIncludes(
+  runImageGenerationSource,
+  "modelConfigId: imageParams.providerId ? undefined : getImageModelConfigId(imageParams.model)",
+  "WorkflowCanvas should keep API settings model config resolution"
+);
 assertInOrder(
   runImageGenerationSource,
   [
     "const { requestParams } = buildImageGenerationCommandRequestParams({",
-    "model: getImageModelId(imageParams.model)",
-    "modelConfigId: getImageModelConfigId(imageParams.model)",
+    "model: imageParams.providerId ? imageParams.model : getImageModelId(imageParams.model)",
+    "modelConfigId: imageParams.providerId ? undefined : getImageModelConfigId(imageParams.model)",
     "await executeImageGenerationCommand({",
     "...requestParams",
     "onModelImagesResolved: (modelImageUrls) => {",
@@ -780,7 +794,7 @@ assertNotIncludes(successHistorySource, "createHistorySuccessWriteRequest(entry"
 assertNotIncludes(successHistorySource, "successPayload.historyItemPayloads.map(async (entry)", "WorkflowCanvas should not iterate raw image generation success payloads for history requests");
 assertIncludes(successHistorySource, "clearHistoryListCache();", "WorkflowCanvas should keep history cache invalidation");
 assertIncludes(successHistorySource, "refreshHistory({ force: true })", "WorkflowCanvas should keep history modal refresh");
-assertIncludes(successHistorySource, "const currentSnapshot = getCurrentCanvasSnapshot();", "WorkflowCanvas should keep post-history snapshot capture");
+assertIncludes(successHistorySource, "const liveCurrentSnapshot = getCurrentCanvasSnapshot();", "WorkflowCanvas should keep post-history snapshot capture");
 assertInOrder(
   runningHistoryWriteSource,
   [
@@ -798,7 +812,8 @@ assertInOrder(
     "const { requests: successHistoryWriteRequests } = buildImageGenerationCommandSuccessHistoryWriteRequests",
     "await Promise.all(",
     "clearHistoryListCache();",
-    "const currentSnapshot = getCurrentCanvasSnapshot();",
+    "const liveCurrentSnapshot = getCurrentCanvasSnapshot();",
+    "const currentSnapshot =",
     "const { operation } = buildImageGenerationCommandSuccessOperation",
     "applyCanvasStateChange(operation.historyLabel",
     "showNotice(operation.noticeMessage)",
@@ -813,7 +828,8 @@ assertInOrder(
     "historyService.updateHistoryItem",
     "historyService.createHistoryItem",
     "clearHistoryListCache();",
-    "const currentSnapshot = getCurrentCanvasSnapshot();",
+    "const liveCurrentSnapshot = getCurrentCanvasSnapshot();",
+    "const currentSnapshot =",
     "buildImageGenerationCommandSuccessOperation",
     "if (!operation.targetAvailable)",
     "applyCanvasStateChange(operation.historyLabel",
@@ -882,7 +898,7 @@ assertIncludes(runImageGenerationSource, "showNotice(operation.noticeMessage)", 
 assertIncludes(runImageGenerationSource, "throwIfGenerationCancelled", "WorkflowCanvas should keep cancellation guard wiring");
 
 for (const movedNeedle of [
-  'fetch("/api/ai/image"',
+  "requestAiImageForWorkflow",
   "prepareRemoteImageResultAsset",
   "buildImageGenerationSuccessPayload({",
   "const payload =",
