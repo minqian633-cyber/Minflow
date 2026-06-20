@@ -16,6 +16,13 @@ const repoRoot = process.cwd();
 const requireFromScript = createRequire(import.meta.url);
 const releaseExe = path.join(repoRoot, "src-tauri", "target", "release", "minflow.exe");
 const referenceImageMode = process.argv.includes("--reference-image");
+const selectedBridgeOperation = readCliValue("--bridge-operation=", "");
+const bridgeOperationOnlyMode = Boolean(selectedBridgeOperation);
+const bridgeOperationMatrixMode =
+  process.argv.includes("--bridge-operation-matrix") || bridgeOperationOnlyMode;
+const liveAspectRatio = readCliValue("--aspect-ratio=", "1:1");
+const liveResolution = readCliValue("--resolution=", "2k");
+const expectedOutputSize = readCliValue("--expected-output-size=", "");
 const smokeRoot = path.join(
   repoRoot,
   ".codex-runlogs",
@@ -75,6 +82,8 @@ const { chromium } = await loadPlaywright();
 let browser = null;
 let app = null;
 let smokePassed = false;
+let bridgeOperationMatrixResult = null;
+let generationResult = null;
 
 try {
   logStep("Launching final release EXE");
@@ -101,10 +110,22 @@ try {
   );
   await assertDesktopCanvasTypography(page);
 
-  logStep("Triggering real UI image generation");
-  const generationResult = await runUiGenerationFlow(page, app.pid);
-  logStep("Verifying persisted generated media");
-  await assertPersistedGeneratedMedia("initial generation");
+  if (!bridgeOperationOnlyMode) {
+    logStep("Triggering real UI image generation");
+    generationResult = await runUiGenerationFlow(page, app.pid);
+    logStep("Verifying persisted generated media");
+    await assertPersistedGeneratedMedia("initial generation");
+  }
+
+  if (bridgeOperationMatrixMode) {
+    logStep("Running final EXE redraw/outpaint bridge operation matrix");
+    bridgeOperationMatrixResult = await runBridgeOperationMatrix(
+      page,
+      app.pid,
+      selectedBridgeOperation,
+    );
+    assertBridgeOperationMedia(bridgeOperationMatrixResult.operations, "initial bridge matrix");
+  }
 
   logStep("Restarting final EXE for media restore check");
   await browser.close().catch(() => undefined);
@@ -120,9 +141,15 @@ try {
   logStep("Reopening project after restart");
   await openSeedProject(restoredPage);
   await assertCanvasReady(restoredPage);
-  logStep("Verifying generated image is visible after restart");
-  await assertVisibleGeneratedImage(restoredPage, 60_000);
-  await assertPersistedGeneratedMedia("restart restore");
+  if (!bridgeOperationOnlyMode) {
+    logStep("Verifying generated image is visible after restart");
+    await assertVisibleGeneratedImage(restoredPage, 60_000);
+    await assertPersistedGeneratedMedia("restart restore");
+  }
+  if (bridgeOperationMatrixResult) {
+    await assertBridgeMediaRefsResolvable(restoredPage, bridgeOperationMatrixResult.operations);
+    assertBridgeOperationMedia(bridgeOperationMatrixResult.operations, "restart bridge matrix");
+  }
 
   assert(
     consoleMessages.errors.length === 0,
@@ -136,14 +163,28 @@ try {
   console.log(`- font: ${fontFamily}`);
   console.log(`- imageModel: ${liveImageModel}`);
   console.log(`- reasonModel: ${liveReasonModel}`);
-  console.log(`- framesDuringGeneration: ${generationResult.framesDuringGeneration}`);
-  console.log(`- canvasPanDuringGeneration: ${generationResult.canvasPanChanged}`);
-  console.log(`- responsivenessSamples: ${generationResult.responsiveness.samples}`);
-  console.log(`- nonResponsiveSamples: ${generationResult.responsiveness.nonResponsiveSamples}`);
-  console.log(
-    `- maxConsecutiveNonResponsiveMs: ${generationResult.responsiveness.maxConsecutive * 500}`,
-  );
-  console.log(`- mediaRefs: ${generationResult.mediaRefs.join(", ")}`);
+  console.log(`- aspectRatio: ${liveAspectRatio}`);
+  console.log(`- resolution: ${liveResolution}`);
+  if (expectedOutputSize) console.log(`- expectedOutputSize: ${expectedOutputSize}`);
+  if (generationResult) {
+    console.log(`- framesDuringGeneration: ${generationResult.framesDuringGeneration}`);
+    console.log(`- canvasPanDuringGeneration: ${generationResult.canvasPanChanged}`);
+    console.log(`- responsivenessSamples: ${generationResult.responsiveness.samples}`);
+    console.log(`- nonResponsiveSamples: ${generationResult.responsiveness.nonResponsiveSamples}`);
+    console.log(
+      `- maxConsecutiveNonResponsiveMs: ${generationResult.responsiveness.maxConsecutive * 500}`,
+    );
+    console.log(`- mediaRefs: ${generationResult.mediaRefs.join(", ")}`);
+  }
+  if (bridgeOperationMatrixResult) {
+    console.log(`- bridgeFramesDuringOperations: ${bridgeOperationMatrixResult.framesDuringOperations}`);
+    console.log(`- bridgeCanvasPanDuringOperations: ${bridgeOperationMatrixResult.canvasPanChanged}`);
+    for (const operation of bridgeOperationMatrixResult.operations) {
+      console.log(
+        `- bridgeOperation: ${operation.name}, elapsedMs=${operation.elapsedMs}, dimensions=${operation.dimensions}, mediaRef=${operation.mediaRef}`,
+      );
+    }
+  }
   console.log(`- warnings: ${consoleMessages.warnings.length}`);
   if (consoleMessages.warnings.length > 0) {
     console.log("- warningDetails:");
@@ -188,6 +229,12 @@ function prepareSeedData() {
 
 function logStep(message) {
   console.log(`[release-ui-live] ${message}`);
+}
+
+function readCliValue(prefix, fallback) {
+  const argument = process.argv.find((value) => value.startsWith(prefix));
+  const value = argument?.slice(prefix.length).trim();
+  return value || fallback;
 }
 
 function createLiveApiSettings() {
@@ -332,7 +379,7 @@ function createTargetImageNode(now) {
       params: {
         prompt: referenceImageMode
           ? "Use the referenced image as the product identity reference. Preserve the simple red square and blue circle composition, then place it on a clean white studio background. No text."
-          : "A clean 1:1 desktop UI smoke test image for Minflow: a simple blue square on a white background, no text.",
+          : `A clean ${liveAspectRatio} desktop UI smoke test image for Minflow: a simple blue square on a white background, no text.`,
         model: liveImageModel,
         providerId,
         sourceImageUrl: "",
@@ -340,9 +387,9 @@ function createTargetImageNode(now) {
         sourceImageArtifactId: "",
         sourceImageWidth: 0,
         sourceImageHeight: 0,
-        aspectRatio: "1:1",
+        aspectRatio: liveAspectRatio,
         quality: "high",
-        resolution: "2k",
+        resolution: liveResolution,
         cameraControl: false,
         panorama: false,
         multiplier: "1x",
@@ -601,6 +648,231 @@ async function runUiGenerationFlow(page, pid) {
   }
 }
 
+async function runBridgeOperationMatrix(page, pid, selectedOperation = "") {
+  const responsiveness = createResponsivenessTracker();
+  const monitor = startResponsivenessMonitor(pid, responsiveness);
+  const operationPromise = page.evaluate(
+    async ({ imageModel, operationProviderId, operationName }) => {
+      const invoke = window.__TAURI_INTERNALS__?.invoke;
+      if (typeof invoke !== "function") throw new Error("Tauri internal invoke is unavailable.");
+
+      function createCanvasDataUrl(width, height, draw) {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Unable to create bridge operation canvas.");
+        context.clearRect(0, 0, width, height);
+        draw(context);
+        return canvas.toDataURL("image/png");
+      }
+
+      const squareSource = createCanvasDataUrl(1024, 1024, (context) => {
+        context.fillStyle = "#2457d6";
+        context.fillRect(0, 0, 1024, 1024);
+      });
+      const squareMask = createCanvasDataUrl(1024, 1024, (context) => {
+        context.fillStyle = "rgba(0,0,0,1)";
+        context.fillRect(0, 0, 1024, 1024);
+        context.clearRect(256, 256, 512, 512);
+      });
+      const outpaintSource = createCanvasDataUrl(1024, 768, (context) => {
+        context.fillStyle = "#2457d6";
+        context.fillRect(128, 96, 768, 576);
+      });
+      const outpaintMask = createCanvasDataUrl(1024, 768, (context) => {
+        context.fillStyle = "rgba(255,255,255,1)";
+        context.fillRect(128, 96, 768, 576);
+      });
+
+      const allCases = [
+        {
+          name: "manual_redraw",
+          input: {
+            prompt: "Edit only the masked center into a clean red square.",
+            ratio: "1:1",
+            resolution: "1k",
+            quality: "high",
+            count: 1,
+            imageUrls: [squareSource],
+            maskDataUrl: squareMask,
+            redrawProcessMode: "manual",
+            lockUnmaskedPixels: false,
+            editSize: "1024x1024",
+            model: imageModel,
+            providerId: operationProviderId,
+          },
+        },
+        {
+          name: "pixel_lock_redraw",
+          input: {
+            prompt: "Edit the masked center into a clean green square while preserving all unmasked pixels.",
+            ratio: "1:1",
+            resolution: "1k",
+            quality: "high",
+            count: 1,
+            imageUrls: [squareSource],
+            maskDataUrl: squareMask,
+            redrawProcessMode: "auto",
+            lockUnmaskedPixels: true,
+            pixelLockSourceImageUrl: squareSource,
+            editSize: "1024x1024",
+            model: imageModel,
+            providerId: operationProviderId,
+          },
+        },
+        {
+          name: "outpaint",
+          input: {
+            prompt: "Extend the transparent outer area naturally while preserving the blue center exactly.",
+            ratio: "4:3",
+            resolution: "1k",
+            quality: "high",
+            count: 1,
+            imageUrls: [outpaintSource],
+            maskDataUrl: outpaintMask,
+            redrawProcessMode: "auto",
+            lockUnmaskedPixels: true,
+            pixelLockSourceImageUrl: outpaintSource,
+            editSize: "1024x768",
+            model: imageModel,
+            providerId: operationProviderId,
+          },
+        },
+      ];
+      const cases = operationName
+        ? allCases.filter((item) => item.name === operationName)
+        : allCases;
+      if (cases.length === 0) {
+        throw new Error(`Unknown bridge operation: ${operationName}`);
+      }
+
+      const results = [];
+      for (const item of cases) {
+        const startedAt = performance.now();
+        const result = await invoke("run_desktop_ai_image", { input: item.input });
+        if (!result?.ok || !result.images?.[0]?.url) {
+          throw new Error(`${item.name} failed: ${result?.error || "missing image result"}`);
+        }
+        const image = result.images[0];
+        const stored = await invoke("store_desktop_asset_media_from_url", {
+          input: {
+            imageUrl: image.url,
+            fileName: `release-bridge-${item.name}.png`,
+            mimeType: "image/png",
+          },
+        });
+        const metadata = image.metadata && typeof image.metadata === "object" ? image.metadata : {};
+        results.push({
+          name: item.name,
+          elapsedMs: Math.round(performance.now() - startedAt),
+          mediaRef: String(stored?.mediaRef || ""),
+          sizeBytes: Number(stored?.sizeBytes || 0),
+          metadata: {
+            composeMode: typeof metadata.composeMode === "string" ? metadata.composeMode : "",
+            redrawProcessMode:
+              typeof metadata.redrawProcessMode === "string" ? metadata.redrawProcessMode : "",
+            lockUnmaskedPixels: metadata.lockUnmaskedPixels === true,
+            savedImageKind: typeof metadata.savedImageKind === "string" ? metadata.savedImageKind : "",
+          },
+        });
+      }
+      return results;
+    },
+    {
+      imageModel: liveImageModel,
+      operationProviderId: providerId,
+      operationName: selectedOperation,
+    },
+  );
+
+  try {
+    const framesDuringOperations = await countAnimationFrames(page, 500);
+    assert(
+      framesDuringOperations >= 6,
+      `Canvas browser thread should keep rendering during bridge operations, frames=${framesDuringOperations}.`,
+    );
+    const transformBefore = await readViewportTransform(page);
+    await dragCanvasPane(page, -110, -44);
+    const transformAfter = await readViewportTransform(page);
+    assert(transformAfter !== transformBefore, "Canvas pane should remain pannable during bridge operations.");
+
+    const operations = await Promise.race([operationPromise, monitor.promise]);
+    return {
+      framesDuringOperations,
+      canvasPanChanged: true,
+      responsiveness,
+      operations,
+    };
+  } finally {
+    monitor.stop();
+    await monitor.promise.catch(() => undefined);
+  }
+}
+
+function assertBridgeOperationMedia(operations, label) {
+  const expectedDimensions = {
+    manual_redraw: "1024x1024",
+    pixel_lock_redraw: "1024x1024",
+    outpaint: "1024x768",
+  };
+  const expectedCount = selectedBridgeOperation ? 1 : 3;
+  assert(
+    operations.length === expectedCount,
+    `${label}: bridge matrix should return ${expectedCount} operation(s).`,
+  );
+  for (const operation of operations) {
+    assert(operation.mediaRef.startsWith("assets/originals/"), `${label}: ${operation.name} should store an asset mediaRef.`);
+    assert(operation.sizeBytes > 1024, `${label}: ${operation.name} stored image should be non-empty.`);
+    operation.dimensions = readPngMediaDimensions(operation.mediaRef);
+    assert(
+      operation.dimensions === expectedDimensions[operation.name],
+      `${label}: ${operation.name} should be ${expectedDimensions[operation.name]}, got ${operation.dimensions || "unknown"}.`,
+    );
+  }
+
+  const manual = operations.find((operation) => operation.name === "manual_redraw");
+  if (manual) {
+    assert(
+      manual.metadata.redrawProcessMode === "manual",
+      `${label}: manual redraw metadata should keep manual mode.`,
+    );
+    assert(
+      manual.metadata.savedImageKind === "raw_edit",
+      `${label}: manual redraw should store the raw edit result.`,
+    );
+  }
+
+  for (const name of ["pixel_lock_redraw", "outpaint"]) {
+    const operation = operations.find((item) => item.name === name);
+    if (!operation) continue;
+    assert(
+      operation.metadata.composeMode === "pixel_locked",
+      `${label}: ${name} should use pixel-locked composition.`,
+    );
+    assert(
+      operation.metadata.lockUnmaskedPixels === true,
+      `${label}: ${name} should lock unmasked pixels.`,
+    );
+    assert(
+      operation.metadata.savedImageKind === "composite",
+      `${label}: ${name} should store the composite result.`,
+    );
+  }
+}
+
+async function assertBridgeMediaRefsResolvable(page, operations) {
+  const mediaRefs = operations.map((operation) => operation.mediaRef);
+  const resolved = await page.evaluate(
+    async (refs) => window.__TAURI_INTERNALS__.invoke("resolve_desktop_media_refs", { input: { mediaRefs: refs } }),
+    mediaRefs,
+  );
+  const resolvedRefs = new Set((Array.isArray(resolved) ? resolved : []).map((item) => item?.mediaRef));
+  for (const mediaRef of mediaRefs) {
+    assert(resolvedRefs.has(mediaRef), `Restart bridge matrix should resolve ${mediaRef}.`);
+  }
+}
+
 async function openSeedProject(page) {
   await page.waitForLoadState("domcontentloaded", { timeout: 30_000 }).catch(() => undefined);
 
@@ -823,6 +1095,18 @@ async function assertPersistedGeneratedMedia(label) {
   for (const mediaRef of refs) {
     assertMediaRefFileExists(mediaRef);
   }
+
+  if (expectedOutputSize) {
+    const matchingRef = refs.find((mediaRef) => {
+      if (!mediaRef.startsWith("assets/originals/")) return false;
+      const dimensions = readPngMediaDimensions(mediaRef);
+      return dimensions === expectedOutputSize;
+    });
+    assert(
+      matchingRef,
+      `${label}: persisted generated PNG should match expected output size ${expectedOutputSize}.`,
+    );
+  }
 }
 
 function collectPersistedMediaRefs(payload = readProjectPayload()) {
@@ -839,6 +1123,18 @@ function assertMediaRefFileExists(mediaRef) {
   const parts = mediaRef.split(/[\\/]+/).filter(Boolean);
   const filePath = path.join(appDataRoot, ...parts);
   assertFile(filePath, 1024, `Generated media file for ${mediaRef}`);
+}
+
+function readPngMediaDimensions(mediaRef) {
+  const parts = mediaRef.split(/[\\/]+/).filter(Boolean);
+  const filePath = path.join(appDataRoot, ...parts);
+  const buffer = readFileSync(filePath);
+  const isPng =
+    buffer.length >= 24 &&
+    buffer[0] === 0x89 &&
+    buffer.subarray(1, 4).toString("ascii") === "PNG";
+  if (!isPng) return "";
+  return `${buffer.readUInt32BE(16)}x${buffer.readUInt32BE(20)}`;
 }
 
 function readProjectPayload() {

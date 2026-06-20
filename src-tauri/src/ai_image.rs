@@ -420,6 +420,16 @@ fn size_for(ratio: &str, resolution: &str, reference_size: bool) -> &'static str
         (false, "1K", "9:16") => "864x1536",
         (false, "1K", "21:9") => "1536x658",
         (false, "1K", "9:21") => "658x1536",
+        (false, "2K", "3:4") => "1536x2048",
+        (false, "2K", "4:3") => "2048x1536",
+        (false, "2K", "2:3") => "1360x2048",
+        (false, "2K", "3:2") => "2048x1360",
+        (false, "2K", "4:5") => "1632x2048",
+        (false, "2K", "5:4") => "2048x1632",
+        (false, "2K", "16:9") => "2048x1152",
+        (false, "2K", "9:16") => "1152x2048",
+        (false, "2K", "21:9") => "2560x1097",
+        (false, "2K", "9:21") => "1097x2560",
         (false, "2K", _) => "2048x2048",
         (false, "4K", "3:4") => "2048x3072",
         (false, "4K", "4:3") => "3072x2048",
@@ -1812,6 +1822,21 @@ mod tests {
             model: Some(model.to_string()),
             provider_id: None,
             model_config_id: None,
+        }
+    }
+
+    #[test]
+    fn text_image_2k_size_preserves_requested_ratio() {
+        for (ratio, expected_size) in [
+            ("1:1", "2048x2048"),
+            ("4:3", "2048x1536"),
+            ("3:4", "1536x2048"),
+            ("16:9", "2048x1152"),
+            ("9:16", "1152x2048"),
+            ("21:9", "2560x1097"),
+            ("9:21", "1097x2560"),
+        ] {
+            assert_eq!(size_for(ratio, "2K", false), expected_size);
         }
     }
 
