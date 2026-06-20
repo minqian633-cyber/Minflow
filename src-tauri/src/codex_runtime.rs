@@ -12,6 +12,9 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
 const VERSION_TIMEOUT_MS: u64 = 6_000;
 const RPC_INITIALIZE_TIMEOUT_MS: u64 = 15_000;
 const RPC_THREAD_TIMEOUT_MS: u64 = 30_000;
@@ -23,6 +26,8 @@ const MAX_REFERENCE_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const MINFLOW_FINAL_IMAGE_MARKER: &str = "MINFLOW_FINAL_IMAGE";
 const MINFLOW_API_IMAGE_REQUEST_MARKER: &str = "MINFLOW_API_IMAGE_REQUEST";
 const WINDOWS_CODEX_EXECUTABLE_EXTENSIONS: [&str; 4] = [".cmd", ".exe", ".bat", ".com"];
+#[cfg(windows)]
+const WINDOWS_CREATE_NO_WINDOW: u32 = 0x08000000;
 
 type RpcResult = Result<Value, String>;
 
@@ -361,6 +366,18 @@ fn apply_codex_env(command: &mut Command, search_path: &str, env_pairs: &[(Strin
     }
 }
 
+fn hide_child_window(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        command.creation_flags(WINDOWS_CREATE_NO_WINDOW);
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = command;
+    }
+}
+
 fn run_command_with_env(
     file: &str,
     args: &[&str],
@@ -375,6 +392,7 @@ fn run_command_with_env(
     command.stdin(Stdio::null());
     command.stdout(Stdio::piped());
     command.stderr(Stdio::piped());
+    hide_child_window(&mut command);
 
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -1245,6 +1263,7 @@ impl CodexSidecarSession {
         command.stdin(Stdio::piped());
         command.stdout(Stdio::piped());
         command.stderr(Stdio::piped());
+        hide_child_window(&mut command);
 
         let mut child = command
             .spawn()
@@ -1580,12 +1599,14 @@ impl CodexSidecarSession {
 
         if cfg!(windows) {
             let pid = self.child.lock().unwrap().id();
-            let _ = Command::new("taskkill")
+            let mut command = Command::new("taskkill");
+            command
                 .args(["/PID", &pid.to_string(), "/T", "/F"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
+                .stderr(Stdio::null());
+            hide_child_window(&mut command);
+            let _ = command.spawn();
         } else {
             let _ = self.child.lock().unwrap().kill();
         }

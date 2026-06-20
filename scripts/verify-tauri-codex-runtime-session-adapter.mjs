@@ -80,6 +80,9 @@ for (const route of [
 
 for (const needle of [
   "app-server",
+  "WINDOWS_CREATE_NO_WINDOW",
+  "command.creation_flags(WINDOWS_CREATE_NO_WINDOW);",
+  "fn hide_child_window(command: &mut Command)",
   "OnceLock<Mutex<HashMap<String, Arc<CodexSidecarSession>>>>",
   "fn call(&self, method: &str, params: Value, timeout_ms: u64)",
   "fn handle_notification(&self, method: &str, params: Option<&Value>)",
@@ -93,6 +96,16 @@ for (const needle of [
 ]) {
   assertIncludes(tauriRuntimeSource, needle, `Tauri Codex runtime includes ${needle}`);
 }
+assertIncludes(
+  tauriRuntimeSource,
+  "command.stderr(Stdio::piped());\n        hide_child_window(&mut command);",
+  "Codex app-server process is spawned without showing a Windows console"
+);
+assertIncludes(
+  tauriRuntimeSource,
+  "let mut command = Command::new(\"taskkill\");",
+  "Codex runtime hides the Windows taskkill helper instead of chaining the spawn directly"
+);
 
 assertIncludes(tauriSettingsSource, "pub(crate) fn active_codex_runtime_config", "Codex runtime settings are exposed to Rust runtime");
 assertIncludes(tauriSettingsSource, "MINFLOW_CODEX_API_KEY", "Independent API key stays in Rust process env");
