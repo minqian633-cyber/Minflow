@@ -1471,8 +1471,9 @@ body {
 }
 
 .workflow-canvas .react-flow__edge.workflow-edge-active .workflow-edge-base-path {
-  stroke: #dfe8f5 !important;
-  stroke-opacity: 0.95 !important;
+  stroke: #d0d6df !important;
+  stroke-opacity: 0.96 !important;
+  stroke-width: 3.25px !important;
 }
 
 .workflow-canvas .workflow-edge-flow-comet {
@@ -1480,39 +1481,39 @@ body {
   animation-iteration-count: infinite;
   animation-timing-function: linear;
   stroke-linecap: round;
-  stroke-dasharray: 10 100;
+  shape-rendering: geometricPrecision;
   will-change: stroke-dashoffset;
 }
 
 .workflow-canvas .workflow-edge-flow-glow {
   filter:
-    blur(1.25px)
-    drop-shadow(0 0 5px rgba(70, 170, 255, 0.45))
-    drop-shadow(0 0 10px rgba(70, 170, 255, 0.22));
-  opacity: 0.42;
-  stroke: rgba(66, 169, 255, 0.58);
-  stroke-dasharray: 11 100;
-  stroke-width: 4.6;
+    blur(1px)
+    drop-shadow(0 0 6px rgba(68, 171, 255, 0.3))
+    drop-shadow(0 0 12px rgba(68, 171, 255, 0.14));
+  opacity: 0.62;
+  stroke: rgba(61, 169, 255, 0.62);
+  stroke-dasharray: 17.6 100;
+  stroke-width: 5.2;
 }
 
 .workflow-canvas .workflow-edge-flow-body {
   filter:
-    blur(0.2px)
-    drop-shadow(0 0 4px rgba(65, 166, 255, 0.64));
-  opacity: 0.86;
-  stroke: #43aaff;
-  stroke-dasharray: 9 100;
+    blur(0.08px)
+    drop-shadow(0 0 4px rgba(65, 166, 255, 0.48));
+  opacity: 0.98;
+  stroke: rgba(55, 168, 255, 0.98);
+  stroke-dasharray: 14.4 100;
   stroke-width: 2.65;
 }
 
 .workflow-canvas .workflow-edge-flow-core {
   filter:
-    blur(0.06px)
-    drop-shadow(0 0 2px rgba(232, 248, 255, 0.58));
-  opacity: 0.72;
-  stroke: rgba(239, 250, 255, 0.76);
-  stroke-dasharray: 3.6 100;
-  stroke-width: 0.9;
+    blur(0.04px)
+    drop-shadow(0 0 2px rgba(145, 218, 255, 0.2));
+  opacity: 0.3;
+  stroke: rgba(190, 235, 255, 0.58);
+  stroke-dasharray: 9.2 100;
+  stroke-width: 0.75;
 }
 
 .workflow-canvas .workflow-edge-flow-segment-0 .workflow-edge-flow-glow {
@@ -1562,19 +1563,19 @@ body {
 
 @keyframes workflow-edge-flow-body-0 {
   0% {
-    stroke-dashoffset: -2;
+    stroke-dashoffset: -1.6;
   }
   100% {
-    stroke-dashoffset: -102;
+    stroke-dashoffset: -101.6;
   }
 }
 
 @keyframes workflow-edge-flow-core-0 {
   0% {
-    stroke-dashoffset: -4.9;
+    stroke-dashoffset: -4.2;
   }
   100% {
-    stroke-dashoffset: -104.9;
+    stroke-dashoffset: -104.2;
   }
 }
 
@@ -1589,19 +1590,19 @@ body {
 
 @keyframes workflow-edge-flow-body-1 {
   0% {
-    stroke-dashoffset: -35.333;
+    stroke-dashoffset: -34.933;
   }
   100% {
-    stroke-dashoffset: -135.333;
+    stroke-dashoffset: -134.933;
   }
 }
 
 @keyframes workflow-edge-flow-core-1 {
   0% {
-    stroke-dashoffset: -38.233;
+    stroke-dashoffset: -37.533;
   }
   100% {
-    stroke-dashoffset: -138.233;
+    stroke-dashoffset: -137.533;
   }
 }
 
@@ -1616,18 +1617,18 @@ body {
 
 @keyframes workflow-edge-flow-body-2 {
   0% {
-    stroke-dashoffset: -68.666;
+    stroke-dashoffset: -68.266;
   }
   100% {
-    stroke-dashoffset: -168.666;
+    stroke-dashoffset: -168.266;
   }
 }
 
 @keyframes workflow-edge-flow-core-2 {
   0% {
-    stroke-dashoffset: -71.566;
+    stroke-dashoffset: -70.866;
   }
   100% {
-    stroke-dashoffset: -171.566;
+    stroke-dashoffset: -170.866;
   }
 }
