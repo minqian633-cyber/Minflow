@@ -377,6 +377,7 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
   const [measuredImageSize, setMeasuredImageSize] = useState<{ url: string; width: number; height: number } | null>(null);
   const [measuredTextBoxSize, setMeasuredTextBoxSize] = useState<{ width: number; height: number } | null>(null);
   const [isImageBatchExpanded, setIsImageBatchExpanded] = useState(false);
+  const [isTextEditing, setIsTextEditing] = useState(false);
   const measuredSourceImageSize = measuredImageSize?.url === sourceImageUrl ? measuredImageSize : null;
   const sourceImageWidth = imageParams?.sourceImageWidth || measuredSourceImageSize?.width;
   const sourceImageHeight = imageParams?.sourceImageHeight || measuredSourceImageSize?.height;
@@ -437,6 +438,12 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
   const handleOffset = data.kind === "text" ? -42 : -34;
   const textFrameWidth = Math.max(textBoxWidth, measuredTextBoxSize?.width ?? 0, 420);
   const textFrameHeight = Math.max(textBoxHeight, measuredTextBoxSize?.height ?? 0, 220);
+  const textPlaceholder = hasImageReference ? "输入你的需求（留空则自动生成提示词）..." : "输入文字内容...";
+  const textBoxClassName = [
+    "mf-workflow-node-textarea block min-h-[220px] min-w-[420px] rounded-[16px] border bg-[#1a1b1e] px-8 py-7 text-[24px] leading-8 text-zinc-100 outline-none placeholder:text-zinc-600",
+    "max-h-[620px] max-w-[920px] shadow-[0_16px_50px_rgba(0,0,0,0.28)]",
+    selected ? "border-[#9b9da7] shadow-[0_0_0_2px_rgba(180,182,194,0.28),0_16px_50px_rgba(0,0,0,0.28)]" : "border-white/18 hover:border-white/32",
+  ].join(" ");
   const longImagePreviewHeight =
     isLongImageStitchNode && imageFrameSize && sourceImageWidth && sourceImageHeight
       ? Math.max(imageFrameSize.height, Math.round((imageFrameSize.width * sourceImageHeight) / sourceImageWidth))
@@ -562,6 +569,31 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
     return () => observer.disconnect();
   }, [data.kind, id, reactFlow]);
 
+  useEffect(() => {
+    if (!isTextEditing || data.kind !== "text") return;
+
+    const focusTimer = window.requestAnimationFrame(() => {
+      const textArea = textAreaRef.current;
+      if (!textArea) return;
+
+      textArea.focus();
+      const cursorPosition = textArea.value.length;
+      textArea.setSelectionRange(cursorPosition, cursorPosition);
+    });
+
+    return () => window.cancelAnimationFrame(focusTimer);
+  }, [data.kind, isTextEditing]);
+
+  useEffect(() => {
+    if (selected || !isTextEditing) return;
+
+    const clearTimer = window.requestAnimationFrame(() => {
+      setIsTextEditing(false);
+    });
+
+    return () => window.cancelAnimationFrame(clearTimer);
+  }, [isTextEditing, selected]);
+
   const updateTextPrompt = useCallback(
     (value: string) => {
       reactFlow.setNodes((currentNodes) =>
@@ -606,6 +638,21 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
       textBoxHeight: startSize.height,
     });
   }, [data.kind, dispatchResizeHistory, textFrameHeight, textFrameWidth]);
+
+  const startTextEditing = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (isNodeRunning) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setIsTextEditing(true);
+    },
+    [isNodeRunning]
+  );
+
+  const stopTextEditing = useCallback(() => {
+    stopTextResizeTracking();
+    setIsTextEditing(false);
+  }, [stopTextResizeTracking]);
 
   const updateImageFrameSize = useCallback(
     (size: { width: number; height: number }) => {
@@ -864,7 +911,7 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
 
       <div
         className={[
-          "relative shadow-[0_20px_60px_rgba(0,0,0,0.34)]",
+          data.kind === "text" ? "relative rounded-[16px]" : "relative shadow-[0_20px_60px_rgba(0,0,0,0.34)]",
           data.kind === "text" ? "" : "mf-workflow-node-frame rounded-[18px] border bg-[#1f1f21]",
           data.kind === "image" && data.highlighted ? "mf-workflow-node-highlighted" : "",
           data.kind !== "text" && !sourceImageUrl
@@ -878,7 +925,7 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
         ].join(" ")}
         style={batchFrameSize ? { height: batchFrameSize.height } : data.kind === "text" ? { width: textFrameWidth, height: textFrameHeight } : undefined}
       >
-        {data.kind === "text" && textParams ? (
+        {data.kind === "text" && textParams && isTextEditing ? (
           <textarea
             ref={textAreaRef}
             value={textParams.prompt}
@@ -887,16 +934,34 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
             onChange={(event) => updateTextPrompt(event.target.value)}
             onPointerDown={startTextResizeTracking}
             onPointerUp={stopTextResizeTracking}
-            onBlur={stopTextResizeTracking}
+            onBlur={stopTextEditing}
             placeholder={hasImageReference ? "输入你的需求（留空则自动生成提示词）..." : "输入文字内容..."}
             className={[
-              "mf-workflow-node-textarea nodrag nowheel block min-h-[220px] min-w-[420px] rounded-[16px] border bg-[#1a1b1e] px-8 py-7 text-[24px] leading-8 text-zinc-100 outline-none placeholder:text-zinc-600",
-              isNodeRunning ? "resize-none cursor-wait" : "resize",
-              "max-h-[620px] max-w-[920px] shadow-[0_16px_50px_rgba(0,0,0,0.28)]",
-              selected ? "border-[#9b9da7] shadow-[0_0_0_2px_rgba(180,182,194,0.28),0_16px_50px_rgba(0,0,0,0.28)]" : "border-white/18 hover:border-white/32",
+              textBoxClassName,
+              "nodrag nowheel",
+              isNodeRunning ? "resize-none cursor-wait" : "resize-none cursor-text",
             ].join(" ")}
             style={{ width: textFrameWidth, height: textFrameHeight }}
           />
+        ) : data.kind === "text" && textParams ? (
+          <div
+            role="textbox"
+            aria-readonly="true"
+            aria-label={displayTitle}
+            onDoubleClick={startTextEditing}
+            className={[
+              textBoxClassName,
+              "overflow-hidden whitespace-pre-wrap break-words",
+              isNodeRunning ? "cursor-wait" : "cursor-grab active:cursor-grabbing",
+            ].join(" ")}
+            style={{ width: textFrameWidth, height: textFrameHeight }}
+          >
+            {textParams.prompt.trim() ? (
+              textParams.prompt
+            ) : (
+              <span className="mf-workflow-node-text-placeholder">{textPlaceholder}</span>
+            )}
+          </div>
         ) : sourceImageUrl ? (
           <>
             {isLongImageStitchNode ? (

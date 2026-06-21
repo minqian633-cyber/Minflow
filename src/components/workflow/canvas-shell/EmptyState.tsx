@@ -22,7 +22,7 @@ export function EmptyState({ onAddNode }: { onAddNode: (kind: WorkflowNodeKind) 
         <button
           type="button"
           onClick={() => onAddNode("image")}
-          className="rounded-lg bg-white/10 px-4 py-2 text-sm font-semibold text-white shadow-lg hover:bg-white/16"
+          className="mf-empty-primary-action rounded-lg bg-white/10 px-4 py-2 text-sm font-semibold text-white shadow-lg hover:bg-white/16"
         >
           双击屏幕
         </button>
@@ -36,7 +36,7 @@ export function EmptyState({ onAddNode }: { onAddNode: (kind: WorkflowNodeKind) 
                 type="button"
                 key={action.label}
                 onClick={() => onAddNode(action.kind)}
-                className="flex items-center gap-2 rounded-lg border border-white/10 bg-[#202126]/90 px-4 py-2 text-sm text-zinc-400 hover:bg-white/10 hover:text-white"
+                className="mf-empty-quick-action flex items-center gap-2 rounded-lg border border-white/10 bg-[#202126]/90 px-4 py-2 text-sm text-zinc-400 hover:bg-white/10 hover:text-white"
               >
                 <Icon className="h-4 w-4" />
                 {action.label}
