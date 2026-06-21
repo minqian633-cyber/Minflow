@@ -1,0 +1,201 @@
+import type { ApiSettingsProviderProtocol } from "./api-settings-providers";
+
+export type ImageGenerationAspectRatio =
+  | "1:1"
+  | "3:4"
+  | "4:3"
+  | "2:3"
+  | "3:2"
+  | "4:5"
+  | "5:4"
+  | "16:9"
+  | "9:16"
+  | "21:9"
+  | "9:21";
+
+export type ImageGenerationResolution = "1K" | "2K" | "4K";
+export type ImageGenerationQuality = "low" | "medium" | "high";
+export type ImageGenerationProfileId = "openai_size" | "openai_compatible_size" | "gemini_image_config" | "volcengine_size";
+
+type ImageGenerationSizeTableKind = "default" | "reference";
+
+export type ImageGenerationProfile = {
+  id: ImageGenerationProfileId;
+  sizeTable: ImageGenerationSizeTableKind;
+  supportsQuality: boolean;
+};
+
+export type ImageGenerationLayout = {
+  profile: ImageGenerationProfile;
+  profileId: ImageGenerationProfileId;
+  size: string;
+  aspectRatio: ImageGenerationAspectRatio;
+  imageSize: ImageGenerationResolution;
+  supportsQuality: boolean;
+};
+
+export const imageGenerationAspectRatios = new Set<ImageGenerationAspectRatio>([
+  "1:1",
+  "3:4",
+  "4:3",
+  "2:3",
+  "3:2",
+  "4:5",
+  "5:4",
+  "16:9",
+  "9:16",
+  "21:9",
+  "9:21",
+]);
+
+const defaultSizeByResolutionAndRatio: Record<ImageGenerationResolution, Record<ImageGenerationAspectRatio, string>> = {
+  "1K": {
+    "1:1": "1024x1024",
+    "3:4": "768x1024",
+    "4:3": "1024x768",
+    "2:3": "768x1152",
+    "3:2": "1152x768",
+    "4:5": "1024x1280",
+    "5:4": "1280x1024",
+    "16:9": "1536x864",
+    "9:16": "864x1536",
+    "21:9": "1536x658",
+    "9:21": "658x1536",
+  },
+  "2K": {
+    "1:1": "2048x2048",
+    "3:4": "2048x2048",
+    "4:3": "2048x2048",
+    "2:3": "2048x2048",
+    "3:2": "2048x2048",
+    "4:5": "2048x2048",
+    "5:4": "2048x2048",
+    "16:9": "2048x2048",
+    "9:16": "2048x2048",
+    "21:9": "2048x2048",
+    "9:21": "2048x2048",
+  },
+  "4K": {
+    "1:1": "2880x2880",
+    "3:4": "2048x3072",
+    "4:3": "3072x2048",
+    "2:3": "2048x3072",
+    "3:2": "3072x2048",
+    "4:5": "2048x3072",
+    "5:4": "3072x2048",
+    "16:9": "3840x2160",
+    "9:16": "2160x3840",
+    "21:9": "3840x2160",
+    "9:21": "2160x3840",
+  },
+};
+
+const referenceSizeByResolutionAndRatio: Record<ImageGenerationResolution, Record<ImageGenerationAspectRatio, string>> = {
+  "1K": {
+    "1:1": "1024x1024",
+    "3:4": "1008x1344",
+    "4:3": "1344x1008",
+    "2:3": "1024x1536",
+    "3:2": "1536x1024",
+    "4:5": "1024x1280",
+    "5:4": "1280x1024",
+    "16:9": "1280x720",
+    "9:16": "720x1280",
+    "21:9": "1536x658",
+    "9:21": "658x1536",
+  },
+  "2K": {
+    "1:1": "2048x2048",
+    "3:4": "1536x2048",
+    "4:3": "2048x1536",
+    "2:3": "1360x2048",
+    "3:2": "2048x1360",
+    "4:5": "1632x2040",
+    "5:4": "2040x1632",
+    "16:9": "2048x1152",
+    "9:16": "1152x2048",
+    "21:9": "2048x878",
+    "9:21": "878x2048",
+  },
+  "4K": {
+    "1:1": "4096x4096",
+    "3:4": "3072x4096",
+    "4:3": "4096x3072",
+    "2:3": "3072x4608",
+    "3:2": "4608x3072",
+    "4:5": "3264x4080",
+    "5:4": "4080x3264",
+    "16:9": "5504x3072",
+    "9:16": "3072x5504",
+    "21:9": "5504x2360",
+    "9:21": "2360x5504",
+  },
+};
+
+export function normalizeImageGenerationAspectRatio(value: unknown): ImageGenerationAspectRatio {
+  const ratio = typeof value === "string" ? value.trim() : "";
+  return imageGenerationAspectRatios.has(ratio as ImageGenerationAspectRatio) ? (ratio as ImageGenerationAspectRatio) : "1:1";
+}
+
+export function normalizeImageGenerationResolution(value: unknown): ImageGenerationResolution {
+  const resolution = typeof value === "string" ? value.trim().toUpperCase() : "";
+  return resolution === "2K" || resolution === "4K" ? resolution : "1K";
+}
+
+export function normalizeImageGenerationQuality(value: unknown): ImageGenerationQuality {
+  const quality = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return quality === "low" || quality === "medium" || quality === "high" ? quality : "high";
+}
+
+export function isGptImageModelId(model: string | undefined) {
+  return (model || "").trim().toLowerCase().startsWith("gpt-image");
+}
+
+function isGeminiImageModelId(model: string | undefined) {
+  const normalized = model?.trim().toLowerCase() ?? "";
+  return normalized.includes("banana") || (normalized.includes("gemini") && normalized.includes("image"));
+}
+
+function isVolcengineImageModelId(model: string | undefined) {
+  const normalized = model?.trim().toLowerCase() ?? "";
+  return normalized.includes("seedream") || normalized.includes("doubao-seedream");
+}
+
+export function resolveImageGenerationProfile(input: {
+  model?: string;
+  protocol?: ApiSettingsProviderProtocol;
+}): ImageGenerationProfile {
+  if (isGptImageModelId(input.model)) {
+    return { id: "openai_size", sizeTable: "default", supportsQuality: true };
+  }
+
+  if (input.protocol === "gemini" || isGeminiImageModelId(input.model)) {
+    return { id: "gemini_image_config", sizeTable: "reference", supportsQuality: false };
+  }
+
+  if (input.protocol === "volcengine" || isVolcengineImageModelId(input.model)) {
+    return { id: "volcengine_size", sizeTable: "default", supportsQuality: false };
+  }
+
+  return { id: "openai_compatible_size", sizeTable: "default", supportsQuality: true };
+}
+
+export function resolveImageGenerationLayout(input: {
+  ratio: ImageGenerationAspectRatio;
+  resolution: ImageGenerationResolution;
+  model?: string;
+  protocol?: ApiSettingsProviderProtocol;
+}): ImageGenerationLayout {
+  const profile = resolveImageGenerationProfile(input);
+  const sizeTable = profile.sizeTable === "reference" ? referenceSizeByResolutionAndRatio : defaultSizeByResolutionAndRatio;
+  const size = sizeTable[input.resolution][input.ratio];
+
+  return {
+    profile,
+    profileId: profile.id,
+    size,
+    aspectRatio: input.ratio,
+    imageSize: input.resolution,
+    supportsQuality: profile.supportsQuality,
+  };
+}

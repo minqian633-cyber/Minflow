@@ -1,0 +1,83 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+const repoRoot = process.cwd();
+
+function readSource(relativePath) {
+  const filePath = path.join(repoRoot, relativePath);
+  if (!existsSync(filePath)) {
+    throw new Error(`Missing required file: ${relativePath}`);
+  }
+
+  return readFileSync(filePath, "utf8");
+}
+
+function assert(condition, message) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+function assertIncludes(source, needle, label) {
+  assert(source.includes(needle), `${label} is missing: ${needle}`);
+}
+
+function assertNotIncludes(source, needle, label) {
+  assert(!source.includes(needle), `${label} should not include: ${needle}`);
+}
+
+const packageJson = JSON.parse(readSource("package.json"));
+const helper = readSource("src/lib/api-settings-image-profiles.ts");
+const imageRoute = readSource("src/app/api/ai/image/route.ts");
+const comfly = readSource("src/lib/comfly.ts");
+const tauriAiImage = readSource("src-tauri/src/ai_image.rs");
+
+assert(
+  packageJson.scripts?.["verify:api-image-profiles"] === "node scripts/verify-api-image-profiles.mjs",
+  "package.json must expose verify:api-image-profiles"
+);
+
+assertIncludes(helper, "export type ImageGenerationProfileId", "image profile id type");
+assertIncludes(helper, "export function resolveImageGenerationProfile", "image profile resolver");
+assertIncludes(helper, "export function resolveImageGenerationLayout", "image layout resolver");
+assertIncludes(helper, "normalizeImageGenerationAspectRatio", "shared image ratio normalizer");
+assertIncludes(helper, "normalizeImageGenerationResolution", "shared image resolution normalizer");
+assertIncludes(helper, "normalizeImageGenerationQuality", "shared image quality normalizer");
+assertIncludes(helper, "openai_size", "OpenAI image profile");
+assertIncludes(helper, "openai_compatible_size", "OpenAI-compatible image profile");
+assertIncludes(helper, "gemini_image_config", "Gemini image config profile");
+assertIncludes(helper, "volcengine_size", "Volcengine image size profile");
+assertIncludes(helper, "supportsQuality: false", "non-GPT profile quality gating");
+assertIncludes(helper, '"3:4": "1008x1344"', "Gemini/Banana 1K 3:4 reference size");
+assertIncludes(helper, '"21:9": "2048x878"', "Gemini/Banana 2K 21:9 reference size");
+assertIncludes(helper, '"1:1": "4096x4096"', "Gemini/Banana 4K square reference size");
+
+assertIncludes(imageRoute, "@/lib/api-settings-image-profiles", "image route uses shared image profiles");
+assertIncludes(imageRoute, "resolveImageGenerationLayout({", "image route resolves profile layout");
+assertIncludes(imageRoute, "normalizeImageGenerationAspectRatio(body.ratio)", "image route uses shared ratio normalization");
+assertIncludes(imageRoute, "normalizeImageGenerationResolution(body.resolution)", "image route uses shared resolution normalization");
+assertIncludes(imageRoute, "normalizeImageGenerationQuality(body.quality)", "image route uses shared quality normalization");
+assertIncludes(imageRoute, "quality: layout.supportsQuality ? quality : undefined", "image route omits quality for unsupported profiles");
+assertIncludes(imageRoute, "profileId: layout.profileId", "image route logs resolved profile id");
+assertIncludes(imageRoute, "supportsQuality: layout.supportsQuality", "image route logs resolved quality support");
+assertNotIncludes(imageRoute, "const defaultSizeByResolutionAndRatio", "image route should not own default size table");
+assertNotIncludes(imageRoute, "const referenceSizeByResolutionAndRatio", "image route should not own reference size table");
+assertNotIncludes(imageRoute, "function isReferenceSizeImageModel", "image route should not own profile detection");
+
+assertIncludes(comfly, "function applyImageQualityPayloadField", "Comfly image helper gates quality payload fields");
+assertIncludes(comfly, "if (input.quality) {\n    formData.set(\"quality\", input.quality);\n  }", "Comfly edit payload only sends explicit quality");
+assertNotIncludes(comfly, "body.quality = input.quality || \"high\"", "Comfly chat payload should not force quality for unsupported profiles");
+assertNotIncludes(comfly, "quality: input.quality || \"high\"", "Comfly generation payload should not force quality for unsupported profiles");
+
+assertIncludes(tauriAiImage, "struct ImageModelProfile", "desktop image runtime has profile struct");
+assertIncludes(tauriAiImage, "fn image_model_profile", "desktop image runtime has profile resolver");
+assertIncludes(tauriAiImage, "uses_reference_size", "desktop profile controls reference size table");
+assertIncludes(tauriAiImage, "supports_quality", "desktop profile controls quality support");
+assertIncludes(tauriAiImage, "if image_model_profile(config).supports_quality", "desktop runtime gates quality payload fields by profile");
+assertIncludes(tauriAiImage, 'Some("medium") => "medium"', "desktop image runtime preserves medium quality");
+assertIncludes(tauriAiImage, '(true, "1K", "3:4") => "1008x1344"', "desktop reference 1K size matches web");
+assertIncludes(tauriAiImage, '(true, "2K", "21:9") => "2048x878"', "desktop reference 2K wide size matches web");
+assertIncludes(tauriAiImage, '(true, "4K", "1:1") => "4096x4096"', "desktop reference 4K square size matches web");
+assertIncludes(tauriAiImage, '("21:9", "2048x2048")', "desktop OpenAI profile 2K wide size matches web");
+
+console.log("API image profile verification passed.");

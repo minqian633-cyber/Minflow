@@ -731,6 +731,12 @@ function applyOpenAiCompatibleGeminiImageConfig(body: ComflyJson, layout: Return
   };
 }
 
+function applyImageQualityPayloadField(body: ComflyJson, quality: GenerateImageInput["quality"]) {
+  if (quality) {
+    body.quality = quality;
+  }
+}
+
 async function imageUrlToDataUrl(url: string, index: number) {
   if (url.startsWith("data:image/")) return url;
 
@@ -962,7 +968,9 @@ export async function generateImageWithEdit(input: GenerateImageInput) {
   formData.set("model", model);
   formData.set("prompt", input.prompt);
   formData.set("size", input.size || "1024x1024");
-  formData.set("quality", input.quality || "high");
+  if (input.quality) {
+    formData.set("quality", input.quality);
+  }
   formData.set("n", String(input.count || 1));
 
   const imageFiles = await Promise.all(imageUrls.map((url, index) => imageUrlToBlob(url, index)));
@@ -978,7 +986,7 @@ export async function generateImageWithEdit(input: GenerateImageInput) {
     console.info("[image-debug] comfly edit request", {
       model,
       size: input.size || "1024x1024",
-      quality: input.quality || "high",
+      quality: input.quality,
       n: input.count || 1,
       promptLength: input.prompt.length,
       promptPreview: input.prompt.slice(0, 300),
@@ -1132,7 +1140,7 @@ async function generateOpenAiChatImage(input: GenerateImageWithChatInput & { run
   if (useOpenAiCompatibleGeminiConfig) {
     applyOpenAiCompatibleGeminiImageConfig(body, layout);
   } else {
-    body.quality = input.quality || "high";
+    applyImageQualityPayloadField(body, input.quality);
     body.n = input.count || 1;
     applyImageLayoutPayloadFields(body, layout);
   }
@@ -1200,9 +1208,9 @@ export async function generateImage(input: GenerateImageInput) {
     model: runtimeConfig.modelId,
     prompt: input.prompt,
     size: input.size || "1:1",
-    quality: input.quality || "high",
     n: input.count || 1,
   };
+  applyImageQualityPayloadField(body, input.quality);
 
   if (imageUrls.length) {
     body.image_urls = imageUrls;

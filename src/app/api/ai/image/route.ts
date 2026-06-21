@@ -11,6 +11,16 @@ import {
 } from "@/lib/comfly";
 import { resolveApiSettingsRuntimeConfig } from "@/lib/api-settings-resolver";
 import {
+  isGptImageModelId,
+  normalizeImageGenerationAspectRatio,
+  normalizeImageGenerationQuality,
+  normalizeImageGenerationResolution,
+  resolveImageGenerationLayout,
+  type ImageGenerationAspectRatio,
+  type ImageGenerationQuality,
+  type ImageGenerationResolution,
+} from "@/lib/api-settings-image-profiles";
+import {
   classifyImageUrl,
   isPotentiallyConsumableImageUrl,
   summarizeImageUrl,
@@ -25,11 +35,6 @@ import {
 
 export const runtime = "nodejs";
 
-type ImageAspectRatio = "1:1" | "3:4" | "4:3" | "2:3" | "3:2" | "4:5" | "5:4" | "16:9" | "9:16" | "21:9" | "9:21";
-type ImageResolution = "1K" | "2K" | "4K";
-type ImageQuality = "low" | "medium" | "high";
-
-const validAspectRatios = new Set<ImageAspectRatio>(["1:1", "3:4", "4:3", "2:3", "3:2", "4:5", "5:4", "16:9", "9:16", "21:9", "9:21"]);
 const MAX_IMAGE_ROUTE_REFERENCE_URL_CHARS = 4 * 1024 * 1024;
 const MAX_IMAGE_ROUTE_REFERENCE_URLS_TOTAL_CHARS = 14 * 1024 * 1024;
 const MAX_IMAGE_ROUTE_MASK_DATA_URL_CHARS = 8 * 1024 * 1024;
@@ -45,117 +50,6 @@ class ImageGenerationInputError extends Error {
   }
 }
 
-const defaultSizeByResolutionAndRatio: Record<ImageResolution, Record<ImageAspectRatio, string>> = {
-  "1K": {
-    "1:1": "1024x1024",
-    "3:4": "768x1024",
-    "4:3": "1024x768",
-    "2:3": "768x1152",
-    "3:2": "1152x768",
-    "4:5": "1024x1280",
-    "5:4": "1280x1024",
-    "16:9": "1536x864",
-    "9:16": "864x1536",
-    "21:9": "1536x658",
-    "9:21": "658x1536",
-  },
-  "2K": {
-    "1:1": "2048x2048",
-    "3:4": "2048x2048",
-    "4:3": "2048x2048",
-    "2:3": "2048x2048",
-    "3:2": "2048x2048",
-    "4:5": "2048x2048",
-    "5:4": "2048x2048",
-    "16:9": "2048x2048",
-    "9:16": "2048x2048",
-    "21:9": "2048x2048",
-    "9:21": "2048x2048",
-  },
-  "4K": {
-    "1:1": "2880x2880",
-    "3:4": "2048x3072",
-    "4:3": "3072x2048",
-    "2:3": "2048x3072",
-    "3:2": "3072x2048",
-    "4:5": "2048x3072",
-    "5:4": "3072x2048",
-    "16:9": "3840x2160",
-    "9:16": "2160x3840",
-    "21:9": "3840x2160",
-    "9:21": "2160x3840",
-  },
-};
-
-const referenceSizeByResolutionAndRatio: Record<ImageResolution, Record<ImageAspectRatio, string>> = {
-  "1K": {
-    "1:1": "1024x1024",
-    "3:4": "1008x1344",
-    "4:3": "1344x1008",
-    "2:3": "1024x1536",
-    "3:2": "1536x1024",
-    "4:5": "1024x1280",
-    "5:4": "1280x1024",
-    "16:9": "1280x720",
-    "9:16": "720x1280",
-    "21:9": "1536x658",
-    "9:21": "658x1536",
-  },
-  "2K": {
-    "1:1": "2048x2048",
-    "3:4": "1536x2048",
-    "4:3": "2048x1536",
-    "2:3": "1360x2048",
-    "3:2": "2048x1360",
-    "4:5": "1632x2040",
-    "5:4": "2040x1632",
-    "16:9": "2048x1152",
-    "9:16": "1152x2048",
-    "21:9": "2048x878",
-    "9:21": "878x2048",
-  },
-  "4K": {
-    "1:1": "4096x4096",
-    "3:4": "3072x4096",
-    "4:3": "4096x3072",
-    "2:3": "3072x4608",
-    "3:2": "4608x3072",
-    "4:5": "3264x4080",
-    "5:4": "4080x3264",
-    "16:9": "5504x3072",
-    "9:16": "3072x5504",
-    "21:9": "5504x2360",
-    "9:21": "2360x5504",
-  },
-};
-
-function isGptImageModel(model: string | undefined) {
-  return (model || "").trim().toLowerCase().startsWith("gpt-image");
-}
-
-function isReferenceSizeImageModel(model: string | undefined, protocol: ComflyRuntimeConfig["protocol"] | undefined) {
-  if (isGptImageModel(model)) return false;
-  if (protocol === "gemini") return true;
-
-  const normalized = model?.trim().toLowerCase() ?? "";
-  return normalized.includes("banana") || (normalized.includes("gemini") && normalized.includes("image"));
-}
-
-function normalizeAspectRatio(value: unknown): ImageAspectRatio {
-  const ratio = typeof value === "string" ? value.trim() : "";
-  return validAspectRatios.has(ratio as ImageAspectRatio) ? (ratio as ImageAspectRatio) : "1:1";
-}
-
-function normalizeResolution(value: unknown): ImageResolution {
-  const resolution = typeof value === "string" ? value.trim().toUpperCase() : "";
-  return resolution === "2K" || resolution === "4K" ? resolution : "1K";
-}
-
-function normalizeQuality(value: unknown): ImageQuality {
-  const quality = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return quality === "low" || quality === "medium" || quality === "high" ? quality : "high";
-}
-
 function isQualityCompatibilityError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   const normalized = message.trim().toLowerCase();
@@ -169,19 +63,7 @@ function isQualityCompatibilityError(error: unknown) {
 }
 
 function shouldRetryWithHighQuality(input: ImageGenerationRouteInput, error: unknown) {
-  return input.quality !== "high" && isGptImageModel(input.model) && isQualityCompatibilityError(error);
-}
-
-function getOutputSize(
-  ratio: ImageAspectRatio,
-  resolution: ImageResolution,
-  model: string | undefined,
-  protocol: ComflyRuntimeConfig["protocol"] | undefined
-) {
-  const sizeTable = isReferenceSizeImageModel(model, protocol)
-    ? referenceSizeByResolutionAndRatio
-    : defaultSizeByResolutionAndRatio;
-  return sizeTable[resolution][ratio];
+  return input.quality !== "high" && isGptImageModelId(input.model) && isQualityCompatibilityError(error);
 }
 
 function clampCount(value: unknown) {
@@ -414,10 +296,12 @@ async function createProviderMaskDataUrl(maskDataUrl: string, redrawCompositePro
 function logImageRouteDiagnostics(input: {
   promptLength: number;
   imageUrls: string[];
-  ratio: ImageAspectRatio;
-  resolution: ImageResolution;
-  quality: ImageQuality;
+  ratio: ImageGenerationAspectRatio;
+  resolution: ImageGenerationResolution;
+  quality: ImageGenerationQuality;
   size: string;
+  profileId: string;
+  supportsQuality: boolean;
   model?: string;
   hasMask?: boolean;
 }) {
@@ -429,6 +313,8 @@ function logImageRouteDiagnostics(input: {
       resolution: input.resolution,
       quality: input.quality,
       size: input.size,
+      profileId: input.profileId,
+      supportsQuality: input.supportsQuality,
       apiRouteReceivedImageCount: input.imageUrls.length,
       upstreamPayloadImageCount: input.imageUrls.length,
       referenceUrlTotalChars: input.imageUrls.reduce((sum, url) => sum + url.length, 0),
@@ -448,6 +334,8 @@ function logImageRouteDiagnostics(input: {
     resolution: input.resolution,
     quality: input.quality,
     size: input.size,
+    profileId: input.profileId,
+    supportsQuality: input.supportsQuality,
     apiRouteReceivedImageCount: input.imageUrls.length,
     upstreamPayloadImageCount: input.imageUrls.length,
     referenceUrlTotalChars: input.imageUrls.reduce((sum, url) => sum + url.length, 0),
@@ -461,15 +349,15 @@ function logImageRouteDiagnostics(input: {
 }
 
 function shouldUseImageEditEndpoint(model: string | undefined) {
-  return isGptImageModel(model || "gpt-image-2");
+  return isGptImageModelId(model || "gpt-image-2");
 }
 
 type ImageGenerationRouteInput = {
   prompt: string;
   size: string;
-  aspectRatio: ImageAspectRatio;
-  imageSize: ImageResolution;
-  quality: ImageQuality;
+  aspectRatio: ImageGenerationAspectRatio;
+  imageSize: ImageGenerationResolution;
+  quality?: ImageGenerationQuality;
   count: number;
   imageUrls: string[];
   model?: string;
@@ -763,9 +651,9 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
-    const ratio = normalizeAspectRatio(body.ratio);
-    const resolution = normalizeResolution(body.resolution);
-    const quality = normalizeQuality(body.quality);
+    const ratio = normalizeImageGenerationAspectRatio(body.ratio);
+    const resolution = normalizeImageGenerationResolution(body.resolution);
+    const quality = normalizeImageGenerationQuality(body.quality);
     const count = clampCount(body.count);
     const requestOrigin = getRequestOrigin(request);
     const imageUrls = normalizeImageUrls(body.imageUrls, requestOrigin);
@@ -798,15 +686,32 @@ export async function POST(request: NextRequest) {
     }
     const providerModel = runtimeConfig.modelId;
     const providerRuntimeConfig: ComflyRuntimeConfig = runtimeConfig;
-    const size = getOutputSize(ratio, resolution, providerModel, providerRuntimeConfig.protocol);
-    logImageRouteDiagnostics({ promptLength: prompt.length, imageUrls, ratio, resolution, quality, size, model: providerModel, hasMask: Boolean(maskDataUrl) });
+    const layout = resolveImageGenerationLayout({
+      ratio,
+      resolution,
+      model: providerModel,
+      protocol: providerRuntimeConfig.protocol,
+    });
+    const size = layout.size;
+    logImageRouteDiagnostics({
+      promptLength: prompt.length,
+      imageUrls,
+      ratio,
+      resolution,
+      quality,
+      size,
+      profileId: layout.profileId,
+      supportsQuality: layout.supportsQuality,
+      model: providerModel,
+      hasMask: Boolean(maskDataUrl),
+    });
 
     const generationInput = {
       prompt: maskDataUrl ? buildImageEditPrompt(prompt) : prompt,
       size,
       aspectRatio: ratio,
       imageSize: resolution,
-      quality,
+      quality: layout.supportsQuality ? quality : undefined,
       count,
       imageUrls,
       model: providerModel,

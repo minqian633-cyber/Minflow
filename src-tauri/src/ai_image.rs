@@ -480,6 +480,7 @@ fn normalize_resolution(value: Option<&String>) -> &'static str {
 fn normalize_quality(value: Option<&String>) -> &'static str {
     match value.map(|item| item.trim().to_lowercase()).as_deref() {
         Some("low") => "low",
+        Some("medium") => "medium",
         Some("high") => "high",
         _ => "high",
     }
@@ -499,7 +500,8 @@ fn should_retry_with_high_quality(
     config: &RuntimeConfig,
     result: &DesktopAiImageResult,
 ) -> bool {
-    if normalize_quality(input.quality.as_ref()) == "high" || !is_gpt_image_model(&config.model_id)
+    if normalize_quality(input.quality.as_ref()) == "high"
+        || !image_model_profile(config).supports_quality
     {
         return false;
     }
@@ -516,6 +518,40 @@ fn with_high_quality(input: &DesktopAiImageInput) -> DesktopAiImageInput {
     next
 }
 
+#[derive(Clone, Copy)]
+struct ImageModelProfile {
+    uses_reference_size: bool,
+    supports_quality: bool,
+}
+
+fn image_model_profile(config: &RuntimeConfig) -> ImageModelProfile {
+    if is_gpt_image_model(&config.model_id) {
+        return ImageModelProfile {
+            uses_reference_size: false,
+            supports_quality: true,
+        };
+    }
+
+    if config.protocol == "gemini" || is_chat_image_model(&config.model_id) {
+        return ImageModelProfile {
+            uses_reference_size: true,
+            supports_quality: false,
+        };
+    }
+
+    if config.protocol == "volcengine" || is_volcengine_image_model(&config.model_id) {
+        return ImageModelProfile {
+            uses_reference_size: false,
+            supports_quality: false,
+        };
+    }
+
+    ImageModelProfile {
+        uses_reference_size: false,
+        supports_quality: true,
+    }
+}
+
 fn size_for(ratio: &str, resolution: &str, reference_size: bool) -> &'static str {
     match (reference_size, resolution, ratio) {
         (false, "1K", "3:4") => "768x1024",
@@ -528,16 +564,6 @@ fn size_for(ratio: &str, resolution: &str, reference_size: bool) -> &'static str
         (false, "1K", "9:16") => "864x1536",
         (false, "1K", "21:9") => "1536x658",
         (false, "1K", "9:21") => "658x1536",
-        (false, "2K", "3:4") => "1536x2048",
-        (false, "2K", "4:3") => "2048x1536",
-        (false, "2K", "2:3") => "1360x2048",
-        (false, "2K", "3:2") => "2048x1360",
-        (false, "2K", "4:5") => "1632x2048",
-        (false, "2K", "5:4") => "2048x1632",
-        (false, "2K", "16:9") => "2048x1152",
-        (false, "2K", "9:16") => "1152x2048",
-        (false, "2K", "21:9") => "2560x1097",
-        (false, "2K", "9:21") => "1097x2560",
         (false, "2K", _) => "2048x2048",
         (false, "4K", "3:4") => "2048x3072",
         (false, "4K", "4:3") => "3072x2048",
@@ -549,28 +575,29 @@ fn size_for(ratio: &str, resolution: &str, reference_size: bool) -> &'static str
         (false, "4K", "9:16") => "2160x3840",
         (false, "4K", "21:9") => "3840x2160",
         (false, "4K", "9:21") => "2160x3840",
-        (true, "1K", "3:4") => "768x1024",
-        (true, "1K", "4:3") => "1024x768",
-        (true, "1K", "2:3") => "768x1152",
-        (true, "1K", "3:2") => "1152x768",
+        (true, "1K", "3:4") => "1008x1344",
+        (true, "1K", "4:3") => "1344x1008",
+        (true, "1K", "2:3") => "1024x1536",
+        (true, "1K", "3:2") => "1536x1024",
         (true, "1K", "4:5") => "1024x1280",
         (true, "1K", "5:4") => "1280x1024",
-        (true, "1K", "16:9") => "1536x864",
-        (true, "1K", "9:16") => "864x1536",
+        (true, "1K", "16:9") => "1280x720",
+        (true, "1K", "9:16") => "720x1280",
         (true, "1K", "21:9") => "1536x658",
         (true, "1K", "9:21") => "658x1536",
         (true, "2K", "3:4") => "1536x2048",
         (true, "2K", "4:3") => "2048x1536",
         (true, "2K", "2:3") => "1360x2048",
         (true, "2K", "3:2") => "2048x1360",
-        (true, "2K", "4:5") => "1632x2048",
-        (true, "2K", "5:4") => "2048x1632",
+        (true, "2K", "4:5") => "1632x2040",
+        (true, "2K", "5:4") => "2040x1632",
         (true, "2K", "16:9") => "2048x1152",
         (true, "2K", "9:16") => "1152x2048",
-        (true, "2K", "21:9") => "2560x1097",
-        (true, "2K", "9:21") => "1097x2560",
-        (true, "4K", "3:4") => "2448x3264",
-        (true, "4K", "4:3") => "3264x2448",
+        (true, "2K", "21:9") => "2048x878",
+        (true, "2K", "9:21") => "878x2048",
+        (true, "4K", "1:1") => "4096x4096",
+        (true, "4K", "3:4") => "3072x4096",
+        (true, "4K", "4:3") => "4096x3072",
         (true, "4K", "2:3") => "3072x4608",
         (true, "4K", "3:2") => "4608x3072",
         (true, "4K", "4:5") => "3264x4080",
@@ -606,6 +633,11 @@ fn is_chat_image_model(model: &str) -> bool {
     normalized.contains("banana") || (normalized.contains("gemini") && normalized.contains("image"))
 }
 
+fn is_volcengine_image_model(model: &str) -> bool {
+    let normalized = model.trim().to_lowercase();
+    normalized.contains("seedream") || normalized.contains("doubao-seedream")
+}
+
 fn is_official_google_gemini_base_url(base_url: &str) -> bool {
     base_url
         .trim()
@@ -620,18 +652,12 @@ fn should_use_chat_image_payload(config: &RuntimeConfig) -> bool {
     config.protocol != "gemini" || !is_official_google_gemini_base_url(&config.base_url)
 }
 
-fn is_reference_size_image_model(config: &RuntimeConfig) -> bool {
-    if is_gpt_image_model(&config.model_id) {
-        return false;
-    }
-    config.protocol == "gemini" || is_chat_image_model(&config.model_id)
-}
-
 fn layout_for(input: &DesktopAiImageInput, config: &RuntimeConfig) -> ImageLayout {
     let ratio = normalize_ratio(input.ratio.as_ref());
     let resolution = normalize_resolution(input.resolution.as_ref());
+    let profile = image_model_profile(config);
     ImageLayout {
-        size: size_for(ratio, resolution, is_reference_size_image_model(config)),
+        size: size_for(ratio, resolution, profile.uses_reference_size),
         ratio,
         resolution,
     }
@@ -1147,7 +1173,6 @@ async fn generate_with_images_endpoint(
             "model": config.model_id,
             "prompt": prompt_with_layout_instruction(&request_input.prompt, layout),
             "size": layout.size,
-            "quality": normalize_quality(request_input.quality.as_ref()),
             "n": count_for(&request_input),
             "width": width,
             "height": height,
@@ -1164,6 +1189,10 @@ async fn generate_with_images_endpoint(
             "image_size": layout.resolution,
             "imageSize": layout.resolution,
         });
+        let mut body = body;
+        if image_model_profile(config).supports_quality {
+            body["quality"] = json!(normalize_quality(request_input.quality.as_ref()));
+        }
         let payload = match post_json(config, "/v1/images/generations", body, cancellation).await {
             Ok(payload) => payload,
             Err(result) => {
@@ -1564,12 +1593,14 @@ async fn generate_with_edit_endpoint(
         let mut form = reqwest::multipart::Form::new()
             .text("model", config.model_id.clone())
             .text("prompt", prompt.trim().to_string())
-            .text("size", edit_size)
-            .text(
+            .text("size", edit_size);
+        if image_model_profile(config).supports_quality {
+            form = form.text(
                 "quality",
                 normalize_quality(request_input.quality.as_ref()).to_string(),
-            )
-            .text("n", count_for(&request_input).to_string());
+            );
+        }
+        form = form.text("n", count_for(&request_input).to_string());
 
         for (index, image_url) in image_urls.iter().enumerate() {
             let image_part =
@@ -1642,7 +1673,6 @@ async fn generate_with_chat_endpoint(
                     "content": content
                 }
             ],
-            "quality": normalize_quality(request_input.quality.as_ref()),
             "n": count_for(&request_input),
             "size": layout.size,
             "width": width,
@@ -1660,6 +1690,10 @@ async fn generate_with_chat_endpoint(
             "image_size": layout.resolution,
             "imageSize": layout.resolution,
         });
+        let mut body = body;
+        if image_model_profile(config).supports_quality {
+            body["quality"] = json!(normalize_quality(request_input.quality.as_ref()));
+        }
         let payload = match post_json(config, "/v1/chat/completions", body, cancellation).await {
             Ok(payload) => payload,
             Err(result) => {
@@ -2043,17 +2077,31 @@ mod tests {
     }
 
     #[test]
-    fn text_image_2k_size_preserves_requested_ratio() {
+    fn openai_profile_2k_size_matches_web_route() {
         for (ratio, expected_size) in [
             ("1:1", "2048x2048"),
-            ("4:3", "2048x1536"),
-            ("3:4", "1536x2048"),
-            ("16:9", "2048x1152"),
-            ("9:16", "1152x2048"),
-            ("21:9", "2560x1097"),
-            ("9:21", "1097x2560"),
+            ("4:3", "2048x2048"),
+            ("3:4", "2048x2048"),
+            ("16:9", "2048x2048"),
+            ("9:16", "2048x2048"),
+            ("21:9", "2048x2048"),
+            ("9:21", "2048x2048"),
         ] {
             assert_eq!(size_for(ratio, "2K", false), expected_size);
+        }
+    }
+
+    #[test]
+    fn reference_profile_sizes_match_web_route() {
+        for (resolution, ratio, expected_size) in [
+            ("1K", "3:4", "1008x1344"),
+            ("1K", "16:9", "1280x720"),
+            ("2K", "4:5", "1632x2040"),
+            ("2K", "21:9", "2048x878"),
+            ("4K", "1:1", "4096x4096"),
+            ("4K", "4:3", "4096x3072"),
+        ] {
+            assert_eq!(size_for(ratio, resolution, true), expected_size);
         }
     }
 
@@ -2311,6 +2359,7 @@ mod tests {
         assert!(request.contains("POST /v1/chat/completions HTTP/1.1"));
         assert!(request.contains("\"model\":\"nano banana pro\""));
         assert!(request.contains("\"messages\""));
+        assert!(!request.contains("\"quality\""));
         assert!(request
             .to_lowercase()
             .contains("authorization: bearer chat-image-secret"));
@@ -2449,6 +2498,7 @@ mod tests {
         assert!(request.contains("POST /v1/chat/completions HTTP/1.1"));
         assert!(request.contains("\"type\":\"image_url\""));
         assert!(request.contains("\"url\":\"https://example.test/reference.png\""));
+        assert!(!request.contains("\"quality\""));
         assert!(request
             .to_lowercase()
             .contains("authorization: bearer reference-chat-secret"));
