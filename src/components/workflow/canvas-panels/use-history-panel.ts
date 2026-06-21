@@ -35,6 +35,17 @@ type HistoryListCacheEntry = {
   inFlightPromise?: Promise<void>;
 };
 
+function removeHistoryItemsFromCounts(counts: HistoryCounts, removedItems: HistoryItem[]) {
+  if (removedItems.length === 0) return counts;
+  const nextCounts = { ...counts };
+
+  removedItems.forEach((item) => {
+    nextCounts[item.mediaType] = Math.max(0, nextCounts[item.mediaType] - 1);
+  });
+
+  return nextCounts;
+}
+
 const HISTORY_ZOOM_STORAGE_KEY = "minai.workflow.history.zoom";
 const HISTORY_ZOOM_LEVELS = [75, 100, 125, 150, 175, 200];
 
@@ -162,6 +173,31 @@ export function useHistoryPanel({ activeCanvasId }: { activeCanvasId: string }) 
     listCacheRef.current.clear();
   }, []);
 
+  const removeHistoryItemsFromList = useCallback(
+    (ids: string[]) => {
+      const idsToRemove = new Set(ids);
+      if (idsToRemove.size === 0) return;
+
+      const visibleRemovedItems = items.filter((item) => idsToRemove.has(item.id));
+      if (visibleRemovedItems.length > 0) {
+        setItems((current) => current.filter((item) => !idsToRemove.has(item.id)));
+        setCounts((current) => removeHistoryItemsFromCounts(current, visibleRemovedItems));
+      }
+
+      listCacheRef.current.forEach((entry) => {
+        const cachedRemovedItems = entry.items.filter((item) => idsToRemove.has(item.id));
+        if (cachedRemovedItems.length === 0) return;
+
+        entry.items = entry.items.filter((item) => !idsToRemove.has(item.id));
+        entry.counts = removeHistoryItemsFromCounts(entry.counts, cachedRemovedItems);
+        entry.lastFetchedAt = 0;
+      });
+
+      setSelectedIds((current) => current.filter((id) => !idsToRemove.has(id)));
+    },
+    [items]
+  );
+
   const setMediaType = useCallback((mediaType: HistoryMediaType) => {
     setActiveMediaType(mediaType);
     setSelectedIds([]);
@@ -233,5 +269,6 @@ export function useHistoryPanel({ activeCanvasId }: { activeCanvasId: string }) 
     invertVisibleSelection,
     refreshHistory,
     clearHistoryListCache,
+    removeHistoryItemsFromList,
   };
 }

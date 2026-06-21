@@ -212,6 +212,7 @@ function WorkflowCanvasInner({ projectId, navigation }: WorkflowCanvasProps) {
     invertVisibleSelection: invertVisibleHistorySelection,
     refreshHistory,
     clearHistoryListCache,
+    removeHistoryItemsFromList,
   } = useHistoryPanel({ activeCanvasId });
   const [addMenuPosition, setAddMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const [referenceMenu, setReferenceMenu] = useState<{ position: { x: number; y: number }; sourceNodeId: string } | null>(null);
@@ -709,6 +710,7 @@ function WorkflowCanvasInner({ projectId, navigation }: WorkflowCanvasProps) {
     clearAssetListCache,
     refreshAssets,
     clearHistoryListCache,
+    removeHistoryItemsFromList,
     refreshHistory,
     showNotice,
   });

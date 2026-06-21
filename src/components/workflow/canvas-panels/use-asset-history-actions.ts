@@ -24,6 +24,7 @@ type UseCanvasAssetHistoryActionsParams = {
   clearAssetListCache: () => void;
   refreshAssets: RefreshAssets;
   clearHistoryListCache: () => void;
+  removeHistoryItemsFromList: (ids: string[]) => void;
   refreshHistory: RefreshHistory;
   showNotice: (message: string) => void;
 };
@@ -43,6 +44,7 @@ export function useCanvasAssetHistoryActions({
   clearAssetListCache,
   refreshAssets,
   clearHistoryListCache,
+  removeHistoryItemsFromList,
   refreshHistory,
   showNotice,
 }: UseCanvasAssetHistoryActionsParams) {
@@ -155,13 +157,12 @@ export function useCanvasAssetHistoryActions({
   const deleteHistoryItem = useCallback(
     (item: HistoryItem) => {
       void historyService.deleteHistoryItem(item.id).then(() => {
-        clearHistoryListCache();
+        removeHistoryItemsFromList([item.id]);
         void refreshHistory({ force: true });
-        setSelectedHistoryIds((current) => current.filter((id) => id !== item.id));
         showNotice("历史记录已删除。");
       });
     },
-    [clearHistoryListCache, refreshHistory, setSelectedHistoryIds, showNotice]
+    [refreshHistory, removeHistoryItemsFromList, showNotice]
   );
 
   const saveHistoryItemToAsset = useCallback(
@@ -178,14 +179,15 @@ export function useCanvasAssetHistoryActions({
 
   const batchDeleteHistory = useCallback(() => {
     if (selectedHistoryIds.length === 0) return;
-    void historyService.batchDelete(selectedHistoryIds).then(() => {
+    const idsToDelete = [...selectedHistoryIds];
+    void historyService.batchDelete(idsToDelete).then(() => {
+      removeHistoryItemsFromList(idsToDelete);
       setSelectedHistoryIds([]);
       setHistoryBatchMode(false);
-      clearHistoryListCache();
       void refreshHistory({ force: true });
       showNotice("已批量删除历史记录。");
     });
-  }, [clearHistoryListCache, refreshHistory, selectedHistoryIds, setHistoryBatchMode, setSelectedHistoryIds, showNotice]);
+  }, [refreshHistory, removeHistoryItemsFromList, selectedHistoryIds, setHistoryBatchMode, setSelectedHistoryIds, showNotice]);
 
   const batchDownloadHistory = useCallback(() => {
     const selected = new Set(selectedHistoryIds);
