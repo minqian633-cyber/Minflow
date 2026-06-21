@@ -1,10 +1,12 @@
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsTab } from "./api-settings-defaults";
+import { normalizeImageGenerationProfileId, type ImageGenerationProfileId } from "./api-settings-image-profiles";
 
 export type ApiSettingsProviderProtocol = "openai" | "gemini" | "apimart" | "runninghub" | "volcengine" | "jimeng";
 export type ApiSettingsProviderCapability = ApiSettingsTab | "lora" | "workflow" | "asset" | "cli";
 export type ApiSettingsProviderSource = "system" | "custom";
 
 export type ApiSettingsProviderModelGroups = Record<ApiSettingsTab, string[]>;
+export type ApiSettingsProviderImageModelProfiles = Record<string, ImageGenerationProfileId>;
 
 export type ApiSettingsProviderLora = {
   id: string;
@@ -36,6 +38,7 @@ export type ApiSettingsProvider = {
   capabilities: ApiSettingsProviderCapability[];
   modelGroups: ApiSettingsProviderModelGroups;
   modelProtocols: Record<string, ApiSettingsProviderProtocol>;
+  imageModelProfiles: ApiSettingsProviderImageModelProfiles;
   loras: ApiSettingsProviderLora[];
   runningHub: {
     apps: ApiSettingsRunningHubEntry[];
@@ -124,6 +127,27 @@ function normalizeModelProtocols(value: unknown, fallback: Record<string, ApiSet
   return entries.length > 0 ? Object.fromEntries(entries) : { ...fallback };
 }
 
+function normalizeImageModelProfiles(
+  value: unknown,
+  fallback: ApiSettingsProviderImageModelProfiles,
+  imageModels: string[]
+): ApiSettingsProviderImageModelProfiles {
+  const source = readObject(value);
+  const allowedModels = new Set(imageModels.map((model) => model.trim()).filter(Boolean));
+  const entries = Object.entries(source).flatMap(([modelId, profileId]) => {
+    const safeModelId = modelId.trim();
+    if (!safeModelId || (allowedModels.size > 0 && !allowedModels.has(safeModelId))) return [];
+    const safeProfileId = normalizeImageGenerationProfileId(profileId);
+    return safeProfileId ? ([[safeModelId, safeProfileId]] as const) : [];
+  });
+
+  if (entries.length > 0) return Object.fromEntries(entries);
+
+  return Object.fromEntries(
+    Object.entries(fallback).filter(([modelId]) => allowedModels.size === 0 || allowedModels.has(modelId))
+  );
+}
+
 function normalizeLoras(value: unknown, fallback: ApiSettingsProviderLora[] = []) {
   const source = Array.isArray(value) ? value : fallback;
   return source.flatMap((raw) => {
@@ -188,6 +212,7 @@ function createMinflowProvider(seed?: ApiSettingsProviderSeed): ApiSettingsProvi
       video: createMinflowModelGroup(seed, "video"),
     },
     modelProtocols: {},
+    imageModelProfiles: {},
     loras: [],
     runningHub: {
       apps: [],
@@ -222,6 +247,7 @@ export const API_SETTINGS_REFERENCE_PROVIDERS: ApiSettingsProvider[] = [
       video: [],
     },
     modelProtocols: {},
+    imageModelProfiles: {},
     loras: [
       {
         id: "Daniel8152/film",
@@ -278,6 +304,7 @@ export const API_SETTINGS_REFERENCE_PROVIDERS: ApiSettingsProvider[] = [
       video: [],
     },
     modelProtocols: {},
+    imageModelProfiles: {},
     loras: [],
     runningHub: {
       apps: [],
@@ -309,6 +336,7 @@ export const API_SETTINGS_REFERENCE_PROVIDERS: ApiSettingsProvider[] = [
       video: ["seedance-2-0-pro-250528", "seedance-2-0-lite-t2v-250428"],
     },
     modelProtocols: {},
+    imageModelProfiles: {},
     loras: [],
     runningHub: {
       apps: [],
@@ -351,6 +379,7 @@ export function createCustomApiSettingsProvider(existingProviders: Pick<ApiSetti
     capabilities: ["image", "chat"],
     modelGroups: createEmptyModelGroups(),
     modelProtocols: {},
+    imageModelProfiles: {},
     loras: [],
     runningHub: {
       apps: [],
@@ -372,6 +401,7 @@ function normalizeProvider(value: unknown, fallback: ApiSettingsProvider): ApiSe
   const runningHubSource = readObject(source.runningHub);
   const volcengineSource = readObject(source.volcengine);
   const jimengSource = readObject(source.jimeng);
+  const modelGroups = normalizeModelGroups(source.modelGroups, fallback.modelGroups);
 
   return {
     id: readString(source.id, fallback.id).slice(0, 80),
@@ -384,8 +414,9 @@ function normalizeProvider(value: unknown, fallback: ApiSettingsProvider): ApiSe
     keyLabel: readString(source.keyLabel, fallback.keyLabel).slice(0, 120),
     tags: normalizeStringList(source.tags, fallback.tags).slice(0, 12),
     capabilities: normalizeCapabilities(source.capabilities, fallback.capabilities),
-    modelGroups: normalizeModelGroups(source.modelGroups, fallback.modelGroups),
+    modelGroups,
     modelProtocols: normalizeModelProtocols(source.modelProtocols, fallback.modelProtocols),
+    imageModelProfiles: normalizeImageModelProfiles(source.imageModelProfiles, fallback.imageModelProfiles, modelGroups.image),
     loras: normalizeLoras(source.loras, fallback.loras),
     runningHub: {
       apps: normalizeRunningHubEntries(runningHubSource.apps, fallback.runningHub.apps),
@@ -428,6 +459,7 @@ export function normalizeApiSettingsProviders(value: unknown, seed?: ApiSettings
       tags: ["Custom"],
       capabilities: ["image", "chat"],
       modelGroups: createEmptyModelGroups(),
+      imageModelProfiles: {},
       source: "custom",
     };
     return [normalizeProvider(sourceObject, fallback)];

@@ -114,6 +114,8 @@ assertIncludes(providersSource, "ModelScope", "reference ModelScope provider");
 assertIncludes(providersSource, "RunningHub", "reference RunningHub provider");
 assertIncludes(providersSource, "Volcengine Ark", "reference Volcengine provider");
 assertNotIncludes(providersSource, "name: \"Jimeng CLI\"", "Jimeng should not be a fixed reference provider");
+assertIncludes(providersSource, "imageModelProfiles: ApiSettingsProviderImageModelProfiles", "provider image model profile override type");
+assertIncludes(providersSource, "normalizeImageModelProfiles", "provider image model profile normalization");
 assertIncludes(providersSource, "loras: ApiSettingsProviderLora[]", "provider lora list type");
 assertIncludes(providersSource, "runningHub: {", "provider RunningHub config type");
 assertIncludes(providersSource, "volcengine: {", "provider Volcengine config type");
@@ -151,6 +153,8 @@ assertIncludes(resolverSource, "source: \"provider\"", "runtime resolver support
 assertIncludes(resolverSource, "resolveProviderRuntimeConfig", "runtime resolver provider-first branch");
 assertIncludes(resolverSource, "providerId?: string", "runtime resolver providerId input");
 assertIncludes(resolverSource, "protocol: provider.protocol", "runtime resolver threads provider protocol");
+assertIncludes(resolverSource, "imageProfileId?: ImageGenerationProfileId", "runtime resolver image profile id output");
+assertIncludes(resolverSource, "provider.imageModelProfiles[modelId]", "runtime resolver reads provider image profile override");
 assertIncludes(resolverSource, "protocol: \"openai\"", "runtime resolver keeps legacy paths as openai protocol");
 assertIncludes(resolverSource, "? \"model\" : \"global\"", "runtime resolver model/global source");
 assertIncludes(resolverSource, "source: \"env\"", "runtime resolver env source");
@@ -211,6 +215,9 @@ assertIncludes(apiSettingsWorkspaceSource, "isDeletableProvider", "UI separates 
 assertIncludes(apiSettingsWorkspaceSource, "canDeleteProvider ? (", "UI hides delete button for fixed providers");
 assertIncludes(apiSettingsWorkspaceSource, "enabled: false", "UI hides system non-fixed providers on delete");
 assertIncludes(apiSettingsWorkspaceSource, "EditableModelGroup", "UI edits provider model groups");
+assertIncludes(apiSettingsWorkspaceSource, "imageGenerationProfileOptions", "UI exposes image model profile choices");
+assertIncludes(apiSettingsWorkspaceSource, "imageModelProfiles", "UI binds image model profile overrides");
+assertIncludes(apiSettingsWorkspaceSource, "pruneImageModelProfiles", "UI prunes removed image model profile overrides");
 assertIncludes(apiSettingsWorkspaceSource, "EditableLoraList", "UI edits provider LoRA list");
 assertIncludes(apiSettingsWorkspaceSource, "provider.loras", "UI binds LoRA list to provider state");
 assertIncludes(apiSettingsWorkspaceSource, "EditableRunningHubList", "UI edits RunningHub app/workflow lists");
@@ -240,6 +247,7 @@ assertIncludes(apiSettingsStateSource, "apiSettingsStateToServerSettings", "UI s
 assertIncludes(apiSettingsStateSource, "providers: ApiSettingsProvider[]", "UI state provider list");
 assertIncludes(apiSettingsStateSource, "providerCredentials: ApiSettingsProviderCredentials", "UI state provider credentials");
 assertIncludes(apiSettingsStateSource, "createSyncedApiSettingsProviders", "UI state provider normalization");
+assertIncludes(apiSettingsStateSource, "stringifyProviderImageModelProfiles", "UI state treats image model profiles as meaningful settings");
 assertIncludes(apiSettingsStateSource, "normalizeCredentialsForProviders", "UI state credential normalization");
 assertIncludes(apiSettingsStateSource, "storedMinflowProvider?.enabled", "UI state preserves hidden Minflow provider state");
 assertIncludes(apiSettingsStateSource, "displayName", "UI display name separation");
@@ -255,6 +263,7 @@ assertIncludes(apiSettingsModelOptionsSource, "credentials[provider.id]", "canva
 assertIncludes(apiSettingsModelOptionsSource, "new BroadcastChannel(\"studio-api\")", "canvas model selector listens to provider changes");
 assertIncludes(apiSettingsModelOptionsSource, "providerId: provider.id", "canvas model selector maps provider ids");
 assertIncludes(apiSettingsModelOptionsSource, "label: model", "canvas model selector shows model id without provider remark prefix");
+assertIncludes(apiSettingsModelOptionsSource, "supportsImageQuality", "canvas model selector exposes profile quality support");
 assertNotIncludes(apiSettingsModelOptionsSource, "label: `${provider.name}", "canvas model selector should not show provider remark prefixes");
 
 assertIncludes(tauriApiSettingsSource, "SAVED_CREDENTIAL_VALUE", "Tauri API settings bridge has saved credential placeholder");
@@ -268,6 +277,7 @@ assertIncludes(bottomPromptBarSource, "useApiSettingsModelOptions", "prompt bar 
 assertIncludes(bottomPromptBarSource, "providerId: option.providerId", "prompt bar stores selected provider id");
 assertIncludes(bottomPromptBarSource, "apiModelOptions.loaded", "prompt bar waits for API model options before repairing stale image models");
 assertIncludes(bottomPromptBarSource, "firstAvailableModel", "prompt bar repairs stale image model selections");
+assertIncludes(bottomPromptBarSource, "selectedOption?.supportsImageQuality", "prompt bar uses profile quality support when available");
 assertNotIncludes(bottomPromptBarSource, "旧模型 ·", "prompt bar should not show detached legacy image model selections");
 assertIncludes(imageGenerationRunnerSource, "providerId: imageParams.providerId", "image generation runner threads provider id");
 assertIncludes(imageGenerationRunnerSource, "imageParams.providerId ? imageParams.model : getImageModelId", "image generation runner preserves provider model id");
@@ -326,6 +336,7 @@ assertIncludes(imageRouteSource, "resolveImageGenerationLayout({", "image route 
 assertIncludes(imageRouteSource, "normalizeImageGenerationAspectRatio(body.ratio)", "image route uses shared ratio normalization");
 assertIncludes(imageRouteSource, "normalizeImageGenerationResolution(body.resolution)", "image route uses shared resolution normalization");
 assertIncludes(imageRouteSource, "normalizeImageGenerationQuality(body.quality)", "image route uses shared quality normalization");
+assertIncludes(imageRouteSource, "profileId: providerRuntimeConfig.imageProfileId", "image route uses runtime image profile override");
 assertIncludes(imageRouteSource, "profileId: layout.profileId", "image route diagnostics include resolved profile");
 assertIncludes(imageRouteSource, "supportsQuality: layout.supportsQuality", "image route diagnostics include quality support");
 assertNotIncludes(imageRouteSource, "const defaultSizeByResolutionAndRatio", "image route should not own default/GPT size table");

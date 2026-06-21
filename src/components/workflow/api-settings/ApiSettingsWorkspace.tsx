@@ -4,6 +4,11 @@ import { useCallback, useEffect, useMemo, useState, type Dispatch, type ReactNod
 import { Check, CheckCircle2, ChevronDown, Coins, Eye, EyeOff, Globe2, GripVertical, KeyRound, Link2, Plus, Radar, Save, Sparkles, Trash2, WalletCards, X } from "lucide-react";
 import type { ApiSettingsTab } from "@/lib/api-settings-defaults";
 import {
+  imageGenerationProfileOptions,
+  normalizeImageGenerationProfileId,
+  type ImageGenerationProfileId,
+} from "@/lib/api-settings-image-profiles";
+import {
   createEmptyApiSettingsProviderCredential,
   hasApiSettingsProviderCredentialValue,
   type ApiSettingsProviderCredential,
@@ -646,6 +651,15 @@ function clampLoraStrength(value: number) {
   return Math.max(0, Math.min(2, value));
 }
 
+function pruneImageModelProfiles(profiles: ApiSettingsProvider["imageModelProfiles"], imageModels: string[]) {
+  const allowedModels = new Set(imageModels.map((model) => model.trim()).filter(Boolean));
+  return Object.fromEntries(Object.entries(profiles).filter(([model]) => allowedModels.has(model)));
+}
+
+function imageProfileSelectValue(value: unknown): ImageGenerationProfileId | "auto" {
+  return normalizeImageGenerationProfileId(value) ?? "auto";
+}
+
 function EditableModelGroup({
   tab,
   provider,
@@ -657,18 +671,66 @@ function EditableModelGroup({
 }) {
   const models = provider.modelGroups[tab];
   const tabLabel = apiSettingsTabs.find((item) => item.id === tab)?.label ?? tab;
+  const isImageTab = tab === "image";
 
   const updateModels = useCallback(
-    (nextModels: string[]) => {
+    (nextModels: string[], nextImageModelProfiles?: ApiSettingsProvider["imageModelProfiles"]) => {
       onProviderChange((current) => ({
         ...current,
         modelGroups: {
           ...current.modelGroups,
           [tab]: nextModels,
         },
+        ...(tab === "image"
+          ? {
+              imageModelProfiles: pruneImageModelProfiles(nextImageModelProfiles ?? current.imageModelProfiles, nextModels),
+            }
+          : {}),
       }));
     },
     [onProviderChange, tab]
+  );
+
+  const updateModelAt = useCallback(
+    (index: number, value: string) => {
+      const nextModels = [...models];
+      const previousModel = nextModels[index]?.trim() ?? "";
+      const nextModel = value.trim();
+      nextModels[index] = value;
+
+      if (!isImageTab || !previousModel || !nextModel || previousModel === nextModel) {
+        updateModels(nextModels);
+        return;
+      }
+
+      const nextProfiles = { ...provider.imageModelProfiles };
+      if (nextProfiles[previousModel] && !nextProfiles[nextModel]) {
+        nextProfiles[nextModel] = nextProfiles[previousModel];
+      }
+      delete nextProfiles[previousModel];
+      updateModels(nextModels, nextProfiles);
+    },
+    [isImageTab, models, provider.imageModelProfiles, updateModels]
+  );
+
+  const updateImageModelProfile = useCallback(
+    (model: string, value: ImageGenerationProfileId | "auto") => {
+      const modelId = model.trim();
+      if (!modelId) return;
+      onProviderChange((current) => {
+        const nextProfiles = { ...current.imageModelProfiles };
+        if (value === "auto") {
+          delete nextProfiles[modelId];
+        } else {
+          nextProfiles[modelId] = value;
+        }
+        return {
+          ...current,
+          imageModelProfiles: pruneImageModelProfiles(nextProfiles, current.modelGroups.image),
+        };
+      });
+    },
+    [onProviderChange]
   );
 
   return (
@@ -687,18 +749,36 @@ function EditableModelGroup({
       <div className="grid gap-1.5">
         {models.length > 0 ? (
           models.map((model, index) => (
-            <div key={`${provider.id}-${tab}-${index}`} className="flex items-center gap-1.5 rounded-xl border border-[#dbe3ee] bg-[#f8fafc] px-3 py-2">
+            <div
+              key={`${provider.id}-${tab}-${index}`}
+              className={[
+                "grid items-center gap-1.5 rounded-xl border border-[#dbe3ee] bg-[#f8fafc] px-3 py-2",
+                isImageTab ? "grid-cols-[minmax(0,1fr)_180px_28px]" : "grid-cols-[minmax(0,1fr)_28px]",
+              ].join(" ")}
+            >
               <input
                 value={model}
-                onChange={(event) => {
-                  const nextModels = [...models];
-                  nextModels[index] = event.target.value;
-                  updateModels(nextModels);
-                }}
+                onChange={(event) => updateModelAt(index, event.target.value)}
                 placeholder={`${tabLabel} model id`}
                 className="min-w-0 flex-1 bg-transparent font-mono text-[12px] font-bold text-slate-900 outline-none placeholder:text-slate-400"
                 aria-label={`${provider.name} ${tabLabel} model ${index + 1}`}
               />
+              {isImageTab ? (
+                <select
+                  value={imageProfileSelectValue(provider.imageModelProfiles[model.trim()])}
+                  onChange={(event) => updateImageModelProfile(model, event.target.value as ImageGenerationProfileId | "auto")}
+                  disabled={!model.trim()}
+                  className="h-8 min-w-0 rounded-lg border border-[#dbe3ee] bg-white px-2 text-[11px] font-black text-slate-600 outline-none disabled:cursor-not-allowed disabled:text-slate-300"
+                  aria-label={`${model || tabLabel} image profile`}
+                >
+                  <option value="auto">Auto profile</option>
+                  {imageGenerationProfileOptions.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               <button
                 type="button"
                 onClick={() => updateModels(models.filter((_, itemIndex) => itemIndex !== index))}
@@ -1923,6 +2003,7 @@ function ProviderModelsBlock({
         chat: nextModelGroups.chat.sort(),
         video: nextModelGroups.video.sort(),
       },
+      imageModelProfiles: pruneImageModelProfiles(current.imageModelProfiles, nextModelGroups.image),
     }));
     setFetchState({
       status: "success",

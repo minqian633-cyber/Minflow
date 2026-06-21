@@ -1,4 +1,5 @@
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsDefaultModel, type ApiSettingsTab } from "./api-settings-defaults";
+import type { ImageGenerationProfileId } from "./api-settings-image-profiles";
 import type { ApiSettingsProviderProtocol } from "./api-settings-providers";
 import { normalizeApiSettingsBaseUrl, readApiSettingsFile, type ApiSettingsFile, type ApiSettingsStoredModel } from "./api-settings-store";
 
@@ -21,6 +22,7 @@ export type ApiSettingsRuntimeConfig = {
   modelConfigId?: string;
   protocol: ApiSettingsProviderProtocol;
   modelId: string;
+  imageProfileId?: ImageGenerationProfileId;
   baseUrl: string;
   apiKey: string;
 };
@@ -202,6 +204,7 @@ function resolveProviderRuntimeConfig(input: {
   }
 
   const modelId = normalizeModelId(input.requestedModelId) || provider.modelGroups[input.capability][0]?.trim() || "";
+  const imageProfileId = input.capability === "image" && modelId ? provider.imageModelProfiles[modelId] : undefined;
   const baseUrl = normalizeApiSettingsBaseUrl(provider.baseUrl);
   const apiKey = getProviderApiKey(input.settings, provider.id);
 
@@ -220,6 +223,7 @@ function resolveProviderRuntimeConfig(input: {
     providerId: provider.id,
     protocol: provider.protocol,
     modelId,
+    ...(imageProfileId ? { imageProfileId } : {}),
     baseUrl,
     apiKey,
   };
@@ -320,6 +324,7 @@ export function toApiSettingsRuntimeDiagnostics(config: ApiSettingsRuntimeConfig
     apiSettingsSource: config.source,
     resolvedModelId: config.modelId,
     protocol: config.protocol,
+    ...(config.imageProfileId ? { imageProfileId: config.imageProfileId } : {}),
     ...(config.providerId ? { providerId: config.providerId } : {}),
     ...(config.modelConfigId ? { modelConfigId: config.modelConfigId } : {}),
   };

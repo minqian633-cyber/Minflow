@@ -7,6 +7,7 @@ import {
   type ApiSettingsProviderCredentials,
 } from "@/lib/api-settings-credentials";
 import type { ApiSettingsTab } from "@/lib/api-settings-defaults";
+import { resolveImageGenerationProfile, type ImageGenerationProfileId } from "@/lib/api-settings-image-profiles";
 import { normalizeApiSettingsProviders, type ApiSettingsProvider } from "@/lib/api-settings-providers";
 import { readApiSettingsForWorkspace } from "./api-settings-client";
 
@@ -16,6 +17,8 @@ export type WorkflowApiModelOption = {
   model: string;
   label: string;
   capability: ApiSettingsTab;
+  imageProfileId?: ImageGenerationProfileId;
+  supportsImageQuality?: boolean;
 };
 
 export type WorkflowApiModelOptions = {
@@ -29,7 +32,20 @@ const fallbackTextModels = ["全能语言模型G3", "Gemini 3.1 Pro", "品牌文
 
 function createFallbackOptions(capability: ApiSettingsTab): WorkflowApiModelOption[] {
   const models = capability === "image" ? fallbackImageModels : capability === "chat" ? fallbackTextModels : [];
-  return models.map((model) => ({ model, label: model, capability }));
+  return models.map((model) => {
+    const imageProfile = capability === "image" ? resolveImageGenerationProfile({ model }) : undefined;
+    return {
+      model,
+      label: model,
+      capability,
+      ...(imageProfile
+        ? {
+            imageProfileId: imageProfile.id,
+            supportsImageQuality: imageProfile.supportsQuality,
+          }
+        : {}),
+    };
+  });
 }
 
 function isUsableCanvasProvider(provider: ApiSettingsProvider, capability: ApiSettingsTab, credentials: ApiSettingsProviderCredentials) {
@@ -45,13 +61,23 @@ function createProviderOptions(
   credentials: ApiSettingsProviderCredentials
 ): WorkflowApiModelOption[] {
   return providers.filter((provider) => isUsableCanvasProvider(provider, capability, credentials)).flatMap((provider) =>
-    provider.modelGroups[capability].map((model) => ({
-      providerId: provider.id,
-      providerName: provider.name,
-      model,
-      label: model,
-      capability,
-    }))
+    provider.modelGroups[capability].map((model) => {
+      const imageProfileId = capability === "image" ? provider.imageModelProfiles[model] : undefined;
+      const imageProfile = capability === "image" ? resolveImageGenerationProfile({ model, protocol: provider.protocol, profileId: imageProfileId }) : undefined;
+      return {
+        providerId: provider.id,
+        providerName: provider.name,
+        model,
+        label: model,
+        capability,
+        ...(imageProfile
+          ? {
+              imageProfileId: imageProfile.id,
+              supportsImageQuality: imageProfile.supportsQuality,
+            }
+          : {}),
+      };
+    })
   );
 }
 

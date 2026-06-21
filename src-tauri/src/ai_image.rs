@@ -170,6 +170,7 @@ pub struct DesktopAiImageResult {
 struct RuntimeConfig {
     protocol: String,
     model_id: String,
+    image_profile_id: Option<String>,
     base_url: String,
     api_key: String,
 }
@@ -370,6 +371,13 @@ fn resolve_provider_runtime_config(
                 .trim()
                 .to_string()
         });
+    let image_profile_id = provider
+        .get("imageModelProfiles")
+        .and_then(|profiles| profiles.get(&model_id))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| is_image_profile_id(value))
+        .map(ToString::to_string);
     let base_url = normalize_base_url(&text_field(provider.get("baseUrl")));
     let api_key = provider_api_key(settings, provider_id);
     if model_id.is_empty() || base_url.is_empty() || api_key.is_empty() {
@@ -381,6 +389,7 @@ fn resolve_provider_runtime_config(
     Some(Ok(RuntimeConfig {
         protocol: text_field(provider.get("protocol")),
         model_id,
+        image_profile_id,
         base_url,
         api_key,
     }))
@@ -448,6 +457,7 @@ fn resolve_settings_runtime_config(input: &DesktopAiImageInput) -> Result<Runtim
     Ok(RuntimeConfig {
         protocol: "openai".to_string(),
         model_id: resolved_model_id,
+        image_profile_id: None,
         base_url,
         api_key,
     })
@@ -524,7 +534,40 @@ struct ImageModelProfile {
     supports_quality: bool,
 }
 
+fn is_image_profile_id(value: &str) -> bool {
+    matches!(
+        value,
+        "openai_size" | "openai_compatible_size" | "gemini_image_config" | "volcengine_size"
+    )
+}
+
+fn image_model_profile_by_id(profile_id: &str) -> Option<ImageModelProfile> {
+    match profile_id {
+        "openai_size" | "openai_compatible_size" => Some(ImageModelProfile {
+            uses_reference_size: false,
+            supports_quality: true,
+        }),
+        "gemini_image_config" => Some(ImageModelProfile {
+            uses_reference_size: true,
+            supports_quality: false,
+        }),
+        "volcengine_size" => Some(ImageModelProfile {
+            uses_reference_size: false,
+            supports_quality: false,
+        }),
+        _ => None,
+    }
+}
+
 fn image_model_profile(config: &RuntimeConfig) -> ImageModelProfile {
+    if let Some(profile) = config
+        .image_profile_id
+        .as_deref()
+        .and_then(image_model_profile_by_id)
+    {
+        return profile;
+    }
+
     if is_gpt_image_model(&config.model_id) {
         return ImageModelProfile {
             uses_reference_size: false,
@@ -2103,6 +2146,27 @@ mod tests {
         ] {
             assert_eq!(size_for(ratio, resolution, true), expected_size);
         }
+    }
+
+    #[test]
+    fn explicit_image_profile_overrides_model_name_inference() {
+        let mut request_input = input("custom-image-model");
+        request_input.ratio = Some("3:4".to_string());
+        request_input.resolution = Some("1K".to_string());
+        let config = RuntimeConfig {
+            protocol: "openai".to_string(),
+            model_id: "custom-image-model".to_string(),
+            image_profile_id: Some("gemini_image_config".to_string()),
+            base_url: "https://example.test".to_string(),
+            api_key: "secret".to_string(),
+        };
+
+        let profile = image_model_profile(&config);
+        let layout = layout_for(&request_input, &config);
+
+        assert!(profile.uses_reference_size);
+        assert!(!profile.supports_quality);
+        assert_eq!(layout.size, "1008x1344");
     }
 
     #[test]

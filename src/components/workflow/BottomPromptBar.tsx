@@ -150,7 +150,7 @@ export default function BottomPromptBar({
     modelOptions.find((option) => option.model === selectedRawModel) ??
     modelOptions[0];
   const selectedModel = selectedOption?.label ?? selectedRawModel;
-  const supportsImageQualityControl = isImage && isGptImage2Model(selectedRawModel);
+  const supportsImageQualityControl = isImage && (selectedOption?.supportsImageQuality ?? isGptImage2Model(selectedRawModel));
   const qualityLabel = qualityOptions.find((option) => option.value === imageParams.quality)?.label ?? "高";
   const imageCountLabel = imageCountOptions.find((option) => option.value === imageParams.multiplier)?.label ?? "1张";
   const imagePromptHeight = clampImagePromptHeight(imageParams.promptBoxHeight);

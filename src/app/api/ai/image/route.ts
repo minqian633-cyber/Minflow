@@ -691,6 +691,7 @@ export async function POST(request: NextRequest) {
       resolution,
       model: providerModel,
       protocol: providerRuntimeConfig.protocol,
+      profileId: providerRuntimeConfig.imageProfileId,
     });
     const size = layout.size;
     logImageRouteDiagnostics({

@@ -48,6 +48,22 @@ export const imageGenerationAspectRatios = new Set<ImageGenerationAspectRatio>([
   "9:21",
 ]);
 
+export const imageGenerationProfileOptions: Array<{ id: ImageGenerationProfileId; label: string }> = [
+  { id: "openai_size", label: "OpenAI Images" },
+  { id: "openai_compatible_size", label: "OpenAI Compatible" },
+  { id: "gemini_image_config", label: "Gemini / Banana" },
+  { id: "volcengine_size", label: "Volcengine / Seedream" },
+];
+
+const imageGenerationProfileIds = new Set<ImageGenerationProfileId>(imageGenerationProfileOptions.map((option) => option.id));
+
+const imageGenerationProfiles: Record<ImageGenerationProfileId, ImageGenerationProfile> = {
+  openai_size: { id: "openai_size", sizeTable: "default", supportsQuality: true },
+  openai_compatible_size: { id: "openai_compatible_size", sizeTable: "default", supportsQuality: true },
+  gemini_image_config: { id: "gemini_image_config", sizeTable: "reference", supportsQuality: false },
+  volcengine_size: { id: "volcengine_size", sizeTable: "default", supportsQuality: false },
+};
+
 const defaultSizeByResolutionAndRatio: Record<ImageGenerationResolution, Record<ImageGenerationAspectRatio, string>> = {
   "1K": {
     "1:1": "1024x1024",
@@ -147,6 +163,15 @@ export function normalizeImageGenerationQuality(value: unknown): ImageGeneration
   return quality === "low" || quality === "medium" || quality === "high" ? quality : "high";
 }
 
+export function normalizeImageGenerationProfileId(value: unknown): ImageGenerationProfileId | undefined {
+  const profileId = typeof value === "string" ? value.trim() : "";
+  return imageGenerationProfileIds.has(profileId as ImageGenerationProfileId) ? (profileId as ImageGenerationProfileId) : undefined;
+}
+
+export function getImageGenerationProfileById(profileId: ImageGenerationProfileId): ImageGenerationProfile {
+  return imageGenerationProfiles[profileId];
+}
+
 export function isGptImageModelId(model: string | undefined) {
   return (model || "").trim().toLowerCase().startsWith("gpt-image");
 }
@@ -164,20 +189,25 @@ function isVolcengineImageModelId(model: string | undefined) {
 export function resolveImageGenerationProfile(input: {
   model?: string;
   protocol?: ApiSettingsProviderProtocol;
+  profileId?: ImageGenerationProfileId;
 }): ImageGenerationProfile {
+  if (input.profileId) {
+    return getImageGenerationProfileById(input.profileId);
+  }
+
   if (isGptImageModelId(input.model)) {
-    return { id: "openai_size", sizeTable: "default", supportsQuality: true };
+    return getImageGenerationProfileById("openai_size");
   }
 
   if (input.protocol === "gemini" || isGeminiImageModelId(input.model)) {
-    return { id: "gemini_image_config", sizeTable: "reference", supportsQuality: false };
+    return getImageGenerationProfileById("gemini_image_config");
   }
 
   if (input.protocol === "volcengine" || isVolcengineImageModelId(input.model)) {
-    return { id: "volcengine_size", sizeTable: "default", supportsQuality: false };
+    return getImageGenerationProfileById("volcengine_size");
   }
 
-  return { id: "openai_compatible_size", sizeTable: "default", supportsQuality: true };
+  return getImageGenerationProfileById("openai_compatible_size");
 }
 
 export function resolveImageGenerationLayout(input: {
@@ -185,6 +215,7 @@ export function resolveImageGenerationLayout(input: {
   resolution: ImageGenerationResolution;
   model?: string;
   protocol?: ApiSettingsProviderProtocol;
+  profileId?: ImageGenerationProfileId;
 }): ImageGenerationLayout {
   const profile = resolveImageGenerationProfile(input);
   const sizeTable = profile.sizeTable === "reference" ? referenceSizeByResolutionAndRatio : defaultSizeByResolutionAndRatio;
