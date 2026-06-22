@@ -5,7 +5,9 @@ import { Check, CheckCircle2, ChevronDown, Coins, Eye, EyeOff, Globe2, GripVerti
 import type { ApiSettingsTab } from "@/lib/api-settings-defaults";
 import {
   imageGenerationProfileOptions,
+  normalizeImageGenerationCustomSizeMap,
   normalizeImageGenerationProfileId,
+  type ImageGenerationCustomSizeMap,
   type ImageGenerationProfileId,
 } from "@/lib/api-settings-image-profiles";
 import {
@@ -656,8 +658,106 @@ function pruneImageModelProfiles(profiles: ApiSettingsProvider["imageModelProfil
   return Object.fromEntries(Object.entries(profiles).filter(([model]) => allowedModels.has(model)));
 }
 
+function pruneImageModelSizeOverrides(overrides: ApiSettingsProvider["imageModelSizeOverrides"], imageModels: string[]) {
+  const allowedModels = new Set(imageModels.map((model) => model.trim()).filter(Boolean));
+  return Object.fromEntries(Object.entries(overrides).filter(([model]) => allowedModels.has(model)));
+}
+
 function imageProfileSelectValue(value: unknown): ImageGenerationProfileId | "auto" {
   return normalizeImageGenerationProfileId(value) ?? "auto";
+}
+
+function formatImageModelSizeOverride(value: ImageGenerationCustomSizeMap | undefined) {
+  return value ? JSON.stringify(value, null, 2) : "";
+}
+
+function parseImageModelSizeOverride(value: string): ImageGenerationCustomSizeMap | undefined | null {
+  const draft = value.trim();
+  if (!draft) return undefined;
+  try {
+    return normalizeImageGenerationCustomSizeMap(JSON.parse(draft)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const imageModelSizeOverridePlaceholder = `{
+  "1K": {
+    "1:1": "1024x1024",
+    "3:4": "1008x1344"
+  },
+  "2K": {
+    "16:9": "2048x1152"
+  }
+}`;
+
+function ImageModelSizeOverrideEditor({
+  model,
+  value,
+  onChange,
+}: {
+  model: string;
+  value: ImageGenerationCustomSizeMap | undefined;
+  onChange: (value: ImageGenerationCustomSizeMap | undefined) => void;
+}) {
+  const [draft, setDraft] = useState(() => formatImageModelSizeOverride(value));
+  const [error, setError] = useState("");
+
+  const applyDraft = useCallback(() => {
+    const parsed = parseImageModelSizeOverride(draft);
+    if (parsed === null) {
+      setError("Invalid size map");
+      return;
+    }
+    setError("");
+    onChange(parsed);
+  }, [draft, onChange]);
+
+  return (
+    <details className="col-span-full rounded-lg border border-dashed border-[#dbe3ee] bg-white/70 px-2 py-1.5">
+      <summary className="cursor-pointer select-none text-[11px] font-black text-slate-500">Custom size map</summary>
+      <div className="mt-2 grid gap-2">
+        <textarea
+          value={draft}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            if (error) setError("");
+          }}
+          placeholder={imageModelSizeOverridePlaceholder}
+          disabled={!model.trim()}
+          spellCheck={false}
+          className="min-h-[118px] resize-y rounded-lg border border-[#dbe3ee] bg-[#f8fafc] p-2 font-mono text-[11px] font-bold text-slate-700 outline-none placeholder:text-slate-300 disabled:cursor-not-allowed disabled:text-slate-300"
+          aria-label={`${model || "image model"} custom size map`}
+        />
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-h-4 text-[11px] font-bold text-red-500">{error}</div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setDraft("");
+                setError("");
+                onChange(undefined);
+              }}
+              disabled={!model.trim() || !draft.trim()}
+              className="h-7 rounded-md px-2 text-[11px] font-black text-slate-400 transition hover:bg-[#f1f5f9] hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={applyDraft}
+              disabled={!model.trim()}
+              className="flex h-7 items-center gap-1 rounded-md bg-slate-900 px-2 text-[11px] font-black text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>Apply</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </details>
+  );
 }
 
 function EditableModelGroup({
@@ -674,7 +774,11 @@ function EditableModelGroup({
   const isImageTab = tab === "image";
 
   const updateModels = useCallback(
-    (nextModels: string[], nextImageModelProfiles?: ApiSettingsProvider["imageModelProfiles"]) => {
+    (
+      nextModels: string[],
+      nextImageModelProfiles?: ApiSettingsProvider["imageModelProfiles"],
+      nextImageModelSizeOverrides?: ApiSettingsProvider["imageModelSizeOverrides"]
+    ) => {
       onProviderChange((current) => ({
         ...current,
         modelGroups: {
@@ -684,6 +788,10 @@ function EditableModelGroup({
         ...(tab === "image"
           ? {
               imageModelProfiles: pruneImageModelProfiles(nextImageModelProfiles ?? current.imageModelProfiles, nextModels),
+              imageModelSizeOverrides: pruneImageModelSizeOverrides(
+                nextImageModelSizeOverrides ?? current.imageModelSizeOverrides,
+                nextModels
+              ),
             }
           : {}),
       }));
@@ -704,13 +812,18 @@ function EditableModelGroup({
       }
 
       const nextProfiles = { ...provider.imageModelProfiles };
+      const nextSizeOverrides = { ...provider.imageModelSizeOverrides };
       if (nextProfiles[previousModel] && !nextProfiles[nextModel]) {
         nextProfiles[nextModel] = nextProfiles[previousModel];
       }
+      if (nextSizeOverrides[previousModel] && !nextSizeOverrides[nextModel]) {
+        nextSizeOverrides[nextModel] = nextSizeOverrides[previousModel];
+      }
       delete nextProfiles[previousModel];
-      updateModels(nextModels, nextProfiles);
+      delete nextSizeOverrides[previousModel];
+      updateModels(nextModels, nextProfiles, nextSizeOverrides);
     },
-    [isImageTab, models, provider.imageModelProfiles, updateModels]
+    [isImageTab, models, provider.imageModelProfiles, provider.imageModelSizeOverrides, updateModels]
   );
 
   const updateImageModelProfile = useCallback(
@@ -727,6 +840,26 @@ function EditableModelGroup({
         return {
           ...current,
           imageModelProfiles: pruneImageModelProfiles(nextProfiles, current.modelGroups.image),
+        };
+      });
+    },
+    [onProviderChange]
+  );
+
+  const updateImageModelSizeOverride = useCallback(
+    (model: string, value: ImageGenerationCustomSizeMap | undefined) => {
+      const modelId = model.trim();
+      if (!modelId) return;
+      onProviderChange((current) => {
+        const nextOverrides = { ...current.imageModelSizeOverrides };
+        if (value) {
+          nextOverrides[modelId] = value;
+        } else {
+          delete nextOverrides[modelId];
+        }
+        return {
+          ...current,
+          imageModelSizeOverrides: pruneImageModelSizeOverrides(nextOverrides, current.modelGroups.image),
         };
       });
     },
@@ -787,6 +920,14 @@ function EditableModelGroup({
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
+              {isImageTab ? (
+                <ImageModelSizeOverrideEditor
+                  key={`${model.trim()}-${formatImageModelSizeOverride(provider.imageModelSizeOverrides[model.trim()])}`}
+                  model={model}
+                  value={provider.imageModelSizeOverrides[model.trim()]}
+                  onChange={(value) => updateImageModelSizeOverride(model, value)}
+                />
+              ) : null}
             </div>
           ))
         ) : (
@@ -2004,6 +2145,7 @@ function ProviderModelsBlock({
         video: nextModelGroups.video.sort(),
       },
       imageModelProfiles: pruneImageModelProfiles(current.imageModelProfiles, nextModelGroups.image),
+      imageModelSizeOverrides: pruneImageModelSizeOverrides(current.imageModelSizeOverrides, nextModelGroups.image),
     }));
     setFetchState({
       status: "success",

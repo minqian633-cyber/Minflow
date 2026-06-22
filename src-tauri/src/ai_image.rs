@@ -171,13 +171,14 @@ struct RuntimeConfig {
     protocol: String,
     model_id: String,
     image_profile_id: Option<String>,
+    image_size_overrides: Option<Value>,
     base_url: String,
     api_key: String,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Debug)]
 struct ImageLayout {
-    size: &'static str,
+    size: String,
     ratio: &'static str,
     resolution: &'static str,
 }
@@ -378,6 +379,10 @@ fn resolve_provider_runtime_config(
         .map(str::trim)
         .filter(|value| is_image_profile_id(value))
         .map(ToString::to_string);
+    let image_size_overrides = provider
+        .get("imageModelSizeOverrides")
+        .and_then(|overrides| overrides.get(&model_id))
+        .cloned();
     let base_url = normalize_base_url(&text_field(provider.get("baseUrl")));
     let api_key = provider_api_key(settings, provider_id);
     if model_id.is_empty() || base_url.is_empty() || api_key.is_empty() {
@@ -390,6 +395,7 @@ fn resolve_provider_runtime_config(
         protocol: text_field(provider.get("protocol")),
         model_id,
         image_profile_id,
+        image_size_overrides,
         base_url,
         api_key,
     }))
@@ -458,6 +464,7 @@ fn resolve_settings_runtime_config(input: &DesktopAiImageInput) -> Result<Runtim
         protocol: "openai".to_string(),
         model_id: resolved_model_id,
         image_profile_id: None,
+        image_size_overrides: None,
         base_url,
         api_key,
     })
@@ -663,6 +670,27 @@ fn size_for(ratio: &str, resolution: &str, reference_size: bool) -> &'static str
     }
 }
 
+fn normalize_image_size_value(value: &str) -> Option<String> {
+    let normalized = value.trim().replace('X', "x").replace('*', "x");
+    let (width, height) = normalized.split_once('x')?;
+    let width = width.trim().parse::<u32>().ok()?;
+    let height = height.trim().parse::<u32>().ok()?;
+    if width == 0 || height == 0 || width > 8192 || height > 8192 {
+        return None;
+    }
+    Some(format!("{width}x{height}"))
+}
+
+fn custom_size_for(config: &RuntimeConfig, ratio: &str, resolution: &str) -> Option<String> {
+    let value = config
+        .image_size_overrides
+        .as_ref()?
+        .get(resolution)?
+        .get(ratio)?
+        .as_str()?;
+    normalize_image_size_value(value)
+}
+
 fn is_gpt_image_model(model: &str) -> bool {
     model.trim().to_lowercase().starts_with("gpt-image")
 }
@@ -700,7 +728,8 @@ fn layout_for(input: &DesktopAiImageInput, config: &RuntimeConfig) -> ImageLayou
     let resolution = normalize_resolution(input.resolution.as_ref());
     let profile = image_model_profile(config);
     ImageLayout {
-        size: size_for(ratio, resolution, profile.uses_reference_size),
+        size: custom_size_for(config, ratio, resolution)
+            .unwrap_or_else(|| size_for(ratio, resolution, profile.uses_reference_size).to_string()),
         ratio,
         resolution,
     }
@@ -926,10 +955,10 @@ fn normalize_custom_edit_size(
     Ok(Some(format!("{width}x{height}")))
 }
 
-fn prompt_with_layout_instruction(prompt: &str, layout: ImageLayout) -> String {
+fn prompt_with_layout_instruction(prompt: &str, layout: &ImageLayout) -> String {
     let mut instructions = Vec::new();
     instructions.push(format!("Use aspect ratio {}.", layout.ratio));
-    if let Some((width, height)) = parse_size_pair(layout.size) {
+    if let Some((width, height)) = parse_size_pair(&layout.size) {
         instructions.push(format!("Target canvas size {width}x{height} pixels."));
     }
     instructions.push(format!("Target resolution {}.", layout.resolution));
@@ -1209,17 +1238,17 @@ async fn generate_with_images_endpoint(
     let mut request_input = input.clone();
     let mut retried = false;
     loop {
-        let Some((width, height)) = parse_size_pair(layout.size) else {
+        let Some((width, height)) = parse_size_pair(&layout.size) else {
             return failure("Image layout size is invalid.");
         };
         let body = json!({
             "model": config.model_id,
-            "prompt": prompt_with_layout_instruction(&request_input.prompt, layout),
-            "size": layout.size,
+            "prompt": prompt_with_layout_instruction(&request_input.prompt, &layout),
+            "size": layout.size.clone(),
             "n": count_for(&request_input),
             "width": width,
             "height": height,
-            "image_size_pixels": layout.size,
+            "image_size_pixels": layout.size.clone(),
             "imageSizePixels": {
                 "width": width,
                 "height": height
@@ -1630,7 +1659,7 @@ async fn generate_with_edit_endpoint(
         };
         let edit_size = match normalize_custom_edit_size(&request_input) {
             Ok(Some(size)) => size,
-            Ok(None) => layout.size.to_string(),
+            Ok(None) => layout.size.clone(),
             Err(result) => return result,
         };
         let mut form = reqwest::multipart::Form::new()
@@ -1692,12 +1721,12 @@ async fn generate_with_chat_endpoint(
     let mut request_input = input.clone();
     let mut retried = false;
     loop {
-        let Some((width, height)) = parse_size_pair(layout.size) else {
+        let Some((width, height)) = parse_size_pair(&layout.size) else {
             return failure("Image layout size is invalid.");
         };
         let mut content = vec![json!({
             "type": "text",
-            "text": prompt_with_layout_instruction(&request_input.prompt, layout),
+            "text": prompt_with_layout_instruction(&request_input.prompt, &layout),
         })];
         for image_url in image_urls {
             content.push(json!({
@@ -1717,10 +1746,10 @@ async fn generate_with_chat_endpoint(
                 }
             ],
             "n": count_for(&request_input),
-            "size": layout.size,
+            "size": layout.size.clone(),
             "width": width,
             "height": height,
-            "image_size_pixels": layout.size,
+            "image_size_pixels": layout.size.clone(),
             "imageSizePixels": {
                 "width": width,
                 "height": height
@@ -2157,6 +2186,7 @@ mod tests {
             protocol: "openai".to_string(),
             model_id: "custom-image-model".to_string(),
             image_profile_id: Some("gemini_image_config".to_string()),
+            image_size_overrides: None,
             base_url: "https://example.test".to_string(),
             api_key: "secret".to_string(),
         };
@@ -2167,6 +2197,29 @@ mod tests {
         assert!(profile.uses_reference_size);
         assert!(!profile.supports_quality);
         assert_eq!(layout.size, "1008x1344");
+    }
+
+    #[test]
+    fn custom_image_size_override_takes_precedence_over_profile_table() {
+        let mut request_input = input("custom-image-model");
+        request_input.ratio = Some("3:4".to_string());
+        request_input.resolution = Some("2K".to_string());
+        let config = RuntimeConfig {
+            protocol: "gemini".to_string(),
+            model_id: "custom-image-model".to_string(),
+            image_profile_id: Some("gemini_image_config".to_string()),
+            image_size_overrides: Some(json!({
+                "2K": {
+                    "3:4": "1600x1700"
+                }
+            })),
+            base_url: "https://example.test".to_string(),
+            api_key: "secret".to_string(),
+        };
+
+        let layout = layout_for(&request_input, &config);
+
+        assert_eq!(layout.size, "1600x1700");
     }
 
     #[test]

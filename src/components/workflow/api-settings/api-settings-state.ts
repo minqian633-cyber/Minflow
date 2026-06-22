@@ -359,6 +359,10 @@ function stringifyProviderImageModelProfiles(provider: ApiSettingsProvider) {
   return JSON.stringify(provider.imageModelProfiles);
 }
 
+function stringifyProviderImageModelSizeOverrides(provider: ApiSettingsProvider) {
+  return JSON.stringify(provider.imageModelSizeOverrides);
+}
+
 function hasMeaningfulProviderList(providers: ApiSettingsProvider[], defaultProviders: ApiSettingsProvider[]) {
   const defaultById = new Map(defaultProviders.map((provider) => [provider.id, provider]));
 
@@ -376,6 +380,7 @@ function hasMeaningfulProviderList(providers: ApiSettingsProvider[], defaultProv
     if (JSON.stringify(provider.capabilities) !== JSON.stringify(defaultProvider.capabilities)) return true;
     if (stringifyProviderModelGroups(provider) !== stringifyProviderModelGroups(defaultProvider)) return true;
     if (stringifyProviderImageModelProfiles(provider) !== stringifyProviderImageModelProfiles(defaultProvider)) return true;
+    if (stringifyProviderImageModelSizeOverrides(provider) !== stringifyProviderImageModelSizeOverrides(defaultProvider)) return true;
   }
 
   return false;

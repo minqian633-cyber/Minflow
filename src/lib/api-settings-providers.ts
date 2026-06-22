@@ -1,5 +1,10 @@
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsTab } from "./api-settings-defaults";
-import { normalizeImageGenerationProfileId, type ImageGenerationProfileId } from "./api-settings-image-profiles";
+import {
+  normalizeImageGenerationCustomSizeMap,
+  normalizeImageGenerationProfileId,
+  type ImageGenerationCustomSizeMap,
+  type ImageGenerationProfileId,
+} from "./api-settings-image-profiles";
 
 export type ApiSettingsProviderProtocol = "openai" | "gemini" | "apimart" | "runninghub" | "volcengine" | "jimeng";
 export type ApiSettingsProviderCapability = ApiSettingsTab | "lora" | "workflow" | "asset" | "cli";
@@ -7,6 +12,7 @@ export type ApiSettingsProviderSource = "system" | "custom";
 
 export type ApiSettingsProviderModelGroups = Record<ApiSettingsTab, string[]>;
 export type ApiSettingsProviderImageModelProfiles = Record<string, ImageGenerationProfileId>;
+export type ApiSettingsProviderImageModelSizeOverrides = Record<string, ImageGenerationCustomSizeMap>;
 
 export type ApiSettingsProviderLora = {
   id: string;
@@ -39,6 +45,7 @@ export type ApiSettingsProvider = {
   modelGroups: ApiSettingsProviderModelGroups;
   modelProtocols: Record<string, ApiSettingsProviderProtocol>;
   imageModelProfiles: ApiSettingsProviderImageModelProfiles;
+  imageModelSizeOverrides: ApiSettingsProviderImageModelSizeOverrides;
   loras: ApiSettingsProviderLora[];
   runningHub: {
     apps: ApiSettingsRunningHubEntry[];
@@ -148,6 +155,31 @@ function normalizeImageModelProfiles(
   );
 }
 
+function normalizeImageModelSizeOverrides(
+  value: unknown,
+  fallback: ApiSettingsProviderImageModelSizeOverrides,
+  imageModels: string[]
+): ApiSettingsProviderImageModelSizeOverrides {
+  const source = readObject(value);
+  const allowedModels = new Set(imageModels.map((model) => model.trim()).filter(Boolean));
+  const entries = Object.entries(source).flatMap(([modelId, rawSizeMap]) => {
+    const safeModelId = modelId.trim();
+    if (!safeModelId || (allowedModels.size > 0 && !allowedModels.has(safeModelId))) return [];
+    const sizeMap = normalizeImageGenerationCustomSizeMap(rawSizeMap);
+    return sizeMap ? ([[safeModelId, sizeMap]] as const) : [];
+  });
+
+  if (entries.length > 0) return Object.fromEntries(entries);
+
+  return Object.fromEntries(
+    Object.entries(fallback).flatMap(([modelId, rawSizeMap]) => {
+      if (allowedModels.size > 0 && !allowedModels.has(modelId)) return [];
+      const sizeMap = normalizeImageGenerationCustomSizeMap(rawSizeMap);
+      return sizeMap ? ([[modelId, sizeMap]] as const) : [];
+    })
+  );
+}
+
 function normalizeLoras(value: unknown, fallback: ApiSettingsProviderLora[] = []) {
   const source = Array.isArray(value) ? value : fallback;
   return source.flatMap((raw) => {
@@ -213,6 +245,7 @@ function createMinflowProvider(seed?: ApiSettingsProviderSeed): ApiSettingsProvi
     },
     modelProtocols: {},
     imageModelProfiles: {},
+    imageModelSizeOverrides: {},
     loras: [],
     runningHub: {
       apps: [],
@@ -248,6 +281,7 @@ export const API_SETTINGS_REFERENCE_PROVIDERS: ApiSettingsProvider[] = [
     },
     modelProtocols: {},
     imageModelProfiles: {},
+    imageModelSizeOverrides: {},
     loras: [
       {
         id: "Daniel8152/film",
@@ -305,6 +339,7 @@ export const API_SETTINGS_REFERENCE_PROVIDERS: ApiSettingsProvider[] = [
     },
     modelProtocols: {},
     imageModelProfiles: {},
+    imageModelSizeOverrides: {},
     loras: [],
     runningHub: {
       apps: [],
@@ -337,6 +372,7 @@ export const API_SETTINGS_REFERENCE_PROVIDERS: ApiSettingsProvider[] = [
     },
     modelProtocols: {},
     imageModelProfiles: {},
+    imageModelSizeOverrides: {},
     loras: [],
     runningHub: {
       apps: [],
@@ -380,6 +416,7 @@ export function createCustomApiSettingsProvider(existingProviders: Pick<ApiSetti
     modelGroups: createEmptyModelGroups(),
     modelProtocols: {},
     imageModelProfiles: {},
+    imageModelSizeOverrides: {},
     loras: [],
     runningHub: {
       apps: [],
@@ -417,6 +454,11 @@ function normalizeProvider(value: unknown, fallback: ApiSettingsProvider): ApiSe
     modelGroups,
     modelProtocols: normalizeModelProtocols(source.modelProtocols, fallback.modelProtocols),
     imageModelProfiles: normalizeImageModelProfiles(source.imageModelProfiles, fallback.imageModelProfiles, modelGroups.image),
+    imageModelSizeOverrides: normalizeImageModelSizeOverrides(
+      source.imageModelSizeOverrides,
+      fallback.imageModelSizeOverrides,
+      modelGroups.image
+    ),
     loras: normalizeLoras(source.loras, fallback.loras),
     runningHub: {
       apps: normalizeRunningHubEntries(runningHubSource.apps, fallback.runningHub.apps),
@@ -459,7 +501,21 @@ export function normalizeApiSettingsProviders(value: unknown, seed?: ApiSettings
       tags: ["Custom"],
       capabilities: ["image", "chat"],
       modelGroups: createEmptyModelGroups(),
+      modelProtocols: {},
       imageModelProfiles: {},
+      imageModelSizeOverrides: {},
+      loras: [],
+      runningHub: {
+        apps: [],
+        workflows: [],
+      },
+      volcengine: {
+        projectName: "",
+        region: "",
+      },
+      jimeng: {
+        localSession: false,
+      },
       source: "custom",
     };
     return [normalizeProvider(sourceObject, fallback)];

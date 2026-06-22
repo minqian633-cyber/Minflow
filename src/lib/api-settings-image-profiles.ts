@@ -16,6 +16,8 @@ export type ImageGenerationAspectRatio =
 export type ImageGenerationResolution = "1K" | "2K" | "4K";
 export type ImageGenerationQuality = "low" | "medium" | "high";
 export type ImageGenerationProfileId = "openai_size" | "openai_compatible_size" | "gemini_image_config" | "volcengine_size";
+export type ImageGenerationCustomSizeMap = Partial<Record<ImageGenerationResolution, Partial<Record<ImageGenerationAspectRatio, string>>>>;
+export type ImageGenerationLayoutSizeSource = "profile" | "custom";
 
 type ImageGenerationSizeTableKind = "default" | "reference";
 
@@ -29,6 +31,7 @@ export type ImageGenerationLayout = {
   profile: ImageGenerationProfile;
   profileId: ImageGenerationProfileId;
   size: string;
+  sizeSource: ImageGenerationLayoutSizeSource;
   aspectRatio: ImageGenerationAspectRatio;
   imageSize: ImageGenerationResolution;
   supportsQuality: boolean;
@@ -163,9 +166,57 @@ export function normalizeImageGenerationQuality(value: unknown): ImageGeneration
   return quality === "low" || quality === "medium" || quality === "high" ? quality : "high";
 }
 
+export function normalizeImageGenerationSize(value: unknown): string | undefined {
+  const size = typeof value === "string" ? value.trim() : "";
+  const match = size.match(/^(\d{2,5})\s*[xX*]\s*(\d{2,5})$/);
+  if (!match) return undefined;
+
+  const width = Number.parseInt(match[1], 10);
+  const height = Number.parseInt(match[2], 10);
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return undefined;
+  if (width <= 0 || height <= 0 || width > 8192 || height > 8192) return undefined;
+
+  return `${width}x${height}`;
+}
+
 export function normalizeImageGenerationProfileId(value: unknown): ImageGenerationProfileId | undefined {
   const profileId = typeof value === "string" ? value.trim() : "";
   return imageGenerationProfileIds.has(profileId as ImageGenerationProfileId) ? (profileId as ImageGenerationProfileId) : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function normalizeImageGenerationCustomSizeMap(value: unknown): ImageGenerationCustomSizeMap | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const entries = Array.from(imageGenerationAspectRatios).flatMap((ratio) => {
+    const ratioEntries = (["1K", "2K", "4K"] as const).flatMap((resolution) => {
+      const size = normalizeImageGenerationSize(isRecord(value[resolution]) ? value[resolution][ratio] : undefined);
+      return size ? ([[resolution, ratio, size]] as const) : [];
+    });
+    return ratioEntries;
+  });
+
+  if (entries.length === 0) return undefined;
+
+  const next: ImageGenerationCustomSizeMap = {};
+  for (const [resolution, ratio, size] of entries) {
+    next[resolution] = {
+      ...(next[resolution] ?? {}),
+      [ratio]: size,
+    };
+  }
+  return next;
+}
+
+function resolveCustomImageGenerationSize(
+  customSizeMap: ImageGenerationCustomSizeMap | undefined,
+  resolution: ImageGenerationResolution,
+  ratio: ImageGenerationAspectRatio
+) {
+  return normalizeImageGenerationSize(customSizeMap?.[resolution]?.[ratio]);
 }
 
 export function getImageGenerationProfileById(profileId: ImageGenerationProfileId): ImageGenerationProfile {
@@ -216,15 +267,18 @@ export function resolveImageGenerationLayout(input: {
   model?: string;
   protocol?: ApiSettingsProviderProtocol;
   profileId?: ImageGenerationProfileId;
+  customSizeMap?: ImageGenerationCustomSizeMap;
 }): ImageGenerationLayout {
   const profile = resolveImageGenerationProfile(input);
   const sizeTable = profile.sizeTable === "reference" ? referenceSizeByResolutionAndRatio : defaultSizeByResolutionAndRatio;
-  const size = sizeTable[input.resolution][input.ratio];
+  const customSize = resolveCustomImageGenerationSize(input.customSizeMap, input.resolution, input.ratio);
+  const size = customSize ?? sizeTable[input.resolution][input.ratio];
 
   return {
     profile,
     profileId: profile.id,
     size,
+    sizeSource: customSize ? "custom" : "profile",
     aspectRatio: input.ratio,
     imageSize: input.resolution,
     supportsQuality: profile.supportsQuality,

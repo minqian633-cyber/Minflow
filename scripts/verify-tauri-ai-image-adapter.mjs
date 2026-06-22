@@ -94,6 +94,8 @@ assertIncludes(tauriAiImage, "\"image_url\"", "Rust AI image supports chat image
 assertIncludes(tauriAiImage, "quality_compatibility_requires_high", "Rust AI image detects provider quality compatibility failures");
 assertIncludes(tauriAiImage, "should_retry_with_high_quality", "Rust AI image retries GPT image requests with high quality");
 assertIncludes(tauriAiImage, "with_high_quality", "Rust AI image builds high-quality retry input");
+assertIncludes(tauriAiImage, "image_size_overrides", "Rust AI image reads provider image size overrides");
+assertIncludes(tauriAiImage, "fn custom_size_for", "Rust AI image applies provider image size overrides");
 assertNotIncludes(tauriAiImage, "SAVED_CREDENTIAL_VALUE", "Rust AI image must read saved private settings, not public placeholders");
 assertIncludes(tauriImageComposite, "create_provider_inpaint_mask", "Rust image composite module creates provider masks");
 assertIncludes(tauriImageComposite, "compose_inpaint_result", "Rust image composite module composes pixel-locked redraw results");

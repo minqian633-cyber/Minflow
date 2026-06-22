@@ -48,6 +48,8 @@ assertIncludes(helper, "export function resolveImageGenerationLayout", "image la
 assertIncludes(helper, "normalizeImageGenerationAspectRatio", "shared image ratio normalizer");
 assertIncludes(helper, "normalizeImageGenerationResolution", "shared image resolution normalizer");
 assertIncludes(helper, "normalizeImageGenerationQuality", "shared image quality normalizer");
+assertIncludes(helper, "ImageGenerationCustomSizeMap", "shared custom size map type");
+assertIncludes(helper, "normalizeImageGenerationCustomSizeMap", "shared custom size map normalizer");
 assertIncludes(helper, "normalizeImageGenerationProfileId", "shared image profile id normalizer");
 assertIncludes(helper, "imageGenerationProfileOptions", "shared image profile options");
 assertIncludes(helper, "openai_size", "OpenAI image profile");
@@ -65,20 +67,28 @@ assertIncludes(imageRoute, "normalizeImageGenerationAspectRatio(body.ratio)", "i
 assertIncludes(imageRoute, "normalizeImageGenerationResolution(body.resolution)", "image route uses shared resolution normalization");
 assertIncludes(imageRoute, "normalizeImageGenerationQuality(body.quality)", "image route uses shared quality normalization");
 assertIncludes(imageRoute, "profileId: providerRuntimeConfig.imageProfileId", "image route threads provider image profile override");
+assertIncludes(imageRoute, "customSizeMap: providerRuntimeConfig.imageSizeOverrides", "image route threads provider image size overrides");
 assertIncludes(imageRoute, "quality: layout.supportsQuality ? quality : undefined", "image route omits quality for unsupported profiles");
 assertIncludes(imageRoute, "profileId: layout.profileId", "image route logs resolved profile id");
+assertIncludes(imageRoute, "sizeSource: layout.sizeSource", "image route logs resolved size source");
 assertIncludes(imageRoute, "supportsQuality: layout.supportsQuality", "image route logs resolved quality support");
 assertNotIncludes(imageRoute, "const defaultSizeByResolutionAndRatio", "image route should not own default size table");
 assertNotIncludes(imageRoute, "const referenceSizeByResolutionAndRatio", "image route should not own reference size table");
 assertNotIncludes(imageRoute, "function isReferenceSizeImageModel", "image route should not own profile detection");
 
 assertIncludes(providers, "imageModelProfiles: ApiSettingsProviderImageModelProfiles", "provider settings persist image model profiles");
+assertIncludes(providers, "imageModelSizeOverrides: ApiSettingsProviderImageModelSizeOverrides", "provider settings persist image model size overrides");
 assertIncludes(providers, "normalizeImageModelProfiles", "provider settings normalize image model profiles");
+assertIncludes(providers, "normalizeImageModelSizeOverrides", "provider settings normalize image model size overrides");
 assertIncludes(providers, "normalizeImageGenerationProfileId", "provider settings validate profile ids");
 assertIncludes(resolver, "imageProfileId?: ImageGenerationProfileId", "runtime config exposes image profile id");
+assertIncludes(resolver, "imageSizeOverrides?: ImageGenerationCustomSizeMap", "runtime config exposes image size overrides");
 assertIncludes(resolver, "provider.imageModelProfiles[modelId]", "runtime resolver reads provider image profile override");
+assertIncludes(resolver, "provider.imageModelSizeOverrides[modelId]", "runtime resolver reads provider image size override");
 assertIncludes(apiSettingsWorkspace, "imageGenerationProfileOptions", "API settings UI renders image profile choices");
 assertIncludes(apiSettingsWorkspace, "pruneImageModelProfiles", "API settings UI prunes removed model profiles");
+assertIncludes(apiSettingsWorkspace, "ImageModelSizeOverrideEditor", "API settings UI renders image model size override editor");
+assertIncludes(apiSettingsWorkspace, "pruneImageModelSizeOverrides", "API settings UI prunes removed model size overrides");
 assertIncludes(modelOptions, "supportsImageQuality", "canvas model options expose image quality support");
 assertIncludes(bottomPromptBar, "selectedOption?.supportsImageQuality", "prompt bar uses profile quality support when available");
 
@@ -90,7 +100,9 @@ assertNotIncludes(comfly, "quality: input.quality || \"high\"", "Comfly generati
 assertIncludes(tauriAiImage, "struct ImageModelProfile", "desktop image runtime has profile struct");
 assertIncludes(tauriAiImage, "fn image_model_profile", "desktop image runtime has profile resolver");
 assertIncludes(tauriAiImage, "image_profile_id", "desktop runtime reads image profile override");
+assertIncludes(tauriAiImage, "image_size_overrides", "desktop runtime reads image size overrides");
 assertIncludes(tauriAiImage, "fn image_model_profile_by_id", "desktop runtime maps explicit profile ids");
+assertIncludes(tauriAiImage, "fn custom_size_for", "desktop runtime applies custom size overrides");
 assertIncludes(tauriAiImage, "uses_reference_size", "desktop profile controls reference size table");
 assertIncludes(tauriAiImage, "supports_quality", "desktop profile controls quality support");
 assertIncludes(tauriAiImage, "if image_model_profile(config).supports_quality", "desktop runtime gates quality payload fields by profile");

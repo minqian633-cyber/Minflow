@@ -300,6 +300,7 @@ function logImageRouteDiagnostics(input: {
   resolution: ImageGenerationResolution;
   quality: ImageGenerationQuality;
   size: string;
+  sizeSource: string;
   profileId: string;
   supportsQuality: boolean;
   model?: string;
@@ -313,6 +314,7 @@ function logImageRouteDiagnostics(input: {
       resolution: input.resolution,
       quality: input.quality,
       size: input.size,
+      sizeSource: input.sizeSource,
       profileId: input.profileId,
       supportsQuality: input.supportsQuality,
       apiRouteReceivedImageCount: input.imageUrls.length,
@@ -334,6 +336,7 @@ function logImageRouteDiagnostics(input: {
     resolution: input.resolution,
     quality: input.quality,
     size: input.size,
+    sizeSource: input.sizeSource,
     profileId: input.profileId,
     supportsQuality: input.supportsQuality,
     apiRouteReceivedImageCount: input.imageUrls.length,
@@ -692,6 +695,7 @@ export async function POST(request: NextRequest) {
       model: providerModel,
       protocol: providerRuntimeConfig.protocol,
       profileId: providerRuntimeConfig.imageProfileId,
+      customSizeMap: providerRuntimeConfig.imageSizeOverrides,
     });
     const size = layout.size;
     logImageRouteDiagnostics({
@@ -701,6 +705,7 @@ export async function POST(request: NextRequest) {
       resolution,
       quality,
       size,
+      sizeSource: layout.sizeSource,
       profileId: layout.profileId,
       supportsQuality: layout.supportsQuality,
       model: providerModel,

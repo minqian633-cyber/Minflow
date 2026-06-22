@@ -115,7 +115,9 @@ assertIncludes(providersSource, "RunningHub", "reference RunningHub provider");
 assertIncludes(providersSource, "Volcengine Ark", "reference Volcengine provider");
 assertNotIncludes(providersSource, "name: \"Jimeng CLI\"", "Jimeng should not be a fixed reference provider");
 assertIncludes(providersSource, "imageModelProfiles: ApiSettingsProviderImageModelProfiles", "provider image model profile override type");
+assertIncludes(providersSource, "imageModelSizeOverrides: ApiSettingsProviderImageModelSizeOverrides", "provider image model size override type");
 assertIncludes(providersSource, "normalizeImageModelProfiles", "provider image model profile normalization");
+assertIncludes(providersSource, "normalizeImageModelSizeOverrides", "provider image model size override normalization");
 assertIncludes(providersSource, "loras: ApiSettingsProviderLora[]", "provider lora list type");
 assertIncludes(providersSource, "runningHub: {", "provider RunningHub config type");
 assertIncludes(providersSource, "volcengine: {", "provider Volcengine config type");
@@ -154,7 +156,9 @@ assertIncludes(resolverSource, "resolveProviderRuntimeConfig", "runtime resolver
 assertIncludes(resolverSource, "providerId?: string", "runtime resolver providerId input");
 assertIncludes(resolverSource, "protocol: provider.protocol", "runtime resolver threads provider protocol");
 assertIncludes(resolverSource, "imageProfileId?: ImageGenerationProfileId", "runtime resolver image profile id output");
+assertIncludes(resolverSource, "imageSizeOverrides?: ImageGenerationCustomSizeMap", "runtime resolver image size override output");
 assertIncludes(resolverSource, "provider.imageModelProfiles[modelId]", "runtime resolver reads provider image profile override");
+assertIncludes(resolverSource, "provider.imageModelSizeOverrides[modelId]", "runtime resolver reads provider image size override");
 assertIncludes(resolverSource, "protocol: \"openai\"", "runtime resolver keeps legacy paths as openai protocol");
 assertIncludes(resolverSource, "? \"model\" : \"global\"", "runtime resolver model/global source");
 assertIncludes(resolverSource, "source: \"env\"", "runtime resolver env source");
@@ -337,7 +341,9 @@ assertIncludes(imageRouteSource, "normalizeImageGenerationAspectRatio(body.ratio
 assertIncludes(imageRouteSource, "normalizeImageGenerationResolution(body.resolution)", "image route uses shared resolution normalization");
 assertIncludes(imageRouteSource, "normalizeImageGenerationQuality(body.quality)", "image route uses shared quality normalization");
 assertIncludes(imageRouteSource, "profileId: providerRuntimeConfig.imageProfileId", "image route uses runtime image profile override");
+assertIncludes(imageRouteSource, "customSizeMap: providerRuntimeConfig.imageSizeOverrides", "image route uses runtime image size override");
 assertIncludes(imageRouteSource, "profileId: layout.profileId", "image route diagnostics include resolved profile");
+assertIncludes(imageRouteSource, "sizeSource: layout.sizeSource", "image route diagnostics include resolved size source");
 assertIncludes(imageRouteSource, "supportsQuality: layout.supportsQuality", "image route diagnostics include quality support");
 assertNotIncludes(imageRouteSource, "const defaultSizeByResolutionAndRatio", "image route should not own default/GPT size table");
 assertNotIncludes(imageRouteSource, "const referenceSizeByResolutionAndRatio", "image route should not own reference size table");
@@ -345,6 +351,8 @@ assertNotIncludes(imageRouteSource, "function isReferenceSizeImageModel", "image
 assertIncludes(apiSettingsImageProfilesSource, "defaultSizeByResolutionAndRatio", "image profile helper keeps default/GPT size table separate");
 assertIncludes(apiSettingsImageProfilesSource, "referenceSizeByResolutionAndRatio", "image profile helper keeps Gemini/Banana reference size table separate");
 assertIncludes(apiSettingsImageProfilesSource, "resolveImageGenerationProfile", "image profile helper selects size table by provider/model");
+assertIncludes(apiSettingsImageProfilesSource, "normalizeImageGenerationCustomSizeMap", "image profile helper normalizes custom size maps");
+assertIncludes(apiSettingsImageProfilesSource, "customSizeMap?: ImageGenerationCustomSizeMap", "image layout helper accepts custom size maps");
 assertIncludes(apiSettingsImageProfilesSource, "\"9:16\": \"2160x3840\"", "image profile helper preserves GPT-friendly 9:16 4K size");
 assertIncludes(apiSettingsImageProfilesSource, "\"16:9\": \"3840x2160\"", "image profile helper preserves GPT-friendly 16:9 4K size");
 assertIncludes(apiSettingsImageProfilesSource, "\"1:1\": \"4096x4096\"", "image profile helper keeps reference 4K square size for Gemini/Banana");
