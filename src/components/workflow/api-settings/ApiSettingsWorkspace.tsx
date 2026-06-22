@@ -70,7 +70,7 @@ const providerProtocolOptions: { value: ApiSettingsProviderProtocol; label: stri
   { value: "openai", label: "OpenAI 直连" },
   { value: "apimart", label: "异步协议" },
   { value: "gemini", label: "Gemini 协议" },
-  { value: "grsai_nano_banana", label: "GrsAI Nano Banana" },
+  { value: "grsai_nano_banana", label: "GrsAI 图片生成" },
   { value: "volcengine", label: "方舟/Ark 任务协议" },
   { value: "jimeng", label: "即梦 CLI" },
   { value: "runninghub", label: "RunningHub" },

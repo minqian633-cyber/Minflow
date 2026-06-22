@@ -536,31 +536,46 @@ fn with_high_quality(input: &DesktopAiImageInput) -> DesktopAiImageInput {
     next
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImageSizeTable {
+    Default,
+    Reference,
+    GrsaiGptImage,
+}
+
 #[derive(Clone, Copy)]
 struct ImageModelProfile {
-    uses_reference_size: bool,
+    size_table: ImageSizeTable,
     supports_quality: bool,
 }
 
 fn is_image_profile_id(value: &str) -> bool {
     matches!(
         value,
-        "openai_size" | "openai_compatible_size" | "gemini_image_config" | "volcengine_size"
+        "openai_size"
+            | "openai_compatible_size"
+            | "gemini_image_config"
+            | "grsai_gpt_image"
+            | "volcengine_size"
     )
 }
 
 fn image_model_profile_by_id(profile_id: &str) -> Option<ImageModelProfile> {
     match profile_id {
         "openai_size" | "openai_compatible_size" => Some(ImageModelProfile {
-            uses_reference_size: false,
+            size_table: ImageSizeTable::Default,
             supports_quality: true,
         }),
         "gemini_image_config" => Some(ImageModelProfile {
-            uses_reference_size: true,
+            size_table: ImageSizeTable::Reference,
+            supports_quality: false,
+        }),
+        "grsai_gpt_image" => Some(ImageModelProfile {
+            size_table: ImageSizeTable::GrsaiGptImage,
             supports_quality: false,
         }),
         "volcengine_size" => Some(ImageModelProfile {
-            uses_reference_size: false,
+            size_table: ImageSizeTable::Default,
             supports_quality: false,
         }),
         _ => None,
@@ -576,9 +591,16 @@ fn image_model_profile(config: &RuntimeConfig) -> ImageModelProfile {
         return profile;
     }
 
+    if config.protocol == "grsai_nano_banana" && is_gpt_image_model(&config.model_id) {
+        return ImageModelProfile {
+            size_table: ImageSizeTable::GrsaiGptImage,
+            supports_quality: false,
+        };
+    }
+
     if is_gpt_image_model(&config.model_id) {
         return ImageModelProfile {
-            uses_reference_size: false,
+            size_table: ImageSizeTable::Default,
             supports_quality: true,
         };
     }
@@ -588,82 +610,118 @@ fn image_model_profile(config: &RuntimeConfig) -> ImageModelProfile {
         || is_chat_image_model(&config.model_id)
     {
         return ImageModelProfile {
-            uses_reference_size: true,
+            size_table: ImageSizeTable::Reference,
             supports_quality: false,
         };
     }
 
     if config.protocol == "volcengine" || is_volcengine_image_model(&config.model_id) {
         return ImageModelProfile {
-            uses_reference_size: false,
+            size_table: ImageSizeTable::Default,
             supports_quality: false,
         };
     }
 
     ImageModelProfile {
-        uses_reference_size: false,
+        size_table: ImageSizeTable::Default,
         supports_quality: true,
     }
 }
 
-fn size_for(ratio: &str, resolution: &str, reference_size: bool) -> &'static str {
-    match (reference_size, resolution, ratio) {
-        (false, "1K", "3:4") => "768x1024",
-        (false, "1K", "4:3") => "1024x768",
-        (false, "1K", "2:3") => "768x1152",
-        (false, "1K", "3:2") => "1152x768",
-        (false, "1K", "4:5") => "1024x1280",
-        (false, "1K", "5:4") => "1280x1024",
-        (false, "1K", "16:9") => "1536x864",
-        (false, "1K", "9:16") => "864x1536",
-        (false, "1K", "21:9") => "1536x658",
-        (false, "1K", "9:21") => "658x1536",
-        (false, "2K", _) => "2048x2048",
-        (false, "4K", "3:4") => "2048x3072",
-        (false, "4K", "4:3") => "3072x2048",
-        (false, "4K", "2:3") => "2048x3072",
-        (false, "4K", "3:2") => "3072x2048",
-        (false, "4K", "4:5") => "2048x3072",
-        (false, "4K", "5:4") => "3072x2048",
-        (false, "4K", "16:9") => "3840x2160",
-        (false, "4K", "9:16") => "2160x3840",
-        (false, "4K", "21:9") => "3840x2160",
-        (false, "4K", "9:21") => "2160x3840",
-        (true, "1K", "3:4") => "896x1200",
-        (true, "1K", "4:3") => "1200x896",
-        (true, "1K", "2:3") => "848x1264",
-        (true, "1K", "3:2") => "1264x848",
-        (true, "1K", "4:5") => "928x1152",
-        (true, "1K", "5:4") => "1152x928",
-        (true, "1K", "16:9") => "1376x768",
-        (true, "1K", "9:16") => "768x1376",
-        (true, "1K", "21:9") => "1584x672",
-        (true, "1K", "9:21") => "672x1584",
-        (true, "2K", "3:4") => "1792x2400",
-        (true, "2K", "4:3") => "2400x1792",
-        (true, "2K", "2:3") => "1696x2528",
-        (true, "2K", "3:2") => "2528x1696",
-        (true, "2K", "4:5") => "1856x2304",
-        (true, "2K", "5:4") => "2304x1856",
-        (true, "2K", "16:9") => "2752x1536",
-        (true, "2K", "9:16") => "1536x2752",
-        (true, "2K", "21:9") => "3168x1344",
-        (true, "2K", "9:21") => "1344x3168",
-        (true, "4K", "1:1") => "4096x4096",
-        (true, "4K", "3:4") => "3584x4800",
-        (true, "4K", "4:3") => "4800x3584",
-        (true, "4K", "2:3") => "3392x5056",
-        (true, "4K", "3:2") => "5056x3392",
-        (true, "4K", "4:5") => "3712x4608",
-        (true, "4K", "5:4") => "4608x3712",
-        (true, "4K", "16:9") => "5504x3072",
-        (true, "4K", "9:16") => "3072x5504",
-        (true, "4K", "21:9") => "6336x2688",
-        (true, "4K", "9:21") => "2688x6336",
+fn size_for(ratio: &str, resolution: &str, size_table: ImageSizeTable) -> &'static str {
+    match (size_table, resolution, ratio) {
+        (ImageSizeTable::Default, "1K", "3:4") => "768x1024",
+        (ImageSizeTable::Default, "1K", "4:3") => "1024x768",
+        (ImageSizeTable::Default, "1K", "2:3") => "768x1152",
+        (ImageSizeTable::Default, "1K", "3:2") => "1152x768",
+        (ImageSizeTable::Default, "1K", "4:5") => "1024x1280",
+        (ImageSizeTable::Default, "1K", "5:4") => "1280x1024",
+        (ImageSizeTable::Default, "1K", "16:9") => "1536x864",
+        (ImageSizeTable::Default, "1K", "9:16") => "864x1536",
+        (ImageSizeTable::Default, "1K", "21:9") => "1536x658",
+        (ImageSizeTable::Default, "1K", "9:21") => "658x1536",
+        (ImageSizeTable::Default, "2K", _) => "2048x2048",
+        (ImageSizeTable::Default, "4K", "3:4") => "2048x3072",
+        (ImageSizeTable::Default, "4K", "4:3") => "3072x2048",
+        (ImageSizeTable::Default, "4K", "2:3") => "2048x3072",
+        (ImageSizeTable::Default, "4K", "3:2") => "3072x2048",
+        (ImageSizeTable::Default, "4K", "4:5") => "2048x3072",
+        (ImageSizeTable::Default, "4K", "5:4") => "3072x2048",
+        (ImageSizeTable::Default, "4K", "16:9") => "3840x2160",
+        (ImageSizeTable::Default, "4K", "9:16") => "2160x3840",
+        (ImageSizeTable::Default, "4K", "21:9") => "3840x2160",
+        (ImageSizeTable::Default, "4K", "9:21") => "2160x3840",
+        (ImageSizeTable::Reference, "1K", "3:4") => "896x1200",
+        (ImageSizeTable::Reference, "1K", "4:3") => "1200x896",
+        (ImageSizeTable::Reference, "1K", "2:3") => "848x1264",
+        (ImageSizeTable::Reference, "1K", "3:2") => "1264x848",
+        (ImageSizeTable::Reference, "1K", "4:5") => "928x1152",
+        (ImageSizeTable::Reference, "1K", "5:4") => "1152x928",
+        (ImageSizeTable::Reference, "1K", "16:9") => "1376x768",
+        (ImageSizeTable::Reference, "1K", "9:16") => "768x1376",
+        (ImageSizeTable::Reference, "1K", "21:9") => "1584x672",
+        (ImageSizeTable::Reference, "1K", "9:21") => "672x1584",
+        (ImageSizeTable::Reference, "2K", "3:4") => "1792x2400",
+        (ImageSizeTable::Reference, "2K", "4:3") => "2400x1792",
+        (ImageSizeTable::Reference, "2K", "2:3") => "1696x2528",
+        (ImageSizeTable::Reference, "2K", "3:2") => "2528x1696",
+        (ImageSizeTable::Reference, "2K", "4:5") => "1856x2304",
+        (ImageSizeTable::Reference, "2K", "5:4") => "2304x1856",
+        (ImageSizeTable::Reference, "2K", "16:9") => "2752x1536",
+        (ImageSizeTable::Reference, "2K", "9:16") => "1536x2752",
+        (ImageSizeTable::Reference, "2K", "21:9") => "3168x1344",
+        (ImageSizeTable::Reference, "2K", "9:21") => "1344x3168",
+        (ImageSizeTable::Reference, "4K", "1:1") => "4096x4096",
+        (ImageSizeTable::Reference, "4K", "3:4") => "3584x4800",
+        (ImageSizeTable::Reference, "4K", "4:3") => "4800x3584",
+        (ImageSizeTable::Reference, "4K", "2:3") => "3392x5056",
+        (ImageSizeTable::Reference, "4K", "3:2") => "5056x3392",
+        (ImageSizeTable::Reference, "4K", "4:5") => "3712x4608",
+        (ImageSizeTable::Reference, "4K", "5:4") => "4608x3712",
+        (ImageSizeTable::Reference, "4K", "16:9") => "5504x3072",
+        (ImageSizeTable::Reference, "4K", "9:16") => "3072x5504",
+        (ImageSizeTable::Reference, "4K", "21:9") => "6336x2688",
+        (ImageSizeTable::Reference, "4K", "9:21") => "2688x6336",
+        (ImageSizeTable::GrsaiGptImage, "1K", "3:4") => "864x1152",
+        (ImageSizeTable::GrsaiGptImage, "1K", "4:3") => "1152x864",
+        (ImageSizeTable::GrsaiGptImage, "1K", "2:3") => "1024x1536",
+        (ImageSizeTable::GrsaiGptImage, "1K", "3:2") => "1536x1024",
+        (ImageSizeTable::GrsaiGptImage, "1K", "4:5") => "896x1120",
+        (ImageSizeTable::GrsaiGptImage, "1K", "5:4") => "1120x896",
+        (ImageSizeTable::GrsaiGptImage, "1K", "16:9") => "1280x720",
+        (ImageSizeTable::GrsaiGptImage, "1K", "9:16") => "720x1280",
+        (ImageSizeTable::GrsaiGptImage, "1K", "21:9") => "1456x624",
+        (ImageSizeTable::GrsaiGptImage, "1K", "9:21") => "624x1456",
+        (ImageSizeTable::GrsaiGptImage, "2K", "1:1") => "2048x2048",
+        (ImageSizeTable::GrsaiGptImage, "2K", "3:4") => "1728x2304",
+        (ImageSizeTable::GrsaiGptImage, "2K", "4:3") => "2304x1728",
+        (ImageSizeTable::GrsaiGptImage, "2K", "2:3") => "1360x2048",
+        (ImageSizeTable::GrsaiGptImage, "2K", "3:2") => "2048x1360",
+        (ImageSizeTable::GrsaiGptImage, "2K", "4:5") => "1792x2240",
+        (ImageSizeTable::GrsaiGptImage, "2K", "5:4") => "2240x1792",
+        (ImageSizeTable::GrsaiGptImage, "2K", "16:9") => "2048x1152",
+        (ImageSizeTable::GrsaiGptImage, "2K", "9:16") => "1152x2048",
+        (ImageSizeTable::GrsaiGptImage, "2K", "21:9") => "2912x1248",
+        (ImageSizeTable::GrsaiGptImage, "2K", "9:21") => "1248x2912",
+        (ImageSizeTable::GrsaiGptImage, "4K", "1:1") => "2880x2880",
+        (ImageSizeTable::GrsaiGptImage, "4K", "3:4") => "2448x3264",
+        (ImageSizeTable::GrsaiGptImage, "4K", "4:3") => "3264x2448",
+        (ImageSizeTable::GrsaiGptImage, "4K", "2:3") => "2336x3504",
+        (ImageSizeTable::GrsaiGptImage, "4K", "3:2") => "3504x2336",
+        (ImageSizeTable::GrsaiGptImage, "4K", "4:5") => "2560x3200",
+        (ImageSizeTable::GrsaiGptImage, "4K", "5:4") => "3200x2560",
+        (ImageSizeTable::GrsaiGptImage, "4K", "16:9") => "3840x2160",
+        (ImageSizeTable::GrsaiGptImage, "4K", "9:16") => "2160x3840",
+        (ImageSizeTable::GrsaiGptImage, "4K", "21:9") => "3840x1648",
+        (ImageSizeTable::GrsaiGptImage, "4K", "9:21") => "1648x3840",
         _ => {
-            if reference_size && resolution == "2K" {
+            if matches!(size_table, ImageSizeTable::Reference) && resolution == "2K" {
                 "2048x2048"
-            } else if reference_size && resolution == "4K" {
+            } else if matches!(size_table, ImageSizeTable::Reference) && resolution == "4K" {
+                "2880x2880"
+            } else if matches!(size_table, ImageSizeTable::GrsaiGptImage) && resolution == "2K" {
+                "2048x2048"
+            } else if matches!(size_table, ImageSizeTable::GrsaiGptImage) && resolution == "4K" {
                 "2880x2880"
             } else if resolution == "4K" {
                 "2880x2880"
@@ -736,7 +794,7 @@ fn layout_for(input: &DesktopAiImageInput, config: &RuntimeConfig) -> ImageLayou
     let profile = image_model_profile(config);
     ImageLayout {
         size: custom_size_for(config, ratio, resolution).unwrap_or_else(|| {
-            size_for(ratio, resolution, profile.uses_reference_size).to_string()
+            size_for(ratio, resolution, profile.size_table).to_string()
         }),
         ratio,
         resolution,
@@ -1449,6 +1507,44 @@ fn grsai_result_path(request_id: &str) -> String {
     format!("/v1/api/result?id={}", encode_query_component(request_id))
 }
 
+fn is_grsai_gpt_image_vip_model(model: &str) -> bool {
+    model.trim().to_lowercase().contains("vip")
+}
+
+fn grsai_gpt_image_aspect_ratio(model: &str, layout: &ImageLayout) -> String {
+    if is_grsai_gpt_image_vip_model(model) || layout.resolution == "1K" {
+        return layout.size.clone();
+    }
+
+    layout.ratio.to_string()
+}
+
+fn grsai_image_generate_body(
+    input: &DesktopAiImageInput,
+    config: &RuntimeConfig,
+    layout: &ImageLayout,
+    image_urls: &[String],
+) -> Value {
+    if is_gpt_image_model(&config.model_id) {
+        return json!({
+            "model": config.model_id,
+            "prompt": input.prompt.trim(),
+            "images": image_urls,
+            "replyType": "json",
+            "aspectRatio": grsai_gpt_image_aspect_ratio(&config.model_id, layout),
+        });
+    }
+
+    json!({
+        "model": config.model_id,
+        "prompt": input.prompt.trim(),
+        "images": image_urls,
+        "replyType": "json",
+        "aspectRatio": layout.ratio,
+        "imageSize": layout.resolution,
+    })
+}
+
 async fn generate_with_grsai_nano_banana_endpoint(
     input: &DesktopAiImageInput,
     config: &RuntimeConfig,
@@ -1456,14 +1552,7 @@ async fn generate_with_grsai_nano_banana_endpoint(
     image_urls: &[String],
     cancellation: &ImageRequestCancellation,
 ) -> DesktopAiImageResult {
-    let body = json!({
-        "model": config.model_id,
-        "prompt": input.prompt.trim(),
-        "images": image_urls,
-        "replyType": "json",
-        "aspectRatio": layout.ratio,
-        "imageSize": layout.resolution,
-    });
+    let body = grsai_image_generate_body(input, config, &layout, image_urls);
 
     let payload = match post_json(config, "/v1/api/generate", body, cancellation).await {
         Ok(payload) => payload,
@@ -1476,7 +1565,7 @@ async fn generate_with_grsai_nano_banana_endpoint(
 
     let request_id = extract_grsai_request_id(&payload);
     if request_id.is_empty() {
-        return failure("GrsAI Nano Banana provider returned no usable image or task id.");
+        return failure("GrsAI image generate provider returned no usable image or task id.");
     }
 
     let max_polls = (IMAGE_REQUEST_TIMEOUT_MS / GRSAI_NANO_BANANA_POLL_INTERVAL_MS).max(1);
@@ -2438,7 +2527,7 @@ mod tests {
             ("21:9", "2048x2048"),
             ("9:21", "2048x2048"),
         ] {
-            assert_eq!(size_for(ratio, "2K", false), expected_size);
+            assert_eq!(size_for(ratio, "2K", ImageSizeTable::Default), expected_size);
         }
     }
 
@@ -2452,7 +2541,20 @@ mod tests {
             ("4K", "1:1", "4096x4096"),
             ("4K", "4:3", "4800x3584"),
         ] {
-            assert_eq!(size_for(ratio, resolution, true), expected_size);
+            assert_eq!(size_for(ratio, resolution, ImageSizeTable::Reference), expected_size);
+        }
+    }
+
+    #[test]
+    fn grsai_gpt_image_profile_sizes_match_provider_docs() {
+        for (resolution, ratio, expected_size) in [
+            ("1K", "16:9", "1280x720"),
+            ("2K", "16:9", "2048x1152"),
+            ("2K", "3:4", "1728x2304"),
+            ("4K", "1:1", "2880x2880"),
+            ("4K", "21:9", "3840x1648"),
+        ] {
+            assert_eq!(size_for(ratio, resolution, ImageSizeTable::GrsaiGptImage), expected_size);
         }
     }
 
@@ -2473,7 +2575,7 @@ mod tests {
         let profile = image_model_profile(&config);
         let layout = layout_for(&request_input, &config);
 
-        assert!(profile.uses_reference_size);
+        assert_eq!(profile.size_table, ImageSizeTable::Reference);
         assert!(!profile.supports_quality);
         assert_eq!(layout.size, "896x1200");
     }
@@ -2829,6 +2931,64 @@ mod tests {
         assert!(requests[0]
             .to_lowercase()
             .contains("authorization: bearer grsai-secret"));
+    }
+
+    #[test]
+    fn grsai_gpt_image_protocol_uses_pixel_aspect_ratio_without_image_size() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("grsai-gpt-image-success");
+        let (base_url, handle) = spawn_server(
+            200,
+            r#"{"status":"succeeded","results":[{"url":"https://example.test/grsai-gpt-image.png"}]}"#,
+        );
+        write_settings(json!({
+            "global": {
+                "baseUrl": "",
+                "apiKey": ""
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [
+                {
+                    "id": "grsai-provider",
+                    "enabled": true,
+                    "baseUrl": base_url,
+                    "protocol": "grsai_nano_banana",
+                    "modelGroups": {
+                        "chat": [],
+                        "image": ["gpt-image-2-vip"],
+                        "video": []
+                    }
+                }
+            ],
+            "providerCredentials": {
+                "grsai-provider": {
+                    "apiKey": "grsai-secret"
+                }
+            }
+        }));
+        let mut request_input = input("gpt-image-2-vip");
+        request_input.provider_id = Some("grsai-provider".to_string());
+        request_input.ratio = Some("16:9".to_string());
+        request_input.resolution = Some("2K".to_string());
+        request_input.image_urls = Some(vec!["data:image/png;base64,ZmFrZQ==".to_string()]);
+
+        let result = run_desktop_ai_image_blocking(request_input).expect("grsai gpt image result");
+        let request = handle.join().expect("join grsai gpt image server");
+
+        assert!(result.ok);
+        assert_eq!(result.images[0].url, "https://example.test/grsai-gpt-image.png");
+        assert!(request.contains("POST /v1/api/generate HTTP/1.1"));
+        assert!(request.contains("\"model\":\"gpt-image-2-vip\""));
+        assert!(request.contains("\"replyType\":\"json\""));
+        assert!(request.contains("\"aspectRatio\":\"2048x1152\""));
+        assert!(request.contains("\"images\":[\"data:image/png;base64,ZmFrZQ==\"]"));
+        assert!(!request.contains("\"imageSize\""));
+        assert!(!request.contains("\"messages\""));
+        assert!(!request.contains("\"quality\""));
     }
 
     #[test]

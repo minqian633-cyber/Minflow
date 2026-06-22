@@ -15,11 +15,11 @@ export type ImageGenerationAspectRatio =
 
 export type ImageGenerationResolution = "1K" | "2K" | "4K";
 export type ImageGenerationQuality = "low" | "medium" | "high";
-export type ImageGenerationProfileId = "openai_size" | "openai_compatible_size" | "gemini_image_config" | "volcengine_size";
+export type ImageGenerationProfileId = "openai_size" | "openai_compatible_size" | "gemini_image_config" | "grsai_gpt_image" | "volcengine_size";
 export type ImageGenerationCustomSizeMap = Partial<Record<ImageGenerationResolution, Partial<Record<ImageGenerationAspectRatio, string>>>>;
 export type ImageGenerationLayoutSizeSource = "profile" | "custom";
 
-type ImageGenerationSizeTableKind = "default" | "reference";
+type ImageGenerationSizeTableKind = "default" | "reference" | "grsai_gpt_image";
 
 export type ImageGenerationProfile = {
   id: ImageGenerationProfileId;
@@ -55,6 +55,7 @@ export const imageGenerationProfileOptions: Array<{ id: ImageGenerationProfileId
   { id: "openai_size", label: "OpenAI Images" },
   { id: "openai_compatible_size", label: "OpenAI Compatible" },
   { id: "gemini_image_config", label: "Gemini / Banana" },
+  { id: "grsai_gpt_image", label: "GrsAI GPT Image" },
   { id: "volcengine_size", label: "Volcengine / Seedream" },
 ];
 
@@ -64,6 +65,7 @@ const imageGenerationProfiles: Record<ImageGenerationProfileId, ImageGenerationP
   openai_size: { id: "openai_size", sizeTable: "default", supportsQuality: true },
   openai_compatible_size: { id: "openai_compatible_size", sizeTable: "default", supportsQuality: true },
   gemini_image_config: { id: "gemini_image_config", sizeTable: "reference", supportsQuality: false },
+  grsai_gpt_image: { id: "grsai_gpt_image", sizeTable: "grsai_gpt_image", supportsQuality: false },
   volcengine_size: { id: "volcengine_size", sizeTable: "default", supportsQuality: false },
 };
 
@@ -148,6 +150,48 @@ const referenceSizeByResolutionAndRatio: Record<ImageGenerationResolution, Recor
     "9:16": "3072x5504",
     "21:9": "6336x2688",
     "9:21": "2688x6336",
+  },
+};
+
+const grsaiGptImageSizeByResolutionAndRatio: Record<ImageGenerationResolution, Record<ImageGenerationAspectRatio, string>> = {
+  "1K": {
+    "1:1": "1024x1024",
+    "3:4": "864x1152",
+    "4:3": "1152x864",
+    "2:3": "1024x1536",
+    "3:2": "1536x1024",
+    "4:5": "896x1120",
+    "5:4": "1120x896",
+    "16:9": "1280x720",
+    "9:16": "720x1280",
+    "21:9": "1456x624",
+    "9:21": "624x1456",
+  },
+  "2K": {
+    "1:1": "2048x2048",
+    "3:4": "1728x2304",
+    "4:3": "2304x1728",
+    "2:3": "1360x2048",
+    "3:2": "2048x1360",
+    "4:5": "1792x2240",
+    "5:4": "2240x1792",
+    "16:9": "2048x1152",
+    "9:16": "1152x2048",
+    "21:9": "2912x1248",
+    "9:21": "1248x2912",
+  },
+  "4K": {
+    "1:1": "2880x2880",
+    "3:4": "2448x3264",
+    "4:3": "3264x2448",
+    "2:3": "2336x3504",
+    "3:2": "3504x2336",
+    "4:5": "2560x3200",
+    "5:4": "3200x2560",
+    "16:9": "3840x2160",
+    "9:16": "2160x3840",
+    "21:9": "3840x1648",
+    "9:21": "1648x3840",
   },
 };
 
@@ -246,6 +290,10 @@ export function resolveImageGenerationProfile(input: {
     return getImageGenerationProfileById(input.profileId);
   }
 
+  if (input.protocol === "grsai_nano_banana" && isGptImageModelId(input.model)) {
+    return getImageGenerationProfileById("grsai_gpt_image");
+  }
+
   if (isGptImageModelId(input.model)) {
     return getImageGenerationProfileById("openai_size");
   }
@@ -270,7 +318,12 @@ export function resolveImageGenerationLayout(input: {
   customSizeMap?: ImageGenerationCustomSizeMap;
 }): ImageGenerationLayout {
   const profile = resolveImageGenerationProfile(input);
-  const sizeTable = profile.sizeTable === "reference" ? referenceSizeByResolutionAndRatio : defaultSizeByResolutionAndRatio;
+  const sizeTable =
+    profile.sizeTable === "reference"
+      ? referenceSizeByResolutionAndRatio
+      : profile.sizeTable === "grsai_gpt_image"
+        ? grsaiGptImageSizeByResolutionAndRatio
+        : defaultSizeByResolutionAndRatio;
   const customSize = resolveCustomImageGenerationSize(input.customSizeMap, input.resolution, input.ratio);
   const size = customSize ?? sizeTable[input.resolution][input.ratio];
 

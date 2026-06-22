@@ -723,6 +723,14 @@ function isOpenAiChatImageModel(model: string | undefined) {
   return normalized.includes("banana") || (normalized.includes("gemini") && normalized.includes("image"));
 }
 
+function isGrsaiGptImageModel(model: string | undefined) {
+  return model?.trim().toLowerCase().startsWith("gpt-image") ?? false;
+}
+
+function isGrsaiGptImageVipModel(model: string | undefined) {
+  return model?.trim().toLowerCase().includes("vip") ?? false;
+}
+
 function isOfficialGoogleGeminiRuntimeConfig(config: Pick<ApiSettingsRuntimeConfig, "baseUrl">) {
   return /generativelanguage\.googleapis\.com/i.test(config.baseUrl);
 }
@@ -774,6 +782,40 @@ function applyImageLayoutPayloadFields(body: ComflyJson, layout: ReturnType<type
       image_config: imageConfig,
     };
   }
+}
+
+function formatImageLayoutPixelSize(layout: ReturnType<typeof createImageLayout>) {
+  return layout.width && layout.height ? `${layout.width}x${layout.height}` : undefined;
+}
+
+function getGrsaiGptImageAspectRatio(model: string, layout: ReturnType<typeof createImageLayout>) {
+  const pixelSize = formatImageLayoutPixelSize(layout);
+  if (isGrsaiGptImageVipModel(model) && pixelSize) return pixelSize;
+  if (layout.imageSize === "1K" && pixelSize) return pixelSize;
+  return layout.aspectRatio;
+}
+
+function createGrsaiImageGenerateBody(input: {
+  model: string;
+  prompt: string;
+  imageUrls: string[];
+  layout: ReturnType<typeof createImageLayout>;
+}) {
+  const body: ComflyJson = {
+    model: input.model,
+    prompt: input.prompt.trim(),
+    images: input.imageUrls,
+    replyType: "json",
+  };
+
+  if (isGrsaiGptImageModel(input.model)) {
+    body.aspectRatio = getGrsaiGptImageAspectRatio(input.model, input.layout);
+    return body;
+  }
+
+  body.aspectRatio = input.layout.aspectRatio;
+  body.imageSize = input.layout.imageSize;
+  return body;
 }
 
 function applyOpenAiCompatibleGeminiImageConfig(body: ComflyJson, layout: ReturnType<typeof createImageLayout>) {
@@ -1016,7 +1058,7 @@ export async function generateImageWithEdit(input: GenerateImageInput) {
   });
   if (isGrsaiNanoBananaRuntimeConfig(runtimeConfig)) {
     if (input.maskDataUrl) {
-      throw new Error("GrsAI Nano Banana 暂不支持带 mask 的局部重绘，请切换到 GPT 图片编辑模型。");
+      throw new Error("GrsAI 图片生成协议暂不支持带 mask 的局部重绘，请切换到支持局部重绘的图片编辑模型。");
     }
     return generateGrsaiNanoBananaImage({ ...input, runtimeConfig, imageUrls });
   }
@@ -1272,20 +1314,20 @@ async function generateGrsaiNanoBananaImage(input: GenerateImageInput & { runtim
   const model = input.runtimeConfig.modelId;
   const imageUrls = prepareComflyImageUrlsForRequest(input.imageUrls);
   const layout = createImageLayout(input);
-  const body: ComflyJson = {
+  const body = createGrsaiImageGenerateBody({
     model,
-    prompt: input.prompt.trim(),
-    images: imageUrls,
-    replyType: "json",
-    aspectRatio: layout.aspectRatio,
-    imageSize: layout.imageSize,
-  };
+    prompt: input.prompt,
+    imageUrls,
+    layout,
+  });
 
   if (process.env.NODE_ENV === "development") {
-    console.info("[image-debug] grsai nano banana request", {
+    console.info("[image-debug] grsai image generate request", {
       model,
-      aspectRatio: layout.aspectRatio,
-      imageSize: layout.imageSize,
+      payloadKind: isGrsaiGptImageModel(model) ? "gpt_image" : "banana",
+      aspectRatio: body.aspectRatio,
+      imageSize: body.imageSize,
+      size: input.size,
       promptLength: input.prompt.length,
       imageUrlsLength: imageUrls.length,
       imageUrlsSummary: imageUrls.map(summarizeImageUrl),
@@ -1302,7 +1344,7 @@ async function generateGrsaiNanoBananaImage(input: GenerateImageInput & { runtim
 
   const requestId = extractGrsaiRequestId(payload);
   if (!requestId) {
-    throw new Error("GrsAI Nano Banana 上游没有返回图片或任务 ID，请检查当前模型、比例和规格是否被这个 API 支持。");
+    throw new Error("GrsAI 图片生成上游没有返回图片或任务 ID，请检查当前模型、比例和规格是否被这个 API 支持。");
   }
 
   return pollGrsaiNanoBananaImage({

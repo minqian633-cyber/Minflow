@@ -96,8 +96,11 @@ assertIncludes(tauriAiImage, "should_retry_with_high_quality", "Rust AI image re
 assertIncludes(tauriAiImage, "with_high_quality", "Rust AI image builds high-quality retry input");
 assertIncludes(tauriAiImage, "image_size_overrides", "Rust AI image reads provider image size overrides");
 assertIncludes(tauriAiImage, "fn custom_size_for", "Rust AI image applies provider image size overrides");
-assertIncludes(tauriAiImage, "grsai_nano_banana", "Rust AI image recognizes GrsAI Nano Banana provider protocol");
-assertIncludes(tauriAiImage, "generate_with_grsai_nano_banana_endpoint", "Rust AI image uses GrsAI Nano Banana native endpoint");
+assertIncludes(tauriAiImage, "grsai_nano_banana", "Rust AI image recognizes GrsAI image generate provider protocol");
+assertIncludes(tauriAiImage, "ImageSizeTable::GrsaiGptImage", "Rust AI image has GrsAI GPT image size table");
+assertIncludes(tauriAiImage, "grsai_image_generate_body", "Rust AI image builds GrsAI payloads by model");
+assertIncludes(tauriAiImage, "grsai_gpt_image_aspect_ratio", "Rust AI image maps GrsAI GPT image aspectRatio to pixel sizes");
+assertIncludes(tauriAiImage, "generate_with_grsai_nano_banana_endpoint", "Rust AI image uses GrsAI native endpoint");
 assertIncludes(tauriAiImage, "\"/v1/api/generate\"", "Rust AI image calls GrsAI generate endpoint");
 assertIncludes(tauriAiImage, "grsai_result_path", "Rust AI image polls GrsAI result endpoint");
 assertNotIncludes(tauriAiImage, "SAVED_CREDENTIAL_VALUE", "Rust AI image must read saved private settings, not public placeholders");
