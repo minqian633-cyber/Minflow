@@ -121,8 +121,27 @@ async function blobToModelReferenceDataUrl(blob: Blob, options: ModelReferenceDa
   }
 }
 
+function isLoopbackHostname(hostname: string) {
+  const normalized = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return normalized === "localhost" || normalized === "127.0.0.1" || normalized === "::1";
+}
+
+function isLocalModelReferenceUrl(url: string) {
+  if (url.startsWith("/")) return true;
+  if (typeof window === "undefined") return false;
+
+  try {
+    const parsed = new URL(url, window.location.href);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    if (parsed.origin === window.location.origin) return true;
+    return isLoopbackHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function shouldInlineImageUrlForModel(url: string) {
-  return url.startsWith("blob:") || url.startsWith("data:");
+  return url.startsWith("blob:") || url.startsWith("data:") || isLocalModelReferenceUrl(url);
 }
 
 export async function resolveModelImageUrl(url: string, options: ModelReferenceDataUrlOptions = {}) {

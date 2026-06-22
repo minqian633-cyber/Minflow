@@ -15,14 +15,18 @@ function assertIncludes(source, needle, label) {
   assert(source.includes(needle), `Missing ${label}: ${needle}`);
 }
 
-const canvas = read("src/components/workflow/WorkflowCanvas.tsx");
+const modelReferenceHelper = read("src/components/workflow/canvas-operations/model-reference-image-helpers.ts");
 const imageRoute = read("src/app/api/ai/image/route.ts");
 const comfly = read("src/lib/comfly.ts");
 
-assertIncludes(canvas, "MODEL_REFERENCE_IMAGE_TARGET_BYTES", "frontend reference image byte budget");
-assertIncludes(canvas, "MODEL_REFERENCE_IMAGE_QUALITY_STEPS", "frontend JPEG quality fallback steps");
-assertIncludes(canvas, "createCompressedModelReferenceDataUrl", "frontend reference compression helper");
-assertIncludes(canvas, "参考图过大", "frontend oversized reference image user-facing error");
+assertIncludes(modelReferenceHelper, "MODEL_REFERENCE_IMAGE_TARGET_BYTES", "frontend reference image byte budget");
+assertIncludes(modelReferenceHelper, "MODEL_REFERENCE_IMAGE_QUALITY_STEPS", "frontend JPEG quality fallback steps");
+assertIncludes(modelReferenceHelper, "createCompressedModelReferenceDataUrl", "frontend reference compression helper");
+assertIncludes(modelReferenceHelper, "参考图过大", "frontend oversized reference image user-facing error");
+assertIncludes(modelReferenceHelper, "function isLocalModelReferenceUrl", "frontend local reference URL detector");
+assertIncludes(modelReferenceHelper, 'normalized === "127.0.0.1"', "frontend inlines 127.0.0.1 reference images");
+assertIncludes(modelReferenceHelper, 'normalized === "localhost"', "frontend inlines localhost reference images");
+assertIncludes(modelReferenceHelper, "parsed.origin === window.location.origin", "frontend inlines same-origin reference images");
 
 assertIncludes(imageRoute, "MAX_IMAGE_ROUTE_REFERENCE_URL_CHARS", "route per-reference payload budget");
 assertIncludes(imageRoute, "MAX_IMAGE_ROUTE_REFERENCE_URLS_TOTAL_CHARS", "route total payload budget");
