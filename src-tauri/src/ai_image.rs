@@ -728,8 +728,9 @@ fn layout_for(input: &DesktopAiImageInput, config: &RuntimeConfig) -> ImageLayou
     let resolution = normalize_resolution(input.resolution.as_ref());
     let profile = image_model_profile(config);
     ImageLayout {
-        size: custom_size_for(config, ratio, resolution)
-            .unwrap_or_else(|| size_for(ratio, resolution, profile.uses_reference_size).to_string()),
+        size: custom_size_for(config, ratio, resolution).unwrap_or_else(|| {
+            size_for(ratio, resolution, profile.uses_reference_size).to_string()
+        }),
         ratio,
         resolution,
     }
@@ -985,8 +986,10 @@ fn failure(message: &str) -> DesktopAiImageResult {
     }
 }
 
-fn extract_image_from_text_value(value: Option<&Value>) -> Option<String> {
-    let text = value?.as_str()?.trim();
+fn normalize_extracted_image_url(value: &str) -> Option<String> {
+    let text = value
+        .trim()
+        .trim_matches(|ch| matches!(ch, '<' | '>' | '"' | '\''));
     if text.starts_with("http://")
         || text.starts_with("https://")
         || text.starts_with("data:image/")
@@ -995,6 +998,28 @@ fn extract_image_from_text_value(value: Option<&Value>) -> Option<String> {
     } else {
         None
     }
+}
+
+fn extract_markdown_image_url(text: &str) -> Option<String> {
+    let mut rest = text;
+    while let Some(open_index) = rest.find("](") {
+        let candidate_start = open_index + 2;
+        let after_open = &rest[candidate_start..];
+        let Some(close_index) = after_open.find(')') else {
+            return None;
+        };
+        if let Some(url) = normalize_extracted_image_url(&after_open[..close_index]) {
+            return Some(url);
+        }
+        rest = &after_open[close_index + 1..];
+    }
+
+    None
+}
+
+fn extract_image_from_text_value(value: Option<&Value>) -> Option<String> {
+    let text = value?.as_str()?.trim();
+    normalize_extracted_image_url(text).or_else(|| extract_markdown_image_url(text))
 }
 
 fn extract_base64_image_data_url(item: &Value) -> Option<String> {
@@ -1049,6 +1074,24 @@ fn extract_images_payload(payload: &Value) -> Vec<DesktopGeneratedImage> {
 fn extract_chat_part_image(value: &Value) -> Option<String> {
     if let Some(url) = extract_image_from_text_value(Some(value)) {
         return Some(url);
+    }
+    for key in ["image_url", "input_image", "image"] {
+        if let Some(candidate) = value.get(key) {
+            if let Some(url) = extract_image_from_text_value(Some(candidate)) {
+                return Some(url);
+            }
+            if let Some(url) = extract_image_from_text_value(
+                candidate
+                    .get("url")
+                    .or_else(|| candidate.get("image_url"))
+                    .or_else(|| candidate.get("output_url"))
+                    .or_else(|| candidate.get("data"))
+                    .or_else(|| candidate.get("b64_json"))
+                    .or_else(|| candidate.get("image_base64")),
+            ) {
+                return Some(url);
+            }
+        }
     }
     if let Some(url) = extract_image_from_text_value(
         value
@@ -2480,6 +2523,49 @@ mod tests {
         assert!(request
             .to_lowercase()
             .contains("authorization: bearer chat-image-secret"));
+    }
+
+    #[test]
+    fn chat_image_parser_accepts_markdown_image_content() {
+        let payload = json!({
+            "choices": [
+                {
+                    "message": {
+                        "content": "\n\n![image](https://example.test/generated-markdown.png)"
+                    }
+                }
+            ]
+        });
+
+        let images = extract_chat_images(&payload);
+
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].url, "https://example.test/generated-markdown.png");
+    }
+
+    #[test]
+    fn chat_image_parser_accepts_nested_image_url_parts() {
+        let payload = json!({
+            "choices": [
+                {
+                    "message": {
+                        "content": [
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": "https://example.test/generated-nested.png"
+                                }
+                            }
+                        ]
+                    }
+                }
+            ]
+        });
+
+        let images = extract_chat_images(&payload);
+
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].url, "https://example.test/generated-nested.png");
     }
 
     #[test]
