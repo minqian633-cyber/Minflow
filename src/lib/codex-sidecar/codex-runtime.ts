@@ -217,10 +217,11 @@ function buildApiImageModeTurnPrompt(text: string, refs: PreparedReferenceImage[
   const modeLines = refs.length
     ? [
         "Minflow API image mode is ON for this turn.",
-        "Fast path: do not inspect repository files, do not run shell commands, do not check dimensions, and do not call the image-generation tool.",
+        "Use your normal Codex judgment. API image mode only changes the image execution backend.",
+        "Do not call the image-generation tool in this mode.",
+        "Do not inspect repository files, run shell commands, check dimensions, or use MINFLOW_FINAL_IMAGE just to prepare the image request.",
         "Do not read the copied reference image files, and do not reuse earlier references/... paths, just to prepare an image request. Pass their indexes to Minflow instead.",
         "Only read a reference image if the user explicitly asks for image analysis before any generation/editing request.",
-        "Do not use MINFLOW_FINAL_IMAGE in this mode.",
         "If the request needs image creation or editing, output exactly one structured request for Minflow using this marker:",
         `${MINFLOW_API_IMAGE_REQUEST_MARKER}: {"prompt":"...","referenceImageIndexes":[1]}`,
         "Use referenceImageIndexes to point at the copied reference images by the Image 1, Image 2, ... order above.",
@@ -229,9 +230,10 @@ function buildApiImageModeTurnPrompt(text: string, refs: PreparedReferenceImage[
       ]
     : [
         "Minflow API image mode is ON for this turn.",
-        "Fast path: do not inspect repository files, do not run shell commands, do not check dimensions, and do not call the image-generation tool.",
+        "Use your normal Codex judgment. API image mode only changes the image execution backend.",
+        "Do not call the image-generation tool in this mode.",
+        "Do not inspect repository files, run shell commands, check dimensions, or use MINFLOW_FINAL_IMAGE just to prepare the image request.",
         "Do not reuse earlier references/... paths for this API image request.",
-        "Do not use MINFLOW_FINAL_IMAGE in this mode.",
         "If the request needs image creation or editing, output exactly one structured request for Minflow using this marker:",
         `${MINFLOW_API_IMAGE_REQUEST_MARKER}: {"prompt":"..."}`,
         "If the user asks to edit, replace, restyle, or enhance an existing image but no reference image is listed, ask them to attach or select the image and do not emit the marker.",

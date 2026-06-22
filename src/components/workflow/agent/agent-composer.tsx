@@ -101,6 +101,34 @@ function shouldAttachImplicitImageReferences(text: string) {
   const normalized = normalizeImplicitImageReferenceIntent(text);
   if (!normalized) return false;
 
+  const noReferenceTerms = [
+    "不要使用参考图",
+    "不要使用任何参考图",
+    "不要用参考图",
+    "不要用任何参考图",
+    "不使用参考图",
+    "不使用任何参考图",
+    "不用参考图",
+    "无需参考图",
+    "不带参考图",
+    "no reference image",
+    "without reference image",
+    "do not use reference image",
+    "don't use reference image",
+  ];
+  if (noReferenceTerms.some((term) => normalized.includes(term))) return false;
+
+  const contextSearchText = [
+    "当前图片模型",
+    "当前图像模型",
+    "当前生图模型",
+    "当前出图模型",
+    "当前图片生成模型",
+    "当前图像生成模型",
+    "current image model",
+    "current image generation model",
+  ].reduce((value, term) => value.replaceAll(term, " "), normalized);
+
   const terms = [
     "这张图",
     "这张图片",
@@ -134,7 +162,7 @@ function shouldAttachImplicitImageReferences(text: string) {
     "use this image",
   ];
 
-  return terms.some((term) => normalized.includes(term));
+  return terms.some((term) => contextSearchText.includes(term));
 }
 
 export default function AgentComposer({

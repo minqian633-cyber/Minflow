@@ -74,9 +74,19 @@ assertIncludes(agentSource, '"\u751f\u6210\u56fe\u7247"', "image-generation trou
 assertIncludes(agentSource, '"\u4e0d\u8981\u751f\u6210\u56fe\u7247"', "Chinese no-image-generation guard term");
 assertIncludes(agentSource, '"\u53ea\u5206\u6790"', "Chinese analyze-only guard term");
 assertIncludes(agentSource, '"do not generate image"', "English no-image-generation guard term");
-assertIncludes(agentSource, "function shouldUseDirectCodexApiImageRequest", "direct API image helper");
-assertIncludes(agentSource, "return shouldExecuteCodexImageIntent(intent);", "direct API image helper routes executable image intents");
-assertIncludes(agentSource, "function shouldUseCodexApiReferenceImages", "API reference-image decision helper");
+assertNotIncludes(agentSource, "function shouldUseDirectCodexApiImageRequest", "old direct API image helper");
+assertNotIncludes(agentSource, "shouldUseDirectCodexApiImageRequest(codexImageIntent)", "old direct API image helper call");
+assertNotIncludes(agentSource, "function shouldUseCodexApiReferenceImages", "old pre-Codex API reference-image decision helper");
+assertIncludes(
+  agentSource,
+  '"\u5f53\u524d\u56fe\u7247\u6a21\u578b"',
+  "current image model mention should not be treated as a reference-image request"
+);
+assertIncludes(
+  agentSource,
+  "contextTerms.some((term) => contextSearchText.includes(term))",
+  "reference-image context detection uses model-mention-filtered text"
+);
 assertIncludes(
   agentSource,
   "function getCodexNumberedImageReferenceIndexes",
@@ -89,8 +99,8 @@ assertIncludes(
 );
 assertIncludes(
   agentSource,
-  "hasCodexNumberedImageReference(normalized) ||",
-  "numbered image references require API reference image routing"
+  "hasCodexNumberedImageReference(contextSearchText) ||",
+  "numbered image references remain context-dependent image references"
 );
 assertIncludes(agentSource, "function formatCodexApiImageToolDetail", "direct API image tool detail formatter");
 assertIncludes(agentSource, "const toolUseId = codexApiImageToolUseId(placeholderId);", "direct API image process tool id");
@@ -129,7 +139,14 @@ assertIncludes(
   "direct API image rejection applies terminal process status"
 );
 assertIncludes(agentSource, "function getRecentCompletedCodexImageAttachments", "recent generated image fallback");
-assertIncludes(agentSource, "function getCodexApiReferenceImageIndexes", "direct API reference-image index helper");
+assertNotIncludes(agentSource, "function getCodexApiReferenceImageIndexes", "old pre-Codex reference-image index helper");
+assertIncludes(agentSource, "function getCodexApiMarkerAttachments", "API marker reference attachment resolver");
+assertIncludes(agentSource, "function hasMissingCodexApiMarkerReferences", "API marker missing-reference guard");
+assertIncludes(
+  agentSource,
+  "return getRecentCompletedCodexImageAttachments(input.messages) ?? input.attachments;",
+  "recent generated image fallback only runs after an API marker asks for references"
+);
 assertIncludes(agentSource, "function getCodexSelectedImageAttachments", "direct API selected reference attachment helper");
 assertIncludes(
   agentSource,
@@ -148,15 +165,27 @@ assertIncludes(
 );
 assertIncludes(
   agentSource,
-  "const codexApiImageReferenceIndexes = apiImageReferencesRequired",
-  "direct API route resolves numbered reference indexes"
+  "if (hasMissingCodexApiMarkerReferences(request, markerAttachments))",
+  "API marker references are validated after Codex returns the marker"
 );
-assertIncludes(agentSource, "const useDirectApiImageRequest =", "direct API image decision");
-assertIncludes(agentSource, "client.turn.direct_api_image", "direct API image diagnostic");
+assertNotIncludes(agentSource, "const useDirectApiImageRequest =", "old direct API image decision");
+assertNotIncludes(agentSource, "client.turn.direct_api_image", "old direct API image diagnostic");
+assertNotIncludes(agentSource, "const apiImageReferencesRequired =", "old pre-Codex API reference requirement");
+assertNotIncludes(agentSource, "const missingRequiredApiImageReferences =", "old pre-Codex missing-reference guard");
+assertNotIncludes(agentSource, "if (missingRequiredApiImageReferences)", "old pre-Codex missing-reference response");
 assertIncludes(agentSource, "client.turn.api_image_missing_reference", "missing reference diagnostic");
-assertIncludes(agentSource, "attachments: codexApiImageRequestAttachments", "direct API runner receives attachments");
-assertIncludes(agentSource, "referenceImageIndexes: codexApiImageReferenceIndexes", "direct API runner receives numbered reference indexes");
-assertIncludes(agentSource, "activeApiImageTurnRef.current = null;", "API marker sidecar path disabled");
+assertIncludes(
+  agentSource,
+  "attachments: codexSidecarReferenceAttachments",
+  "API marker turn keeps current user-provided image attachments"
+);
+assertIncludes(agentSource, "const codexSidecarReferenceAttachments =", "API marker sidecar references are resolved once");
+assertIncludes(
+  agentSource,
+  "const referenceImages = await prepareCodexReferenceImages(codexSidecarReferenceAttachments",
+  "API marker sidecar prepares the current user-provided references"
+);
+assertIncludes(agentSource, "activeApiImageTurnRef.current = {", "API marker sidecar path is enabled");
 assertIncludes(agentSource, "cursorRef.current = -1;\n    startKeyRef.current =", "session start resets event cursor");
 assertIncludes(agentSource, "cursorRef.current = -1;\n    await stopCodexSidecarSession(effectiveProjectId).catch(() => undefined);", "session stop resets event cursor");
 assertBefore(
@@ -179,22 +208,20 @@ assertNotBetween(
 );
 assertNotIncludes(agentSource, "shouldUseDirectCodexApiTextToImageRequest", "old text-only API fast path");
 assertNotIncludes(agentSource, "client.turn.direct_api_text_to_image", "old direct text-to-image diagnostic");
-assertNotMatches(
+assertNotMatches(agentSource, /activeApiImageTurnRef\.current\s*=\s*imageExecutionMode\s*===\s*"api"/, "old boolean API sidecar marker turn assignment");
+assertIncludes(agentSource, 'input.imageExecutionMode === "api" ||', "API mode attaches image backend instructions every turn");
+assertNotIncludes(agentSource, "if (!input.imageGenerationSettings) return input.text;", "old settings guard before API-mode instructions");
+assertBefore(
   agentSource,
-  /activeApiImageTurnRef\.current\s*=\s*imageExecutionMode\s*===\s*"api"/,
-  "old API sidecar marker turn assignment"
+  "if (hasMissingCodexApiMarkerReferences(request, markerAttachments))",
+  "return launchCodexApiImageRequest({",
+  "missing-reference response happens after Codex marker extraction and before API execution"
 );
 assertBefore(
   agentSource,
-  "if (missingRequiredApiImageReferences)",
+  "activeApiImageTurnRef.current = {",
   "await sendCodexSidecarMessage({",
-  "missing-reference response before sidecar send"
-);
-assertBefore(
-  agentSource,
-  "if (useDirectApiImageRequest)",
-  "await sendCodexSidecarMessage({",
-  "direct API runner before sidecar send"
+  "API marker turn is registered before sidecar send"
 );
 
 assertIncludes(eventSource, "referenceNodeIds?: string[];", "generation-started reference node ids");
@@ -410,6 +437,21 @@ assertIncludes(
   composerSource,
   "shouldAttachImplicitImageReferences(requestMessage)",
   "Agent composer only attaches implicit selected images for image-reference turns"
+);
+assertIncludes(
+  composerSource,
+  '"当前图片模型"',
+  "Agent composer does not treat current image model mentions as selected-image references"
+);
+assertIncludes(
+  composerSource,
+  '"不要使用参考图"',
+  "Agent composer respects no-reference-image requests"
+);
+assertIncludes(
+  composerSource,
+  "contextSearchText.includes(term)",
+  "Agent composer filters model phrases before selected-image reference matching"
 );
 assertIncludes(
   composerSource,
