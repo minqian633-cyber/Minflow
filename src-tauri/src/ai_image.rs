@@ -18,6 +18,7 @@ use crate::storage;
 
 const IMAGE_REQUEST_TIMEOUT_MS: u64 = 12 * 60 * 1000;
 const IMAGE_CANCEL_POLL_MS: u64 = 50;
+const GRSAI_NANO_BANANA_POLL_INTERVAL_MS: u64 = 2000;
 const MAX_IMAGE_REQUEST_ID_CHARS: usize = 200;
 const MAX_PROMPT_CHARS: usize = 32_000;
 const MAX_TEXT_TO_IMAGE_COUNT: usize = 8;
@@ -582,7 +583,10 @@ fn image_model_profile(config: &RuntimeConfig) -> ImageModelProfile {
         };
     }
 
-    if config.protocol == "gemini" || is_chat_image_model(&config.model_id) {
+    if config.protocol == "gemini"
+        || config.protocol == "grsai_nano_banana"
+        || is_chat_image_model(&config.model_id)
+    {
         return ImageModelProfile {
             uses_reference_size: true,
             supports_quality: false,
@@ -625,37 +629,37 @@ fn size_for(ratio: &str, resolution: &str, reference_size: bool) -> &'static str
         (false, "4K", "9:16") => "2160x3840",
         (false, "4K", "21:9") => "3840x2160",
         (false, "4K", "9:21") => "2160x3840",
-        (true, "1K", "3:4") => "1008x1344",
-        (true, "1K", "4:3") => "1344x1008",
-        (true, "1K", "2:3") => "1024x1536",
-        (true, "1K", "3:2") => "1536x1024",
-        (true, "1K", "4:5") => "1024x1280",
-        (true, "1K", "5:4") => "1280x1024",
-        (true, "1K", "16:9") => "1280x720",
-        (true, "1K", "9:16") => "720x1280",
-        (true, "1K", "21:9") => "1536x658",
-        (true, "1K", "9:21") => "658x1536",
-        (true, "2K", "3:4") => "1536x2048",
-        (true, "2K", "4:3") => "2048x1536",
-        (true, "2K", "2:3") => "1360x2048",
-        (true, "2K", "3:2") => "2048x1360",
-        (true, "2K", "4:5") => "1632x2040",
-        (true, "2K", "5:4") => "2040x1632",
-        (true, "2K", "16:9") => "2048x1152",
-        (true, "2K", "9:16") => "1152x2048",
-        (true, "2K", "21:9") => "2048x878",
-        (true, "2K", "9:21") => "878x2048",
+        (true, "1K", "3:4") => "896x1200",
+        (true, "1K", "4:3") => "1200x896",
+        (true, "1K", "2:3") => "848x1264",
+        (true, "1K", "3:2") => "1264x848",
+        (true, "1K", "4:5") => "928x1152",
+        (true, "1K", "5:4") => "1152x928",
+        (true, "1K", "16:9") => "1376x768",
+        (true, "1K", "9:16") => "768x1376",
+        (true, "1K", "21:9") => "1584x672",
+        (true, "1K", "9:21") => "672x1584",
+        (true, "2K", "3:4") => "1792x2400",
+        (true, "2K", "4:3") => "2400x1792",
+        (true, "2K", "2:3") => "1696x2528",
+        (true, "2K", "3:2") => "2528x1696",
+        (true, "2K", "4:5") => "1856x2304",
+        (true, "2K", "5:4") => "2304x1856",
+        (true, "2K", "16:9") => "2752x1536",
+        (true, "2K", "9:16") => "1536x2752",
+        (true, "2K", "21:9") => "3168x1344",
+        (true, "2K", "9:21") => "1344x3168",
         (true, "4K", "1:1") => "4096x4096",
-        (true, "4K", "3:4") => "3072x4096",
-        (true, "4K", "4:3") => "4096x3072",
-        (true, "4K", "2:3") => "3072x4608",
-        (true, "4K", "3:2") => "4608x3072",
-        (true, "4K", "4:5") => "3264x4080",
-        (true, "4K", "5:4") => "4080x3264",
+        (true, "4K", "3:4") => "3584x4800",
+        (true, "4K", "4:3") => "4800x3584",
+        (true, "4K", "2:3") => "3392x5056",
+        (true, "4K", "3:2") => "5056x3392",
+        (true, "4K", "4:5") => "3712x4608",
+        (true, "4K", "5:4") => "4608x3712",
         (true, "4K", "16:9") => "5504x3072",
         (true, "4K", "9:16") => "3072x5504",
-        (true, "4K", "21:9") => "5504x2360",
-        (true, "4K", "9:21") => "2360x5504",
+        (true, "4K", "21:9") => "6336x2688",
+        (true, "4K", "9:21") => "2688x6336",
         _ => {
             if reference_size && resolution == "2K" {
                 "2048x2048"
@@ -717,6 +721,9 @@ fn is_official_google_gemini_base_url(base_url: &str) -> bool {
 }
 
 fn should_use_chat_image_payload(config: &RuntimeConfig) -> bool {
+    if config.protocol == "grsai_nano_banana" {
+        return false;
+    }
     if !is_chat_image_model(&config.model_id) {
         return false;
     }
@@ -1193,6 +1200,103 @@ fn extract_chat_images(payload: &Value) -> Vec<DesktopGeneratedImage> {
     }
 }
 
+fn collect_grsai_images(
+    value: &Value,
+    seen: &mut Vec<String>,
+    images: &mut Vec<DesktopGeneratedImage>,
+    depth: usize,
+) {
+    if depth > 6 || value.is_null() {
+        return;
+    }
+
+    if let Some(url) = extract_chat_part_image(value) {
+        if !seen.contains(&url) {
+            seen.push(url.clone());
+            images.push(DesktopGeneratedImage {
+                url,
+                revised_prompt: None,
+                metadata: None,
+            });
+        }
+    }
+
+    if let Some(items) = value.as_array() {
+        for item in items {
+            collect_grsai_images(item, seen, images, depth + 1);
+        }
+        return;
+    }
+
+    let Some(object) = value.as_object() else {
+        return;
+    };
+    for key in ["results", "images", "outputs", "output", "result", "data"] {
+        if let Some(next) = object.get(key) {
+            collect_grsai_images(next, seen, images, depth + 1);
+        }
+    }
+}
+
+fn extract_grsai_images(payload: &Value) -> Vec<DesktopGeneratedImage> {
+    let mut seen = Vec::<String>::new();
+    let mut images = Vec::<DesktopGeneratedImage>::new();
+    collect_grsai_images(payload, &mut seen, &mut images, 0);
+    images
+}
+
+fn read_grsai_field(payload: &Value, keys: &[&str]) -> String {
+    let mut sources = vec![payload];
+    if let Some(data) = payload.get("data").filter(|value| value.is_object()) {
+        sources.push(data);
+    }
+
+    for source in sources {
+        for key in keys {
+            if let Some(value) = source.get(*key) {
+                if let Some(text) = value
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                {
+                    return text.to_string();
+                }
+                if let Some(number) = value.as_i64() {
+                    return number.to_string();
+                }
+            }
+        }
+    }
+
+    String::new()
+}
+
+fn extract_grsai_request_id(payload: &Value) -> String {
+    read_grsai_field(
+        payload,
+        &[
+            "id",
+            "requestId",
+            "request_id",
+            "taskId",
+            "task_id",
+            "jobId",
+            "job_id",
+        ],
+    )
+}
+
+fn extract_grsai_status(payload: &Value) -> String {
+    read_grsai_field(payload, &["status", "state", "taskStatus", "task_status"]).to_lowercase()
+}
+
+fn is_grsai_failure_status(status: &str) -> bool {
+    matches!(
+        status,
+        "failed" | "failure" | "error" | "cancelled" | "canceled"
+    )
+}
+
 fn extract_error_message(payload: &Value) -> String {
     if let Some(message) = payload
         .get("error")
@@ -1326,6 +1430,79 @@ async fn generate_with_images_endpoint(
 
         return success(images);
     }
+}
+
+fn encode_query_component(value: &str) -> String {
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(byte as char)
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
+}
+
+fn grsai_result_path(request_id: &str) -> String {
+    format!("/v1/api/result?id={}", encode_query_component(request_id))
+}
+
+async fn generate_with_grsai_nano_banana_endpoint(
+    input: &DesktopAiImageInput,
+    config: &RuntimeConfig,
+    layout: ImageLayout,
+    image_urls: &[String],
+    cancellation: &ImageRequestCancellation,
+) -> DesktopAiImageResult {
+    let body = json!({
+        "model": config.model_id,
+        "prompt": input.prompt.trim(),
+        "images": image_urls,
+        "replyType": "json",
+        "aspectRatio": layout.ratio,
+        "imageSize": layout.resolution,
+    });
+
+    let payload = match post_json(config, "/v1/api/generate", body, cancellation).await {
+        Ok(payload) => payload,
+        Err(result) => return result,
+    };
+    let images = extract_grsai_images(&payload);
+    if !images.is_empty() {
+        return success(images);
+    }
+
+    let request_id = extract_grsai_request_id(&payload);
+    if request_id.is_empty() {
+        return failure("GrsAI Nano Banana provider returned no usable image or task id.");
+    }
+
+    let max_polls = (IMAGE_REQUEST_TIMEOUT_MS / GRSAI_NANO_BANANA_POLL_INTERVAL_MS).max(1);
+    for _ in 0..max_polls {
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(GRSAI_NANO_BANANA_POLL_INTERVAL_MS)) => {},
+            _ = cancellation.cancelled() => return cancelled_failure(),
+        }
+
+        let result_path = grsai_result_path(&request_id);
+        let payload = match get_json(config, &result_path, cancellation).await {
+            Ok(payload) => payload,
+            Err(result) => return result,
+        };
+        let images = extract_grsai_images(&payload);
+        if !images.is_empty() {
+            return success(images);
+        }
+
+        let status = extract_grsai_status(&payload);
+        if is_grsai_failure_status(&status) {
+            return failure(&extract_error_message(&payload));
+        }
+    }
+
+    failure("Image generation provider request timed out.")
 }
 
 fn parse_data_reference_image(url: &str) -> Result<ReferenceImageFile, DesktopAiImageResult> {
@@ -1603,6 +1780,53 @@ async fn post_json(
             )
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body.to_string())
+            .send(),
+        cancellation,
+        "Image generation provider request timed out.",
+        "Image generation provider request failed.",
+    )
+    .await?;
+    let status = response.status();
+    let is_success = status.is_success();
+    let text = await_cancellable_request(
+        response.text(),
+        cancellation,
+        "Image generation provider response timed out.",
+        "Image generation provider response could not be read.",
+    )
+    .await?;
+    let payload: Value = match serde_json::from_str(&text) {
+        Ok(payload) => payload,
+        Err(_) if !is_success => {
+            return Err(failure(&provider_non_json_error_message(status.as_u16())));
+        }
+        Err(_) => return Err(failure("Image generation provider returned invalid JSON.")),
+    };
+
+    if !is_success {
+        return Err(failure(&provider_json_error_message(
+            status.as_u16(),
+            &payload,
+        )));
+    }
+
+    Ok(payload)
+}
+
+async fn get_json(
+    config: &RuntimeConfig,
+    path: &str,
+    cancellation: &ImageRequestCancellation,
+) -> Result<Value, DesktopAiImageResult> {
+    let client = http_client()?;
+    let response = await_cancellable_request(
+        client
+            .get(endpoint(&config.base_url, path))
+            .header(
+                reqwest::header::AUTHORIZATION,
+                format!("Bearer {}", config.api_key),
+            )
+            .header(reqwest::header::ACCEPT, "application/json")
             .send(),
         cancellation,
         "Image generation provider request timed out.",
@@ -1918,6 +2142,16 @@ async fn run_image_generation(
         if let Err(result) = validate_reference_image_urls(&image_urls) {
             return result;
         }
+        if config.protocol == "grsai_nano_banana" {
+            return generate_with_grsai_nano_banana_endpoint(
+                &input,
+                &config,
+                layout,
+                &image_urls,
+                cancellation,
+            )
+            .await;
+        }
         if should_use_image_edit_endpoint(&config.model_id)
             && !should_use_chat_image_payload(&config)
         {
@@ -1937,7 +2171,9 @@ async fn run_image_generation(
             .await;
     }
 
-    if should_use_chat_image_payload(&config) {
+    if config.protocol == "grsai_nano_banana" {
+        generate_with_grsai_nano_banana_endpoint(&input, &config, layout, &[], cancellation).await
+    } else if should_use_chat_image_payload(&config) {
         generate_with_chat_endpoint(&input, &config, layout, &[], cancellation).await
     } else {
         generate_with_images_endpoint(&input, &config, layout, cancellation).await
@@ -2209,12 +2445,12 @@ mod tests {
     #[test]
     fn reference_profile_sizes_match_web_route() {
         for (resolution, ratio, expected_size) in [
-            ("1K", "3:4", "1008x1344"),
-            ("1K", "16:9", "1280x720"),
-            ("2K", "4:5", "1632x2040"),
-            ("2K", "21:9", "2048x878"),
+            ("1K", "3:4", "896x1200"),
+            ("1K", "16:9", "1376x768"),
+            ("2K", "4:5", "1856x2304"),
+            ("2K", "21:9", "3168x1344"),
             ("4K", "1:1", "4096x4096"),
-            ("4K", "4:3", "4096x3072"),
+            ("4K", "4:3", "4800x3584"),
         ] {
             assert_eq!(size_for(ratio, resolution, true), expected_size);
         }
@@ -2239,7 +2475,7 @@ mod tests {
 
         assert!(profile.uses_reference_size);
         assert!(!profile.supports_quality);
-        assert_eq!(layout.size, "1008x1344");
+        assert_eq!(layout.size, "896x1200");
     }
 
     #[test]
@@ -2523,6 +2759,76 @@ mod tests {
         assert!(request
             .to_lowercase()
             .contains("authorization: bearer chat-image-secret"));
+    }
+
+    #[test]
+    fn grsai_nano_banana_protocol_uses_native_generate_and_result_polling() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("grsai-native-success");
+        let (base_url, handle) = spawn_server_sequence(vec![
+            (
+                200,
+                r#"{"id":"grsai-task-1","status":"processing"}"#.to_string(),
+            ),
+            (
+                200,
+                r#"{"status":"succeeded","results":[{"url":"https://example.test/grsai-4k.png"}]}"#
+                    .to_string(),
+            ),
+        ]);
+        write_settings(json!({
+            "global": {
+                "baseUrl": "",
+                "apiKey": ""
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [
+                {
+                    "id": "grsai-provider",
+                    "enabled": true,
+                    "baseUrl": base_url,
+                    "protocol": "grsai_nano_banana",
+                    "modelGroups": {
+                        "chat": [],
+                        "image": ["nano-banana-pro"],
+                        "video": []
+                    }
+                }
+            ],
+            "providerCredentials": {
+                "grsai-provider": {
+                    "apiKey": "grsai-secret"
+                }
+            }
+        }));
+        let mut request_input = input("nano-banana-pro");
+        request_input.provider_id = Some("grsai-provider".to_string());
+        request_input.resolution = Some("4K".to_string());
+
+        let result = run_desktop_ai_image_blocking(request_input).expect("grsai image result");
+        let requests = handle.join().expect("join grsai image server");
+
+        assert!(result.ok);
+        assert_eq!(result.images[0].url, "https://example.test/grsai-4k.png");
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].contains("POST /v1/api/generate HTTP/1.1"));
+        assert!(requests[1].contains("GET /v1/api/result?id=grsai-task-1 HTTP/1.1"));
+        assert!(requests[0].contains("\"model\":\"nano-banana-pro\""));
+        assert!(requests[0].contains("\"replyType\":\"json\""));
+        assert!(requests[0].contains("\"aspectRatio\":\"1:1\""));
+        assert!(requests[0].contains("\"imageSize\":\"4K\""));
+        assert!(requests[0].contains("\"images\":[]"));
+        assert!(!requests[0].contains("\"messages\""));
+        assert!(!requests[0].contains("\"quality\""));
+        assert!(!requests[0].contains("\"image_size_pixels\""));
+        assert!(!requests[0].contains("\"size\""));
+        assert!(requests[0]
+            .to_lowercase()
+            .contains("authorization: bearer grsai-secret"));
     }
 
     #[test]

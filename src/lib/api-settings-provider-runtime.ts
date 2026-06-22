@@ -35,7 +35,16 @@ function bearerAuthValue(value: string) {
 }
 
 function safeProviderProtocol(value: unknown): ApiSettingsProviderProtocol {
-  if (value === "gemini" || value === "apimart" || value === "runninghub" || value === "volcengine" || value === "jimeng") return value;
+  if (
+    value === "gemini" ||
+    value === "grsai_nano_banana" ||
+    value === "apimart" ||
+    value === "runninghub" ||
+    value === "volcengine" ||
+    value === "jimeng"
+  ) {
+    return value;
+  }
   return "openai";
 }
 

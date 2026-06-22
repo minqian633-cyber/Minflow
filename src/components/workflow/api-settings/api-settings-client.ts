@@ -175,5 +175,13 @@ export async function fetchProviderModelsForWorkspace(input: {
 }
 
 export function isApiSettingsProviderProtocol(value: unknown): value is ApiSettingsProviderProtocol {
-  return value === "openai" || value === "gemini" || value === "apimart" || value === "runninghub" || value === "volcengine" || value === "jimeng";
+  return (
+    value === "openai" ||
+    value === "gemini" ||
+    value === "grsai_nano_banana" ||
+    value === "apimart" ||
+    value === "runninghub" ||
+    value === "volcengine" ||
+    value === "jimeng"
+  );
 }

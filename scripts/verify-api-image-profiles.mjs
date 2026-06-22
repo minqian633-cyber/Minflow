@@ -56,9 +56,10 @@ assertIncludes(helper, "openai_size", "OpenAI image profile");
 assertIncludes(helper, "openai_compatible_size", "OpenAI-compatible image profile");
 assertIncludes(helper, "gemini_image_config", "Gemini image config profile");
 assertIncludes(helper, "volcengine_size", "Volcengine image size profile");
+assertIncludes(helper, "grsai_nano_banana", "GrsAI Nano Banana protocol profile");
 assertIncludes(helper, "supportsQuality: false", "non-GPT profile quality gating");
-assertIncludes(helper, '"3:4": "1008x1344"', "Gemini/Banana 1K 3:4 reference size");
-assertIncludes(helper, '"21:9": "2048x878"', "Gemini/Banana 2K 21:9 reference size");
+assertIncludes(helper, '"3:4": "896x1200"', "Gemini/Banana 1K 3:4 reference size");
+assertIncludes(helper, '"21:9": "3168x1344"', "Gemini/Banana 2K 21:9 reference size");
 assertIncludes(helper, '"1:1": "4096x4096"', "Gemini/Banana 4K square reference size");
 
 assertIncludes(imageRoute, "@/lib/api-settings-image-profiles", "image route uses shared image profiles");
@@ -93,6 +94,10 @@ assertIncludes(modelOptions, "supportsImageQuality", "canvas model options expos
 assertIncludes(bottomPromptBar, "selectedOption?.supportsImageQuality", "prompt bar uses profile quality support when available");
 
 assertIncludes(comfly, "function applyImageQualityPayloadField", "Comfly image helper gates quality payload fields");
+assertIncludes(comfly, "generateGrsaiNanoBananaImage", "Comfly GrsAI Nano Banana native branch");
+assertIncludes(comfly, "\"/v1/api/generate\"", "Comfly GrsAI native generate endpoint");
+assertIncludes(comfly, "/v1/api/result?id=${encodeURIComponent", "Comfly GrsAI native result polling endpoint");
+assertIncludes(comfly, "replyType: \"json\"", "Comfly GrsAI native request asks for JSON response");
 assertIncludes(comfly, "if (input.quality) {\n    formData.set(\"quality\", input.quality);\n  }", "Comfly edit payload only sends explicit quality");
 assertNotIncludes(comfly, "body.quality = input.quality || \"high\"", "Comfly chat payload should not force quality for unsupported profiles");
 assertNotIncludes(comfly, "quality: input.quality || \"high\"", "Comfly generation payload should not force quality for unsupported profiles");
@@ -105,10 +110,14 @@ assertIncludes(tauriAiImage, "fn image_model_profile_by_id", "desktop runtime ma
 assertIncludes(tauriAiImage, "fn custom_size_for", "desktop runtime applies custom size overrides");
 assertIncludes(tauriAiImage, "uses_reference_size", "desktop profile controls reference size table");
 assertIncludes(tauriAiImage, "supports_quality", "desktop profile controls quality support");
+assertIncludes(tauriAiImage, "generate_with_grsai_nano_banana_endpoint", "desktop GrsAI Nano Banana native branch");
+assertIncludes(tauriAiImage, "\"/v1/api/generate\"", "desktop GrsAI native generate endpoint");
+assertIncludes(tauriAiImage, "\"/v1/api/result?id={}\"", "desktop GrsAI native result polling endpoint");
+assertIncludes(tauriAiImage, "\"replyType\": \"json\"", "desktop GrsAI native request asks for JSON response");
 assertIncludes(tauriAiImage, "if image_model_profile(config).supports_quality", "desktop runtime gates quality payload fields by profile");
 assertIncludes(tauriAiImage, 'Some("medium") => "medium"', "desktop image runtime preserves medium quality");
-assertIncludes(tauriAiImage, '(true, "1K", "3:4") => "1008x1344"', "desktop reference 1K size matches web");
-assertIncludes(tauriAiImage, '(true, "2K", "21:9") => "2048x878"', "desktop reference 2K wide size matches web");
+assertIncludes(tauriAiImage, '(true, "1K", "3:4") => "896x1200"', "desktop reference 1K size matches web");
+assertIncludes(tauriAiImage, '(true, "2K", "21:9") => "3168x1344"', "desktop reference 2K wide size matches web");
 assertIncludes(tauriAiImage, '(true, "4K", "1:1") => "4096x4096"', "desktop reference 4K square size matches web");
 assertIncludes(tauriAiImage, '("21:9", "2048x2048")', "desktop OpenAI profile 2K wide size matches web");
 

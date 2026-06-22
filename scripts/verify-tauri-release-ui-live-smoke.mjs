@@ -23,6 +23,10 @@ const bridgeOperationMatrixMode =
 const liveAspectRatio = readCliValue("--aspect-ratio=", "1:1");
 const liveResolution = readCliValue("--resolution=", "2k");
 const expectedOutputSize = readCliValue("--expected-output-size=", "");
+const liveProviderProtocol = readCliValue(
+  "--provider-protocol=",
+  String(process.env.MINFLOW_LIVE_PROVIDER_PROTOCOL ?? "").trim() || "openai",
+);
 const smokeRoot = path.join(
   repoRoot,
   ".codex-runlogs",
@@ -162,6 +166,7 @@ try {
   console.log(`- mode: ${referenceImageMode ? "reference-image" : "text-to-image"}`);
   console.log(`- font: ${fontFamily}`);
   console.log(`- imageModel: ${liveImageModel}`);
+  console.log(`- providerProtocol: ${liveProviderProtocol}`);
   console.log(`- reasonModel: ${liveReasonModel}`);
   console.log(`- aspectRatio: ${liveAspectRatio}`);
   console.log(`- resolution: ${liveResolution}`);
@@ -276,7 +281,7 @@ function createLiveApiSettings() {
         enabled: true,
         primary: false,
         baseUrl: liveApiBase,
-        protocol: "openai",
+        protocol: liveProviderProtocol,
         keyLabel: "API Key",
         tags: ["Image", "Chat"],
         capabilities: ["image", "chat"],

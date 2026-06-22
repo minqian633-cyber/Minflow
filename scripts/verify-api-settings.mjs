@@ -230,6 +230,10 @@ assertIncludes(apiSettingsWorkspaceSource, "VolcengineProjectEditor", "UI edits 
 assertIncludes(apiSettingsWorkspaceSource, "provider.volcengine.projectName", "UI edits Volcengine project name");
 assertIncludes(apiSettingsWorkspaceSource, "provider.volcengine.region", "UI edits Volcengine region");
 assertIncludes(apiSettingsWorkspaceSource, "providerProtocolOptions", "UI exposes provider protocol selection");
+assertIncludes(apiSettingsWorkspaceSource, "grsai_nano_banana", "UI exposes GrsAI Nano Banana provider protocol");
+assertIncludes(apiSettingsClientSource, "grsai_nano_banana", "API settings client accepts GrsAI Nano Banana provider protocol");
+assertIncludes(providersSource, "grsai_nano_banana", "provider settings persist GrsAI Nano Banana provider protocol");
+assertIncludes(providerRuntimeSource, "grsai_nano_banana", "provider model runtime preserves GrsAI Nano Banana provider protocol");
 assertIncludes(apiSettingsWorkspaceSource, "function ProviderKeyPanel", "UI renders reference-style provider key panel");
 assertIncludes(apiSettingsWorkspaceSource, "placeholder={saved ? \"保持当前 Key\"", "UI does not refill saved provider credentials into DOM values");
 assertIncludes(apiSettingsWorkspaceSource, "providerCredentialHint", "UI shows provider credential saved hints");
@@ -306,6 +310,10 @@ assertIncludes(comflySource, "imageSize: layout.imageSize", "comfly gemini image
 assertIncludes(comflySource, "promptWithLayoutInstruction", "comfly image layout prompt constraints");
 assertIncludes(comflySource, "Target canvas size", "comfly sends target pixel size in prompt constraints");
 assertIncludes(comflySource, "shouldUseOpenAiChatImagePayload", "comfly routes banana/gemini image models to chat-compatible payload");
+assertIncludes(comflySource, "isGrsaiNanoBananaRuntimeConfig", "comfly separates GrsAI Nano Banana from chat-compatible banana providers");
+assertIncludes(comflySource, "generateGrsaiNanoBananaImage", "comfly GrsAI Nano Banana native image generation branch");
+assertIncludes(comflySource, "\"/v1/api/generate\"", "comfly GrsAI Nano Banana native generate endpoint");
+assertIncludes(comflySource, "/v1/api/result?id=${encodeURIComponent", "comfly GrsAI Nano Banana native polling endpoint");
 assertIncludes(comflySource, "isOfficialGoogleGeminiRuntimeConfig", "comfly separates official Gemini from OpenAI-compatible Gemini image providers");
 assertIncludes(comflySource, "generativelanguage\\.googleapis\\.com", "comfly keeps official Google Gemini on native generateContent");
 assertIncludes(comflySource, "extra_body", "comfly sends OpenAI-compatible Gemini image config through extra_body");
@@ -358,7 +366,7 @@ assertIncludes(apiSettingsImageProfilesSource, "\"16:9\": \"3840x2160\"", "image
 assertIncludes(apiSettingsImageProfilesSource, "\"1:1\": \"4096x4096\"", "image profile helper keeps reference 4K square size for Gemini/Banana");
 assertIncludes(apiSettingsImageProfilesSource, "\"9:16\": \"3072x5504\"", "image profile helper keeps reference 9:16 4K size for Gemini/Banana");
 assertIncludes(apiSettingsImageProfilesSource, "\"16:9\": \"5504x3072\"", "image profile helper keeps reference 16:9 4K size for Gemini/Banana");
-assertIncludes(apiSettingsImageProfilesSource, "\"9:16\": \"1152x2048\"", "image profile helper keeps reference 9:16 2K ratio for Gemini/Banana");
+assertIncludes(apiSettingsImageProfilesSource, "\"9:16\": \"1536x2752\"", "image profile helper keeps reference 9:16 2K ratio for Gemini/Banana");
 assertNotIncludes(imageRouteSource, "gpt-image-2-4k", "image route should keep GPT image model id stable across resolutions");
 assertNotIncludes(imageRouteSource, "gpt-image-2-2k", "image route should keep GPT image model id stable across resolutions");
 assertIncludes(generateScreenRouteSource, "resolveApiSettingsRuntimeConfig", "generate-screen route image settings resolver");

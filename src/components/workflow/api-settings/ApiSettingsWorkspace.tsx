@@ -70,6 +70,7 @@ const providerProtocolOptions: { value: ApiSettingsProviderProtocol; label: stri
   { value: "openai", label: "OpenAI 直连" },
   { value: "apimart", label: "异步协议" },
   { value: "gemini", label: "Gemini 协议" },
+  { value: "grsai_nano_banana", label: "GrsAI Nano Banana" },
   { value: "volcengine", label: "方舟/Ark 任务协议" },
   { value: "jimeng", label: "即梦 CLI" },
   { value: "runninghub", label: "RunningHub" },
@@ -101,6 +102,7 @@ function displayProviderName(provider: Pick<ApiSettingsProvider, "id" | "name"> 
 function formatProviderPill(protocol: ApiSettingsProviderProtocol) {
   if (protocol === "openai") return "OPENAI";
   if (protocol === "gemini") return "GEMINI";
+  if (protocol === "grsai_nano_banana") return "GRSAI";
   if (protocol === "apimart") return "ASYNC";
   if (protocol === "runninghub") return "RH";
   if (protocol === "volcengine") return "ARK";
@@ -684,10 +686,10 @@ function parseImageModelSizeOverride(value: string): ImageGenerationCustomSizeMa
 const imageModelSizeOverridePlaceholder = `{
   "1K": {
     "1:1": "1024x1024",
-    "3:4": "1008x1344"
+    "3:4": "896x1200"
   },
   "2K": {
-    "16:9": "2048x1152"
+    "16:9": "2752x1536"
   }
 }`;
 

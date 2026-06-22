@@ -112,6 +112,7 @@ fn bearer_auth_value(value: &str) -> String {
 fn safe_protocol(value: Option<&Value>) -> &'static str {
     match text_field(value).to_lowercase().as_str() {
         "gemini" => "gemini",
+        "grsai_nano_banana" => "grsai_nano_banana",
         "apimart" => "apimart",
         "runninghub" => "runninghub",
         "volcengine" => "volcengine",

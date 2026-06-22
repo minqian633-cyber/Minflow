@@ -6,7 +6,14 @@ import {
   type ImageGenerationProfileId,
 } from "./api-settings-image-profiles";
 
-export type ApiSettingsProviderProtocol = "openai" | "gemini" | "apimart" | "runninghub" | "volcengine" | "jimeng";
+export type ApiSettingsProviderProtocol =
+  | "openai"
+  | "gemini"
+  | "grsai_nano_banana"
+  | "apimart"
+  | "runninghub"
+  | "volcengine"
+  | "jimeng";
 export type ApiSettingsProviderCapability = ApiSettingsTab | "lora" | "workflow" | "asset" | "cli";
 export type ApiSettingsProviderSource = "system" | "custom";
 
@@ -68,7 +75,15 @@ export type ApiSettingsProviderSeed = {
   models?: Partial<Record<ApiSettingsTab, Record<string, { modelId?: string; enabled?: boolean }>>>;
 };
 
-const providerProtocols = new Set<ApiSettingsProviderProtocol>(["openai", "gemini", "apimart", "runninghub", "volcengine", "jimeng"]);
+const providerProtocols = new Set<ApiSettingsProviderProtocol>([
+  "openai",
+  "gemini",
+  "grsai_nano_banana",
+  "apimart",
+  "runninghub",
+  "volcengine",
+  "jimeng",
+]);
 const providerCapabilities = new Set<ApiSettingsProviderCapability>(["chat", "image", "video", "lora", "workflow", "asset", "cli"]);
 
 function createEmptyModelGroups(): ApiSettingsProviderModelGroups {

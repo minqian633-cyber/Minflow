@@ -14,6 +14,7 @@ type ComflyJson = Record<string, unknown>;
 const DEFAULT_COMFLY_IMAGE_TIMEOUT_MS = 12 * 60 * 1000;
 const MAX_COMFLY_REFERENCE_IMAGE_BYTES = 8 * 1024 * 1024;
 const REASON_MAX_COMPLETION_TOKENS = 2048;
+const GRSAI_NANO_BANANA_POLL_INTERVAL_MS = 2000;
 
 export class ComflyApiError extends Error {
   status: number;
@@ -277,6 +278,58 @@ async function comflyPost(path: string, body: ComflyJson, options?: ComflyReques
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
+      signal: controller?.signal,
+    });
+  } catch (error) {
+    if (controller?.signal.aborted) {
+      const reason = controller.signal.reason;
+      if (reason instanceof Error) throw reason;
+      if (timeoutMs) throw new ComflyRequestTimeoutError({ path, timeoutMs: effectiveTimeoutMs });
+    }
+    throw error;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+
+  const payload = await parseResponse(response);
+
+  if (!response.ok) {
+    const details = extractErrorDetails(payload);
+    throw new ComflyApiError({
+      status: response.status,
+      message: details.message,
+      code: details.code,
+      type: details.type,
+      param: details.param,
+      payload,
+    });
+  }
+
+  return payload;
+}
+
+async function comflyGet(path: string, options?: ComflyRequestOptions) {
+  const config = options?.runtimeConfig ?? getComflyConfig();
+  const timeoutMs =
+    typeof options?.timeoutMs === "number" && Number.isFinite(options.timeoutMs)
+      ? Math.max(1, Math.floor(options.timeoutMs))
+      : null;
+  const effectiveTimeoutMs = timeoutMs ?? 0;
+  const controller = timeoutMs ? new AbortController() : null;
+  const timeoutId = controller
+    ? setTimeout(() => {
+        controller.abort(new ComflyRequestTimeoutError({ path, timeoutMs: effectiveTimeoutMs }));
+      }, effectiveTimeoutMs)
+    : null;
+
+  let response: Response;
+  try {
+    response = await fetch(endpoint(path, config), {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        Accept: "application/json",
+      },
       signal: controller?.signal,
     });
   } catch (error) {
@@ -674,7 +727,12 @@ function isOfficialGoogleGeminiRuntimeConfig(config: Pick<ApiSettingsRuntimeConf
   return /generativelanguage\.googleapis\.com/i.test(config.baseUrl);
 }
 
+function isGrsaiNanoBananaRuntimeConfig(config: Pick<ApiSettingsRuntimeConfig, "protocol">) {
+  return config.protocol === "grsai_nano_banana";
+}
+
 function shouldUseOpenAiChatImagePayload(config: ApiSettingsRuntimeConfig, model: string) {
+  if (isGrsaiNanoBananaRuntimeConfig(config)) return false;
   if (!isOpenAiChatImageModel(model)) return false;
   return config.protocol !== "gemini" || !isOfficialGoogleGeminiRuntimeConfig(config);
 }
@@ -956,6 +1014,12 @@ export async function generateImageWithEdit(input: GenerateImageInput) {
     modelConfigId: input.modelConfigId,
     runtimeConfig: input.runtimeConfig,
   });
+  if (isGrsaiNanoBananaRuntimeConfig(runtimeConfig)) {
+    if (input.maskDataUrl) {
+      throw new Error("GrsAI Nano Banana 暂不支持带 mask 的局部重绘，请切换到 GPT 图片编辑模型。");
+    }
+    return generateGrsaiNanoBananaImage({ ...input, runtimeConfig, imageUrls });
+  }
   if (shouldUseOpenAiChatImagePayload(runtimeConfig, runtimeConfig.modelId) && !input.maskDataUrl) {
     return generateOpenAiChatImage({ ...input, runtimeConfig, imageUrls });
   }
@@ -1100,6 +1164,154 @@ function extractChatGeneratedImages(payload: ComflyJson) {
   return images.length ? uniqueGeneratedImages(images) : extractGeneratedImages(source);
 }
 
+function collectGrsaiGeneratedImages(value: unknown, seen: Set<unknown>, images: GeneratedImage[], depth = 0) {
+  if (depth > 6 || value === null || value === undefined || seen.has(value)) return;
+  seen.add(value);
+
+  const directImage = extractImageFromTextValue(value);
+  if (directImage) {
+    images.push(directImage);
+    return;
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectGrsaiGeneratedImages(item, seen, images, depth + 1);
+    }
+    return;
+  }
+
+  if (!isComflyRecord(value)) return;
+
+  const partImage = extractChatImageFromPart(value);
+  if (partImage) images.push(partImage);
+
+  for (const key of ["results", "images", "outputs", "output", "result", "data"]) {
+    collectGrsaiGeneratedImages(value[key], seen, images, depth + 1);
+  }
+}
+
+function extractGrsaiGeneratedImages(payload: ComflyJson) {
+  const images: GeneratedImage[] = [];
+  collectGrsaiGeneratedImages(payload, new Set<unknown>(), images);
+  return uniqueGeneratedImages(images);
+}
+
+function readGrsaiField(payload: ComflyJson, keys: string[]) {
+  const sources = [payload, isComflyRecord(payload.data) ? payload.data : undefined];
+  for (const source of sources) {
+    if (!source) continue;
+    for (const key of keys) {
+      const value = source[key];
+      if (typeof value === "string" && value.trim()) return value.trim();
+      if (typeof value === "number" && Number.isFinite(value)) return String(value);
+    }
+  }
+  return "";
+}
+
+function extractGrsaiRequestId(payload: ComflyJson) {
+  return readGrsaiField(payload, ["id", "requestId", "request_id", "taskId", "task_id", "jobId", "job_id"]);
+}
+
+function extractGrsaiStatus(payload: ComflyJson) {
+  return readGrsaiField(payload, ["status", "state", "taskStatus", "task_status"]).toLowerCase();
+}
+
+function isGrsaiFailureStatus(status: string) {
+  return ["failed", "failure", "error", "cancelled", "canceled"].includes(status);
+}
+
+function grsaiResultPath(requestId: string) {
+  return `/v1/api/result?id=${encodeURIComponent(requestId)}`;
+}
+
+function delay(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function pollGrsaiNanoBananaImage(input: {
+  runtimeConfig: ApiSettingsRuntimeConfig;
+  requestId: string;
+  timeoutMs: number;
+}) {
+  const deadline = Date.now() + input.timeoutMs;
+  let lastPayload: ComflyJson | undefined;
+
+  while (Date.now() < deadline) {
+    const remainingMs = Math.max(1, deadline - Date.now());
+    await delay(Math.min(GRSAI_NANO_BANANA_POLL_INTERVAL_MS, remainingMs));
+
+    const payload = await comflyGet(grsaiResultPath(input.requestId), {
+      timeoutMs: Math.max(1, deadline - Date.now()),
+      runtimeConfig: input.runtimeConfig,
+    });
+    lastPayload = payload;
+
+    const images = extractGrsaiGeneratedImages(payload);
+    if (images.length > 0) return { images, raw: payload };
+
+    const status = extractGrsaiStatus(payload);
+    if (isGrsaiFailureStatus(status)) {
+      throw new Error(extractErrorMessage(payload));
+    }
+  }
+
+  if (lastPayload && process.env.NODE_ENV === "development") {
+    console.warn("[image-debug] grsai nano banana polling timed out", {
+      requestId: input.requestId,
+      status: extractGrsaiStatus(lastPayload),
+      payloadKeys: Object.keys(lastPayload).slice(0, 12),
+    });
+  }
+
+  throw new ComflyRequestTimeoutError({ path: grsaiResultPath(input.requestId), timeoutMs: input.timeoutMs });
+}
+
+async function generateGrsaiNanoBananaImage(input: GenerateImageInput & { runtimeConfig: ApiSettingsRuntimeConfig; imageUrls?: string[] }) {
+  const model = input.runtimeConfig.modelId;
+  const imageUrls = prepareComflyImageUrlsForRequest(input.imageUrls);
+  const layout = createImageLayout(input);
+  const body: ComflyJson = {
+    model,
+    prompt: input.prompt.trim(),
+    images: imageUrls,
+    replyType: "json",
+    aspectRatio: layout.aspectRatio,
+    imageSize: layout.imageSize,
+  };
+
+  if (process.env.NODE_ENV === "development") {
+    console.info("[image-debug] grsai nano banana request", {
+      model,
+      aspectRatio: layout.aspectRatio,
+      imageSize: layout.imageSize,
+      promptLength: input.prompt.length,
+      imageUrlsLength: imageUrls.length,
+      imageUrlsSummary: imageUrls.map(summarizeImageUrl),
+    });
+  }
+
+  const timeoutMs = input.timeoutMs ?? DEFAULT_COMFLY_IMAGE_TIMEOUT_MS;
+  const payload = await comflyPost("/v1/api/generate", body, {
+    timeoutMs,
+    runtimeConfig: input.runtimeConfig,
+  });
+  const images = extractGrsaiGeneratedImages(payload);
+  if (images.length > 0) return { images, raw: payload };
+
+  const requestId = extractGrsaiRequestId(payload);
+  if (!requestId) {
+    throw new Error("GrsAI Nano Banana 上游没有返回图片或任务 ID，请检查当前模型、比例和规格是否被这个 API 支持。");
+  }
+
+  return pollGrsaiNanoBananaImage({
+    runtimeConfig: input.runtimeConfig,
+    requestId,
+    timeoutMs,
+  });
+}
+
 /**
  * Generate image via /v1/chat/completions using multimodal messages.
  *
@@ -1179,6 +1391,9 @@ export async function generateImageWithChat(input: GenerateImageWithChatInput) {
     runtimeConfig: input.runtimeConfig,
   });
   const imageUrls = prepareComflyImageUrlsForRequest(input.imageUrls);
+  if (isGrsaiNanoBananaRuntimeConfig(runtimeConfig)) {
+    return generateGrsaiNanoBananaImage({ ...input, runtimeConfig, imageUrls });
+  }
   if (shouldUseOpenAiChatImagePayload(runtimeConfig, runtimeConfig.modelId)) {
     return generateOpenAiChatImage({ ...input, runtimeConfig, imageUrls });
   }
@@ -1197,6 +1412,9 @@ export async function generateImage(input: GenerateImageInput) {
     runtimeConfig: input.runtimeConfig,
   });
   const imageUrls = prepareComflyImageUrlsForRequest(input.imageUrls);
+  if (isGrsaiNanoBananaRuntimeConfig(runtimeConfig)) {
+    return generateGrsaiNanoBananaImage({ ...input, runtimeConfig, imageUrls });
+  }
   if (shouldUseOpenAiChatImagePayload(runtimeConfig, runtimeConfig.modelId)) {
     return generateOpenAiChatImage({ ...input, runtimeConfig, imageUrls });
   }

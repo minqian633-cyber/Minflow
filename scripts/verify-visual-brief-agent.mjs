@@ -2482,7 +2482,8 @@ assertIncludes(
 assertIncludes(canvas, "normalized === \"nano banana pro\"", "canvas image model resolver supports nano banana pro");
 assertIncludes(canvas, "normalized === \"nano banana 2\"", "canvas image model resolver supports nano banana 2");
 assertIncludes(workflowTypes, "visualBrief?: WorkflowVisualBriefMetadata", "workflow node metadata type");
-assertIncludes(comfly, "quality: input.quality || \"high\"", "chat image generation quality passthrough");
+assertIncludes(comfly, "function applyImageQualityPayloadField", "chat image generation gates optional quality");
+assertNotIncludes(comfly, "quality: input.quality || \"high\"", "chat image generation should not force high quality");
 assertIncludes(imageRoute, "fillMissingGeneratedImages", "image count fallback");
 assertIncludes(imageRoute, "runImageGenerationRequest", "shared image generation request path");
 
