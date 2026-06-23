@@ -22,6 +22,7 @@ import type {
 } from "../workflow-types";
 import {
   buildWorkflowImageArtifact,
+  getWorkflowImageArtifactId,
   getFirstImageFile,
   hasImageFileTransfer,
   isImageFile,
@@ -91,6 +92,7 @@ export function useCanvasImageInputActions({
       const nextNodes = before.nodes.map((node): WorkflowCanvasNode => {
         if (node.id === nodeId && node.data.kind === "image") {
           const artifact = buildWorkflowImageArtifact(node, image);
+          const sourceImageArtifactId = getWorkflowImageArtifactId(node, image);
           return {
             ...node,
             selected: true,
@@ -101,6 +103,7 @@ export function useCanvasImageInputActions({
               params: {
                 ...(node.data.params as WorkflowImageParams),
                 ...image,
+                sourceImageArtifactId,
               },
               artifacts: [artifact, ...(node.data.artifacts ?? []).filter((item) => item.id !== artifact.id)],
               outputs: updateNodeOutputArtifacts(node.data.outputs, "image", [artifact.id]),
@@ -125,7 +128,10 @@ export function useCanvasImageInputActions({
                     label: image.sourceImageName || reference.label,
                     imageUrl: image.sourceImageUrl,
                     imageName: image.sourceImageName,
-                    imageArtifactId: image.sourceImageArtifactId,
+                    imageArtifactId: getWorkflowImageArtifactId(
+                      before.nodes.find((item) => item.id === nodeId) ?? node,
+                      image
+                    ),
                   }
                 : reference
             ),
@@ -154,6 +160,7 @@ export function useCanvasImageInputActions({
       const before = getCurrentCanvasSnapshot();
       const node = createWorkflowNode("image", position, before.nodes.length);
       const artifact = buildWorkflowImageArtifact(node, image);
+      const sourceImageArtifactId = getWorkflowImageArtifactId(node, image);
       const nextNode: WorkflowCanvasNode = {
         ...node,
         selected: true,
@@ -164,6 +171,7 @@ export function useCanvasImageInputActions({
           params: {
             ...(node.data.params as WorkflowImageParams),
             ...image,
+            sourceImageArtifactId,
           },
           artifacts: [artifact],
           outputs: updateNodeOutputArtifacts(node.data.outputs, "image", [artifact.id]),
@@ -215,6 +223,7 @@ export function useCanvasImageInputActions({
           before.nodes.length + index
         );
         const artifact = buildWorkflowImageArtifact(node, image);
+        const sourceImageArtifactId = getWorkflowImageArtifactId(node, image);
 
         return {
           ...node,
@@ -227,7 +236,7 @@ export function useCanvasImageInputActions({
               ...(node.data.params as WorkflowImageParams),
               sourceImageUrl: image.sourceImageUrl,
               sourceImageName: image.sourceImageName,
-              sourceImageArtifactId: image.sourceImageArtifactId,
+              sourceImageArtifactId,
               sourceImageWidth: image.sourceImageWidth,
               sourceImageHeight: image.sourceImageHeight,
             },

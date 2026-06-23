@@ -17,6 +17,10 @@ type HydratedWorkflowAsset = {
   height?: number;
 };
 
+function readString(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
 function shouldHydrateStoredImageUrl(url?: string | null) {
   return !url || isTransientWorkflowAssetUrl(url) || isWorkflowAssetMediaRef(url) || isWorkflowAssetMediaDisplayUrl(url);
 }
@@ -31,6 +35,26 @@ function collectWorkflowArtifactsById(nodes: readonly WorkflowCanvasNode[]) {
   }
 
   return artifacts;
+}
+
+function findHydratableImageArtifact(node: WorkflowCanvasNode, imageParams: WorkflowImageParams) {
+  const imageArtifacts = (node.data.artifacts ?? []).filter((artifact) => artifact.kind === "image");
+  const sourceImageArtifactId = readString(imageParams.sourceImageArtifactId);
+  if (sourceImageArtifactId) {
+    return imageArtifacts.find((artifact) => artifact.id === sourceImageArtifactId) ?? null;
+  }
+
+  const sourceImageUrl = readString(imageParams.sourceImageUrl);
+  if (sourceImageUrl) {
+    const matchingUrlArtifact = imageArtifacts.find((artifact) => readString(artifact.url) === sourceImageUrl);
+    if (matchingUrlArtifact) return matchingUrlArtifact;
+  }
+
+  const mediaBackedArtifacts = imageArtifacts.filter((artifact) => Boolean(getWorkflowArtifactMediaRef(artifact)));
+  if (mediaBackedArtifacts.length === 1) return mediaBackedArtifacts[0];
+  if (imageArtifacts.length === 1) return imageArtifacts[0];
+
+  return null;
 }
 
 async function resolveWorkflowMediaRefUrls(
@@ -132,14 +156,17 @@ export async function hydrateWorkflowNodeAssets(
 
       if (node.data.kind === "image") {
         const imageParams = node.data.params as WorkflowImageParams;
-        const desktopAsset = loadDesktopAsset(imageParams.sourceImageArtifactId);
-        const asset = desktopAsset ?? (imageParams.sourceImageArtifactId ? await loadAsset(imageParams.sourceImageArtifactId) : null);
+        const hydratableArtifact = findHydratableImageArtifact(node, imageParams);
+        const imageArtifactId = imageParams.sourceImageArtifactId || hydratableArtifact?.id;
+        const desktopAsset = loadDesktopAsset(imageArtifactId);
+        const asset = desktopAsset ?? (imageArtifactId ? await loadAsset(imageArtifactId) : null);
         const shouldHydrateImageUrl = Boolean(desktopAsset) || shouldHydrateStoredImageUrl(imageParams.sourceImageUrl);
 
-        if (asset && shouldHydrateImageUrl) {
+        if (asset && imageArtifactId && (!imageParams.sourceImageArtifactId || shouldHydrateImageUrl)) {
           changed = true;
           params = {
             ...imageParams,
+            sourceImageArtifactId: imageArtifactId,
             sourceImageUrl: asset.url,
             sourceImageName: imageParams.sourceImageName || asset.fileName,
             sourceImageWidth: imageParams.sourceImageWidth || asset.width,

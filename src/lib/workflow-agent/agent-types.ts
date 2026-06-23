@@ -14,6 +14,7 @@ export type AgentMessageAttachment = {
   type: "skill" | "image";
   label: string;
   imageUrl?: string;
+  mediaRef?: string;
   artifactId?: string;
   nodeId?: string;
   status?: "generating" | "completed" | "failed";

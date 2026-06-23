@@ -21,13 +21,22 @@ function referenceImagesField(value: unknown) {
     const record = item as Record<string, unknown>;
     const dataUrl = textField(record.dataUrl);
     const imageUrl = textField(record.imageUrl);
-    if (!dataUrl.startsWith("data:image/") && !imageUrl.startsWith("/api/asset-media/") && !imageUrl.startsWith("/api/history-media/")) return [];
+    const mediaRef = textField(record.mediaRef);
+    if (
+      !dataUrl.startsWith("data:image/") &&
+      !imageUrl.startsWith("/api/asset-media/") &&
+      !imageUrl.startsWith("/api/history-media/") &&
+      !mediaRef
+    ) {
+      return [];
+    }
     return [
       {
         id: textField(record.id),
         label: textField(record.label),
         ...(dataUrl.startsWith("data:image/") ? { dataUrl } : {}),
         ...(imageUrl ? { imageUrl } : {}),
+        ...(mediaRef ? { mediaRef } : {}),
       },
     ];
   });
@@ -45,6 +54,7 @@ function imageAttachmentReferenceImagesField(value: unknown) {
         id: record.id,
         label: record.label,
         imageUrl: record.imageUrl,
+        mediaRef: record.mediaRef,
       },
     ]);
   });

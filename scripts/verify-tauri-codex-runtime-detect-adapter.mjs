@@ -52,6 +52,19 @@ assertIncludes(tauriRuntimeSource, "pub fn detect_desktop_codex_sidecar", "Tauri
 assertIncludes(tauriRuntimeSource, "where.exe", "Tauri runtime detect searches Windows PATH");
 assertIncludes(tauriRuntimeSource, '"--version"', "Tauri runtime detect checks Codex version");
 assertIncludes(tauriRuntimeSource, "WINDOWS_CODEX_EXECUTABLE_EXTENSIONS", "Tauri runtime detect normalizes Windows command shims");
+assertIncludes(tauriRuntimeSource, "windows_localappdata_codex_candidates", "Tauri runtime scans the installed Codex CLI under LocalAppData");
+assertIncludes(tauriRuntimeSource, '"LOCALAPPDATA"', "Tauri runtime uses LocalAppData for Codex CLI discovery");
+assertIncludes(tauriRuntimeSource, '.join("OpenAI")', "Tauri runtime checks the OpenAI Codex install directory");
+assertIncludes(tauriRuntimeSource, '.join("Codex")', "Tauri runtime checks the OpenAI Codex install directory");
+assertIncludes(tauriRuntimeSource, '.join("bin")', "Tauri runtime checks the Codex bin directory");
+assertIncludes(tauriRuntimeSource, "is_windows_app_execution_alias", "Tauri runtime detects WindowsApps execution aliases");
+assertIncludes(tauriRuntimeSource, '"\\\\microsoft\\\\windowsapps\\\\"', "Tauri runtime skips Microsoft WindowsApps aliases");
+assertIncludes(tauriRuntimeSource, "first_runnable_windows_codex_path", "Tauri runtime preflights candidate CLIs before selecting them");
+assertIncludes(
+  tauriRuntimeSource,
+  'run_command(candidate, &["--version"], search_path, VERSION_TIMEOUT_MS)',
+  "Tauri runtime verifies each Codex CLI candidate is runnable"
+);
 assertIncludes(tauriMainSource, "mod codex_runtime;", "Tauri runtime module registered");
 assertIncludes(tauriMainSource, "codex_runtime::detect_desktop_codex_sidecar", "Tauri runtime detect command registered");
 

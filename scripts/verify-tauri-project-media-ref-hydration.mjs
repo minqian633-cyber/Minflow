@@ -24,6 +24,22 @@ if (packageJson.scripts?.["verify:tauri-project-media-ref"] !== "node scripts/ve
   throw new Error("package.json must expose verify:tauri-project-media-ref");
 }
 
+const tauriConfig = readText("src-tauri/tauri.conf.json");
+assertIncludes(tauriConfig, '"dragDropEnabled": false', "Tauri desktop window must let browser canvas handle OS file drops");
+
+const canvasImageInputHelpers = readText("src/components/workflow/canvas-interactions/canvas-image-input-helpers.ts");
+assertIncludes(canvasImageInputHelpers, "getWorkflowImageArtifactId", "image input helper exposes stable artifact id");
+assertIncludes(
+  canvasImageInputHelpers,
+  "`artifact-${node.id}-image-current`",
+  "image input helper falls back to the persisted current image artifact id"
+);
+
+const canvasImageInputActions = readText("src/components/workflow/canvas-interactions/use-canvas-image-input-actions.ts");
+assertIncludes(canvasImageInputActions, "getWorkflowImageArtifactId", "image input actions use the stable artifact id helper");
+assertIncludes(canvasImageInputActions, "const sourceImageArtifactId = getWorkflowImageArtifactId", "image input actions persist sourceImageArtifactId");
+assertIncludes(canvasImageInputActions, "sourceImageArtifactId,", "new desktop image nodes keep sourceImageArtifactId for restart hydration");
+
 const desktopAssetStorage = readText("src/components/workflow/desktop-asset-storage.ts");
 assertIncludes(desktopAssetStorage, "resolveDesktopMediaRefUrls", "desktop asset storage resolver export");
 assertIncludes(desktopAssetStorage, '"resolve_desktop_media_refs"', "desktop asset storage Rust resolver command");
@@ -47,6 +63,10 @@ assertIncludes(hydration, "resolveDesktopMediaRefUrls", "hydration uses desktop 
 assertIncludes(hydration, "trackObjectUrl", "hydration tracks desktop mediaRef fallback object URLs");
 assertIncludes(hydration, "preferBlobUrl: true", "hydration avoids asset protocol 403s for restored desktop mediaRefs");
 assertIncludes(hydration, "collectWorkflowArtifactsById", "hydration builds artifact lookup");
+assertIncludes(hydration, "findHydratableImageArtifact", "hydration can recover source artifact ids for older desktop project files");
+assertIncludes(hydration, "const imageArtifactId = imageParams.sourceImageArtifactId || hydratableArtifact?.id", "hydration backfills missing image source artifact ids");
+assertIncludes(hydration, "sourceImageArtifactId: imageArtifactId", "hydration writes recovered image artifact id back into params");
+assertIncludes(hydration, "mediaBackedArtifacts.length === 1", "hydration can restore a single mediaRef-backed image artifact");
 assertIncludes(hydration, "loadDesktopAsset", "hydration prefers desktop mediaRef assets");
 assertIncludes(hydration, "shouldHydrateStoredImageUrl", "hydration detects missing or stripped URLs");
 assertIncludes(hydration, "catch", "hydration resolver failures must degrade");

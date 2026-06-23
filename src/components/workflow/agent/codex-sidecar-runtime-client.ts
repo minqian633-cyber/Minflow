@@ -24,6 +24,7 @@ export type CodexReferenceImagePayload = {
   label?: string;
   dataUrl?: string;
   imageUrl?: string;
+  mediaRef?: string;
 };
 
 export type StartCodexSidecarSessionInput = {

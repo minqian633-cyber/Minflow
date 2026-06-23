@@ -191,8 +191,12 @@ export async function uploadWorkflowStableImageSource(blob: Blob, fileName: stri
   };
 }
 
+export function getWorkflowImageArtifactId(node: WorkflowCanvasNode, image: UploadedWorkflowImage) {
+  return image.sourceImageArtifactId || `artifact-${node.id}-image-current`;
+}
+
 export function buildWorkflowImageArtifact(node: WorkflowCanvasNode, image: UploadedWorkflowImage): WorkflowArtifact {
-  const artifactId = image.sourceImageArtifactId || `artifact-${node.id}-image-current`;
+  const artifactId = getWorkflowImageArtifactId(node, image);
   const metadata: Record<string, unknown> = {
     storage: image.mediaRef ? "asset-media" : "url",
   };

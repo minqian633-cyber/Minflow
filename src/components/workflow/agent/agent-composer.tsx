@@ -58,6 +58,7 @@ export type AgentComposerImageReference = {
   nodeId: string;
   title: string;
   imageUrl?: string;
+  mediaRef?: string;
   artifactId?: string;
 };
 
@@ -356,6 +357,7 @@ export default function AgentComposer({
         label: reference.title || "Image",
         nodeId: reference.nodeId,
         imageUrl: reference.imageUrl,
+        mediaRef: reference.mediaRef,
         artifactId: reference.artifactId,
       })),
     ];

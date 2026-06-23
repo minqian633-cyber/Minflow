@@ -14,6 +14,7 @@ import {
   applyWorkflowImageStableSourceToNode,
   ensureWorkflowImageStableSourceUrl,
 } from "../workflow-image-source";
+import { getWorkflowArtifactMediaRef } from "../workflow-data";
 import type { WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 
 type UseCanvasAgentImageReferencesParams = {
@@ -27,18 +28,36 @@ type UseCanvasAgentImageReferencesParams = {
 
 const MAX_AGENT_SELECTED_IMAGE_REFERENCES = 6;
 
+function getAgentImageReferenceMediaRef(node: WorkflowCanvasNode, artifactId?: string) {
+  const imageArtifacts = (node.data.artifacts ?? []).filter((artifact) => artifact.kind === "image");
+  if (artifactId) {
+    const matchingArtifact = imageArtifacts.find((artifact) => artifact.id === artifactId);
+    const mediaRef = getWorkflowArtifactMediaRef(matchingArtifact);
+    if (mediaRef) return mediaRef;
+  }
+
+  for (const artifact of imageArtifacts) {
+    const mediaRef = getWorkflowArtifactMediaRef(artifact);
+    if (mediaRef) return mediaRef;
+  }
+
+  return undefined;
+}
+
 function buildAgentImageReference(node: WorkflowCanvasNode): AgentComposerImageReference | null {
   if (node.data.kind !== "image") return null;
   const usableImage = resolveAgentUsableImage(node);
+  const artifactId =
+    usableImage?.artifactId ||
+    ((node.data.params ?? {}) as Partial<WorkflowImageParams>).sourceImageArtifactId ||
+    (node.data.artifacts ?? []).find((artifact) => artifact.kind === "image")?.id ||
+    (node.data.outputs ?? []).find((output) => output.kind === "image" && output.artifactIds.length > 0)?.artifactIds[0];
   return {
     nodeId: node.id,
     title: node.data.title || "Image",
     imageUrl: usableImage?.imageUrl,
-    artifactId:
-      usableImage?.artifactId ||
-      ((node.data.params ?? {}) as Partial<WorkflowImageParams>).sourceImageArtifactId ||
-      (node.data.artifacts ?? []).find((artifact) => artifact.kind === "image")?.id ||
-      (node.data.outputs ?? []).find((output) => output.kind === "image" && output.artifactIds.length > 0)?.artifactIds[0],
+    mediaRef: getAgentImageReferenceMediaRef(node, artifactId),
+    artifactId,
   };
 }
 
@@ -161,12 +180,14 @@ export function useCanvasAgentImageReferences({
           usableImage?.artifactId ||
           attachment.artifactId ||
           latestParams.sourceImageArtifactId;
+        const mediaRef = stableSource?.mediaRef || getAgentImageReferenceMediaRef(latestNode, artifactId) || attachment.mediaRef;
         const hasReadableFallbackAsset = await hasReadableWorkflowImageAsset(artifactId);
-        const hasReadableReference = Boolean(imageUrl || hasReadableFallbackAsset);
+        const hasReadableReference = Boolean(mediaRef || imageUrl || hasReadableFallbackAsset);
         preparedAttachments.push({
           ...attachment,
           nodeId: sourceNode.id,
           imageUrl,
+          mediaRef,
           artifactId,
           referenceStatus: hasReadableReference ? "ready" : "unreadable",
           ...(hasReadableReference
@@ -182,6 +203,7 @@ export function useCanvasAgentImageReferences({
           hadInitialUrl: Boolean(attachment.imageUrl),
           initialUrlKind: getCodexReferenceImageUrlKind(attachment.imageUrl),
           finalUrlKind: getCodexReferenceImageUrlKind(imageUrl),
+          hasMediaRef: Boolean(mediaRef),
           hasArtifactId: Boolean(artifactId),
           hasReadableFallbackAsset,
         });

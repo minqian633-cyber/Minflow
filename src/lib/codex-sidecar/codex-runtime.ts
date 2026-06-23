@@ -56,6 +56,7 @@ type CodexSidecarReferenceImageInput = {
   label?: string;
   dataUrl?: string;
   imageUrl?: string;
+  mediaRef?: string;
 };
 
 type PreparedReferenceImage = {
@@ -192,6 +193,21 @@ function resolveReferenceImageUrlPath(imageUrl: string) {
   if (historyRef) return resolveHistoryMediaPath(historyRef, { imageOnly: true });
 
   return null;
+}
+
+function resolveReferenceMediaRefPath(mediaRef: string) {
+  if (mediaRef.startsWith("assets/")) return resolveAssetMediaPath(mediaRef, { imageOnly: true });
+  if (mediaRef.startsWith("history/")) return resolveHistoryMediaPath(mediaRef, { imageOnly: true });
+  return null;
+}
+
+async function readReferenceImageFile(sourcePath: string) {
+  const extension = REFERENCE_ROUTE_EXTENSIONS[path.extname(sourcePath).toLowerCase()];
+  if (!extension) throw new Error("Unsupported Codex reference image file type.");
+  const buffer = await readFile(sourcePath);
+  if (buffer.length === 0) throw new Error("Codex reference image is empty.");
+  if (buffer.length > MAX_REFERENCE_IMAGE_BYTES) throw new Error("Codex reference image is too large.");
+  return { buffer, extension };
 }
 
 function buildTurnPrompt(text: string, refs: PreparedReferenceImage[]) {
@@ -758,15 +774,17 @@ class CodexSidecarSession {
       let fileName: string;
 
       try {
-        if (image.imageUrl) {
+        if (image.mediaRef) {
+          const sourcePath = resolveReferenceMediaRefPath(image.mediaRef);
+          if (!sourcePath) throw new Error("Codex reference mediaRef is not a readable Minflow media file.");
+          const { buffer, extension } = await readReferenceImageFile(sourcePath);
+          fileName = `${stamp}-${index + 1}-${stem}.${extension}`;
+          await writeFile(path.join(referenceDir, fileName), buffer);
+        } else if (image.imageUrl) {
           const sourcePath = resolveReferenceImageUrlPath(image.imageUrl);
           if (!sourcePath) throw new Error("Codex reference image URL is not a readable Minflow media file.");
-          const sourceExtension = REFERENCE_ROUTE_EXTENSIONS[path.extname(sourcePath).toLowerCase()];
-          if (!sourceExtension) throw new Error("Unsupported Codex reference image file type.");
-          const buffer = await readFile(sourcePath);
-          if (buffer.length === 0) throw new Error("Codex reference image is empty.");
-          if (buffer.length > MAX_REFERENCE_IMAGE_BYTES) throw new Error("Codex reference image is too large.");
-          fileName = `${stamp}-${index + 1}-${stem}.${sourceExtension}`;
+          const { buffer, extension } = await readReferenceImageFile(sourcePath);
+          fileName = `${stamp}-${index + 1}-${stem}.${extension}`;
           await writeFile(path.join(referenceDir, fileName), buffer);
         } else if (image.dataUrl) {
           const { buffer, extension } = parseReferenceImageDataUrl(image.dataUrl);

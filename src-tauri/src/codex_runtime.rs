@@ -1,11 +1,14 @@
 use crate::{codex_settings, storage};
 use base64::Engine as _;
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
+use image::{DynamicImage, GenericImageView, ImageReader, Rgb, RgbImage};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::env;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -19,10 +22,15 @@ const VERSION_TIMEOUT_MS: u64 = 6_000;
 const RPC_INITIALIZE_TIMEOUT_MS: u64 = 15_000;
 const RPC_THREAD_TIMEOUT_MS: u64 = 30_000;
 const RPC_TURN_TIMEOUT_MS: u64 = 15_000;
+const RPC_TURN_START_TIMEOUT_MS: u64 = 60_000;
 const MAX_EVENT_BUFFER: usize = 500;
 const IMAGE_PLACEHOLDER_SIZE: u32 = 320;
 const MAX_REFERENCE_IMAGES: usize = 6;
-const MAX_REFERENCE_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+const TARGET_REFERENCE_IMAGE_BYTES: usize = 12 * 1024 * 1024;
+const MAX_REFERENCE_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_REFERENCE_IMAGE_SOURCE_BYTES: usize = 128 * 1024 * 1024;
+const MAX_REFERENCE_IMAGE_DIMENSION: u32 = 2048;
+const REFERENCE_JPEG_QUALITY_LEVELS: [u8; 5] = [90, 82, 74, 66, 58];
 const MINFLOW_FINAL_IMAGE_MARKER: &str = "MINFLOW_FINAL_IMAGE";
 const MINFLOW_API_IMAGE_REQUEST_MARKER: &str = "MINFLOW_API_IMAGE_REQUEST";
 const WINDOWS_CODEX_EXECUTABLE_EXTENSIONS: [&str; 4] = [".cmd", ".exe", ".bat", ".com"];
@@ -94,6 +102,7 @@ pub struct CodexReferenceImageInput {
     pub label: Option<String>,
     pub data_url: Option<String>,
     pub image_url: Option<String>,
+    pub media_ref: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -161,6 +170,12 @@ pub struct CodexModelsOutput {
 struct PreparedReferenceImage {
     label: String,
     relative_path: String,
+}
+
+#[derive(Debug, Default)]
+struct PreparedReferenceImages {
+    images: Vec<PreparedReferenceImage>,
+    errors: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -324,16 +339,102 @@ fn normalize_windows_codex_path(candidate: &str) -> Option<String> {
     }
 }
 
-fn first_windows_codex_path(output: &str) -> String {
-    let candidates = output
+fn push_unique_path(candidates: &mut Vec<String>, candidate: String) {
+    if !candidates
+        .iter()
+        .any(|existing| existing.eq_ignore_ascii_case(&candidate))
+    {
+        candidates.push(candidate);
+    }
+}
+
+fn is_windows_app_execution_alias(candidate: &str) -> bool {
+    let normalized = candidate.replace('/', "\\").to_ascii_lowercase();
+    normalized.contains("\\microsoft\\windowsapps\\")
+        || normalized.ends_with("\\windowsapps\\codex.exe")
+}
+
+fn collect_windows_codex_executables(dir: &Path, depth: usize, candidates: &mut Vec<String>) {
+    if depth > 3 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_windows_codex_executables(&path, depth + 1, candidates);
+            continue;
+        }
+        let stem = path
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let ext = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(|value| format!(".{}", value.to_ascii_lowercase()))
+            .unwrap_or_default();
+        if stem == "codex" && WINDOWS_CODEX_EXECUTABLE_EXTENSIONS.contains(&ext.as_str()) {
+            push_unique_path(candidates, path.to_string_lossy().to_string());
+        }
+    }
+}
+
+fn windows_localappdata_codex_candidates() -> Vec<String> {
+    let mut candidates = Vec::new();
+    let Some(local_app_data) = env_value("LOCALAPPDATA") else {
+        return candidates;
+    };
+    let bin_dir = PathBuf::from(local_app_data)
+        .join("OpenAI")
+        .join("Codex")
+        .join("bin");
+    collect_windows_codex_executables(&bin_dir, 0, &mut candidates);
+    candidates
+}
+
+fn windows_codex_output_candidates(output: &str) -> Vec<String> {
+    output
         .lines()
         .filter_map(normalize_windows_codex_path)
-        .collect::<Vec<_>>();
+        .collect::<Vec<_>>()
+}
+
+fn windows_codex_path_candidates(output: &str) -> Vec<String> {
+    let mut candidates = windows_codex_output_candidates(output);
+
+    for candidate in windows_localappdata_codex_candidates() {
+        push_unique_path(&mut candidates, candidate);
+    }
+
+    candidates
+}
+
+#[cfg(test)]
+fn first_windows_codex_path(output: &str) -> String {
+    let candidates = windows_codex_output_candidates(output);
     candidates
         .iter()
-        .find(|candidate| Path::new(candidate).exists())
+        .find(|candidate| {
+            Path::new(candidate).exists() && !is_windows_app_execution_alias(candidate)
+        })
         .cloned()
-        .or_else(|| candidates.first().cloned())
+        .or_else(|| {
+            candidates
+                .iter()
+                .find(|candidate| !is_windows_app_execution_alias(candidate))
+                .cloned()
+        })
+        .or_else(|| {
+            candidates
+                .iter()
+                .find(|candidate| Path::new(candidate).exists())
+                .cloned()
+        })
         .unwrap_or_default()
 }
 
@@ -448,17 +549,33 @@ fn run_command(file: &str, args: &[&str], search_path: &str, timeout_ms: u64) ->
     run_command_with_env(file, args, search_path, &[], timeout_ms)
 }
 
+fn first_runnable_windows_codex_path(candidates: &[String], search_path: &str) -> Option<String> {
+    for candidate in candidates {
+        if is_windows_app_execution_alias(candidate) || !Path::new(candidate).exists() {
+            continue;
+        }
+        let output = run_command(candidate, &["--version"], search_path, VERSION_TIMEOUT_MS);
+        if output.code == 0 {
+            return Some(candidate.clone());
+        }
+    }
+    None
+}
+
 fn resolve_codex_path() -> ResolvedCodexPath {
     let search_path = path_parts().join(path_delimiter());
 
     if cfg!(windows) {
+        let mut candidates = Vec::new();
         let output = run_command("where.exe", &["codex"], &search_path, VERSION_TIMEOUT_MS);
-        let found = first_windows_codex_path(&output.stdout);
-        if output.code == 0 && !found.is_empty() {
-            return ResolvedCodexPath {
-                path: found,
-                search_path,
-            };
+        if output.code == 0 {
+            for candidate in windows_codex_path_candidates(&output.stdout) {
+                push_unique_path(&mut candidates, candidate);
+            }
+        } else {
+            for candidate in windows_localappdata_codex_candidates() {
+                push_unique_path(&mut candidates, candidate);
+            }
         }
 
         let powershell_path = env_value("SystemRoot")
@@ -482,10 +599,15 @@ fn resolve_codex_path() -> ResolvedCodexPath {
             &search_path,
             VERSION_TIMEOUT_MS,
         );
-        let powershell_found = first_windows_codex_path(&powershell_output.stdout);
-        if powershell_output.code == 0 && !powershell_found.is_empty() {
+        if powershell_output.code == 0 {
+            for candidate in windows_codex_path_candidates(&powershell_output.stdout) {
+                push_unique_path(&mut candidates, candidate);
+            }
+        }
+
+        if let Some(found) = first_runnable_windows_codex_path(&candidates, &search_path) {
             return ResolvedCodexPath {
-                path: powershell_found,
+                path: found,
                 search_path,
             };
         }
@@ -912,13 +1034,111 @@ fn parse_reference_image_data_url(data_url: &str) -> Result<(Vec<u8>, String), S
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(normalized_payload.as_bytes())
         .map_err(|_| "Codex reference image could not be decoded.".to_string())?;
+    prepare_reference_image_bytes(bytes, extension.to_string())
+}
+
+fn resize_reference_image_for_codex(image: DynamicImage) -> DynamicImage {
+    let (width, height) = image.dimensions();
+    if width <= MAX_REFERENCE_IMAGE_DIMENSION && height <= MAX_REFERENCE_IMAGE_DIMENSION {
+        return image;
+    }
+
+    image.resize(
+        MAX_REFERENCE_IMAGE_DIMENSION,
+        MAX_REFERENCE_IMAGE_DIMENSION,
+        FilterType::Triangle,
+    )
+}
+
+fn flatten_reference_image_to_rgb(image: &DynamicImage) -> RgbImage {
+    let rgba = image.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    let mut rgb = RgbImage::new(width, height);
+
+    for (x, y, pixel) in rgba.enumerate_pixels() {
+        let alpha = u16::from(pixel[3]);
+        let inv_alpha = 255_u16.saturating_sub(alpha);
+        let blend = |channel: u8| -> u8 {
+            let value = u16::from(channel) * alpha + 255_u16 * inv_alpha;
+            ((value + 127) / 255).min(255) as u8
+        };
+        rgb.put_pixel(
+            x,
+            y,
+            Rgb([blend(pixel[0]), blend(pixel[1]), blend(pixel[2])]),
+        );
+    }
+
+    rgb
+}
+
+fn encode_reference_jpeg(image: &DynamicImage, quality: u8) -> Result<Vec<u8>, String> {
+    let rgb = flatten_reference_image_to_rgb(image);
+    let mut output = Vec::new();
+    let mut encoder = JpegEncoder::new_with_quality(&mut output, quality);
+    encoder
+        .encode_image(&DynamicImage::ImageRgb8(rgb))
+        .map_err(|err| format!("Unable to encode compressed Codex reference image: {err}"))?;
+    Ok(output)
+}
+
+fn compress_reference_image_for_codex(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
+    let image = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|err| format!("Unable to detect Codex reference image format: {err}"))?
+        .decode()
+        .map_err(|err| format!("Unable to decode Codex reference image for compression: {err}"))?;
+    let resized = resize_reference_image_for_codex(image);
+    let mut smallest: Option<Vec<u8>> = None;
+
+    for quality in REFERENCE_JPEG_QUALITY_LEVELS {
+        let encoded = encode_reference_jpeg(&resized, quality)?;
+        if encoded.len() <= TARGET_REFERENCE_IMAGE_BYTES {
+            return Ok((encoded, "jpg".to_string()));
+        }
+        if smallest
+            .as_ref()
+            .map(|current| encoded.len() < current.len())
+            .unwrap_or(true)
+        {
+            smallest = Some(encoded);
+        }
+    }
+
+    let Some(encoded) = smallest else {
+        return Err("Unable to encode compressed Codex reference image.".to_string());
+    };
+    if encoded.len() <= MAX_REFERENCE_IMAGE_BYTES {
+        Ok((encoded, "jpg".to_string()))
+    } else {
+        Err(format!(
+            "Compressed Codex reference image is too large: {} bytes exceeds {} bytes.",
+            encoded.len(),
+            MAX_REFERENCE_IMAGE_BYTES
+        ))
+    }
+}
+
+fn prepare_reference_image_bytes(
+    bytes: Vec<u8>,
+    extension: String,
+) -> Result<(Vec<u8>, String), String> {
     if bytes.is_empty() {
         return Err("Codex reference image is empty.".to_string());
     }
-    if bytes.len() > MAX_REFERENCE_IMAGE_BYTES {
-        return Err("Codex reference image is too large.".to_string());
+    if bytes.len() <= TARGET_REFERENCE_IMAGE_BYTES {
+        return Ok((bytes, extension));
     }
-    Ok((bytes, extension.to_string()))
+
+    match compress_reference_image_for_codex(&bytes) {
+        Ok(compressed) => Ok(compressed),
+        Err(_) if bytes.len() <= MAX_REFERENCE_IMAGE_BYTES => Ok((bytes, extension)),
+        Err(compression_error) => Err(format!(
+            "Codex reference image is too large: {} bytes exceeds {} bytes and compression failed: {compression_error}",
+            bytes.len(),
+            MAX_REFERENCE_IMAGE_BYTES
+        )),
+    }
 }
 
 fn sanitize_file_stem(value: &str, fallback: &str) -> String {
@@ -1041,6 +1261,13 @@ fn resolve_reference_image_url_path(image_url: &str) -> Result<Option<PathBuf>, 
     else {
         return Ok(None);
     };
+    resolve_reference_media_ref_path(&media_ref)
+}
+
+fn resolve_reference_media_ref_path(media_ref: &str) -> Result<Option<PathBuf>, String> {
+    let Some(media_ref) = normalize_media_ref(media_ref) else {
+        return Ok(None);
+    };
     let root = storage::app_data_root()?;
     let path = media_ref
         .split('/')
@@ -1049,6 +1276,23 @@ fn resolve_reference_image_url_path(image_url: &str) -> Result<Option<PathBuf>, 
         return Ok(None);
     }
     Ok(path.exists().then_some(path))
+}
+
+fn read_reference_image_path(path: &Path) -> Result<(Vec<u8>, String), String> {
+    let extension = reference_file_extension(path)
+        .ok_or_else(|| "Unsupported Codex reference image file type.".to_string())?;
+    let metadata = fs::metadata(path)
+        .map_err(|err| format!("Unable to inspect Codex reference image: {err}"))?;
+    let size_bytes = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
+    if size_bytes > MAX_REFERENCE_IMAGE_SOURCE_BYTES {
+        return Err(format!(
+            "Codex reference image source is too large: {size_bytes} bytes exceeds {} bytes.",
+            MAX_REFERENCE_IMAGE_SOURCE_BYTES
+        ));
+    }
+    let bytes =
+        fs::read(path).map_err(|err| format!("Unable to read Codex reference image: {err}"))?;
+    prepare_reference_image_bytes(bytes, extension)
 }
 
 fn reference_file_extension(path: &Path) -> Option<String> {
@@ -1506,7 +1750,7 @@ impl CodexSidecarSession {
                     "expectedTurnId": current_turn_id,
                     "input": prepared_input
                 }),
-                RPC_TURN_TIMEOUT_MS,
+                RPC_TURN_START_TIMEOUT_MS,
             )?;
             return Ok(());
         }
@@ -1550,7 +1794,7 @@ impl CodexSidecarSession {
             }
         }
 
-        match self.call("turn/start", params, RPC_TURN_TIMEOUT_MS) {
+        match self.call("turn/start", params, RPC_TURN_START_TIMEOUT_MS) {
             Ok(result) => {
                 let turn_id = turn_id_of(&result);
                 if !turn_id.is_empty() {
@@ -1615,21 +1859,26 @@ impl CodexSidecarSession {
     fn prepare_reference_images(
         &self,
         reference_images: &[CodexReferenceImageInput],
-    ) -> Vec<PreparedReferenceImage> {
+    ) -> PreparedReferenceImages {
         let limited_images = reference_images
             .iter()
             .take(MAX_REFERENCE_IMAGES)
             .collect::<Vec<_>>();
         if limited_images.is_empty() {
-            return Vec::new();
+            return PreparedReferenceImages::default();
         }
 
         let reference_dir = self.cwd.join("references");
-        if fs::create_dir_all(&reference_dir).is_err() {
-            return Vec::new();
+        if let Err(error) = fs::create_dir_all(&reference_dir) {
+            return PreparedReferenceImages {
+                images: Vec::new(),
+                errors: vec![format!(
+                    "Unable to create Codex reference image folder: {error}"
+                )],
+            };
         }
         let stamp = now_ms();
-        let mut prepared = Vec::new();
+        let mut prepared = PreparedReferenceImages::default();
 
         for (index, image) in limited_images.iter().enumerate() {
             let label = image
@@ -1640,8 +1889,28 @@ impl CodexSidecarSession {
                 .trim()
                 .to_string();
             let fallback_label = format!("image-{}", index + 1);
+            let error_label = if label.is_empty() {
+                fallback_label.clone()
+            } else {
+                label.clone()
+            };
             let stem = sanitize_file_stem(&label, &fallback_label);
-            let result = if let Some(image_url) = image
+            let result = if let Some(media_ref) = image
+                .media_ref
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                resolve_reference_media_ref_path(media_ref).and_then(|source_path| {
+                    let Some(source_path) = source_path else {
+                        return Err(
+                            "Codex reference mediaRef is not a readable Minflow media file."
+                                .to_string(),
+                        );
+                    };
+                    read_reference_image_path(&source_path)
+                })
+            } else if let Some(image_url) = image
                 .image_url
                 .as_deref()
                 .map(str::trim)
@@ -1654,18 +1923,7 @@ impl CodexSidecarSession {
                                 .to_string(),
                         );
                     };
-                    let extension = reference_file_extension(&source_path).ok_or_else(|| {
-                        "Unsupported Codex reference image file type.".to_string()
-                    })?;
-                    let bytes = fs::read(&source_path)
-                        .map_err(|err| format!("Unable to read Codex reference image: {err}"))?;
-                    if bytes.is_empty() {
-                        return Err("Codex reference image is empty.".to_string());
-                    }
-                    if bytes.len() > MAX_REFERENCE_IMAGE_BYTES {
-                        return Err("Codex reference image is too large.".to_string());
-                    }
-                    Ok((bytes, extension))
+                    read_reference_image_path(&source_path)
                 })
             } else if let Some(data_url) = image
                 .data_url
@@ -1675,18 +1933,32 @@ impl CodexSidecarSession {
             {
                 parse_reference_image_data_url(data_url)
             } else {
+                prepared.errors.push(format!(
+                    "Image {} ({error_label}) has no readable source.",
+                    index + 1
+                ));
                 continue;
             };
 
-            let Ok((bytes, extension)) = result else {
-                continue;
+            let (bytes, extension) = match result {
+                Ok(value) => value,
+                Err(error) => {
+                    prepared
+                        .errors
+                        .push(format!("Image {} ({error_label}): {error}", index + 1));
+                    continue;
+                }
             };
             let file_name = format!("{}-{}-{}.{}", stamp, index + 1, stem, extension);
             let file_path = reference_dir.join(&file_name);
-            if fs::write(&file_path, bytes).is_err() {
+            if let Err(error) = fs::write(&file_path, bytes) {
+                prepared.errors.push(format!(
+                    "Image {} ({error_label}) could not be copied for Codex: {error}",
+                    index + 1
+                ));
                 continue;
             }
-            prepared.push(PreparedReferenceImage {
+            prepared.images.push(PreparedReferenceImage {
                 label,
                 relative_path: format!("references/{file_name}"),
             });
@@ -1702,10 +1974,21 @@ impl CodexSidecarSession {
         image_execution_mode: &str,
         image_references_required: bool,
     ) -> Result<Value, String> {
-        let refs = self.prepare_reference_images(reference_images);
-        if image_references_required && !reference_images.is_empty() && refs.is_empty() {
-            return Err("Codex reference images were provided, but no readable reference files were prepared.".to_string());
+        let prepared_refs = self.prepare_reference_images(reference_images);
+        if image_references_required
+            && !reference_images.is_empty()
+            && prepared_refs.images.is_empty()
+        {
+            let details = if prepared_refs.errors.is_empty() {
+                "No readable reference files were prepared.".to_string()
+            } else {
+                prepared_refs.errors.join("; ")
+            };
+            return Err(format!(
+                "Codex reference images were provided, but no readable reference files were prepared. {details}"
+            ));
         }
+        let refs = prepared_refs.images;
         if !refs.is_empty() {
             self.emit(json!({
                 "kind": "referenceImages",
@@ -2318,6 +2601,7 @@ fn normalized_reference_images(
             label: string_field(Some(&attachment), "label").into_empty_option(),
             data_url: None,
             image_url: string_field(Some(&attachment), "imageUrl").into_empty_option(),
+            media_ref: string_field(Some(&attachment), "mediaRef").into_empty_option(),
         };
         if let Some(item) = normalize_reference_image(item) {
             references.push(item);
@@ -2344,7 +2628,12 @@ fn normalize_reference_image(input: CodexReferenceImageInput) -> Option<CodexRef
                 || value.contains("/api/history-media/")
         })
         .map(str::to_string);
-    if data_url.is_none() && image_url.is_none() {
+    let media_ref = input
+        .media_ref
+        .as_deref()
+        .map(str::trim)
+        .and_then(normalize_media_ref);
+    if data_url.is_none() && image_url.is_none() && media_ref.is_none() {
         return None;
     }
     Some(CodexReferenceImageInput {
@@ -2352,6 +2641,7 @@ fn normalize_reference_image(input: CodexReferenceImageInput) -> Option<CodexRef
         label: input.label.map(|value| value.trim().to_string()),
         data_url,
         image_url,
+        media_ref,
     })
 }
 
@@ -2567,6 +2857,50 @@ pub fn stop_desktop_codex_sidecar_session(project_id: String) -> Result<CodexOkO
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsString;
+
+    struct EnvGuard {
+        root: PathBuf,
+        appdata: Option<OsString>,
+        localappdata: Option<OsString>,
+    }
+
+    impl EnvGuard {
+        fn new(name: &str) -> Self {
+            let root = env::temp_dir().join(format!(
+                "minflow-tauri-codex-runtime-{name}-{}-{}",
+                std::process::id(),
+                storage::now_stamp()
+            ));
+            let appdata = env::var_os("APPDATA");
+            let localappdata = env::var_os("LOCALAPPDATA");
+
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(&root).expect("create isolated app data root");
+            env::set_var("APPDATA", &root);
+            env::remove_var("LOCALAPPDATA");
+
+            Self {
+                root,
+                appdata,
+                localappdata,
+            }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match &self.appdata {
+                Some(value) => env::set_var("APPDATA", value),
+                None => env::remove_var("APPDATA"),
+            }
+            match &self.localappdata {
+                Some(value) => env::set_var("LOCALAPPDATA", value),
+                None => env::remove_var("LOCALAPPDATA"),
+            }
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
 
     #[test]
     fn normalizes_windows_codex_path_candidates() {
@@ -2589,6 +2923,59 @@ mod tests {
 
         assert_eq!(extension, "png");
         assert!(!bytes.is_empty());
+    }
+
+    fn noisy_png_bytes(width: u32, height: u32) -> Vec<u8> {
+        let mut image = RgbImage::new(width, height);
+        let mut seed = 0x1234_5678_u32;
+        for pixel in image.pixels_mut() {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let r = (seed >> 16) as u8;
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let g = (seed >> 16) as u8;
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let b = (seed >> 16) as u8;
+            *pixel = Rgb([r, g, b]);
+        }
+
+        let mut cursor = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(image)
+            .write_to(&mut cursor, image::ImageFormat::Png)
+            .expect("encode noisy PNG fixture");
+        cursor.into_inner()
+    }
+
+    #[test]
+    fn prepares_large_media_ref_reference_image() {
+        let _env = EnvGuard::new("large-media-ref");
+        let media_ref = "assets/originals/generated-large-reference.png";
+        let image_path = storage::app_data_root()
+            .expect("app data root")
+            .join(media_ref.replace('/', std::path::MAIN_SEPARATOR_STR));
+        fs::create_dir_all(image_path.parent().expect("image parent")).expect("create media dir");
+        let bytes = vec![137_u8; 10 * 1024 * 1024];
+        fs::write(&image_path, &bytes).expect("write large reference fixture");
+        let (read_bytes, extension) =
+            read_reference_image_path(&image_path).expect("read large mediaRef reference");
+        assert_eq!(read_bytes.len(), bytes.len());
+        assert_eq!(extension, "png");
+    }
+
+    #[test]
+    fn compresses_oversized_reference_image_for_codex() {
+        let source = noisy_png_bytes(2300, 2300);
+        let source_len = source.len();
+        assert!(
+            source_len > TARGET_REFERENCE_IMAGE_BYTES,
+            "fixture must exceed the reference target size"
+        );
+
+        let (prepared, extension) =
+            prepare_reference_image_bytes(source, "png".to_string()).expect("prepare large image");
+
+        assert_eq!(extension, "jpg");
+        assert!(prepared.len() < source_len);
+        assert!(prepared.len() <= TARGET_REFERENCE_IMAGE_BYTES);
     }
 
     #[test]

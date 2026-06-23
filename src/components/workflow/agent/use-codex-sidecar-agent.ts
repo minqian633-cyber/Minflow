@@ -63,6 +63,7 @@ type CodexReferenceImagePayload = {
   label: string;
   dataUrl?: string;
   imageUrl?: string;
+  mediaRef?: string;
 };
 
 type CodexSidecarState = {
@@ -183,6 +184,12 @@ function createMessageId(prefix: string) {
       ? crypto.randomUUID()
       : Math.random().toString(36).slice(2);
   return `${prefix}_${Date.now()}_${randomId}`;
+}
+
+function errorMessageFromUnknown(error: unknown, fallback: string) {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string" && error.trim()) return error.trim();
+  return fallback;
 }
 
 function createCodexImagePlaceholderId() {
@@ -2057,8 +2064,16 @@ async function imageAttachmentToCodexReference(
   if (attachment.type !== "image") return null;
   if (attachment.referenceStatus === "unreadable") return null;
   const imageUrl = attachment.imageUrl?.trim() ?? "";
+  const mediaRef = attachment.mediaRef?.trim() ?? "";
   const artifactId = attachment.artifactId?.trim() ?? "";
-  if (!imageUrl && !artifactId) return null;
+  if (!imageUrl && !artifactId && !mediaRef) return null;
+  if (mediaRef) {
+    return {
+      id: attachment.id,
+      label: attachment.label || "Image",
+      mediaRef,
+    } satisfies CodexReferenceImagePayload;
+  }
   if (imageUrl.startsWith("/api/asset-media/") || imageUrl.startsWith("/api/history-media/")) {
     return {
       id: attachment.id,
@@ -2115,6 +2130,7 @@ async function prepareCodexReferenceImages(
     imageAttachments: imageAttachments.length,
     skippedUnreadableImageAttachments: imageAttachments.length - readableImageAttachments.length,
     preparedReferenceImages: preparedReferences.length,
+    mediaRefReferenceImages: preparedReferences.filter((reference) => Boolean(reference.mediaRef)).length,
     requireReadableReference: options.requireReadableReference === true,
   });
   if (options.requireReadableReference && imageAttachments.length > 0 && preparedReferences.length === 0) {
@@ -3386,7 +3402,7 @@ export function useCodexSidecarAgent({
         turnSubmittedRef.current = true;
         setStatus("running");
       } catch (sendError) {
-        const message = sendError instanceof Error ? sendError.message : "Failed to send Codex message.";
+        const message = errorMessageFromUnknown(sendError, "Failed to send Codex message.");
         logCodexDiagnosticDuration(diagnosticTraceId, "client.turn.failed_before_run", sendStartedAt, {
           error: message,
         });
