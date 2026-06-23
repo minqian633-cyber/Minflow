@@ -148,6 +148,13 @@ assertIncludes(
   "recent generated image fallback only runs after an API marker asks for references"
 );
 assertIncludes(agentSource, "function getCodexSelectedImageAttachments", "direct API selected reference attachment helper");
+assertIncludes(agentSource, "function getCodexSelectedImageReferenceSize", "Codex auto ratio reads selected reference dimensions");
+assertIncludes(agentSource, "function resolveCodexEffectiveAspectRatio", "Codex auto ratio resolves to a concrete ratio");
+assertIncludes(
+  agentSource,
+  "const referenceImageSize = getCodexSelectedImageReferenceSize(input.attachments, referenceImageIndexes);",
+  "Codex image settings instruction uses selected reference dimensions"
+);
 assertIncludes(
   agentSource,
   "typeof attachment.artifactId === \"string\" && attachment.artifactId.trim().length > 0",
@@ -288,6 +295,16 @@ assertIncludes(
   runnerSource,
   "function getCodexApiImageMultiplier(count: number | undefined, fallback: string)",
   "Codex API runner normalizes marker count into multiplier"
+);
+assertIncludes(
+  runnerSource,
+  "async function readCodexReferenceImageSizeFromUrl",
+  "Codex API runner can recover reference dimensions from image URL"
+);
+assertIncludes(
+  runnerSource,
+  "await readCodexReferenceImageSizeFromUrl(referenceImageUrls[0])",
+  "Codex API runner falls back to URL dimensions for auto ratio"
 );
 assertIncludes(
   runnerSource,

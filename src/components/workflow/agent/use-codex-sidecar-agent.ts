@@ -66,6 +66,11 @@ type CodexReferenceImagePayload = {
   mediaRef?: string;
 };
 
+type CodexReferenceImageSize = {
+  width?: number;
+  height?: number;
+};
+
 type CodexSidecarState = {
   activeSessionId: string;
   sessions: CodexSidecarChatSession[];
@@ -157,6 +162,10 @@ const CODEX_TARGET_SIZE_BY_RESOLUTION_AND_RATIO: Record<
     "9:21": "2688x6336",
   },
 };
+const CODEX_IMAGE_RATIO_CANDIDATES = CODEX_IMAGE_FIXED_RATIOS.map((ratio) => {
+  const [width, height] = ratio.split(":").map((part) => Number.parseFloat(part));
+  return { ratio, value: width / height };
+});
 
 function projectKey(projectId?: string) {
   return projectId?.trim() || "global";
@@ -902,6 +911,26 @@ function getCodexSelectedImageAttachments(
   return referenceImageIndexes.flatMap((index) => imageAttachments[index - 1] ?? []);
 }
 
+function readPositiveCodexImageSize(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function readCodexImageAttachmentSize(
+  attachment: NonNullable<AgentMessage["attachments"]>[number]
+): CodexReferenceImageSize | undefined {
+  if (attachment.type !== "image") return undefined;
+  const width = readPositiveCodexImageSize(attachment.width);
+  const height = readPositiveCodexImageSize(attachment.height);
+  return width && height ? { width, height } : undefined;
+}
+
+function getCodexSelectedImageReferenceSize(
+  attachments?: AgentMessage["attachments"],
+  referenceImageIndexes?: number[]
+) {
+  return getCodexSelectedImageAttachments(attachments, referenceImageIndexes).map(readCodexImageAttachmentSize).find(Boolean);
+}
+
 function getCodexImageReferenceNodeIds(
   attachments?: AgentMessage["attachments"],
   referenceImageIndexes?: number[]
@@ -980,6 +1009,32 @@ function normalizeCodexImageGenerationSettings(settings?: AgentImageGenerationSe
   };
 }
 
+function inferCodexAspectRatioFromReferenceSize(
+  size?: CodexReferenceImageSize
+): (typeof CODEX_IMAGE_FIXED_RATIOS)[number] | undefined {
+  const width = readPositiveCodexImageSize(size?.width);
+  const height = readPositiveCodexImageSize(size?.height);
+  if (!width || !height) return undefined;
+
+  const referenceRatio = width / height;
+  return CODEX_IMAGE_RATIO_CANDIDATES.reduce(
+    (best, candidate) => {
+      const score = Math.abs(Math.log(referenceRatio / candidate.value));
+      return score < best.score ? { ratio: candidate.ratio, score } : best;
+    },
+    { ratio: "1:1" as (typeof CODEX_IMAGE_FIXED_RATIOS)[number], score: Number.POSITIVE_INFINITY }
+  ).ratio;
+}
+
+function resolveCodexEffectiveAspectRatio(
+  normalized: ReturnType<typeof normalizeCodexImageGenerationSettings>,
+  referenceImageSize?: CodexReferenceImageSize
+): (typeof CODEX_IMAGE_FIXED_RATIOS)[number] {
+  return normalized.aspectRatio === "auto"
+    ? inferCodexAspectRatioFromReferenceSize(referenceImageSize) ?? "1:1"
+    : normalized.aspectRatio;
+}
+
 function codexApiImageToolUseId(placeholderId: string) {
   return `codex_api_image_${placeholderId}`;
 }
@@ -1032,10 +1087,12 @@ function codexOrientationGuard(aspectRatio: string) {
   return "";
 }
 
-function codexPlaceholderSizeForSettings(settings?: AgentImageGenerationSettings) {
+function codexPlaceholderSizeForSettings(settings?: AgentImageGenerationSettings, referenceImageSize?: CodexReferenceImageSize) {
   const normalized = normalizeCodexImageGenerationSettings(settings);
-  if (!normalized.targetSize) return { w: 320, h: 320 };
-  const [width, height] = normalized.targetSize.split("x").map((part) => Number.parseFloat(part));
+  const effectiveAspectRatio = resolveCodexEffectiveAspectRatio(normalized, referenceImageSize);
+  const targetSize = CODEX_TARGET_SIZE_BY_RESOLUTION_AND_RATIO[normalized.resolution][effectiveAspectRatio];
+  if (!targetSize) return { w: 320, h: 320 };
+  const [width, height] = targetSize.split("x").map((part) => Number.parseFloat(part));
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return { w: 320, h: 320 };
   const maxSide = 360;
   const minSide = 120;
@@ -1048,12 +1105,19 @@ function codexPlaceholderSizeForSettings(settings?: AgentImageGenerationSettings
 function buildCodexImageSettingsInstruction(
   settings?: AgentImageGenerationSettings,
   imageExecutionMode: "codex" | "api" = "codex",
-  imageDeliveryMode: CodexImageDeliveryMode = "final-marker"
+  imageDeliveryMode: CodexImageDeliveryMode = "final-marker",
+  referenceImageSize?: CodexReferenceImageSize
 ) {
   const normalized = normalizeCodexImageGenerationSettings(settings);
-  const orientationGuard = codexOrientationGuard(normalized.aspectRatio);
-  const targetSizeDescription = normalized.targetSize
-    ? `${normalized.resolution.toUpperCase()} (${normalized.targetSize})`
+  const effectiveAspectRatio = resolveCodexEffectiveAspectRatio(normalized, referenceImageSize);
+  const effectiveTargetSize = CODEX_TARGET_SIZE_BY_RESOLUTION_AND_RATIO[normalized.resolution][effectiveAspectRatio];
+  const aspectRatioDescription =
+    normalized.aspectRatio === "auto"
+      ? `${describeCodexAspectRatio(effectiveAspectRatio)} resolved from Auto${referenceImageSize ? " using the first selected reference image" : " with no selected reference image"}`
+      : describeCodexAspectRatio(effectiveAspectRatio);
+  const orientationGuard = codexOrientationGuard(effectiveAspectRatio);
+  const targetSizeDescription = effectiveTargetSize
+    ? `${normalized.resolution.toUpperCase()} (${effectiveTargetSize})`
     : normalized.resolution.toUpperCase();
   const finalDeliveryTier = normalized.resolution.toUpperCase();
   if (imageExecutionMode === "api") {
@@ -1062,7 +1126,7 @@ function buildCodexImageSettingsInstruction(
       "Use normal Codex judgment; API image mode only changes the image execution backend.",
       "Do not call the image-generation tool in this mode.",
       "Do not inspect repository files, run shell commands, check dimensions, upscale locally, or use MINFLOW_FINAL_IMAGE just to prepare the image request.",
-      `- Preferred aspect ratio: ${normalized.aspectRatio === "auto" ? "auto" : describeCodexAspectRatio(normalized.aspectRatio)}.`,
+      `- Preferred aspect ratio: ${aspectRatioDescription}.`,
       `- Preferred output tier: ${finalDeliveryTier}.`,
       `- Preferred output count: ${normalized.count} image${normalized.count === 1 ? "" : "s"}.`,
       "If the request needs image creation or editing, emit exactly one MINFLOW_API_IMAGE_REQUEST marker with a compact JSON object and nothing else inside the marker.",
@@ -1079,7 +1143,7 @@ function buildCodexImageSettingsInstruction(
     const lines = [
       "Minflow image output preferences:",
       "Only apply these preferences if you independently decide this turn needs image generation or image editing. Ignore them for normal chat, image analysis, or prompt-writing requests.",
-      ...(normalized.aspectRatio === "auto" ? [] : [`- Preferred aspect ratio: ${describeCodexAspectRatio(normalized.aspectRatio)}.`]),
+      `- Preferred aspect ratio: ${aspectRatioDescription}.`,
       `- Preferred output tier: ${finalDeliveryTier}.`,
       `- Preferred output count: ${normalized.count} image${normalized.count === 1 ? "" : "s"}.`,
       "Use the normal Codex image-generation path for this 1K turn. Do not check dimensions, run local upscaling, or use MINFLOW_FINAL_IMAGE. Minflow will import the imageGeneration result directly.",
@@ -1090,7 +1154,7 @@ function buildCodexImageSettingsInstruction(
     return lines.join("\n");
   }
 
-  const finalTargetLine = normalized.targetSize
+  const finalTargetLine = effectiveTargetSize
     ? `- Exact final target size: ${targetSizeDescription}.`
     : `- Final target size: ${finalDeliveryTier} tier, preserving the generated image's natural aspect ratio.`;
   const workflowLines = [
@@ -1106,7 +1170,7 @@ function buildCodexImageSettingsInstruction(
   const lines = [
     "Minflow image output preferences:",
     "Only apply these preferences if you independently decide this turn needs image generation or image editing. Ignore them for normal chat, image analysis, or prompt-writing requests.",
-    ...(normalized.aspectRatio === "auto" ? [] : [`- Preferred aspect ratio: ${describeCodexAspectRatio(normalized.aspectRatio)}.`]),
+    `- Preferred aspect ratio: ${aspectRatioDescription}.`,
     "Final image delivery workflow:",
     ...workflowLines,
     "- Save the final finished image under the working directory, preferably in outputs/.",
@@ -1139,10 +1203,13 @@ function buildCodexRequestText(input: {
     return input.text;
   }
 
+  const referenceImageIndexes = getCodexNumberedImageReferenceIndexes(normalizeCodexIntentText(input.text));
+  const referenceImageSize = getCodexSelectedImageReferenceSize(input.attachments, referenceImageIndexes);
   return `${input.text}\n\nAdditional Minflow context:\n${buildCodexImageSettingsInstruction(
     input.imageGenerationSettings,
     input.imageExecutionMode ?? "codex",
-    input.imageDeliveryMode ?? "final-marker"
+    input.imageDeliveryMode ?? "final-marker",
+    referenceImageSize
   )}`;
 }
 
@@ -2372,8 +2439,9 @@ export function useCodexSidecarAgent({
     if (diagnosticTraceId && cancelledTurnTraceIdsRef.current.has(diagnosticTraceId)) {
       return false;
     }
-    const placeholderSize = codexPlaceholderSizeForSettings(input.imageGenerationSettings);
     const selectedImageAttachments = getCodexSelectedImageAttachments(input.attachments, input.request.referenceImageIndexes);
+    const referenceImageSize = selectedImageAttachments.map(readCodexImageAttachmentSize).find(Boolean);
+    const placeholderSize = codexPlaceholderSizeForSettings(input.imageGenerationSettings, referenceImageSize);
     const referenceNodeIds = getCodexImageReferenceNodeIds(input.attachments, input.request.referenceImageIndexes);
     const apiImageToolDetail = formatCodexApiImageToolDetail(
       input.imageGenerationSettings,
@@ -3327,7 +3395,9 @@ export function useCodexSidecarAgent({
         );
       });
       if (anticipatedImagePlaceholderId) {
-        const placeholderSize = codexPlaceholderSizeForSettings(options?.imageGenerationSettings);
+        const anticipatedReferenceImageIndexes = getCodexNumberedImageReferenceIndexes(normalizeCodexIntentText(rawRequestText));
+        const anticipatedReferenceImageSize = getCodexSelectedImageReferenceSize(options?.attachments, anticipatedReferenceImageIndexes);
+        const placeholderSize = codexPlaceholderSizeForSettings(options?.imageGenerationSettings, anticipatedReferenceImageSize);
         const event: CodexSidecarGenerationStartedEvent = {
           kind: "generationStarted",
           placeholderId: anticipatedImagePlaceholderId,

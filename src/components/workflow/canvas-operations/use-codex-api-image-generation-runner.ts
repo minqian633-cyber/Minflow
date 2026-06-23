@@ -73,6 +73,20 @@ function readCodexReferenceImageSize(
   return width && height ? { width, height } : undefined;
 }
 
+async function readCodexReferenceImageSizeFromUrl(imageUrl: string | undefined) {
+  if (!imageUrl) return undefined;
+  const dimensions: { width?: number; height?: number } = await readImageDimensions(imageUrl).catch(() => ({}));
+  const width =
+    typeof dimensions.width === "number" && Number.isFinite(dimensions.width) && dimensions.width > 0
+      ? dimensions.width
+      : undefined;
+  const height =
+    typeof dimensions.height === "number" && Number.isFinite(dimensions.height) && dimensions.height > 0
+      ? dimensions.height
+      : undefined;
+  return width && height ? { width, height } : undefined;
+}
+
 function getCodexApiImageMultiplier(count: number | undefined, fallback: string) {
   if (typeof count !== "number" || !Number.isFinite(count)) return fallback;
   const normalizedCount = Math.min(8, Math.max(1, Math.floor(count)));
@@ -149,7 +163,9 @@ export function useCodexApiImageGenerationRunner({
         const referenceImageUrls = (
           await Promise.all(selectedAttachments.map((attachment) => getCodexApiAttachmentImageUrl(attachment, trackAssetObjectUrl)))
         ).filter((url): url is string => Boolean(url));
-        const referenceImageSize = selectedAttachments.map(readCodexReferenceImageSize).find(Boolean);
+        const referenceImageSize =
+          selectedAttachments.map(readCodexReferenceImageSize).find(Boolean) ??
+          (await readCodexReferenceImageSizeFromUrl(referenceImageUrls[0]));
 
         const beforeRequest = getCurrentCanvasSnapshot();
         request.throwIfCancelled?.();
@@ -195,6 +211,7 @@ export function useCodexApiImageGenerationRunner({
           referenceImages: referenceImageUrls.length,
           count: requestParams.count,
           ratio: requestParams.ratio,
+          referenceImageSize: referenceImageSize ? `${referenceImageSize.width}x${referenceImageSize.height}` : null,
           resolution: requestParams.resolution,
           model: requestModel,
           providerId,
