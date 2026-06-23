@@ -2467,8 +2467,8 @@ export function useCodexSidecarAgent({
       activeDiagnosticTraceIdRef.current = null;
       activeDiagnosticStartedAtRef.current = 0;
       setIsSending(false);
-      setStatus("error");
-      setError("API 出图入口还没有准备好。");
+      setStatus("ready");
+      setError(null);
       return true;
     }
 
@@ -2619,8 +2619,8 @@ export function useCodexSidecarAgent({
         activeDiagnosticStartedAtRef.current = 0;
         turnSubmittedRef.current = false;
         setIsSending(false);
-        setStatus(cancelled ? "stopped" : "error");
-        setError(cancelled ? null : message);
+        setStatus(cancelled ? "stopped" : "ready");
+        setError(null);
         console.info("[codex-api-image] ended", {
           runId,
           status: cancelled ? "cancelled" : "failed",
