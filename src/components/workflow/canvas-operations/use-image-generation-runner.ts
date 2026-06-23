@@ -258,6 +258,7 @@ export function useImageGenerationRunner({
       try {
         const { requestParams } = buildImageGenerationCommandRequestParams({
           imageParams,
+          referenceImageSize: generationContext.referencedImages[0],
           model: imageParams.providerId ? imageParams.model : getImageModelId(imageParams.model),
           providerId: imageParams.providerId,
           modelConfigId: imageParams.providerId ? undefined : getImageModelConfigId(imageParams.model),

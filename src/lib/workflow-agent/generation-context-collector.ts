@@ -17,6 +17,8 @@ type ReferencedImage = {
   nodeId: string;
   imageUrl?: string;
   artifactId?: string;
+  width?: number;
+  height?: number;
   source: string;
   depth: number;
 };
@@ -57,6 +59,8 @@ type CollectGenerationContextInput = {
 type ResolvedUsableImage = {
   imageUrl?: string;
   artifactId?: string;
+  width?: number;
+  height?: number;
   source: "history" | "artifact" | "output" | "node" | "param_url" | "param_artifact" | "reference";
 };
 
@@ -159,6 +163,8 @@ function resolveUsableImage(node: WorkflowCanvasNode): ResolvedUsableImage | und
         source: "param_artifact",
         imageUrl: artifact.url,
         artifactId: artifact.id,
+        width: artifact.width ?? params.sourceImageWidth,
+        height: artifact.height ?? params.sourceImageHeight,
       };
     }
   }
@@ -168,6 +174,8 @@ function resolveUsableImage(node: WorkflowCanvasNode): ResolvedUsableImage | und
       source: "param_url",
       imageUrl: params.sourceImageUrl,
       artifactId: params.sourceImageArtifactId || undefined,
+      width: params.sourceImageWidth,
+      height: params.sourceImageHeight,
     };
   }
 
@@ -180,6 +188,8 @@ function resolveUsableImage(node: WorkflowCanvasNode): ResolvedUsableImage | und
         source: "history",
         imageUrl: artifact.url,
         artifactId: artifact.id,
+        width: artifact.width ?? params.sourceImageWidth,
+        height: artifact.height ?? params.sourceImageHeight,
       };
     }
   }
@@ -190,6 +200,8 @@ function resolveUsableImage(node: WorkflowCanvasNode): ResolvedUsableImage | und
       source: "artifact",
       imageUrl: artifact.url,
       artifactId: artifact.id,
+      width: artifact.width ?? params.sourceImageWidth,
+      height: artifact.height ?? params.sourceImageHeight,
     };
   }
 
@@ -202,6 +214,8 @@ function resolveUsableImage(node: WorkflowCanvasNode): ResolvedUsableImage | und
         source: "output",
         imageUrl: artifact.url,
         artifactId: artifact.id,
+        width: artifact.width ?? params.sourceImageWidth,
+        height: artifact.height ?? params.sourceImageHeight,
       };
     }
   }
@@ -212,6 +226,8 @@ function resolveUsableImage(node: WorkflowCanvasNode): ResolvedUsableImage | und
       source: "node",
       imageUrl: nodeImageUrl,
       artifactId: params.sourceImageArtifactId || undefined,
+      width: params.sourceImageWidth,
+      height: params.sourceImageHeight,
     };
   }
 
@@ -469,6 +485,8 @@ export function collectGenerationContext(input: CollectGenerationContextInput): 
       nodeId,
       imageUrl: usableImage.imageUrl,
       artifactId: usableImage.artifactId,
+      width: usableImage.width,
+      height: usableImage.height,
       source: usableImage.source,
       depth,
     };

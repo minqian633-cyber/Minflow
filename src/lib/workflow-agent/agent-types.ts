@@ -17,6 +17,8 @@ export type AgentMessageAttachment = {
   mediaRef?: string;
   artifactId?: string;
   nodeId?: string;
+  width?: number;
+  height?: number;
   status?: "generating" | "completed" | "failed";
   referenceStatus?: "ready" | "unreadable";
   referenceError?: string;

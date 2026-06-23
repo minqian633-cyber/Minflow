@@ -65,6 +65,14 @@ function getCodexApiImageAspectRatio(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : "1:1";
 }
 
+function readCodexReferenceImageSize(
+  attachment: NonNullable<CodexApiImageGenerationRequest["attachments"]>[number]
+) {
+  const width = typeof attachment.width === "number" && Number.isFinite(attachment.width) && attachment.width > 0 ? attachment.width : undefined;
+  const height = typeof attachment.height === "number" && Number.isFinite(attachment.height) && attachment.height > 0 ? attachment.height : undefined;
+  return width && height ? { width, height } : undefined;
+}
+
 function getCodexApiImageMultiplier(count: number | undefined, fallback: string) {
   if (typeof count !== "number" || !Number.isFinite(count)) return fallback;
   const normalizedCount = Math.min(8, Math.max(1, Math.floor(count)));
@@ -141,6 +149,7 @@ export function useCodexApiImageGenerationRunner({
         const referenceImageUrls = (
           await Promise.all(selectedAttachments.map((attachment) => getCodexApiAttachmentImageUrl(attachment, trackAssetObjectUrl)))
         ).filter((url): url is string => Boolean(url));
+        const referenceImageSize = selectedAttachments.map(readCodexReferenceImageSize).find(Boolean);
 
         const beforeRequest = getCurrentCanvasSnapshot();
         request.throwIfCancelled?.();
@@ -161,6 +170,7 @@ export function useCodexApiImageGenerationRunner({
         };
         const { requestParams } = buildImageGenerationCommandRequestParams({
           imageParams,
+          referenceImageSize,
           model: requestModel,
           providerId,
           modelConfigId: requestModelConfigId,

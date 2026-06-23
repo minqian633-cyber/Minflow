@@ -48,17 +48,21 @@ function getAgentImageReferenceMediaRef(node: WorkflowCanvasNode, artifactId?: s
 function buildAgentImageReference(node: WorkflowCanvasNode): AgentComposerImageReference | null {
   if (node.data.kind !== "image") return null;
   const usableImage = resolveAgentUsableImage(node);
+  const params = (node.data.params ?? {}) as Partial<WorkflowImageParams>;
   const artifactId =
     usableImage?.artifactId ||
-    ((node.data.params ?? {}) as Partial<WorkflowImageParams>).sourceImageArtifactId ||
+    params.sourceImageArtifactId ||
     (node.data.artifacts ?? []).find((artifact) => artifact.kind === "image")?.id ||
     (node.data.outputs ?? []).find((output) => output.kind === "image" && output.artifactIds.length > 0)?.artifactIds[0];
+  const matchingArtifact = artifactId ? (node.data.artifacts ?? []).find((artifact) => artifact.id === artifactId) : undefined;
   return {
     nodeId: node.id,
     title: node.data.title || "Image",
     imageUrl: usableImage?.imageUrl,
     mediaRef: getAgentImageReferenceMediaRef(node, artifactId),
     artifactId,
+    width: params.sourceImageWidth || matchingArtifact?.width,
+    height: params.sourceImageHeight || matchingArtifact?.height,
   };
 }
 
@@ -221,6 +225,8 @@ export function useCanvasAgentImageReferences({
           imageUrl,
           mediaRef,
           artifactId,
+          width: stableSource?.sourceImageWidth || latestParams.sourceImageWidth || usableImage?.width || attachment.width,
+          height: stableSource?.sourceImageHeight || latestParams.sourceImageHeight || usableImage?.height || attachment.height,
           referenceStatus: hasReadableReference ? "ready" : "unreadable",
           ...(hasReadableReference
             ? {}

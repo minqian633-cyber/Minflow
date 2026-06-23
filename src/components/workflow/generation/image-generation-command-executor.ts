@@ -213,8 +213,14 @@ export type ImageGenerationCommandRequestParams = Pick<
   "ratio" | "resolution" | "quality" | "count" | "model" | "providerId" | "modelConfigId"
 >;
 
+export type ImageGenerationReferenceImageSize = {
+  width?: number;
+  height?: number;
+};
+
 export type ImageGenerationCommandRequestParamsInput = {
   imageParams: Pick<WorkflowImageParams, "aspectRatio" | "resolution" | "quality" | "multiplier">;
+  referenceImageSize?: ImageGenerationReferenceImageSize;
   model: string;
   providerId?: string;
   modelConfigId?: string;
@@ -862,10 +868,44 @@ function getImageGenerationCommandDiagnosticUrlType(url: string): "data_url" | "
   return "http_url";
 }
 
+const imageGenerationRequestRatioCandidates = [
+  ["1:1", 1],
+  ["3:4", 3 / 4],
+  ["4:3", 4 / 3],
+  ["2:3", 2 / 3],
+  ["3:2", 3 / 2],
+  ["4:5", 4 / 5],
+  ["5:4", 5 / 4],
+  ["16:9", 16 / 9],
+  ["9:16", 9 / 16],
+  ["21:9", 21 / 9],
+  ["9:21", 9 / 21],
+] as const;
+
+function readPositiveFiniteNumber(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function resolveImageGenerationRatioFromReferenceSize(size: ImageGenerationReferenceImageSize | undefined) {
+  const width = readPositiveFiniteNumber(size?.width);
+  const height = readPositiveFiniteNumber(size?.height);
+  if (!width || !height) return undefined;
+
+  const referenceRatio = width / height;
+  return imageGenerationRequestRatioCandidates.reduce((best, candidate) => {
+    const [, candidateRatio] = candidate;
+    const score = Math.abs(Math.log(referenceRatio / candidateRatio));
+    return score < best.score ? { ratio: candidate[0], score } : best;
+  }, { ratio: "1:1", score: Number.POSITIVE_INFINITY }).ratio;
+}
+
 function getImageGenerationCommandRatioForRequest(
-  imageParams: Pick<WorkflowImageParams, "aspectRatio">
+  imageParams: Pick<WorkflowImageParams, "aspectRatio">,
+  referenceImageSize?: ImageGenerationReferenceImageSize
 ): string {
-  return imageParams.aspectRatio.includes(":") ? imageParams.aspectRatio : "1:1";
+  return imageParams.aspectRatio.includes(":")
+    ? imageParams.aspectRatio
+    : resolveImageGenerationRatioFromReferenceSize(referenceImageSize) ?? "1:1";
 }
 
 function getImageGenerationCommandCountForRequest(multiplier: WorkflowImageParams["multiplier"]): number {
@@ -879,7 +919,7 @@ export function buildImageGenerationCommandRequestParams(
   input: ImageGenerationCommandRequestParamsInput
 ): ImageGenerationCommandRequestParamsResult {
   const requestParams: ImageGenerationCommandRequestParams = {
-    ratio: getImageGenerationCommandRatioForRequest(input.imageParams),
+    ratio: getImageGenerationCommandRatioForRequest(input.imageParams, input.referenceImageSize),
     resolution: input.imageParams.resolution,
     quality: input.imageParams.quality,
     count: getImageGenerationCommandCountForRequest(input.imageParams.multiplier),

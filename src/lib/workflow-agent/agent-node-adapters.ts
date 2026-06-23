@@ -23,6 +23,8 @@ export type AgentUsableImage = {
   source: "history" | "artifact" | "output" | "node" | "param_url" | "param_artifact";
   imageUrl?: string;
   artifactId?: string;
+  width?: number;
+  height?: number;
 };
 
 export type AgentNodeDescriptor = {
@@ -137,6 +139,8 @@ export function resolveAgentUsableImage(node: WorkflowCanvasNode): AgentUsableIm
         source: "param_artifact",
         imageUrl: artifact.url,
         artifactId: artifact.id,
+        width: artifact.width ?? params.sourceImageWidth,
+        height: artifact.height ?? params.sourceImageHeight,
       };
     }
   }
@@ -146,6 +150,8 @@ export function resolveAgentUsableImage(node: WorkflowCanvasNode): AgentUsableIm
       source: "param_url",
       imageUrl: params.sourceImageUrl,
       artifactId: params.sourceImageArtifactId || undefined,
+      width: params.sourceImageWidth,
+      height: params.sourceImageHeight,
     };
   }
 
@@ -158,6 +164,8 @@ export function resolveAgentUsableImage(node: WorkflowCanvasNode): AgentUsableIm
         source: "history",
         imageUrl: artifact.url,
         artifactId: artifact.id,
+        width: artifact.width ?? params.sourceImageWidth,
+        height: artifact.height ?? params.sourceImageHeight,
       };
     }
   }
@@ -168,6 +176,8 @@ export function resolveAgentUsableImage(node: WorkflowCanvasNode): AgentUsableIm
       source: "artifact",
       imageUrl: artifact.url,
       artifactId: artifact.id,
+      width: artifact.width ?? params.sourceImageWidth,
+      height: artifact.height ?? params.sourceImageHeight,
     };
   }
 
@@ -180,6 +190,8 @@ export function resolveAgentUsableImage(node: WorkflowCanvasNode): AgentUsableIm
         source: "output",
         imageUrl: artifact.url,
         artifactId: artifact.id,
+        width: artifact.width ?? params.sourceImageWidth,
+        height: artifact.height ?? params.sourceImageHeight,
       };
     }
   }
@@ -190,6 +202,8 @@ export function resolveAgentUsableImage(node: WorkflowCanvasNode): AgentUsableIm
       source: "node",
       imageUrl: nodeImageUrl,
       artifactId: params.sourceImageArtifactId || undefined,
+      width: params.sourceImageWidth,
+      height: params.sourceImageHeight,
     };
   }
 

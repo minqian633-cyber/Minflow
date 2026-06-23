@@ -60,6 +60,8 @@ export type AgentComposerImageReference = {
   imageUrl?: string;
   mediaRef?: string;
   artifactId?: string;
+  width?: number;
+  height?: number;
 };
 
 type ComposerSkill = {
@@ -359,6 +361,8 @@ export default function AgentComposer({
         imageUrl: reference.imageUrl,
         mediaRef: reference.mediaRef,
         artifactId: reference.artifactId,
+        width: reference.width,
+        height: reference.height,
       })),
     ];
     setDraft("");
