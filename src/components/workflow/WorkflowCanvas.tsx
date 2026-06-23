@@ -285,6 +285,7 @@ function WorkflowCanvasInner({ projectId, navigation }: WorkflowCanvasProps) {
     clearAgentImageReferences,
     clearAgentImageReferencePanel,
     removeAgentImageReference,
+    addAgentImageReferenceFromAttachment,
   } = useCanvasAgentImageReferences({
     nodes,
     selectedNodeId,
@@ -1310,6 +1311,7 @@ function WorkflowCanvasInner({ projectId, navigation }: WorkflowCanvasProps) {
       onCodexImageGenerated: insertCodexGeneratedImageToCanvas,
       onCodexApiImageRequest: runCodexApiImageGeneration,
       onImageAttachmentClick: focusAgentImageAttachmentOnCanvas,
+      onImageAttachmentReferenceClick: addAgentImageReferenceFromAttachment,
       onEditWithImageReferences: pinAgentImageReferences,
       onClearImageReferences: clearAgentImageReferences,
       onRemoveImageReference: removeAgentImageReference,
@@ -1318,6 +1320,7 @@ function WorkflowCanvasInner({ projectId, navigation }: WorkflowCanvasProps) {
     [
       agent,
       agentImageReferences,
+      addAgentImageReferenceFromAttachment,
       clearAgentImageReferences,
       createCodexGeneratingImagePlaceholder,
       focusAgentImageAttachmentOnCanvas,
@@ -1346,6 +1349,7 @@ function WorkflowCanvasInner({ projectId, navigation }: WorkflowCanvasProps) {
       onCodexImageGenerated: insertCodexGeneratedImageToCanvas,
       onCodexApiImageRequest: runCodexApiImageGeneration,
       onImageAttachmentClick: focusAgentImageAttachmentOnCanvas,
+      onImageAttachmentReferenceClick: addAgentImageReferenceFromAttachment,
       onEditWithImageReferences: pinAgentImageReferences,
       onClearImageReferences: clearAgentImageReferences,
       onRemoveImageReference: removeAgentImageReference,
@@ -1354,6 +1358,7 @@ function WorkflowCanvasInner({ projectId, navigation }: WorkflowCanvasProps) {
     [
       clearAgentImageReferences,
       agent,
+      addAgentImageReferenceFromAttachment,
       createCodexGeneratingImagePlaceholder,
       focusAgentImageAttachmentOnCanvas,
       handleCodexSubmitImageReferences,

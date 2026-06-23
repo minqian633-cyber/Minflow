@@ -72,6 +72,7 @@ type AssistantPanelProps = {
     | { imageUrl?: string; imageName?: string; nodeId?: string; artifactId?: string }
     | void;
   onImageAttachmentClick?: (attachment: AgentMessageAttachment) => void;
+  onImageAttachmentReferenceClick?: (attachment: AgentMessageAttachment) => void;
 };
 
 const AGENT_PANEL_MIN_WIDTH = 460;
@@ -933,6 +934,7 @@ function AssistantPanel({
   onCodexImageGenerated,
   onCodexApiImageRequest,
   onImageAttachmentClick,
+  onImageAttachmentReferenceClick,
 }: AssistantPanelProps) {
   const [panelWidth, setPanelWidth] = useState(AGENT_PANEL_MIN_WIDTH);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -1271,7 +1273,12 @@ function AssistantPanel({
 
         <div className="min-h-0 flex-1 overflow-hidden">
             <AgentErrorBoundary label="消息流">
-              <AgentMessageList messages={activeMessages} isSending={activeIsSending} onImageAttachmentClick={onImageAttachmentClick} />
+              <AgentMessageList
+                messages={activeMessages}
+                isSending={activeIsSending}
+                onImageAttachmentClick={onImageAttachmentClick}
+                onImageAttachmentReferenceClick={onImageAttachmentReferenceClick}
+              />
             </AgentErrorBoundary>
         </div>
         </div>

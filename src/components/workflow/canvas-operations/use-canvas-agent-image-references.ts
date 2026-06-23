@@ -16,6 +16,7 @@ import {
 } from "../workflow-image-source";
 import { getWorkflowArtifactMediaRef } from "../workflow-data";
 import type { WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
+import { getCodexPlaceholderIdFromNode } from "./use-codex-image-placeholder-actions";
 
 type UseCanvasAgentImageReferencesParams = {
   nodes: WorkflowCanvasNode[];
@@ -59,6 +60,37 @@ function buildAgentImageReference(node: WorkflowCanvasNode): AgentComposerImageR
     mediaRef: getAgentImageReferenceMediaRef(node, artifactId),
     artifactId,
   };
+}
+
+function findAgentImageAttachmentReferenceNode(
+  attachment: AgentMessageAttachment,
+  nodes: WorkflowCanvasNode[]
+) {
+  if (attachment.type !== "image") return null;
+  const imageUrl = attachment.imageUrl?.trim();
+  const artifactId = attachment.artifactId?.trim();
+  const nodeId = attachment.nodeId?.trim() || attachment.id?.trim();
+  const placeholderId = attachment.placeholderId?.trim();
+
+  return nodes.find((node) => {
+    if (node.data.kind !== "image") return false;
+    if (nodeId && node.id === nodeId) return true;
+    if (placeholderId && getCodexPlaceholderIdFromNode(node) === placeholderId) return true;
+
+    const params = node.data.params as WorkflowImageParams;
+    if (artifactId) {
+      if (params.sourceImageArtifactId === artifactId) return true;
+      if ((node.data.artifacts ?? []).some((artifact) => artifact.id === artifactId)) return true;
+      if ((node.data.outputs ?? []).some((output) => output.artifactIds.includes(artifactId))) return true;
+    }
+
+    if (imageUrl) {
+      if (params.sourceImageUrl === imageUrl || node.data.thumbnailUrl === imageUrl) return true;
+      if ((node.data.artifacts ?? []).some((artifact) => artifact.url === imageUrl)) return true;
+    }
+
+    return false;
+  }) ?? null;
 }
 
 export function useCanvasAgentImageReferences({
@@ -261,6 +293,21 @@ export function useCanvasAgentImageReferences({
     setAgentImageReferencePanelActive(false);
   }, []);
 
+  const addAgentImageReferenceFromAttachment = useCallback(
+    (attachment: AgentMessageAttachment) => {
+      const targetNode = findAgentImageAttachmentReferenceNode(attachment, nodesRef.current);
+      if (!targetNode) return;
+
+      setAssistantOpen(true);
+      setAgentImageReferencesPinned(true);
+      setAgentImageReferencePanelActive(false);
+      setAgentImageReferenceNodeIds((current) => {
+        return current.includes(targetNode.id) ? current : [...current, targetNode.id];
+      });
+    },
+    [nodesRef]
+  );
+
   return {
     assistantOpen,
     agentImageReferences,
@@ -275,5 +322,6 @@ export function useCanvasAgentImageReferences({
     clearAgentImageReferences,
     clearAgentImageReferencePanel,
     removeAgentImageReference,
+    addAgentImageReferenceFromAttachment,
   };
 }

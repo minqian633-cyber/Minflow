@@ -19,10 +19,13 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { createWorkflowAssetObjectUrl, getWorkflowAsset } from "../workflow-storage";
 import type { AgentMessage, AgentMessageProcessBlock } from "./agent-types";
 
+type AgentMessageAttachment = NonNullable<AgentMessage["attachments"]>[number];
+
 type AgentMessageListProps = {
   messages: AgentMessage[];
   isSending: boolean;
-  onImageAttachmentClick?: (attachment: NonNullable<AgentMessage["attachments"]>[number]) => void;
+  onImageAttachmentClick?: (attachment: AgentMessageAttachment) => void;
+  onImageAttachmentReferenceClick?: (attachment: AgentMessageAttachment) => void;
 };
 
 type MessageFeedback = "up" | "down";
@@ -98,7 +101,7 @@ function AgentImageAttachmentCards({
   onImageAttachmentClick,
 }: {
   attachments: AgentMessage["attachments"];
-  onImageAttachmentClick?: (attachment: NonNullable<AgentMessage["attachments"]>[number]) => void;
+  onImageAttachmentClick?: (attachment: AgentMessageAttachment) => void;
 }) {
   const imageAttachments = useMemo(
     () => (attachments ?? []).filter((attachment) => attachment.type === "image"),
@@ -225,6 +228,57 @@ function AgentImageAttachmentCards({
         );
       })}
     </div>
+  );
+}
+
+function AgentMessageReferenceChip({
+  attachment,
+  onImageAttachmentReferenceClick,
+}: {
+  attachment: AgentMessageAttachment;
+  onImageAttachmentReferenceClick?: (attachment: AgentMessageAttachment) => void;
+}) {
+  if (attachment.type !== "image") {
+    return (
+      <span className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-1 text-[10px] leading-none text-zinc-300">
+        <Sparkles className="h-3 w-3 shrink-0 text-[#9aff75]" />
+        <span className="max-w-[150px] truncate">{attachment.label}</span>
+      </span>
+    );
+  }
+
+  const chipContent = (
+    <>
+      <span className="h-4 w-4 shrink-0 overflow-hidden rounded border border-black/15 bg-black/10 dark:border-white/10 dark:bg-black/20">
+        {attachment.imageUrl ? (
+          <span className="block h-full w-full bg-cover bg-center" style={{ backgroundImage: `url(${attachment.imageUrl})` }} />
+        ) : (
+          <span className="flex h-full w-full items-center justify-center text-zinc-500 dark:text-zinc-400">
+            <ImageIcon className="h-2.5 w-2.5" />
+          </span>
+        )}
+      </span>
+      <span className="min-w-0 truncate">{attachment.label || "Image"}</span>
+    </>
+  );
+
+  if (!onImageAttachmentReferenceClick) {
+    return (
+      <span className="inline-flex max-w-full items-center gap-1 rounded-md border border-black/15 bg-white px-1.5 py-1 text-[10px] leading-none text-zinc-700 shadow-sm dark:border-white/12 dark:bg-white/[0.05] dark:text-zinc-300">
+        {chipContent}
+      </span>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => onImageAttachmentReferenceClick(attachment)}
+      className="inline-flex max-w-full items-center gap-1 rounded-md border border-black/15 bg-white px-1.5 py-1 text-[10px] leading-none text-zinc-700 shadow-sm transition hover:border-black/30 hover:bg-zinc-50 dark:border-white/12 dark:bg-white/[0.05] dark:text-zinc-300 dark:hover:border-white/25 dark:hover:bg-white/[0.09]"
+      title="再次引用这张图片"
+    >
+      {chipContent}
+    </button>
   );
 }
 
@@ -1155,7 +1209,12 @@ function cleanAssistantDisplayContent(content: string, isCodexProcessMessage: bo
   return cleaned;
 }
 
-function AgentMessageList({ messages, isSending, onImageAttachmentClick }: AgentMessageListProps) {
+function AgentMessageList({
+  messages,
+  isSending,
+  onImageAttachmentClick,
+  onImageAttachmentReferenceClick,
+}: AgentMessageListProps) {
   const endRef = useRef<HTMLDivElement | null>(null);
   const [messageFeedbackById, setMessageFeedbackById] = useState<Record<string, MessageFeedback>>({});
   const [messageActionNotice, setMessageActionNotice] = useState<MessageActionNotice | null>(null);
@@ -1236,21 +1295,11 @@ function AgentMessageList({ messages, isSending, onImageAttachmentClick }: Agent
                     {attachments.length > 0 ? (
                       <div className="mb-1.5 flex flex-wrap justify-end gap-1.5">
                         {attachments.map((attachment) => (
-                          <span
+                          <AgentMessageReferenceChip
                             key={`${attachment.type}_${attachment.id}`}
-                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-white/10 px-1.5 py-0.5 text-xs leading-none text-zinc-200"
-                          >
-                            {attachment.type === "image" ? (
-                              attachment.imageUrl ? (
-                                <span className="h-3.5 w-3.5 shrink-0 overflow-hidden rounded bg-cover bg-center" style={{ backgroundImage: `url(${attachment.imageUrl})` }} />
-                              ) : (
-                                <ImageIcon className="h-3 w-3 shrink-0" />
-                              )
-                            ) : (
-                              <Sparkles className="h-3 w-3 shrink-0 text-[#9aff75]" />
-                            )}
-                            <span className="max-w-[150px] truncate">{attachment.label}</span>
-                          </span>
+                            attachment={attachment}
+                            onImageAttachmentReferenceClick={onImageAttachmentReferenceClick}
+                          />
                         ))}
                       </div>
                     ) : null}
@@ -1360,5 +1409,6 @@ function AgentMessageList({ messages, isSending, onImageAttachmentClick }: Agent
 export default memo(AgentMessageList, (previous, next) =>
   previous.messages === next.messages &&
   previous.isSending === next.isSending &&
-  previous.onImageAttachmentClick === next.onImageAttachmentClick
+  previous.onImageAttachmentClick === next.onImageAttachmentClick &&
+  previous.onImageAttachmentReferenceClick === next.onImageAttachmentReferenceClick
 );
