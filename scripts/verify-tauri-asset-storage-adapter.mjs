@@ -43,11 +43,24 @@ assert(
 
 assertIncludes(canvasImageInputSource, "canUseDesktopAssetStorage", "canvas image input desktop runtime guard");
 assertIncludes(canvasImageInputSource, "storeDesktopWorkflowImageSource", "canvas image input desktop store call");
+assertIncludes(canvasImageInputSource, "prepareDesktopWorkflowImageSourceBlob", "canvas image input desktop large image preparation");
+assertIncludes(canvasImageInputSource, "DESKTOP_IMAGE_SOURCE_COMPRESSION_TRIGGER_BYTES", "desktop large image compression trigger");
+assertIncludes(canvasImageInputSource, "DESKTOP_IMAGE_SOURCE_TARGET_BYTES", "desktop large image compression target");
+assertIncludes(canvasImageInputSource, "createImageBitmap", "desktop large image compression should decode in the browser before Tauri IPC");
+assertIncludes(canvasImageInputSource, "canvas.toBlob", "desktop large image compression should use canvas encoding before storage");
 assertIncludes(canvasImageInputSource, "fetch(\"/api/workflow/stable-image-source\"", "web stable image source API fallback");
 assert(
   canvasImageInputSource.indexOf("if (canUseDesktopAssetStorage())") <
     canvasImageInputSource.indexOf("fetch(\"/api/workflow/stable-image-source\""),
   "Desktop image source branch must run before the web API fallback."
+);
+const desktopImageInputBranchStart = canvasImageInputSource.indexOf("if (canUseDesktopAssetStorage())");
+const desktopImageInputBranchEnd = canvasImageInputSource.indexOf("fetch(\"/api/workflow/stable-image-source\"", desktopImageInputBranchStart);
+const desktopImageInputBranch = canvasImageInputSource.slice(desktopImageInputBranchStart, desktopImageInputBranchEnd);
+assert(
+  desktopImageInputBranch.indexOf("prepareDesktopWorkflowImageSourceBlob") <
+    desktopImageInputBranch.indexOf("storeDesktopWorkflowImageSource"),
+  "Desktop image source should be prepared before calling Tauri storage."
 );
 
 assertIncludes(desktopAssetStorageSource, "import(\"@tauri-apps/api/core\")", "desktop asset storage dynamic Tauri import");
