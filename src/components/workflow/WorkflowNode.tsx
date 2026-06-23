@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import type { NodeProps } from "@xyflow/react";
-import { Handle, Position, useReactFlow } from "@xyflow/react";
+import { Handle, Position, useReactFlow, useViewport } from "@xyflow/react";
 import { Brush, ChevronDown, ChevronRight, Crop, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, Plus, Scissors, Sparkles } from "lucide-react";
 import ImageCropOverlay from "./crop/ImageCropOverlay";
 import ImageExpandOverlay from "./expand/ImageExpandOverlay";
@@ -32,6 +32,9 @@ const RUNNING_PROGRESS_INITIAL_PERCENT = 8;
 const RUNNING_PROGRESS_MAX_PERCENT = 94;
 const RUNNING_PROGRESS_EASING_MS = 5200;
 const RUNNING_PROGRESS_TICK_MS = 300;
+const IMAGE_NODE_TOOLBAR_BASE_SCALE = 1.1;
+const IMAGE_NODE_TOOLBAR_MIN_SCALE = 0.55;
+const IMAGE_NODE_TOOLBAR_MAX_SCALE = 3.5;
 
 const imageToolbarActions: Array<{
   key: string;
@@ -183,6 +186,11 @@ function getRunningProgressPercent(startedAtMs: number, nowMs: number) {
   return Math.min(RUNNING_PROGRESS_MAX_PERCENT, Math.max(6, Math.round(easedProgress)));
 }
 
+function getImageNodeToolbarScale(zoom: number) {
+  const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  return Math.min(IMAGE_NODE_TOOLBAR_MAX_SCALE, Math.max(IMAGE_NODE_TOOLBAR_MIN_SCALE, IMAGE_NODE_TOOLBAR_BASE_SCALE / safeZoom));
+}
+
 function getLatestImageBatchArtifacts(data: WorkflowCanvasNode["data"]) {
   const imageArtifacts = (data.artifacts ?? []).filter(
     (artifact): artifact is WorkflowArtifact & { url: string } => artifact.kind === "image" && typeof artifact.url === "string" && artifact.url.trim().length > 0
@@ -220,8 +228,10 @@ function ImageToolbar({
   onPreview: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
   const { startRedraw, startExpand, startCrop } = useWorkflowRedrawContext();
+  const viewport = useViewport();
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const [selectedRedrawOption, setSelectedRedrawOption] = useState(redrawMenuOptions[0].label);
+  const toolbarScale = getImageNodeToolbarScale(viewport.zoom);
   const toolActions: Array<{
     label: string;
     icon: React.ComponentType<{ className?: string }>;
@@ -234,7 +244,13 @@ function ImageToolbar({
   ];
 
   return (
-    <div className="mf-node-toolbar nodrag nopan absolute bottom-full left-1/2 z-30 mb-3 flex w-max max-w-[760px] origin-bottom -translate-x-1/2 scale-[1.1] items-center gap-1 rounded-xl border border-white/12 bg-[#202123]/96 px-3 py-2 text-[13px] font-normal text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl">
+    <div
+      className="mf-node-toolbar nodrag nopan absolute bottom-full left-1/2 z-30 mb-3 flex w-max max-w-[760px] origin-bottom items-center gap-1 rounded-xl border border-white/12 bg-[#202123]/96 px-3 py-2 text-[13px] font-normal text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl"
+      style={{
+        transform: `translateX(-50%) scale(${toolbarScale})`,
+        transformOrigin: "center bottom",
+      }}
+    >
       {imageToolbarActions.map((action) => {
         const isRedrawAction = action.key === "redraw";
         const selectedRedrawMenuOption = redrawMenuOptions.find((option) => option.label === selectedRedrawOption) ?? redrawMenuOptions[0];
@@ -342,8 +358,17 @@ function DownloadOnlyToolbar({
 }: {
   onDownload: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
+  const viewport = useViewport();
+  const toolbarScale = getImageNodeToolbarScale(viewport.zoom);
+
   return (
-    <div className="mf-node-toolbar nodrag nopan absolute bottom-full left-1/2 z-30 mb-3 flex h-10 w-10 -translate-x-1/2 items-center justify-center rounded-xl border border-white/12 bg-[#202123]/96 text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl">
+    <div
+      className="mf-node-toolbar nodrag nopan absolute bottom-full left-1/2 z-30 mb-3 flex h-10 w-10 origin-bottom items-center justify-center rounded-xl border border-white/12 bg-[#202123]/96 text-zinc-100 shadow-[0_18px_60px_rgba(0,0,0,0.42)] backdrop-blur-xl"
+      style={{
+        transform: `translateX(-50%) scale(${toolbarScale})`,
+        transformOrigin: "center bottom",
+      }}
+    >
       <button
         type="button"
         title="下载"
