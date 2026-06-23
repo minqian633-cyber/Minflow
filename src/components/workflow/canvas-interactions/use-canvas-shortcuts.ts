@@ -72,8 +72,8 @@ export function useCanvasShortcuts({
         return;
       }
 
-      const isImageFocusShortcut =
-        event.key.toLowerCase() === "z" && !event.ctrlKey && !event.metaKey && !event.altKey;
+      const key = typeof event.key === "string" ? event.key.toLowerCase() : "";
+      const isImageFocusShortcut = key === "z" && !event.ctrlKey && !event.metaKey && !event.altKey;
       if (isImageFocusShortcut) {
         if (isCanvasEditableEventTarget(event.target)) return;
         const selection = selectionRef.current;
