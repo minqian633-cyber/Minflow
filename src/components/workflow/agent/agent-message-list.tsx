@@ -54,6 +54,7 @@ type ProcessDisplayRow =
       detail?: string | null;
       result?: string | null;
       steps?: Array<{ step: string; status: string }>;
+      defaultExpanded?: boolean;
     }
   | {
       id: string;
@@ -65,6 +66,7 @@ type ProcessDisplayRow =
     };
 
 const PHRASE_ROTATE_MS = 12_000;
+const CODEX_FINAL_IMAGE_PROMPT_PROCESS_PREFIX = "MINFLOW_PROCESS_FINAL_IMAGE_PROMPT:";
 const GENERAL_STREAMING_PHRASES = [
   "正在思考…",
   "正在整理回复…",
@@ -171,16 +173,16 @@ function AgentImageAttachmentCards({
               key={`image_card_${attachment.id}`}
               onClick={() => onImageAttachmentClick?.(attachment)}
               disabled={!canFocus}
-              className={`group mt-1 rounded-xl text-left transition disabled:cursor-default ${carousel ? "block w-[156px] shrink-0" : "inline-block w-fit max-w-[180px]"}`}
+              className="group mt-1 inline-block w-fit max-w-[180px] shrink-0 rounded-xl text-left transition disabled:cursor-default"
               title={canFocus ? "在画布中定位图片" : undefined}
             >
-              <span className={`inline-flex items-center justify-center overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100 shadow-sm transition group-enabled:hover:border-zinc-300 dark:border-white/10 dark:bg-zinc-900 dark:group-enabled:hover:border-white/20 ${carousel ? "h-[128px] w-[156px]" : "max-w-[180px]"}`}>
+              <span className="inline-flex max-w-[180px] items-center justify-center overflow-hidden rounded-xl shadow-sm transition">
                 {/* Preserve the generated image ratio instead of cropping it into a file-card square. */}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={thumbnailUrl}
                   alt={attachment.label || "Codex 生成图"}
-                  className={carousel ? "block h-full w-full object-contain" : "block max-h-[190px] max-w-[180px] object-contain"}
+                  className="block max-h-[190px] max-w-[180px] rounded-xl object-contain"
                 />
               </span>
               <span className="mt-1 block max-w-full truncate text-[11px] text-zinc-500 dark:text-zinc-500">
@@ -691,6 +693,46 @@ function appendInternalLogRow(rows: ProcessDisplayRow[], count: number) {
   void rows;
 }
 
+function parseFinalImagePromptProcessNote(text: string) {
+  const clean = stripAnsiCodes(text);
+  if (!clean.startsWith(CODEX_FINAL_IMAGE_PROMPT_PROCESS_PREFIX)) return null;
+  const body = clean.slice(CODEX_FINAL_IMAGE_PROMPT_PROCESS_PREFIX.length).trimStart();
+  const lines = body.split(/\r?\n/);
+  let count = 1;
+  let references = 0;
+  let promptStartIndex = 0;
+
+  for (const [index, line] of lines.entries()) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      promptStartIndex = index + 1;
+      break;
+    }
+    const countMatch = /^count=(\d+)$/i.exec(trimmed);
+    if (countMatch) {
+      count = Math.max(1, Number.parseInt(countMatch[1] ?? "1", 10) || 1);
+      promptStartIndex = index + 1;
+      continue;
+    }
+    const referencesMatch = /^references=(\d+)$/i.exec(trimmed);
+    if (referencesMatch) {
+      references = Math.max(0, Number.parseInt(referencesMatch[1] ?? "0", 10) || 0);
+      promptStartIndex = index + 1;
+      continue;
+    }
+    break;
+  }
+
+  const prompt = lines.slice(promptStartIndex).join("\n").trim();
+  if (!prompt) return null;
+  const detailParts = [`${count} 张图`];
+  if (references > 0) detailParts.push(`参考图 ${references} 张`);
+  return {
+    prompt,
+    detail: detailParts.join(" · "),
+  };
+}
+
 function normalizePlanStepStatus(status: string) {
   const normalized = status.toLowerCase().replace(/[\s_-]+/g, "");
   if (normalized.includes("completed") || normalized.includes("done") || normalized.includes("success")) return "completed";
@@ -777,10 +819,28 @@ function buildProcessRows(
 
     if (referenceInserted && referenceCounts.size > 0) flushReferences();
 
-    if (block.type === "note" && isInternalCodexLog(block.text)) {
-      internalLogCount += 1;
-      internalLogInserted = true;
-      continue;
+    if (block.type === "note") {
+      const finalImagePrompt = parseFinalImagePromptProcessNote(block.text);
+      if (finalImagePrompt) {
+        if (referenceCounts.size > 0) flushReferences();
+        if (internalLogCount > 0) flushInternalLogs();
+        rows.push({
+          id: block.id,
+          type: "row",
+          status: "done",
+          label: "最终生图提示词",
+          detail: finalImagePrompt.detail,
+          result: finalImagePrompt.prompt,
+          defaultExpanded: true,
+        });
+        continue;
+      }
+
+      if (isInternalCodexLog(block.text)) {
+        internalLogCount += 1;
+        internalLogInserted = true;
+        continue;
+      }
     }
 
     if (internalLogInserted && internalLogCount > 0) flushInternalLogs();
@@ -941,7 +1001,15 @@ function buildProcessSummary(message: AgentMessage, now: number) {
   const thinkingCount = rows.filter((row) => row.type === "thinking").length;
   const planRows = rows.filter(isPlanProcessRow);
   const planSteps = planRows.flatMap((row) => row.steps ?? []);
-  const toolCount = rows.filter((row) => row.type === "row" && !row.id.startsWith("reference-images") && row.label !== "生成图片" && row.label !== "计划更新").length;
+  const finalPromptCount = rows.filter((row) => row.type === "row" && row.label === "最终生图提示词").length;
+  const toolCount = rows.filter(
+    (row) =>
+      row.type === "row" &&
+      !row.id.startsWith("reference-images") &&
+      row.label !== "生成图片" &&
+      row.label !== "计划更新" &&
+      row.label !== "最终生图提示词"
+  ).length;
   const imageCount = countProcessImages(message);
   const referenceRow = rows.find((row) => row.type === "row" && row.id.startsWith("reference-images"));
   const cancelledCount = rows.filter((row) => row.type === "row" && row.status === "cancelled").length;
@@ -949,6 +1017,7 @@ function buildProcessSummary(message: AgentMessage, now: number) {
 
   if (thinkingCount > 0) parts.push(`思考 ${thinkingCount} 次`);
   if (planRows.length > 0) parts.push(planSteps.length > 0 ? `计划 ${countCompletedPlanSteps(planSteps)}/${planSteps.length}` : "计划已更新");
+  if (finalPromptCount > 0) parts.push("提示词已整理");
   if (referenceRow) parts.push(referenceRow.label);
   if (toolCount > 0) parts.push(`调用 ${toolCount} 个工具`);
   if (imageCount > 0) parts.push(`生成 ${imageCount} 张图`);
@@ -1060,7 +1129,7 @@ function AgentProcessBlocks({ message, now }: { message: AgentMessage; now: numb
             }
 
             const hasResult = Boolean(row.result?.trim());
-            const expanded = hasResult ? (expandedById[row.id] ?? false) : false;
+            const expanded = hasResult ? (expandedById[row.id] ?? Boolean(row.defaultExpanded)) : false;
             const rowContent = (
               <>
                 <ProcessStatusDot
@@ -1152,6 +1221,7 @@ function isInternalImageRequirementLine(line: string) {
   if (!trimmed) return false;
   return (
     trimmed === "Minflow image generation requirements for this turn:" ||
+    trimmed.startsWith("MINFLOW_API_IMAGE_REQUEST:") ||
     trimmed === "Additional Minflow context:" ||
     trimmed === "Minflow image output preferences:" ||
     trimmed === "User request:" ||

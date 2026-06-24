@@ -108,6 +108,7 @@ const MAX_CODEX_REFERENCE_IMAGES = 6;
 const MAX_CODEX_PROCESS_BLOCKS = 80;
 const MAX_CODEX_PROCESS_TEXT_LENGTH = 8_000;
 const MAX_CODEX_PROCESS_NOTE_LENGTH = 700;
+const CODEX_FINAL_IMAGE_PROMPT_PROCESS_PREFIX = "MINFLOW_PROCESS_FINAL_IMAGE_PROMPT:";
 const CODEX_IMAGE_GENERATING_TEXT = "\n\n正在生成图片...";
 const CODEX_PRECREATE_IMAGE_PLACEHOLDERS: boolean = false;
 const CODEX_ATTACH_IMAGE_SETTINGS_HINT_EVERY_TURN: boolean = false;
@@ -1585,9 +1586,10 @@ function upsertAssistantProcessNote(
   noteId: string,
   level: "info" | "warn" | "error",
   text: string,
-  targetMessageId?: string | null
+  targetMessageId?: string | null,
+  limit = MAX_CODEX_PROCESS_NOTE_LENGTH
 ) {
-  const cleanText = trimCodexProcessText(text);
+  const cleanText = trimCodexProcessText(text, limit);
   if (!noteId || !cleanText) return messages;
   const next = [...messages];
   const index = findAssistantMessageIndex(next, targetMessageId);
@@ -1608,6 +1610,30 @@ function upsertAssistantProcessNote(
       : [...blocks, block];
   next[index] = withActiveProcessMeta({ ...message, processBlocks: boundedProcessBlocks(processBlocks) });
   return next;
+}
+
+function upsertAssistantFinalImagePromptNote(
+  messages: AgentMessage[],
+  request: CodexApiImageRequest,
+  count: number,
+  referenceCount: number,
+  targetMessageId?: string | null
+) {
+  const lines = [
+    CODEX_FINAL_IMAGE_PROMPT_PROCESS_PREFIX,
+    `count=${Math.max(1, Math.floor(count))}`,
+    `references=${Math.max(0, Math.floor(referenceCount))}`,
+    "",
+    request.prompt,
+  ];
+  return upsertAssistantProcessNote(
+    messages,
+    "codex_final_image_prompt_note",
+    "info",
+    lines.join("\n"),
+    targetMessageId,
+    MAX_CODEX_PROCESS_TEXT_LENGTH
+  );
 }
 
 function formatCodexUsageNote(inputTokens: number, outputTokens: number) {
@@ -2761,6 +2787,22 @@ export function useCodexSidecarAgent({
       messages: chatRef.current.messages,
     });
     turn.handled = true;
+    const requestedCount = normalizeCodexApiImageRequestCount(request.count, normalizeCodexImageGenerationSettings(turn.imageGenerationSettings).count);
+    const promptReferenceCount = (markerAttachments ?? []).filter((attachment) => attachment.type === "image").length;
+    setChat((current) => {
+      const next = syncActiveSession(
+        current,
+        upsertAssistantFinalImagePromptNote(
+          current.messages,
+          request,
+          requestedCount,
+          promptReferenceCount,
+          targetMessageId
+        )
+      );
+      chatRef.current = next;
+      return next;
+    });
     if (hasMissingCodexApiMarkerReferences(request, markerAttachments)) {
       logCodexDiagnostic(turn.diagnosticTraceId, "client.turn.api_image_missing_reference", {
         reason: "api-marker-reference-required",

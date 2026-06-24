@@ -289,6 +289,12 @@ assertIncludes(messageListSource, "function countProcessImages(message: AgentMes
 assertIncludes(messageListSource, "options?: { compact?: boolean }", "process rows can skip compaction for summary counts");
 assertIncludes(messageListSource, "return options?.compact === false ? rows : compactProcessRows(rows);", "process row compaction remains display-only");
 assertIncludes(messageListSource, "const rows = buildProcessRows(blocks, now, { compact: false });", "process summary counts full rows before compaction");
+assertIncludes(messageListSource, "const CODEX_FINAL_IMAGE_PROMPT_PROCESS_PREFIX", "process panel final prompt marker");
+assertIncludes(messageListSource, "function parseFinalImagePromptProcessNote", "process panel parses final image prompt notes");
+assertIncludes(messageListSource, 'label: "最终生图提示词"', "process panel exposes final image prompt row");
+assertIncludes(messageListSource, "defaultExpanded: true", "final image prompt row expands when process details are open");
+assertIncludes(messageListSource, 'parts.push("提示词已整理")', "process summary mentions prepared image prompt");
+assertIncludes(messageListSource, 'trimmed.startsWith("MINFLOW_API_IMAGE_REQUEST:")', "assistant content hides raw API image marker");
 assertIncludes(
   messageListSource,
   'const imageAttachments = message.attachments?.filter((attachment) => attachment.type === "image") ?? [];',
@@ -308,6 +314,17 @@ assertBefore(
   "process image-count summary only falls back to tool rows when no image attachments exist"
 );
 assertNotIncludes(messageListSource, "const attachmentCount =", "old process image-count fallback");
+
+assertIncludes(agentSource, "const CODEX_FINAL_IMAGE_PROMPT_PROCESS_PREFIX", "agent stores final image prompt process marker");
+assertIncludes(agentSource, "function upsertAssistantFinalImagePromptNote", "agent records final image prompt in process blocks");
+assertIncludes(agentSource, "MAX_CODEX_PROCESS_TEXT_LENGTH", "final image prompt process note keeps long prompt budget");
+assertIncludes(agentSource, "upsertAssistantFinalImagePromptNote(", "API image mode upserts final prompt before image requests");
+assertBefore(
+  agentSource,
+  "upsertAssistantFinalImagePromptNote(",
+  "return launchCodexApiImageRequest({",
+  "API image mode records final prompt before launching image requests"
+);
 
 assertIncludes(
   runnerSource,
