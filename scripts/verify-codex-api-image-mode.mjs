@@ -9,7 +9,7 @@ function read(relativePath) {
     throw new Error(`Missing required file: ${relativePath}`);
   }
 
-  return readFileSync(filePath, "utf8");
+  return readFileSync(filePath, "utf8").replace(/\r\n/g, "\n");
 }
 
 function assertIncludes(source, needle, label) {
@@ -103,14 +103,16 @@ assertIncludes(
   "numbered image references remain context-dependent image references"
 );
 assertIncludes(agentSource, "function formatCodexApiImageToolDetail", "direct API image tool detail formatter");
-assertIncludes(agentSource, "const toolUseId = codexApiImageToolUseId(placeholderId);", "direct API image process tool id");
+assertIncludes(agentSource, "const requestedCount = normalizeCodexApiImageRequestCount(input.request.count, normalizedSettings.count);", "direct API image resolves selected output count");
+assertIncludes(agentSource, "const placeholderIds = Array.from({ length: requestedCount }, () => createCodexImagePlaceholderId());", "direct API image creates one placeholder per requested output");
+assertIncludes(agentSource, "const toolUseId = codexApiImageToolUseId(primaryPlaceholderId);", "direct API image process tool id is tied to the batch");
 assertIncludes(agentSource, "const activeApiImageRunIdRef = useRef<string | null>(null);", "direct API image tracks active run id");
 assertIncludes(agentSource, "const cancelledApiImageRunIdsRef = useRef<Set<string>>(new Set());", "direct API image tracks cancelled run ids");
 assertIncludes(agentSource, "const cancelledTurnTraceIdsRef = useRef<Set<string>>(new Set());", "direct API image tracks cancelled turn ids");
 assertIncludes(agentSource, "if (diagnosticTraceId && cancelledTurnTraceIdsRef.current.has(diagnosticTraceId))", "direct API image does not start after turn cancellation");
-assertIncludes(agentSource, "const isApiImageRunCancelled = () =>", "direct API image has run cancellation guard");
-assertIncludes(agentSource, "throwIfCancelled: throwIfApiImageRunCancelled", "direct API image passes cancellation guard to canvas runner");
-assertIncludes(agentSource, "if (isApiImageRunCancelled())", "direct API image success path checks cancellation before marking success");
+assertIncludes(agentSource, "const isApiImageRunCancelled = (runId?: string) =>", "direct API image has batch-aware run cancellation guard");
+assertIncludes(agentSource, "throwIfCancelled: () => throwIfApiImageRunCancelled(item.runId)", "direct API image passes per-request cancellation guard to canvas runner");
+assertIncludes(agentSource, "if (isApiImageRunCancelled(item.runId))", "direct API image checks cancellation before marking each request success");
 assertIncludes(agentSource, "cancelledApiImageRunIdsRef.current.add(activeApiImageRunId)", "interrupt marks active API image run cancelled");
 assertIncludes(
   agentSource,
@@ -118,6 +120,20 @@ assertIncludes(
   "direct API image process tool starts"
 );
 assertIncludes(agentSource, "markAssistantToolDone(current.messages, toolUseId", "direct API image success marks process tool done");
+assertIncludes(agentSource, "await Promise.allSettled(startedPlacementPromises);", "direct API image waits for all placeholders before API requests");
+assertIncludes(agentSource, "for (const item of batchItems)", "direct API image iterates per placeholder request");
+assertIncludes(agentSource, "count: 1,", "direct API image sends each provider request as a single image request");
+assertBefore(
+  agentSource,
+  "await Promise.allSettled(startedPlacementPromises);",
+  "const placement = await imageHandler({",
+  "direct API image creates all placeholders before sending provider requests"
+);
+assertIncludes(
+  agentSource,
+  "appendAssistantGeneratedImage(current.messages, eventId, placement, targetMessageId, item.placeholderId)",
+  "direct API image completes the matching placeholder attachment"
+);
 assertIncludes(
   agentSource,
   "appendAssistantText(current.messages, `\\n\\n${message}`, targetMessageId)",
@@ -125,18 +141,18 @@ assertIncludes(
 );
 assertIncludes(
   agentSource,
-  '"API image entry is not ready.",\n                targetMessageId,\n                "error"',
+  '"API 出图入口还没有准备好。"',
   "direct API image missing runner marks process tool failed"
 );
 assertIncludes(
   agentSource,
-  'const toolStatus: CodexTerminalToolStatus = cancelled ? "cancelled" : "error";',
-  "direct API image rejection distinguishes cancellation from failure"
+  'markAssistantToolDone(messagesWithFailedPlaceholders, toolUseId, message, targetMessageId, "cancelled")',
+  "direct API image cancellation marks process tool cancelled"
 );
 assertIncludes(
   agentSource,
-  "message,\n                  targetMessageId,\n                  toolStatus",
-  "direct API image rejection applies terminal process status"
+  'markAssistantToolDone(messagesWithFailure, toolUseId, message, targetMessageId, "error")',
+  "direct API image all-failure path marks process tool failed"
 );
 assertIncludes(agentSource, "function getRecentCompletedCodexImageAttachments", "recent generated image fallback");
 assertNotIncludes(agentSource, "function getCodexApiReferenceImageIndexes", "old pre-Codex reference-image index helper");
@@ -283,6 +299,8 @@ assertIncludes(
   'return imageAttachments.filter((attachment) => attachment.status !== "failed").length;',
   "process image-count summary excludes failed image attachments"
 );
+assertIncludes(messageListSource, "const carousel = imageAttachments.length > 1;", "multi-image attachments switch to carousel layout");
+assertIncludes(messageListSource, '"mt-2 overflow-x-auto pb-1"', "multi-image attachments can scroll horizontally");
 assertBefore(
   messageListSource,
   "if (imageAttachments.length > 0)",

@@ -2431,9 +2431,8 @@ export function useCodexSidecarAgent({
     diagnosticTraceId?: string | null;
   }) => {
     const targetMessageId = input.targetMessageId ?? activeAssistantMessageIdRef.current;
-    const placeholderId = createCodexImagePlaceholderId();
-    const runId = `codex-api-${placeholderId}`;
-    const toolUseId = codexApiImageToolUseId(placeholderId);
+    const normalizedSettings = normalizeCodexImageGenerationSettings(input.imageGenerationSettings);
+    const requestedCount = normalizeCodexApiImageRequestCount(input.request.count, normalizedSettings.count);
     const launchedAt = Date.now();
     const diagnosticTraceId = input.diagnosticTraceId ?? null;
     if (diagnosticTraceId && cancelledTurnTraceIdsRef.current.has(diagnosticTraceId)) {
@@ -2443,39 +2442,95 @@ export function useCodexSidecarAgent({
     const referenceImageSize = selectedImageAttachments.map(readCodexImageAttachmentSize).find(Boolean);
     const placeholderSize = codexPlaceholderSizeForSettings(input.imageGenerationSettings, referenceImageSize);
     const referenceNodeIds = getCodexImageReferenceNodeIds(input.attachments, input.request.referenceImageIndexes);
+    const placeholderIds = Array.from({ length: requestedCount }, () => createCodexImagePlaceholderId());
+    const primaryPlaceholderId = placeholderIds[0] ?? createCodexImagePlaceholderId();
+    const batchRunId = `codex-api-${primaryPlaceholderId}`;
+    const toolUseId = codexApiImageToolUseId(primaryPlaceholderId);
     const apiImageToolDetail = formatCodexApiImageToolDetail(
       input.imageGenerationSettings,
-      input.request.count,
+      requestedCount,
       selectedImageAttachments.length
     );
-    const startedEvent: CodexSidecarGenerationStartedEvent = {
-      kind: "generationStarted",
+    const batchItems = placeholderIds.map((placeholderId, index) => ({
       placeholderId,
-      x: 0,
-      y: 0,
-      w: placeholderSize.w,
-      h: placeholderSize.h,
-      referenceNodeIds,
-      diagnosticTraceId,
-    };
+      runId: requestedCount === 1 ? batchRunId : `${batchRunId}-${index + 1}`,
+      startedEvent: {
+        kind: "generationStarted" as const,
+        placeholderId,
+        x: 0,
+        y: 0,
+        w: placeholderSize.w,
+        h: placeholderSize.h,
+        referenceNodeIds,
+        diagnosticTraceId,
+      } satisfies CodexSidecarGenerationStartedEvent,
+    }));
     const abortController = new AbortController();
-    const isApiImageRunCancelled = () =>
+    const isApiImageRunCancelled = (runId?: string) =>
       abortController.signal.aborted ||
-      cancelledApiImageRunIdsRef.current.has(runId) ||
+      cancelledApiImageRunIdsRef.current.has(batchRunId) ||
+      Boolean(runId && cancelledApiImageRunIdsRef.current.has(runId)) ||
       Boolean(diagnosticTraceId && cancelledTurnTraceIdsRef.current.has(diagnosticTraceId));
-    const throwIfApiImageRunCancelled = () => {
-      if (isApiImageRunCancelled()) throw new Error("API 出图已取消。");
+    const throwIfApiImageRunCancelled = (runId?: string) => {
+      if (isApiImageRunCancelled(runId)) throw new Error("API 出图已取消。");
     };
     activeApiImageAbortControllerRef.current = abortController;
-    activeApiImageRunIdRef.current = runId;
-    cancelledApiImageRunIdsRef.current.delete(runId);
-    assistantMessageIdByPlaceholderRef.current.set(placeholderId, targetMessageId ?? "");
-    pendingImagePlaceholderIdsRef.current.add(placeholderId);
+    activeApiImageRunIdRef.current = batchRunId;
+    cancelledApiImageRunIdsRef.current.delete(batchRunId);
+    batchItems.forEach((item) => {
+      cancelledApiImageRunIdsRef.current.delete(item.runId);
+      assistantMessageIdByPlaceholderRef.current.set(item.placeholderId, targetMessageId ?? "");
+      pendingImagePlaceholderIdsRef.current.add(item.placeholderId);
+    });
+
+    const finishApiImageBatchState = (nextStatus: Extract<CodexSidecarStatus, "ready" | "stopped">) => {
+      batchItems.forEach((item) => {
+        pendingImagePlaceholderIdsRef.current.delete(item.placeholderId);
+        assistantMessageIdByPlaceholderRef.current.delete(item.placeholderId);
+        cancelledApiImageRunIdsRef.current.delete(item.runId);
+      });
+      cancelledApiImageRunIdsRef.current.delete(batchRunId);
+      if (diagnosticTraceId) cancelledTurnTraceIdsRef.current.delete(diagnosticTraceId);
+      if (activeApiImageRunIdRef.current === batchRunId) activeApiImageRunIdRef.current = null;
+      if (activeApiImageAbortControllerRef.current === abortController) activeApiImageAbortControllerRef.current = null;
+      activeApiImageTurnRef.current = null;
+      if (activeAssistantMessageIdRef.current === targetMessageId) activeAssistantMessageIdRef.current = null;
+      if (activeDiagnosticTraceIdRef.current === diagnosticTraceId) {
+        activeDiagnosticTraceIdRef.current = null;
+        activeDiagnosticStartedAtRef.current = 0;
+      }
+      turnSubmittedRef.current = false;
+      setIsSending(false);
+      setStatus(nextStatus);
+      setError(null);
+    };
+
+    const failApiImageBatchBeforeRequests = (message: string) => {
+      setChat((current) => {
+        const failedMessages = batchItems.reduce(
+          (messages, item) => markAssistantGeneratedImageFailed(messages, item.placeholderId, targetMessageId),
+          appendAssistantText(current.messages, `\n\n${message}`, targetMessageId)
+        );
+        const next = syncActiveSession(
+          current,
+          settleAssistantImageActivity(
+            markAssistantToolDone(failedMessages, toolUseId, message, targetMessageId, "error"),
+            targetMessageId
+          )
+        );
+        chatRef.current = next;
+        return next;
+      });
+      finishApiImageBatchState("ready");
+    };
 
     setChat((current) => {
       const cleanedContent = cleanApiImageVisibleText(input.visibleText, "正在生成图片。");
       const cleanedMessages = replaceAssistantMessageContent(current.messages, targetMessageId, cleanedContent);
-      const messagesWithImageActivity = appendAssistantImageGenerationStarted(cleanedMessages, placeholderId, targetMessageId);
+      const messagesWithImageActivity = batchItems.reduce(
+        (messages, item) => appendAssistantImageGenerationStarted(messages, item.placeholderId, targetMessageId),
+        cleanedMessages
+      );
       const next = syncActiveSession(
         current,
         appendAssistantToolStart(messagesWithImageActivity, toolUseId, "Minflow API Image", apiImageToolDetail, targetMessageId)
@@ -2485,235 +2540,207 @@ export function useCodexSidecarAgent({
     });
 
     const startedHandler = onImageGenerationStartedRef.current;
-    if (startedHandler) {
-      void Promise.resolve(startedHandler(startedEvent)).then(
+    const imageHandler = onApiImageRequestRef.current;
+    if (!startedHandler) {
+      failApiImageBatchBeforeRequests("API 出图占位入口还没有准备好。");
+      return true;
+    }
+    if (!imageHandler) {
+      failApiImageBatchBeforeRequests("API 出图入口还没有准备好。");
+      return true;
+    }
+
+    const startedPlacementPromises = batchItems.map((item) =>
+      Promise.resolve(startedHandler(item.startedEvent)).then(
         (placement) => {
           setChat((current) => {
             const next = syncActiveSession(
               current,
-              appendAssistantImageGenerationStarted(current.messages, placeholderId, targetMessageId, placement)
+              appendAssistantImageGenerationStarted(current.messages, item.placeholderId, targetMessageId, placement)
             );
             chatRef.current = next;
             return next;
           });
         },
         () => undefined
-      );
-    }
+      )
+    );
 
-    const imageHandler = onApiImageRequestRef.current;
-    if (!imageHandler) {
+    void (async () => {
+      await Promise.allSettled(startedPlacementPromises);
+
+      let successCount = 0;
+      let failureCount = 0;
+      let cancelled = false;
+      let lastErrorMessage = "";
+
+      for (const item of batchItems) {
+        if (isApiImageRunCancelled(item.runId)) {
+          cancelled = true;
+          break;
+        }
+
+        try {
+          const placement = await imageHandler({
+            ...input.request,
+            count: 1,
+            placeholderId: item.placeholderId,
+            runId: item.runId,
+            attachments: input.attachments,
+            imageGenerationSettings: input.imageGenerationSettings,
+            signal: abortController.signal,
+            throwIfCancelled: () => throwIfApiImageRunCancelled(item.runId),
+            diagnosticTraceId: diagnosticTraceId ?? undefined,
+          });
+
+          if (isApiImageRunCancelled(item.runId)) {
+            cancelled = true;
+            break;
+          }
+
+          successCount += 1;
+          pendingImagePlaceholderIdsRef.current.delete(item.placeholderId);
+          assistantMessageIdByPlaceholderRef.current.delete(item.placeholderId);
+          cancelledApiImageRunIdsRef.current.delete(item.runId);
+          const eventId = codexApiImageEventIdRef.current++;
+          setChat((current) => {
+            const next = syncActiveSession(
+              current,
+              appendAssistantGeneratedImage(current.messages, eventId, placement, targetMessageId, item.placeholderId)
+            );
+            chatRef.current = next;
+            return next;
+          });
+        } catch (imageError) {
+          const itemCancelled = isApiImageRunCancelled(item.runId);
+          cancelled = itemCancelled;
+          failureCount += 1;
+          lastErrorMessage = itemCancelled ? "API 出图已取消。" : imageError instanceof Error ? imageError.message : "API 出图失败。";
+          pendingImagePlaceholderIdsRef.current.delete(item.placeholderId);
+          assistantMessageIdByPlaceholderRef.current.delete(item.placeholderId);
+          cancelledApiImageRunIdsRef.current.delete(item.runId);
+          setChat((current) => {
+            const next = syncActiveSession(
+              current,
+              markAssistantGeneratedImageFailed(current.messages, item.placeholderId, targetMessageId)
+            );
+            chatRef.current = next;
+            return next;
+          });
+          if (itemCancelled) break;
+        }
+      }
+
+      if (cancelled) {
+        const message = successCount > 0 ? "API 出图已取消，已完成的图片已放到画布。" : "API 出图已取消。";
+        const pendingPlaceholderIds = batchItems
+          .map((item) => item.placeholderId)
+          .filter((placeholderId) => pendingImagePlaceholderIdsRef.current.has(placeholderId));
+        setChat((current) => {
+          const messagesWithCancelText = replaceAssistantMessageContent(current.messages, targetMessageId, message);
+          const messagesWithFailedPlaceholders = pendingPlaceholderIds.reduce(
+            (messages, placeholderId) => markAssistantGeneratedImageFailed(messages, placeholderId, targetMessageId),
+            messagesWithCancelText
+          );
+          const next = syncActiveSession(
+            current,
+            settleAssistantImageActivity(
+              markAssistantToolDone(messagesWithFailedPlaceholders, toolUseId, message, targetMessageId, "cancelled"),
+              targetMessageId
+            )
+          );
+          chatRef.current = next;
+          return next;
+        });
+        finishApiImageBatchState("stopped");
+        console.info("[codex-api-image] ended", {
+          runId: batchRunId,
+          status: "cancelled",
+          elapsedMs: Date.now() - launchedAt,
+        });
+        logCodexDiagnosticDuration(diagnosticTraceId, "client.api_image.ended", launchedAt, {
+          runId: batchRunId,
+          status: "cancelled",
+          error: message,
+        });
+        return;
+      }
+
+      if (successCount > 0) {
+        setChat((current) => {
+          const resultText =
+            failureCount > 0
+              ? `Generated ${successCount}/${batchItems.length} image${successCount === 1 ? "" : "s"} and placed them on canvas.`
+              : "Generated and placed on canvas.";
+          const messagesWithToolDone = markAssistantToolDone(current.messages, toolUseId, resultText, targetMessageId);
+          const messagesWithCompletion = completeAssistantApiImageMessage(messagesWithToolDone, targetMessageId);
+          const messagesWithPartialFailure =
+            failureCount > 0
+              ? appendAssistantText(messagesWithCompletion, `\n\n其中 ${failureCount} 张生成失败。`, targetMessageId)
+              : messagesWithCompletion;
+          const next = syncActiveSession(
+            current,
+            settleAssistantImageActivity(messagesWithPartialFailure, targetMessageId)
+          );
+          chatRef.current = next;
+          return next;
+        });
+        finishApiImageBatchState("ready");
+        console.info("[codex-api-image] completed", {
+          runId: batchRunId,
+          requestedCount: batchItems.length,
+          successCount,
+          failureCount,
+          elapsedMs: Date.now() - launchedAt,
+        });
+        logCodexDiagnosticDuration(diagnosticTraceId, "client.api_image.completed", launchedAt, {
+          runId: batchRunId,
+          requestedCount: batchItems.length,
+          successCount,
+          failureCount,
+        });
+        return;
+      }
+
+      const message = lastErrorMessage || "API 出图失败。";
       setChat((current) => {
+        const messagesWithFailure = appendAssistantText(current.messages, `\n\n${message}`, targetMessageId);
         const next = syncActiveSession(
           current,
           settleAssistantImageActivity(
-            markAssistantGeneratedImageFailed(
-              markAssistantToolDone(
-                appendAssistantText(current.messages, "\n\nAPI 出图入口还没有准备好。", targetMessageId),
-                toolUseId,
-                "API image entry is not ready.",
-                targetMessageId,
-                "error"
-              ),
-              placeholderId,
-              targetMessageId
-            ),
+            markAssistantToolDone(messagesWithFailure, toolUseId, message, targetMessageId, "error"),
             targetMessageId
           )
         );
         chatRef.current = next;
         return next;
       });
-      pendingImagePlaceholderIdsRef.current.delete(placeholderId);
-      assistantMessageIdByPlaceholderRef.current.delete(placeholderId);
-      cancelledApiImageRunIdsRef.current.delete(runId);
-      if (diagnosticTraceId) cancelledTurnTraceIdsRef.current.delete(diagnosticTraceId);
-      if (activeApiImageRunIdRef.current === runId) activeApiImageRunIdRef.current = null;
-      activeApiImageTurnRef.current = null;
-      activeApiImageAbortControllerRef.current = null;
-      activeAssistantMessageIdRef.current = null;
-      activeDiagnosticTraceIdRef.current = null;
-      activeDiagnosticStartedAtRef.current = 0;
-      setIsSending(false);
-      setStatus("ready");
-      setError(null);
-      return true;
-    }
-
-    void Promise.resolve(
-      imageHandler({
-        ...input.request,
-        placeholderId,
-        runId,
-        attachments: input.attachments,
-        imageGenerationSettings: input.imageGenerationSettings,
-        signal: abortController.signal,
-        throwIfCancelled: throwIfApiImageRunCancelled,
-        diagnosticTraceId: diagnosticTraceId ?? undefined,
-      })
-    ).then(
-      (placement) => {
-        if (isApiImageRunCancelled()) {
-          const message = "API 出图已取消。";
-          pendingImagePlaceholderIdsRef.current.delete(placeholderId);
-          assistantMessageIdByPlaceholderRef.current.delete(placeholderId);
-          cancelledApiImageRunIdsRef.current.delete(runId);
-          if (diagnosticTraceId) cancelledTurnTraceIdsRef.current.delete(diagnosticTraceId);
-          if (activeApiImageRunIdRef.current === runId) activeApiImageRunIdRef.current = null;
-          setChat((current) => {
-            const messagesWithCancelText = replaceAssistantMessageContent(current.messages, targetMessageId, message);
-            const next = syncActiveSession(
-              current,
-              settleAssistantImageActivity(
-                markAssistantGeneratedImageFailed(
-                  markAssistantToolDone(
-                    messagesWithCancelText,
-                    toolUseId,
-                    message,
-                    targetMessageId,
-                    "cancelled"
-                  ),
-                  placeholderId,
-                  targetMessageId
-                ),
-                targetMessageId
-              )
-            );
-            chatRef.current = next;
-            return next;
-          });
-          activeApiImageTurnRef.current = null;
-          activeApiImageAbortControllerRef.current = null;
-          activeAssistantMessageIdRef.current = null;
-          activeDiagnosticTraceIdRef.current = null;
-          activeDiagnosticStartedAtRef.current = 0;
-          turnSubmittedRef.current = false;
-          setIsSending(false);
-          setStatus("stopped");
-          setError(null);
-          console.info("[codex-api-image] ended", {
-            runId,
-            status: "cancelled",
-            elapsedMs: Date.now() - launchedAt,
-          });
-          logCodexDiagnosticDuration(diagnosticTraceId, "client.api_image.ended", launchedAt, {
-            runId,
-            status: "cancelled",
-            error: message,
-          });
-          return;
-        }
-        pendingImagePlaceholderIdsRef.current.delete(placeholderId);
-        assistantMessageIdByPlaceholderRef.current.delete(placeholderId);
-        cancelledApiImageRunIdsRef.current.delete(runId);
-        if (diagnosticTraceId) cancelledTurnTraceIdsRef.current.delete(diagnosticTraceId);
-        if (activeApiImageRunIdRef.current === runId) activeApiImageRunIdRef.current = null;
-        const eventId = codexApiImageEventIdRef.current++;
-        setChat((current) => {
-          const next = syncActiveSession(
-            current,
-            settleAssistantImageActivity(
-              completeAssistantApiImageMessage(
-                appendAssistantGeneratedImage(
-                  markAssistantToolDone(current.messages, toolUseId, "Generated and placed on canvas.", targetMessageId),
-                  eventId,
-                  placement,
-                  targetMessageId,
-                  placeholderId
-                ),
-                targetMessageId
-              ),
-              targetMessageId
-            )
-          );
-          chatRef.current = next;
-          return next;
-        });
-        activeApiImageTurnRef.current = null;
-        activeApiImageAbortControllerRef.current = null;
-        activeAssistantMessageIdRef.current = null;
-        activeDiagnosticTraceIdRef.current = null;
-        activeDiagnosticStartedAtRef.current = 0;
-        turnSubmittedRef.current = false;
-        setIsSending(false);
-        setStatus("ready");
-        setError(null);
-        console.info("[codex-api-image] completed", {
-          runId,
-          elapsedMs: Date.now() - launchedAt,
-        });
-        logCodexDiagnosticDuration(input.diagnosticTraceId, "client.api_image.completed", launchedAt, {
-          runId,
-          hasPlacement: Boolean(placement),
-        });
-      },
-      (imageError) => {
-        pendingImagePlaceholderIdsRef.current.delete(placeholderId);
-        assistantMessageIdByPlaceholderRef.current.delete(placeholderId);
-        const cancelled = isApiImageRunCancelled();
-        cancelledApiImageRunIdsRef.current.delete(runId);
-        if (diagnosticTraceId) cancelledTurnTraceIdsRef.current.delete(diagnosticTraceId);
-        if (activeApiImageRunIdRef.current === runId) activeApiImageRunIdRef.current = null;
-        const message = cancelled ? "API 出图已取消。" : imageError instanceof Error ? imageError.message : "API 出图失败。";
-        const toolStatus: CodexTerminalToolStatus = cancelled ? "cancelled" : "error";
-        setChat((current) => {
-          const messagesWithTerminalText = cancelled
-            ? replaceAssistantMessageContent(current.messages, targetMessageId, message)
-            : appendAssistantText(current.messages, `\n\n${message}`, targetMessageId);
-          const next = syncActiveSession(
-            current,
-            settleAssistantImageActivity(
-              markAssistantGeneratedImageFailed(
-                markAssistantToolDone(
-                  messagesWithTerminalText,
-                  toolUseId,
-                  message,
-                  targetMessageId,
-                  toolStatus
-                ),
-                placeholderId,
-                targetMessageId
-              ),
-              targetMessageId
-            )
-          );
-          chatRef.current = next;
-          return next;
-        });
-        activeApiImageTurnRef.current = null;
-        activeApiImageAbortControllerRef.current = null;
-        activeAssistantMessageIdRef.current = null;
-        activeDiagnosticTraceIdRef.current = null;
-        activeDiagnosticStartedAtRef.current = 0;
-        turnSubmittedRef.current = false;
-        setIsSending(false);
-        setStatus(cancelled ? "stopped" : "ready");
-        setError(null);
-        console.info("[codex-api-image] ended", {
-          runId,
-          status: cancelled ? "cancelled" : "failed",
-          elapsedMs: Date.now() - launchedAt,
-        });
-        logCodexDiagnosticDuration(input.diagnosticTraceId, "client.api_image.ended", launchedAt, {
-          runId,
-          status: cancelled ? "cancelled" : "failed",
-          error: message,
-        });
-      }
-    );
+      finishApiImageBatchState("ready");
+      console.info("[codex-api-image] ended", {
+        runId: batchRunId,
+        status: "failed",
+        elapsedMs: Date.now() - launchedAt,
+      });
+      logCodexDiagnosticDuration(diagnosticTraceId, "client.api_image.ended", launchedAt, {
+        runId: batchRunId,
+        status: "failed",
+        error: message,
+      });
+    })();
 
     setStatus("running");
     setError(null);
     setIsSending(true);
-    logCodexDiagnostic(input.diagnosticTraceId, "client.api_image.started", {
-      runId,
-      placeholderId,
+    logCodexDiagnostic(diagnosticTraceId, "client.api_image.started", {
+      runId: batchRunId,
+      placeholderCount: batchItems.length,
       promptLength: input.request.prompt.length,
       referenceImageIndexes: input.request.referenceImageIndexes?.length ?? 0,
       imageAttachmentCount: input.attachments?.filter((attachment) => attachment.type === "image").length ?? 0,
     });
     console.info("[codex-api-image] started", {
-      runId,
+      runId: batchRunId,
+      requestedCount: batchItems.length,
       hasReferences: Boolean(input.attachments?.some((attachment) => attachment.type === "image")),
     });
     return true;

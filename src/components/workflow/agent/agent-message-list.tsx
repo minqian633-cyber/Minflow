@@ -152,10 +152,12 @@ function AgentImageAttachmentCards({
   }, [artifactIds]);
 
   if (imageAttachments.length === 0) return null;
+  const carousel = imageAttachments.length > 1;
 
   return (
-    <div className="mt-2 space-y-1">
-      {imageAttachments.map((attachment) => {
+    <div className={carousel ? "mt-2 overflow-x-auto pb-1" : "mt-2 space-y-1"}>
+      <div className={carousel ? "flex w-max max-w-full gap-2 pr-1" : "space-y-1"}>
+        {imageAttachments.map((attachment) => {
         const artifactUrl = attachment.artifactId && artifactIds.includes(attachment.artifactId) ? artifactUrls[attachment.artifactId] : undefined;
         const thumbnailUrl = attachment.imageUrl || artifactUrl;
         const isGenerating = attachment.status === "generating" && !thumbnailUrl;
@@ -169,16 +171,16 @@ function AgentImageAttachmentCards({
               key={`image_card_${attachment.id}`}
               onClick={() => onImageAttachmentClick?.(attachment)}
               disabled={!canFocus}
-              className="group mt-1 inline-block w-fit max-w-[180px] rounded-xl text-left transition disabled:cursor-default"
+              className={`group mt-1 rounded-xl text-left transition disabled:cursor-default ${carousel ? "block w-[156px] shrink-0" : "inline-block w-fit max-w-[180px]"}`}
               title={canFocus ? "在画布中定位图片" : undefined}
             >
-              <span className="inline-flex max-w-[180px] items-center justify-center overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100 shadow-sm transition group-enabled:hover:border-zinc-300 dark:border-white/10 dark:bg-zinc-900 dark:group-enabled:hover:border-white/20">
+              <span className={`inline-flex items-center justify-center overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100 shadow-sm transition group-enabled:hover:border-zinc-300 dark:border-white/10 dark:bg-zinc-900 dark:group-enabled:hover:border-white/20 ${carousel ? "h-[128px] w-[156px]" : "max-w-[180px]"}`}>
                 {/* Preserve the generated image ratio instead of cropping it into a file-card square. */}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={thumbnailUrl}
                   alt={attachment.label || "Codex 生成图"}
-                  className="block max-h-[190px] max-w-[180px] object-contain"
+                  className={carousel ? "block h-full w-full object-contain" : "block max-h-[190px] max-w-[180px] object-contain"}
                 />
               </span>
               <span className="mt-1 block max-w-full truncate text-[11px] text-zinc-500 dark:text-zinc-500">
@@ -199,7 +201,7 @@ function AgentImageAttachmentCards({
             key={`image_card_${attachment.id}`}
             onClick={() => onImageAttachmentClick?.(attachment)}
             disabled={!canFocus}
-            className={`flex max-w-[95%] items-center gap-2 rounded-lg border p-1.5 text-left text-xs transition disabled:cursor-default ${toneClass}`}
+            className={`flex items-center gap-2 rounded-lg border p-1.5 text-left text-xs transition disabled:cursor-default ${carousel ? "w-[156px] shrink-0" : "max-w-[95%]"} ${toneClass}`}
             title={canFocus ? "在画布中定位图片" : undefined}
           >
             {thumbnailUrl ? (
@@ -226,7 +228,8 @@ function AgentImageAttachmentCards({
             </span>
           </button>
         );
-      })}
+        })}
+      </div>
     </div>
   );
 }
