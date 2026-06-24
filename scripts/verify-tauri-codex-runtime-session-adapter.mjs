@@ -10,7 +10,7 @@ function readSource(relativePath) {
     throw new Error(`Missing required file: ${relativePath}`);
   }
 
-  return readFileSync(filePath, "utf8");
+  return readFileSync(filePath, "utf8").replace(/\r\n/g, "\n");
 }
 
 function assertIncludes(source, needle, label) {
@@ -152,6 +152,16 @@ assertIncludes(tauriRuntimeSource, "compresses_oversized_reference_image_for_cod
 assertIncludes(webRuntimeSource, "mediaRef?: string", "Web fallback Codex runtime type tolerates mediaRef");
 assertIncludes(webRuntimeSource, "resolveReferenceMediaRefPath", "Web fallback Codex runtime can resolve mediaRef routes");
 assertIncludes(webRuntimeSource, "if (image.mediaRef)", "Web fallback Codex runtime prefers mediaRef references");
+assertIncludes(webRuntimeSource, "import sharp from \"sharp\";", "Web fallback Codex runtime can compress oversized reference images");
+assertIncludes(webRuntimeSource, "const TARGET_REFERENCE_IMAGE_BYTES = 12 * 1024 * 1024", "Web fallback Codex runtime targets the same prepared reference size as Tauri");
+assertIncludes(webRuntimeSource, "const MAX_REFERENCE_IMAGE_BYTES = 64 * 1024 * 1024", "Web fallback Codex runtime keeps the same oversized reference cap as Tauri");
+assertIncludes(webRuntimeSource, "const MAX_REFERENCE_IMAGE_SOURCE_BYTES = 128 * 1024 * 1024", "Web fallback Codex runtime avoids reading unbounded reference files");
+assertIncludes(webRuntimeSource, "const MAX_REFERENCE_IMAGE_DIMENSION = 2048", "Web fallback Codex runtime downscales oversized references before sending them to Codex");
+assertIncludes(webRuntimeSource, "compressReferenceImageForCodex", "Web fallback Codex runtime compresses oversized reference images");
+assertIncludes(webRuntimeSource, "prepareReferenceImageBytes", "Web fallback Codex runtime reuses a shared reference image preparation helper");
+assertIncludes(webRuntimeSource, "async function parseReferenceImageDataUrl", "Web fallback Codex runtime can prepare data URL references asynchronously");
+assertIncludes(webRuntimeSource, "const stats = await stat(sourcePath);", "Web fallback Codex runtime checks source file size before reading");
+assertNotIncludes(webRuntimeSource, "const MAX_REFERENCE_IMAGE_BYTES = 8 * 1024 * 1024", "Web fallback Codex runtime must not keep the old 8MB hard skip");
 assertIncludes(sendRouteSource, "const mediaRef = textField(record.mediaRef)", "Codex send route accepts mediaRef reference images");
 assertIncludes(sendRouteSource, "mediaRef: record.mediaRef", "Codex send route recovers mediaRef from saved attachments");
 

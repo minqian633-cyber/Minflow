@@ -1,9 +1,10 @@
 import { createInterface } from "node:readline";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { spawn, type ChildProcessByStdio, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { Readable } from "node:stream";
+import sharp from "sharp";
 import { assetMediaUrlToRef, resolveAssetMediaPath } from "@/lib/asset-media-store";
 import { assertSafeCanvasProjectId } from "@/lib/canvas-project-store";
 import { historyMediaUrlToRef, resolveHistoryMediaPath } from "@/lib/history-media-store";
@@ -85,7 +86,11 @@ const RPC_TURN_TIMEOUT_MS = 15_000;
 const MAX_EVENT_BUFFER = 500;
 const IMAGE_PLACEHOLDER_SIZE = 320;
 const MAX_REFERENCE_IMAGES = 6;
-const MAX_REFERENCE_IMAGE_BYTES = 8 * 1024 * 1024;
+const TARGET_REFERENCE_IMAGE_BYTES = 12 * 1024 * 1024;
+const MAX_REFERENCE_IMAGE_BYTES = 64 * 1024 * 1024;
+const MAX_REFERENCE_IMAGE_SOURCE_BYTES = 128 * 1024 * 1024;
+const MAX_REFERENCE_IMAGE_DIMENSION = 2048;
+const REFERENCE_JPEG_QUALITY_LEVELS = [90, 82, 74, 66, 58] as const;
 const MINFLOW_FINAL_IMAGE_MARKER = "MINFLOW_FINAL_IMAGE";
 const FINAL_IMAGE_EXTENSIONS = new Set([".avif", ".gif", ".jpg", ".jpeg", ".png", ".webp"]);
 const REFERENCE_IMAGE_EXTENSIONS: Record<string, string> = {
@@ -173,16 +178,68 @@ function sanitizeFileStem(value: string, fallback: string) {
   return stem || fallback;
 }
 
-function parseReferenceImageDataUrl(dataUrl: string) {
+async function compressReferenceImageForCodex(bytes: Buffer) {
+  let smallest: Buffer | null = null;
+
+  for (const quality of REFERENCE_JPEG_QUALITY_LEVELS) {
+    const encoded = await sharp(bytes, { failOn: "none" })
+      .rotate()
+      .resize({
+        width: MAX_REFERENCE_IMAGE_DIMENSION,
+        height: MAX_REFERENCE_IMAGE_DIMENSION,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .flatten({ background: "#ffffff" })
+      .jpeg({ quality, mozjpeg: true })
+      .toBuffer();
+
+    if (encoded.length <= TARGET_REFERENCE_IMAGE_BYTES) {
+      return { buffer: encoded, extension: "jpg" };
+    }
+    if (!smallest || encoded.length < smallest.length) {
+      smallest = encoded;
+    }
+  }
+
+  if (smallest && smallest.length <= MAX_REFERENCE_IMAGE_BYTES) {
+    return { buffer: smallest, extension: "jpg" };
+  }
+
+  throw new Error(
+    `Compressed Codex reference image is too large: ${smallest?.length ?? 0} bytes exceeds ${MAX_REFERENCE_IMAGE_BYTES} bytes.`
+  );
+}
+
+async function prepareReferenceImageBytes(buffer: Buffer, extension: string) {
+  if (buffer.length === 0) throw new Error("Codex reference image is empty.");
+  if (buffer.length > MAX_REFERENCE_IMAGE_SOURCE_BYTES) {
+    throw new Error(
+      `Codex reference image source is too large: ${buffer.length} bytes exceeds ${MAX_REFERENCE_IMAGE_SOURCE_BYTES} bytes.`
+    );
+  }
+  if (buffer.length <= TARGET_REFERENCE_IMAGE_BYTES) return { buffer, extension };
+
+  try {
+    return await compressReferenceImageForCodex(buffer);
+  } catch (error) {
+    if (buffer.length <= MAX_REFERENCE_IMAGE_BYTES) return { buffer, extension };
+
+    const compressionError = error instanceof Error ? error.message : "compression failed";
+    throw new Error(
+      `Codex reference image is too large: ${buffer.length} bytes exceeds ${MAX_REFERENCE_IMAGE_BYTES} bytes and compression failed: ${compressionError}`
+    );
+  }
+}
+
+async function parseReferenceImageDataUrl(dataUrl: string) {
   const match = dataUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\r\n]+)$/i);
   if (!match) throw new Error("Codex reference image must be a base64 image data URL.");
   const mimeType = match[1].toLowerCase();
   const extension = REFERENCE_IMAGE_EXTENSIONS[mimeType];
   if (!extension) throw new Error(`Unsupported Codex reference image type: ${mimeType}`);
   const buffer = Buffer.from(match[2].replace(/\s/g, ""), "base64");
-  if (buffer.length === 0) throw new Error("Codex reference image is empty.");
-  if (buffer.length > MAX_REFERENCE_IMAGE_BYTES) throw new Error("Codex reference image is too large.");
-  return { buffer, extension };
+  return prepareReferenceImageBytes(buffer, extension);
 }
 
 function resolveReferenceImageUrlPath(imageUrl: string) {
@@ -204,10 +261,15 @@ function resolveReferenceMediaRefPath(mediaRef: string) {
 async function readReferenceImageFile(sourcePath: string) {
   const extension = REFERENCE_ROUTE_EXTENSIONS[path.extname(sourcePath).toLowerCase()];
   if (!extension) throw new Error("Unsupported Codex reference image file type.");
+  const stats = await stat(sourcePath);
+  if (!stats.isFile()) throw new Error("Codex reference image is not a file.");
+  if (stats.size > MAX_REFERENCE_IMAGE_SOURCE_BYTES) {
+    throw new Error(
+      `Codex reference image source is too large: ${stats.size} bytes exceeds ${MAX_REFERENCE_IMAGE_SOURCE_BYTES} bytes.`
+    );
+  }
   const buffer = await readFile(sourcePath);
-  if (buffer.length === 0) throw new Error("Codex reference image is empty.");
-  if (buffer.length > MAX_REFERENCE_IMAGE_BYTES) throw new Error("Codex reference image is too large.");
-  return { buffer, extension };
+  return prepareReferenceImageBytes(buffer, extension);
 }
 
 function buildTurnPrompt(text: string, refs: PreparedReferenceImage[]) {
@@ -787,7 +849,7 @@ class CodexSidecarSession {
           fileName = `${stamp}-${index + 1}-${stem}.${extension}`;
           await writeFile(path.join(referenceDir, fileName), buffer);
         } else if (image.dataUrl) {
-          const { buffer, extension } = parseReferenceImageDataUrl(image.dataUrl);
+          const { buffer, extension } = await parseReferenceImageDataUrl(image.dataUrl);
           fileName = `${stamp}-${index + 1}-${stem}.${extension}`;
           await writeFile(path.join(referenceDir, fileName), buffer);
         } else {
