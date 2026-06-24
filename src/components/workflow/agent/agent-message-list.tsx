@@ -176,7 +176,7 @@ function AgentImageAttachmentCards({
               className="group mt-1 inline-block w-fit max-w-[180px] shrink-0 rounded-xl text-left transition disabled:cursor-default"
               title={canFocus ? "在画布中定位图片" : undefined}
             >
-              <span className="inline-flex max-w-[180px] items-center justify-center overflow-hidden rounded-xl shadow-sm transition">
+              <span className="inline-flex max-w-[180px] items-center justify-center overflow-hidden rounded-xl transition">
                 {/* Preserve the generated image ratio instead of cropping it into a file-card square. */}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -269,7 +269,7 @@ function AgentMessageReferenceChip({
 
   if (!onImageAttachmentReferenceClick) {
     return (
-      <span className="inline-flex max-w-full items-center gap-1 rounded-md border border-black/15 bg-white px-1.5 py-1 text-[10px] leading-none text-zinc-700 shadow-sm dark:border-white/12 dark:bg-white/[0.05] dark:text-zinc-300">
+      <span className="inline-flex max-w-full items-center gap-1 rounded-md border border-black/15 bg-white px-1.5 py-1 text-[10px] leading-none text-zinc-700 dark:border-white/12 dark:bg-white/[0.05] dark:text-zinc-300">
         {chipContent}
       </span>
     );
@@ -279,7 +279,7 @@ function AgentMessageReferenceChip({
     <button
       type="button"
       onClick={() => onImageAttachmentReferenceClick(attachment)}
-      className="inline-flex max-w-full items-center gap-1 rounded-md border border-black/15 bg-white px-1.5 py-1 text-[10px] leading-none text-zinc-700 shadow-sm transition hover:border-black/30 hover:bg-zinc-50 dark:border-white/12 dark:bg-white/[0.05] dark:text-zinc-300 dark:hover:border-white/25 dark:hover:bg-white/[0.09]"
+      className="inline-flex max-w-full items-center gap-1 rounded-md border border-black/15 bg-white px-1.5 py-1 text-[10px] leading-none text-zinc-700 transition hover:border-black/30 hover:bg-zinc-50 dark:border-white/12 dark:bg-white/[0.05] dark:text-zinc-300 dark:hover:border-white/25 dark:hover:bg-white/[0.09]"
       title="再次引用这张图片"
     >
       {chipContent}
@@ -571,7 +571,7 @@ function AssistantMessageContent({ content }: { content: string }) {
         return (
           <div
             key={`code_${index}`}
-            className="mf-agent-code-block my-2 overflow-hidden rounded-lg border shadow-sm"
+            className="mf-agent-code-block my-2 overflow-hidden rounded-lg border"
           >
             <div className="mf-agent-code-header flex items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px]">
               <span className="truncate">{part.language || "text"}</span>
@@ -1371,7 +1371,7 @@ function AgentMessageList({
             return (
               <div key={message.id || `message_${index}`} className="flex justify-end">
                 <div className="max-w-[78%]">
-                  <div className="rounded-2xl border border-white/10 bg-white/[0.06] px-3 py-2 text-sm leading-5 text-zinc-100 shadow-[0_10px_30px_rgba(0,0,0,0.18)] [overflow-wrap:anywhere]">
+                  <div className="rounded-2xl border border-white/10 bg-white/[0.06] px-3 py-2 text-sm leading-5 text-zinc-100 [overflow-wrap:anywhere]">
                     {attachments.length > 0 ? (
                       <div className="mb-1.5 flex flex-wrap justify-end gap-1.5">
                         {attachments.map((attachment) => (
@@ -1427,7 +1427,7 @@ function AgentMessageList({
                   {activeActionNotice ? (
                     <div
                       role="status"
-                      className="pointer-events-none absolute bottom-full left-0 z-10 mb-1 max-w-[220px] rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] leading-4 text-zinc-700 shadow-lg shadow-zinc-200/70 dark:border-white/10 dark:bg-zinc-950/95 dark:text-zinc-200 dark:shadow-black/30"
+                      className="pointer-events-none absolute bottom-full left-0 z-10 mb-1 max-w-[220px] rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] leading-4 text-zinc-700 dark:border-white/10 dark:bg-zinc-950/95 dark:text-zinc-200"
                     >
                       {activeActionNotice.text}
                     </div>
