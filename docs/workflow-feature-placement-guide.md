@@ -17,8 +17,23 @@ Before changing code for a new canvas feature:
 3. Read `docs/workflow-canvas-refactor-closeout-report.md`.
 4. Check `git status --short`.
 5. Identify the feature category and target directory before editing files.
+6. Classify whether the feature is shared Web/Desktop behavior, Web-only behavior, or Desktop-only behavior.
 
 If the feature does not fit one category cleanly, split it into smaller phases instead of placing everything in one file.
+
+## Web / Desktop Parity Rule
+
+Minflow ships as both a Web app and a Tauri/WebView2 desktop app. A workflow feature is not done just because one runtime works.
+
+Default rule:
+
+- Shared canvas, Agent, image, history, persistence, provider, settings, and media-reference behavior must be implemented once where practical, then consumed by both runtimes.
+- Platform-specific code should be a thin adapter around shared behavior. Web adapters may handle browser/Next constraints; desktop adapters may handle Tauri/Rust/local filesystem constraints.
+- If Web and desktop must keep separate implementations, changes to one side must include a parity check against the other side before completion.
+- User-visible behavior, payload shape, limits, fallback behavior, error semantics, and persistence semantics should stay equivalent unless the task explicitly approves a platform-specific difference.
+- A platform-specific difference must be named in the implementation notes and final response, with the reason and the unaffected shared behavior stated clearly.
+
+For example, if a Codex reference image limit or compression strategy changes in the Tauri Rust runtime, the Web/Node Codex runtime must be checked in the same phase. If only one side is changed, the work remains incomplete unless the final response explicitly calls out the gap.
 
 ## Placement Map
 
@@ -70,8 +85,10 @@ For every new canvas feature, answer these before editing:
 6. Does it touch selection / overlay / notice?
 7. Does it touch provider / API / model mapping / request payloads?
 8. Does it touch Agent behavior?
-9. Which existing verification scripts should run?
-10. Which old path must continue working if this new ability fails or is disabled?
+9. Is this behavior shared by Web and desktop, or intentionally platform-specific?
+10. If there are Web and desktop runtime implementations, which matching files or adapters must be checked together?
+11. Which existing verification scripts should run for Web, desktop, or both?
+12. Which old path must continue working if this new ability fails or is disabled?
 
 If items 5-8 are yes, treat the task as high risk and use a separate phase.
 
@@ -118,6 +135,17 @@ node scripts\verify-workflow-canvas-executor-boundaries.mjs
 ```
 
 For UI or real interaction changes, use browser automation after script validation.
+
+For shared Web/Desktop behavior, validation must cover both sides where relevant:
+
+```bash
+npx.cmd tsc --noEmit
+npm.cmd run lint
+npm.cmd run build
+npm.cmd run tauri:check
+```
+
+Then add the narrow feature-specific scripts for the changed area, such as Web adapter checks, Tauri adapter checks, release smoke checks, canvas history checks, media/image-source checks, or browser automation. If one side cannot be verified automatically, call that out explicitly instead of claiming parity.
 
 ## Default Decision
 
