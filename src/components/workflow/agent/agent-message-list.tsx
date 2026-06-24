@@ -78,7 +78,7 @@ const IMAGE_STREAMING_PHRASES = [
 ] as const;
 const MAX_PROCESS_VISIBLE_ROWS = 14;
 
-function formatMessageTime(value: string) {
+function formatMessageTime(value: string | number) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   return new Intl.DateTimeFormat("zh-CN", {
@@ -885,6 +885,13 @@ function getProcessCompletedAt(message: AgentMessage, now: number) {
   return getProcessStartedAt(message, now);
 }
 
+function getVisibleMessageTime(message: AgentMessage, isCodexProcessMessage: boolean) {
+  if (isCodexProcessMessage && message.processMeta?.completedAt) {
+    return formatMessageTime(message.processMeta.completedAt);
+  }
+  return formatMessageTime(message.createdAt);
+}
+
 function hasGeneratingImageAttachment(message: AgentMessage) {
   return Boolean(message.attachments?.some((attachment) => attachment.type === "image" && attachment.status === "generating"));
 }
@@ -1283,7 +1290,7 @@ function AgentMessageList({
           const displayContent = cleanAssistantDisplayContent(message.content, isCodexProcessMessage);
           const hasRenderableContent = typeof displayContent === "string" && displayContent.trim();
           const content = hasRenderableContent ? displayContent : "这条消息暂时没有内容。";
-          const createdAt = formatMessageTime(message.createdAt);
+          const createdAt = getVisibleMessageTime(message, isCodexProcessMessage);
           const messageFeedback = messageFeedbackById[message.id];
           const activeActionNotice = messageActionNotice?.messageId === message.id ? messageActionNotice : null;
 

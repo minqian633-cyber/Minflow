@@ -65,6 +65,11 @@ type PreparedReferenceImage = {
   relativePath: string;
 };
 
+type PreparedReferenceImages = {
+  images: PreparedReferenceImage[];
+  errors: string[];
+};
+
 type RawIntermediateImage = {
   savedPath: string | null;
   result: string | null;
@@ -821,17 +826,22 @@ class CodexSidecarSession {
     this.status = "stopped";
   }
 
-  private async prepareReferenceImages(referenceImages: CodexSidecarReferenceImageInput[], diagnosticTraceId?: string) {
+  private async prepareReferenceImages(
+    referenceImages: CodexSidecarReferenceImageInput[],
+    diagnosticTraceId?: string
+  ): Promise<PreparedReferenceImages> {
     const limitedImages = referenceImages.slice(0, MAX_REFERENCE_IMAGES);
-    if (limitedImages.length === 0) return [];
+    if (limitedImages.length === 0) return { images: [], errors: [] };
 
     const referenceDir = path.join(this.cwd, "references");
     await mkdir(referenceDir, { recursive: true });
     const stamp = Date.now();
     const prepared: PreparedReferenceImage[] = [];
+    const errors: string[] = [];
 
     for (const [index, image] of limitedImages.entries()) {
       const label = (image.label ?? image.id ?? `image-${index + 1}`).trim();
+      const errorLabel = label || `image-${index + 1}`;
       const stem = sanitizeFileStem(label, `image-${index + 1}`);
       let fileName: string;
 
@@ -853,6 +863,7 @@ class CodexSidecarSession {
           fileName = `${stamp}-${index + 1}-${stem}.${extension}`;
           await writeFile(path.join(referenceDir, fileName), buffer);
         } else {
+          errors.push(`Image ${index + 1} (${errorLabel}) has no readable source.`);
           continue;
         }
 
@@ -861,14 +872,16 @@ class CodexSidecarSession {
           relativePath: path.posix.join("references", fileName),
         });
       } catch (error) {
+        const reason = error instanceof Error ? error.message : "Failed to prepare reference image.";
+        errors.push(`Image ${index + 1} (${errorLabel}): ${reason}`);
         logCodexDiagnostic(diagnosticTraceId, "runtime.references.skipped", {
           index: index + 1,
-          reason: error instanceof Error ? error.message : "Failed to prepare reference image.",
+          reason,
         });
       }
     }
 
-    return prepared;
+    return { images: prepared, errors };
   }
 
   private async buildInput(
@@ -878,13 +891,16 @@ class CodexSidecarSession {
     imageReferencesRequired = false,
     diagnosticTraceId?: string
   ) {
-    const refs = await this.prepareReferenceImages(referenceImages, diagnosticTraceId);
+    const preparedRefs = await this.prepareReferenceImages(referenceImages, diagnosticTraceId);
+    const refs = preparedRefs.images;
     if (imageReferencesRequired && referenceImages.length > 0 && refs.length === 0) {
-      throw new Error("Codex reference images were provided, but no readable reference files were prepared.");
+      const details = preparedRefs.errors.length ? ` ${preparedRefs.errors.join("; ")}` : "";
+      throw new Error(`Codex reference images were provided, but no readable reference files were prepared.${details}`);
     }
     if (!imageReferencesRequired && referenceImages.length > 0 && refs.length === 0) {
       logCodexDiagnostic(diagnosticTraceId, "runtime.references.soft_missing", {
         requestedReferenceImages: referenceImages.length,
+        reasons: preparedRefs.errors,
       });
     }
     if (refs.length > 0) {

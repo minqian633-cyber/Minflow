@@ -815,7 +815,7 @@ function shouldRequireReadableCodexImageReferences(
   intent: CodexImageIntent
 ) {
   if (!hasCodexInputImageAttachment(attachments)) return false;
-  if (intent === "image_edit" || intent === "image_analysis") return true;
+  if (intent === "image_generation" || intent === "image_edit" || intent === "image_analysis") return true;
   return hasCodexContextDependentImageRequest(text);
 }
 
