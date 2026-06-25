@@ -137,10 +137,6 @@ export function useCanvasShellUiActions({
         return;
       }
 
-      if (itemId === "version") {
-        setActiveModal(null);
-        setApiSettingsOpen(false);
-      }
     },
     [
       closeAssistantIfOpen,

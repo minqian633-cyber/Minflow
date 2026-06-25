@@ -26,8 +26,7 @@ export type CanvasStudioSidebarItemId =
   | "chat"
   | "canvas"
   | "assets"
-  | "api-settings"
-  | "version";
+  | "api-settings";
 
 type SidebarItem = {
   id: CanvasStudioSidebarItemId;
@@ -324,19 +323,6 @@ export function CanvasStudioSidebar({
             }}
           />
         ))}
-        <button
-          type="button"
-          onClick={() => onSelectItem("version")}
-          aria-pressed={activeItem === "version"}
-          title="版本"
-          className={[
-            "mt-1 flex h-[18px] items-center justify-center overflow-hidden rounded-full border border-[var(--mf-panel-border)] bg-[var(--mf-button-bg)] px-2 text-[9px] font-extrabold text-[var(--mf-text-muted)] transition-[width,color,border-color] duration-300 hover:border-[var(--mf-text-muted)] hover:text-[var(--mf-text)]",
-            expanded ? "w-[172px]" : "w-11",
-          ].join(" ")}
-        >
-          <span className={expanded ? "hidden" : "inline"}>v0.1</span>
-          <span className={expanded ? "inline" : "hidden"}>v0.1.0</span>
-        </button>
       </div>
     </aside>
   );
