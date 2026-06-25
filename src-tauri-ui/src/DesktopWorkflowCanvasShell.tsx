@@ -3,7 +3,8 @@ import WorkflowCanvas from "../../src/components/workflow/WorkflowCanvas";
 import type { WorkflowNavigation } from "../../src/components/workflow/workflow-navigation";
 
 type DesktopWorkflowCanvasShellProps = {
-  projectId: string;
+  projectId?: string;
+  initialProjectHomeOpen?: boolean;
   onBackToProjects: () => void;
   onOpenProjectRoute: (href: string) => void;
 };
@@ -12,6 +13,7 @@ type DesktopWorkflowCanvasShellProps = {
 // in the shared component; this shell only translates Next-style routes.
 export default function DesktopWorkflowCanvasShell({
   projectId,
+  initialProjectHomeOpen = false,
   onBackToProjects,
   onOpenProjectRoute,
 }: DesktopWorkflowCanvasShellProps) {
@@ -23,5 +25,5 @@ export default function DesktopWorkflowCanvasShell({
     [onBackToProjects, onOpenProjectRoute]
   );
 
-  return <WorkflowCanvas projectId={projectId} navigation={navigation} />;
+  return <WorkflowCanvas projectId={projectId} initialProjectHomeOpen={initialProjectHomeOpen} navigation={navigation} />;
 }

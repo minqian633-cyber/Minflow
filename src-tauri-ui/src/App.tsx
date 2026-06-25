@@ -81,6 +81,15 @@ function parseCanvasProjectHref(href: string): string | null {
   }
 }
 
+function isCanvasProjectsHref(href: string): boolean {
+  try {
+    const url = new URL(href, window.location.origin);
+    return url.pathname === "/canvas/projects";
+  } catch {
+    return false;
+  }
+}
+
 function getInitialCanvasProjectId(): string | null {
   if (typeof window === "undefined") {
     return null;
@@ -104,7 +113,7 @@ function shouldOpenDiagnosticsShell(): boolean {
 
 function getInitialShellView(projectId: string | null): ShellView {
   if (projectId) return "workflow-canvas";
-  return shouldOpenDiagnosticsShell() ? "diagnostics" : "project-home";
+  return shouldOpenDiagnosticsShell() ? "diagnostics" : "workflow-canvas";
 }
 
 export default function App() {
@@ -281,6 +290,13 @@ export default function App() {
     const projectId = parseCanvasProjectHref(href);
     setCapturedProjectRoute(href);
 
+    if (!projectId && isCanvasProjectsHref(href)) {
+      window.history.pushState(null, "", href);
+      setActiveProjectId(null);
+      setShellView("workflow-canvas");
+      return;
+    }
+
     if (!projectId) {
       setShellView("diagnostics");
       return;
@@ -297,7 +313,8 @@ export default function App() {
 
   function closeWorkflowCanvas() {
     window.history.pushState(null, "", "/canvas/projects");
-    setShellView("project-home");
+    setActiveProjectId(null);
+    setShellView("workflow-canvas");
   }
 
   if (shellView === "project-home") {
@@ -313,12 +330,13 @@ export default function App() {
     );
   }
 
-  if (shellView === "workflow-canvas" && activeProjectId) {
+  if (shellView === "workflow-canvas") {
     return (
       <Suspense fallback={<ShellLoadingFallback />}>
         <DesktopWorkflowCanvasShell
-          key={activeProjectId}
-          projectId={activeProjectId}
+          key={activeProjectId ?? "project-home"}
+          projectId={activeProjectId ?? undefined}
+          initialProjectHomeOpen={!activeProjectId}
           onBackToProjects={closeWorkflowCanvas}
           onOpenProjectRoute={openWorkflowProjectRoute}
         />

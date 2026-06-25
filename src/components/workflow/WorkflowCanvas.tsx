@@ -118,6 +118,7 @@ import type { WorkflowNavigation } from "./workflow-navigation";
 
 type WorkflowCanvasProps = {
   projectId?: string;
+  initialProjectHomeOpen?: boolean;
   navigation?: WorkflowNavigation;
 };
 
@@ -164,7 +165,7 @@ function getImageModelConfigId(model: string) {
   return findApiSettingsDefaultModel("image", getImageModelId(model))?.id ?? findApiSettingsDefaultModel("image", model)?.id;
 }
 
-function WorkflowCanvasInner({ projectId, navigation }: WorkflowCanvasProps) {
+function WorkflowCanvasInner({ projectId, initialProjectHomeOpen = false, navigation }: WorkflowCanvasProps) {
   const reactFlow = useReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>();
   const viewport = useViewport();
   const activeCanvasId = projectId ?? DEFAULT_CANVAS_ID;
@@ -220,7 +221,7 @@ function WorkflowCanvasInner({ projectId, navigation }: WorkflowCanvasProps) {
   const [nodeImagePreview, setNodeImagePreview] = useState<NodeImagePreviewState | null>(null);
   const [workflowName, setWorkflowName] = useState("Untitled");
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
-  const [projectHomeOpen, setProjectHomeOpen] = useState(false);
+  const [projectHomeOpen, setProjectHomeOpen] = useState(initialProjectHomeOpen);
   const [activeStudioSidebarItem, setActiveStudioSidebarItem] = useState<CanvasStudioSidebarItemId>("canvas");
   const { notice, showNotice } = useCanvasNotice();
   const {
@@ -1490,10 +1491,10 @@ function WorkflowCanvasInner({ projectId, navigation }: WorkflowCanvasProps) {
   );
 }
 
-export default function WorkflowCanvas({ projectId, navigation }: WorkflowCanvasProps = {}) {
+export default function WorkflowCanvas({ projectId, initialProjectHomeOpen, navigation }: WorkflowCanvasProps = {}) {
   return (
     <ReactFlowProvider>
-      <WorkflowCanvasInner projectId={projectId} navigation={navigation} />
+      <WorkflowCanvasInner projectId={projectId} initialProjectHomeOpen={initialProjectHomeOpen} navigation={navigation} />
     </ReactFlowProvider>
   );
 }

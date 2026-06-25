@@ -42,10 +42,12 @@ assertNotIncludes(appSource, "import SharedProjectHomeProbe from", "Tauri App sh
 assertIncludes(appSource, "parseCanvasProjectHref", "Tauri App parses canvas project routes");
 assertIncludes(appSource, "decodeURIComponent", "Tauri App decodes project route IDs");
 assertIncludes(appSource, "DesktopWorkflowCanvasShell", "Tauri App renders desktop workflow shell");
-assertIncludes(appSource, "key={activeProjectId}", "Tauri App remounts canvas when project changes");
+assertIncludes(appSource, "key={activeProjectId ?? \"project-home\"}", "Tauri App remounts canvas when project changes or returns home");
+assertIncludes(appSource, "initialProjectHomeOpen={!activeProjectId}", "Tauri App opens ProjectHome inside the WorkflowCanvas shell");
 assertIncludes(appSource, "onOpenProjectRoute={openWorkflowProjectRoute}", "Tauri App forwards project route changes");
 assertIncludes(shellSource, "../../src/components/workflow/WorkflowCanvas", "Desktop shell imports shared WorkflowCanvas");
 assertIncludes(shellSource, "WorkflowNavigation", "Desktop shell uses shared navigation contract");
+assertIncludes(shellSource, "initialProjectHomeOpen?: boolean", "Desktop shell exposes initial ProjectHome overlay flag");
 assertIncludes(shellSource, "push: onOpenProjectRoute", "Desktop shell forwards route pushes");
 assertIncludes(shellSource, "back: onBackToProjects", "Desktop shell maps back to projects");
 assertNotIncludes(shellSource, "next/navigation", "Desktop shell must not depend on Next navigation");
