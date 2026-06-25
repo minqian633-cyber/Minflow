@@ -133,10 +133,10 @@ try {
   $startInfo.WorkingDirectory = $kitRoot
   $startInfo.UseShellExecute = $false
   $startInfo.CreateNoWindow = $false
-  $startInfo.EnvironmentVariables["APPDATA"] = $roamingRoot
-  $startInfo.EnvironmentVariables["LOCALAPPDATA"] = $localRoot
-  $startInfo.EnvironmentVariables["WEBVIEW2_USER_DATA_FOLDER"] = Join-Path $localRoot "WebView2UserData"
-  $startInfo.EnvironmentVariables["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--remote-debugging-port=$debugPort"
+  $startInfo.EnvironmentVariables.Set_Item("APPDATA", $roamingRoot)
+  $startInfo.EnvironmentVariables.Set_Item("LOCALAPPDATA", $localRoot)
+  $startInfo.EnvironmentVariables.Set_Item("WEBVIEW2_USER_DATA_FOLDER", (Join-Path $localRoot "WebView2UserData"))
+  $startInfo.EnvironmentVariables.Set_Item("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--remote-debugging-port=$debugPort")
 
   $process = New-Object System.Diagnostics.Process
   $process.StartInfo = $startInfo

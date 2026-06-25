@@ -11,6 +11,8 @@ const desktopWorkflowAgentRunClientPath = path.resolve(
 // The existing Next.js and Electron entry points keep using their own build paths.
 export default defineConfig({
   root: "src-tauri-ui",
+  // Tauri loads bundled files from its custom protocol, so production assets must be relative.
+  base: "./",
   plugins: [react()],
   resolve: {
     alias: [
