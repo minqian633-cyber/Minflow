@@ -5,6 +5,8 @@ import {
   normalizeWorkflowDocument,
   WORKFLOW_STORAGE_KEY,
 } from "../workflow-data";
+import { exportWorkflowProjectPackage, importWorkflowProjectPackage } from "./workflow-project-package";
+import { buildWorkflowProjectPackageMergeSnapshot } from "./workflow-project-package-merge";
 import {
   createCanvasProject,
   deleteCanvasProject,
@@ -36,17 +38,27 @@ type SetCanvasViewport = (
   options: { duration: number }
 ) => Promise<boolean> | void;
 
+type CanvasPoint = {
+  x: number;
+  y: number;
+};
+
+type ApplyCanvasStateChange = (label: string, after: CanvasSnapshot, before?: CanvasSnapshot) => void;
+
 type UseCanvasProjectActionsOptions = {
   projectId?: string;
   workflowName: string;
   workflowIdRef: MutableRefObject<string>;
   createCanvasSnapshotRef: MutableRefObject<CreateCanvasSnapshot>;
+  getCurrentCanvasSnapshot: () => CanvasSnapshot;
   applyCanvasSnapshot: (snapshot: CanvasSnapshot) => void;
+  applyCanvasStateChange: ApplyCanvasStateChange;
   setCanvasHistory: Dispatch<SetStateAction<CanvasHistoryState>>;
   setWorkflowName: Dispatch<SetStateAction<string>>;
   setLastSavedAt: Dispatch<SetStateAction<string | null>>;
   saveWorkflow: (manual?: boolean) => WorkflowDocument | undefined;
   persistProjectDocumentToServer: (targetProjectId: string, document: WorkflowDocument, manual: boolean) => void;
+  screenToFlowPosition: (point: CanvasPoint) => CanvasPoint;
   setViewport: SetCanvasViewport;
   showNotice: (message: string) => void;
   trackAssetObjectUrl: (url: string) => string;
@@ -58,18 +70,23 @@ export function useCanvasProjectActions({
   workflowName,
   workflowIdRef,
   createCanvasSnapshotRef,
+  getCurrentCanvasSnapshot,
   applyCanvasSnapshot,
+  applyCanvasStateChange,
   setCanvasHistory,
   setWorkflowName,
   setLastSavedAt,
   saveWorkflow,
   persistProjectDocumentToServer,
+  screenToFlowPosition,
   setViewport,
   showNotice,
   trackAssetObjectUrl,
   navigation,
 }: UseCanvasProjectActionsOptions) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const packageExportingRef = useRef(false);
+  const packageImportingRef = useRef(false);
 
   const openProjectHome = useCallback(() => {
     saveWorkflow(false);
@@ -107,6 +124,191 @@ export function useCanvasProjectActions({
       })
       .catch(() => undefined);
   }, [navigation, projectId, showNotice, workflowName]);
+
+  const exportCurrentProjectPackage = useCallback(async () => {
+    if (packageExportingRef.current) return;
+    packageExportingRef.current = true;
+
+    try {
+      const workflowDocument = saveWorkflow(true);
+      if (!workflowDocument) {
+        showNotice("导出失败：当前画布还没有可导出的项目数据。");
+        return;
+      }
+
+      const result = await exportWorkflowProjectPackage(workflowDocument);
+      const objectUrl = URL.createObjectURL(result.blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = result.fileName;
+      link.rel = "noopener";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      showNotice(result.assetCount > 0 ? `项目包已导出，包含 ${result.assetCount} 张图片。` : "项目包已导出。");
+    } catch (error) {
+      console.warn("[workflow-canvas] failed to export project package", error);
+      showNotice("导出失败：有图片资料无法读取，请确认画布图片仍可显示后再试。");
+    } finally {
+      packageExportingRef.current = false;
+    }
+  }, [saveWorkflow, showNotice]);
+
+  const applyImportedProjectPackageToCurrentCanvas = useCallback(
+    (importedDocument: WorkflowDocument, assetCount: number) => {
+      const importedName = importedDocument.name.trim() || "导入项目";
+      const documentId = projectId ?? importedDocument.id;
+      const importedNodes = importedDocument.nodes.map((node) => ({ ...node, selected: false }));
+      const importedEdges = importedDocument.edges.map((edge) => ({ ...edge, selected: false }));
+      const storedDocument = buildWorkflowDocument({
+        id: documentId,
+        name: importedName,
+        nodes: importedNodes,
+        edges: importedEdges,
+        canvasGroups: importedDocument.canvasGroups,
+        canvasAssetRefs: importedDocument.canvasAssetRefs,
+        assets: importedDocument.assets,
+        viewport: importedDocument.viewport,
+        history: createCanvasHistoryState(),
+      });
+
+      workflowIdRef.current = documentId;
+      setWorkflowName(importedName);
+      applyCanvasSnapshot(
+        createCanvasSnapshotRef.current(
+          importedNodes,
+          importedEdges,
+          {
+            selectedNodeId: null,
+            selectedNodeIds: [],
+            selectedEdgeIds: [],
+          },
+          importedDocument.canvasGroups,
+          importedDocument.canvasAssetRefs
+        )
+      );
+      setCanvasHistory(createCanvasHistoryState());
+      setViewport(importedDocument.viewport, { duration: 0 });
+
+      if (projectId) {
+        persistProjectDocumentToServer(projectId, storedDocument, true);
+        saveProjectDocument(projectId, storedDocument);
+      } else {
+        localStorage.setItem(WORKFLOW_STORAGE_KEY, JSON.stringify(stripVolatileHistoryForLocalStorage(storedDocument)));
+      }
+
+      setLastSavedAt(new Date(storedDocument.updatedAt).toLocaleTimeString("zh-CN", { hour12: false }));
+      showNotice(assetCount > 0 ? `项目包已导入，包含 ${assetCount} 张图片。` : "项目包已导入。");
+    },
+    [
+      applyCanvasSnapshot,
+      createCanvasSnapshotRef,
+      persistProjectDocumentToServer,
+      projectId,
+      setCanvasHistory,
+      setLastSavedAt,
+      setViewport,
+      setWorkflowName,
+      showNotice,
+      workflowIdRef,
+    ]
+  );
+
+  const createNewProjectFromImportedPackage = useCallback(
+    (importedDocument: WorkflowDocument, assetCount: number) => {
+      saveWorkflow(false);
+
+      const importedName = importedDocument.name.trim() || "导入项目";
+      const project = createCanvasProject(importedName);
+      const document = buildWorkflowDocument({
+        id: project.id,
+        name: importedName,
+        nodes: importedDocument.nodes,
+        edges: importedDocument.edges,
+        canvasGroups: importedDocument.canvasGroups,
+        canvasAssetRefs: importedDocument.canvasAssetRefs,
+        assets: importedDocument.assets,
+        viewport: importedDocument.viewport,
+        history: createCanvasHistoryState(),
+      });
+
+      saveProjectDocument(project.id, document);
+      persistProjectDocumentToServer(project.id, document, true);
+      pushWorkflowRoute(navigation, `/canvas/project/${encodeURIComponent(project.id)}`);
+      showNotice(assetCount > 0 ? `项目包已作为新项目导入，包含 ${assetCount} 张图片。` : "项目包已作为新项目导入。");
+    },
+    [navigation, persistProjectDocumentToServer, saveWorkflow, showNotice]
+  );
+
+  const mergeImportedProjectPackageIntoCurrentCanvas = useCallback(
+    (importedDocument: WorkflowDocument, assetCount: number, screenPoint: CanvasPoint) => {
+      const before = getCurrentCanvasSnapshot();
+      const insertCenter = screenToFlowPosition(screenPoint);
+      const snapshot = buildWorkflowProjectPackageMergeSnapshot({
+        before,
+        document: importedDocument,
+        insertCenter,
+      });
+
+      if (!snapshot) {
+        showNotice("导入失败：项目包里没有可合并的节点。");
+        return;
+      }
+
+      applyCanvasStateChange("合并项目包", snapshot, before);
+      showNotice(assetCount > 0 ? `项目包已合并，包含 ${assetCount} 张图片。` : "项目包已合并到当前画布。");
+    },
+    [applyCanvasStateChange, getCurrentCanvasSnapshot, screenToFlowPosition, showNotice]
+  );
+
+  const importProjectPackageFromCanvasDrop = useCallback(
+    async (file: File, screenPoint: CanvasPoint) => {
+      if (packageImportingRef.current) return;
+
+      const initialSnapshot = getCurrentCanvasSnapshot();
+      const shouldImportIntoEmptyCanvas = initialSnapshot.nodes.length === 0;
+      const shouldMergeIntoCurrentCanvas = shouldImportIntoEmptyCanvas
+        ? false
+        : window.confirm(
+            "当前画布已有内容。是否把这个项目包合并到当前画布？\n\n确定：合并到当前画布\n取消：继续选择是否作为新项目打开"
+          );
+      const shouldOpenAsNewProject = shouldImportIntoEmptyCanvas || shouldMergeIntoCurrentCanvas
+        ? false
+        : window.confirm("是否把这个项目包作为新项目导入并打开？\n\n确定：新项目打开\n取消：不导入");
+
+      if (!shouldImportIntoEmptyCanvas && !shouldMergeIntoCurrentCanvas && !shouldOpenAsNewProject) return;
+
+      packageImportingRef.current = true;
+      try {
+        const imported = await importWorkflowProjectPackage(file);
+
+        if (shouldOpenAsNewProject) {
+          createNewProjectFromImportedPackage(imported.document, imported.assetCount);
+          return;
+        }
+
+        if (shouldImportIntoEmptyCanvas) {
+          applyImportedProjectPackageToCurrentCanvas(imported.document, imported.assetCount);
+          return;
+        }
+
+        mergeImportedProjectPackageIntoCurrentCanvas(imported.document, imported.assetCount, screenPoint);
+      } catch (error) {
+        console.warn("[workflow-canvas] failed to import dropped project package", error);
+        showNotice("导入失败：项目包无效，或其中的图片资料无法写入当前环境。");
+      } finally {
+        packageImportingRef.current = false;
+      }
+    },
+    [
+      applyImportedProjectPackageToCurrentCanvas,
+      createNewProjectFromImportedPackage,
+      getCurrentCanvasSnapshot,
+      mergeImportedProjectPackageIntoCurrentCanvas,
+      showNotice,
+    ]
+  );
 
   const importWorkflow = useCallback(
     async (file: File) => {
@@ -187,6 +389,8 @@ export function useCanvasProjectActions({
     openProjectHome,
     createNewProjectFromCanvas,
     deleteCurrentProject,
+    exportCurrentProjectPackage,
+    importProjectPackageFromCanvasDrop,
     onWorkflowImportInputChange,
   };
 }

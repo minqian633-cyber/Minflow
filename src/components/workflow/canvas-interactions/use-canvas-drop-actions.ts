@@ -2,6 +2,10 @@ import { useCallback, type DragEvent } from "react";
 import type { MediaInsertPayload } from "../asset-history-types";
 import { assetService } from "../asset-history-service";
 import { hasAssetDragTransfer, readAssetDragPayload } from "./canvas-asset-drag-helpers";
+import {
+  getFirstWorkflowProjectPackageFile,
+  hasWorkflowProjectPackageTransfer,
+} from "./canvas-project-package-drop-helpers";
 
 type CanvasPoint = {
   x: number;
@@ -10,10 +14,13 @@ type CanvasPoint = {
 
 type RefreshAssets = (options?: { force?: boolean }) => Promise<void>;
 
+type ProjectPackageDropHandler = (file: File, screenPoint: CanvasPoint) => void;
+
 type UseCanvasDropActionsOptions = {
   activeCanvasId: string;
   clearAssetListCache: () => void;
   insertMediaNodeToCanvas: (payload: MediaInsertPayload, screenPoint?: CanvasPoint) => boolean;
+  onProjectPackageDrop: ProjectPackageDropHandler;
   onCanvasImageDragOver: (event: DragEvent<HTMLDivElement>) => void;
   onCanvasImageDrop: (event: DragEvent<HTMLDivElement>) => void;
   refreshAssets: RefreshAssets;
@@ -24,6 +31,7 @@ export function useCanvasDropActions({
   activeCanvasId,
   clearAssetListCache,
   insertMediaNodeToCanvas,
+  onProjectPackageDrop,
   onCanvasImageDragOver,
   onCanvasImageDrop,
   refreshAssets,
@@ -32,6 +40,12 @@ export function useCanvasDropActions({
   const onCanvasDragOver = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
       if (hasAssetDragTransfer(event.dataTransfer)) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+        return;
+      }
+
+      if (hasWorkflowProjectPackageTransfer(event.dataTransfer)) {
         event.preventDefault();
         event.dataTransfer.dropEffect = "copy";
         return;
@@ -76,9 +90,25 @@ export function useCanvasDropActions({
         return;
       }
 
+      const projectPackageFile = getFirstWorkflowProjectPackageFile(event.dataTransfer.files);
+      if (projectPackageFile) {
+        event.preventDefault();
+        event.stopPropagation();
+        onProjectPackageDrop(projectPackageFile, { x: event.clientX, y: event.clientY });
+        return;
+      }
+
       onCanvasImageDrop(event);
     },
-    [activeCanvasId, clearAssetListCache, insertMediaNodeToCanvas, onCanvasImageDrop, refreshAssets, showNotice]
+    [
+      activeCanvasId,
+      clearAssetListCache,
+      insertMediaNodeToCanvas,
+      onCanvasImageDrop,
+      onProjectPackageDrop,
+      refreshAssets,
+      showNotice,
+    ]
   );
 
   return {

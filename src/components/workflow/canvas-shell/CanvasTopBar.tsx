@@ -12,6 +12,7 @@ export type TopBarProps = {
   onOpenProjects: () => void;
   onCreateProject: () => void;
   onDeleteProject: () => void;
+  onExportProject: () => void;
   canDeleteProject: boolean;
   apiSettingsOpen: boolean;
   onCloseApiSettings: () => void;
@@ -25,6 +26,7 @@ export function TopBar({
   onOpenProjects,
   onCreateProject,
   onDeleteProject,
+  onExportProject,
   canDeleteProject,
   apiSettingsOpen,
   onCloseApiSettings,
@@ -88,6 +90,16 @@ export function TopBar({
                   className="mf-canvas-logo-menu-item block w-full px-3 py-2 text-left transition"
                 >
                   创建新项目
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLogoMenuOpen(false);
+                    onExportProject();
+                  }}
+                  className="mf-canvas-logo-menu-item block w-full px-3 py-2 text-left transition"
+                >
+                  导出项目包
                 </button>
                 <button
                   type="button"

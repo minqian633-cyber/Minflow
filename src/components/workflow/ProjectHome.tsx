@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, MoreHorizontal, Plus } from "lucide-react";
+import { ChevronLeft, MoreHorizontal, Plus, Upload } from "lucide-react";
 import {
   createCanvasProject,
   deleteCanvasProjectFromServer,
@@ -14,9 +14,12 @@ import {
   updateCanvasProjectCoverOnServer,
   updateCanvasProjectCover,
   saveProjectDocumentToServer,
+  saveProjectDocument,
   readProjectDocument,
   type CanvasProjectMeta,
 } from "./project-storage";
+import { buildWorkflowDocument } from "./workflow-data";
+import { importWorkflowProjectPackage } from "./canvas-persistence/workflow-project-package";
 import { backWorkflowRoute, pushWorkflowRoute, type WorkflowNavigation } from "./workflow-navigation";
 
 function formatProjectDate(value: string) {
@@ -62,10 +65,12 @@ type ProjectHomeProps = {
 
 export default function ProjectHome({ variant = "page", onBack, navigation }: ProjectHomeProps) {
   const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const projectPackageInputRef = useRef<HTMLInputElement | null>(null);
   const [projects, setProjects] = useState<CanvasProjectMeta[]>([]);
   const [projectStoreMessage, setProjectStoreMessage] = useState<string | null>(null);
   const [openMenuProjectId, setOpenMenuProjectId] = useState<string | null>(null);
   const [coverTargetProjectId, setCoverTargetProjectId] = useState<string | null>(null);
+  const [projectPackageImporting, setProjectPackageImporting] = useState(false);
 
   const refreshProjects = useCallback(async () => {
     const localProjects = readCanvasProjects();
@@ -125,6 +130,53 @@ export default function ProjectHome({ variant = "page", onBack, navigation }: Pr
     }
     pushWorkflowRoute(navigation, `/canvas/project/${encodeURIComponent(project.id)}`);
   };
+
+  const importProjectPackage = useCallback(
+    async (file: File) => {
+      if (projectPackageImporting) return;
+      setProjectPackageImporting(true);
+      setProjectStoreMessage(null);
+
+      try {
+        const imported = await importWorkflowProjectPackage(file);
+        const importedName = imported.document.name.trim() || "导入项目";
+        const project = createCanvasProject(importedName);
+        const document = buildWorkflowDocument({
+          id: project.id,
+          name: importedName,
+          nodes: imported.document.nodes,
+          edges: imported.document.edges,
+          canvasGroups: imported.document.canvasGroups,
+          canvasAssetRefs: imported.document.canvasAssetRefs,
+          assets: imported.document.assets,
+          viewport: imported.document.viewport,
+          history: { undoStack: [], redoStack: [] },
+        });
+
+        saveProjectDocument(project.id, document);
+        setProjects(readCanvasProjects());
+
+        await saveProjectDocumentToServer(project.id, document, {
+          ...project,
+          name: importedName,
+          updatedAt: document.updatedAt,
+        }).catch((error) => {
+          console.warn("[canvas-projects] failed to persist imported project package", error);
+          setProjectStoreMessage("项目包已导入到浏览器备份，但本地项目文件保存失败。");
+        });
+
+        notifyProjectSnapshotChanged();
+        pushWorkflowRoute(navigation, `/canvas/project/${encodeURIComponent(project.id)}`);
+      } catch (error) {
+        console.warn("[canvas-projects] failed to import project package", error);
+        setProjectStoreMessage("导入失败：项目包无效，或其中的图片资料无法写入当前环境。");
+      } finally {
+        setProjectPackageImporting(false);
+        if (projectPackageInputRef.current) projectPackageInputRef.current.value = "";
+      }
+    },
+    [navigation, projectPackageImporting]
+  );
 
   const renameProject = (project: CanvasProjectMeta) => {
     const nextName = window.prompt("请输入新的项目名称", project.name);
@@ -246,6 +298,16 @@ export default function ProjectHome({ variant = "page", onBack, navigation }: Pr
             if (file) updateCoverFromFile(file);
           }}
         />
+        <input
+          ref={projectPackageInputRef}
+          type="file"
+          accept=".zip,.minflow.zip,application/zip,application/x-zip-compressed"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void importProjectPackage(file);
+          }}
+        />
 
         <section className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] items-start gap-x-5 gap-y-8">
           <button
@@ -260,6 +322,20 @@ export default function ProjectHome({ variant = "page", onBack, navigation }: Pr
               </div>
             </div>
             <div className="mf-project-create-title mt-4 text-sm font-semibold">创建新的画布项目</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => projectPackageInputRef.current?.click()}
+            disabled={projectPackageImporting}
+            className="group block w-full self-start p-0 text-left align-top disabled:cursor-wait disabled:opacity-70"
+          >
+            <div className="mf-project-create-cover flex aspect-[16/9] items-center justify-center rounded-xl border shadow-[0_18px_50px_rgba(0,0,0,0.20)] transition">
+              <div className="flex flex-col items-center gap-3">
+                <Upload className="h-6 w-6" />
+                <span className="text-sm font-bold">{projectPackageImporting ? "正在导入" : "导入项目包"}</span>
+              </div>
+            </div>
+            <div className="mf-project-create-title mt-4 text-sm font-semibold">从 ZIP 导入画布项目</div>
           </button>
 
           {projects.map((project) => (
