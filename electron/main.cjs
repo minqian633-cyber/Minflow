@@ -6,7 +6,7 @@ const net = require("node:net");
 const path = require("node:path");
 
 const DEFAULT_PORT = 3020;
-const START_PATH = "/canvas/projects";
+const START_PATH = "/canvas/launch";
 const LOCAL_HOST = "127.0.0.1";
 const STARTUP_TIMEOUT_MS = 60_000;
 

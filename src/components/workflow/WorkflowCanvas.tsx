@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import {
   ReactFlowProvider,
   type NodeMouseHandler,
@@ -120,6 +120,7 @@ type WorkflowCanvasProps = {
   projectId?: string;
   initialProjectHomeOpen?: boolean;
   navigation?: WorkflowNavigation;
+  onProjectHomeOpenChange?: (open: boolean) => void;
 };
 
 function findApiSettingsDefaultModel(tab: ApiSettingsTab, model: string) {
@@ -165,7 +166,12 @@ function getImageModelConfigId(model: string) {
   return findApiSettingsDefaultModel("image", getImageModelId(model))?.id ?? findApiSettingsDefaultModel("image", model)?.id;
 }
 
-function WorkflowCanvasInner({ projectId, initialProjectHomeOpen = false, navigation }: WorkflowCanvasProps) {
+function WorkflowCanvasInner({
+  projectId,
+  initialProjectHomeOpen = false,
+  navigation,
+  onProjectHomeOpenChange,
+}: WorkflowCanvasProps) {
   const reactFlow = useReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>();
   const viewport = useViewport();
   const activeCanvasId = projectId ?? DEFAULT_CANVAS_ID;
@@ -224,6 +230,10 @@ function WorkflowCanvasInner({ projectId, initialProjectHomeOpen = false, naviga
   const [projectHomeOpen, setProjectHomeOpen] = useState(initialProjectHomeOpen);
   const [activeStudioSidebarItem, setActiveStudioSidebarItem] = useState<CanvasStudioSidebarItemId>("canvas");
   const { notice, showNotice } = useCanvasNotice();
+
+  useEffect(() => {
+    onProjectHomeOpenChange?.(projectHomeOpen);
+  }, [onProjectHomeOpenChange, projectHomeOpen]);
   const {
     viewportInteractionActive,
     startViewportInteraction,
@@ -1499,10 +1509,20 @@ function WorkflowCanvasInner({ projectId, initialProjectHomeOpen = false, naviga
   );
 }
 
-export default function WorkflowCanvas({ projectId, initialProjectHomeOpen, navigation }: WorkflowCanvasProps = {}) {
+export default function WorkflowCanvas({
+  projectId,
+  initialProjectHomeOpen,
+  navigation,
+  onProjectHomeOpenChange,
+}: WorkflowCanvasProps = {}) {
   return (
     <ReactFlowProvider>
-      <WorkflowCanvasInner projectId={projectId} initialProjectHomeOpen={initialProjectHomeOpen} navigation={navigation} />
+      <WorkflowCanvasInner
+        projectId={projectId}
+        initialProjectHomeOpen={initialProjectHomeOpen}
+        navigation={navigation}
+        onProjectHomeOpenChange={onProjectHomeOpenChange}
+      />
     </ReactFlowProvider>
   );
 }

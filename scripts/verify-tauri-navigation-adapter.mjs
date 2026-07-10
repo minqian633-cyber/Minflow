@@ -60,7 +60,9 @@ assertIncludes(overlaysSource, "navigation={projectNavigation}", "CanvasOverlays
 assertIncludes(projectsPageClientSource, "useRouter", "projects page Next router wrapper");
 assertIncludes(projectsPageClientSource, "ProjectHome navigation={navigation}", "projects page injects navigation");
 assertIncludes(projectPageClientSource, "useRouter", "project page Next router wrapper");
-assertIncludes(projectPageClientSource, "WorkflowCanvas projectId={projectId} navigation={navigation}", "project page injects navigation");
+assertIncludes(projectPageClientSource, "projectId={projectId}", "project page injects project id");
+assertIncludes(projectPageClientSource, "initialProjectHomeOpen={initialProjectHomeOpen}", "project page injects startup overlay state");
+assertIncludes(projectPageClientSource, "navigation={navigation}", "project page injects navigation");
 assertIncludes(projectsPageSource, "CanvasProjectsPageClient", "projects route uses client wrapper");
 assertIncludes(projectPageSource, "CanvasProjectPageClient", "project route uses client wrapper");
 
