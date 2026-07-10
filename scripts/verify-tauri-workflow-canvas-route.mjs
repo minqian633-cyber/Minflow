@@ -54,6 +54,9 @@ assertNotIncludes(shellSource, "next/navigation", "Desktop shell must not depend
 assertIncludes(stylesSource, ".app-shell button", "Diagnostics button styles are scoped");
 assertNotIncludes(stylesSource, "\nbutton {\n", "Diagnostics styles must not globally style buttons");
 assertIncludes(nextProjectPageSource, "useRouter", "Next project page keeps Next router boundary");
-assertIncludes(nextProjectPageSource, "WorkflowCanvas projectId={projectId} navigation={navigation}", "Next project page still passes navigation");
+assertIncludes(nextProjectPageSource, "projectId={projectId}", "Next project page passes project id");
+assertIncludes(nextProjectPageSource, "initialProjectHomeOpen={initialProjectHomeOpen}", "Next project page passes project home state");
+assertIncludes(nextProjectPageSource, "navigation={navigation}", "Next project page passes navigation");
+assertIncludes(nextProjectPageSource, "onProjectHomeOpenChange={syncProjectHomeRoute}", "Next project page synchronizes project home route");
 
 console.log("Tauri WorkflowCanvas route verification passed.");
