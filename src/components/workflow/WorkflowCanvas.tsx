@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { useCallback, useMemo, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import {
   ReactFlowProvider,
   type NodeMouseHandler,
@@ -227,13 +227,34 @@ function WorkflowCanvasInner({
   const [nodeImagePreview, setNodeImagePreview] = useState<NodeImagePreviewState | null>(null);
   const [workflowName, setWorkflowName] = useState("Untitled");
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
-  const [projectHomeOpen, setProjectHomeOpen] = useState(initialProjectHomeOpen);
+  const [uncontrolledProjectHomeOpen, setUncontrolledProjectHomeOpen] = useState(initialProjectHomeOpen);
+  const projectHomeOpen = onProjectHomeOpenChange ? initialProjectHomeOpen : uncontrolledProjectHomeOpen;
   const [activeStudioSidebarItem, setActiveStudioSidebarItem] = useState<CanvasStudioSidebarItemId>("canvas");
   const { notice, showNotice } = useCanvasNotice();
 
-  useEffect(() => {
-    onProjectHomeOpenChange?.(projectHomeOpen);
-  }, [onProjectHomeOpenChange, projectHomeOpen]);
+  const setProjectHomeOpen = useCallback(
+    (open: boolean) => {
+      if (onProjectHomeOpenChange) {
+        onProjectHomeOpenChange(open);
+        return;
+      }
+
+      setUncontrolledProjectHomeOpen(open);
+    },
+    [onProjectHomeOpenChange]
+  );
+
+  const projectHomeNavigation = useMemo<WorkflowNavigation | undefined>(() => {
+    if (!navigation) return undefined;
+
+    return {
+      back: navigation.back,
+      push: (href) => {
+        setUncontrolledProjectHomeOpen(false);
+        navigation.push(href);
+      },
+    };
+  }, [navigation]);
   const {
     viewportInteractionActive,
     startViewportInteraction,
@@ -591,7 +612,7 @@ function WorkflowCanvasInner({
     setImageContextMenu(null);
     if (assistantOpen) toggleAssistantOpen();
     setProjectHomeOpen(true);
-  }, [assistantOpen, saveWorkflow, toggleAssistantOpen]);
+  }, [assistantOpen, saveWorkflow, setProjectHomeOpen, toggleAssistantOpen]);
 
   useEdgeReferenceConsistencyWarning({ nodes, edges });
 
@@ -1103,7 +1124,7 @@ function WorkflowCanvasInner({
 
   const handleCloseProjectHome = useCallback(() => {
     setProjectHomeOpen(false);
-  }, []);
+  }, [setProjectHomeOpen]);
 
   const handleCodexSubmitImageReferences = useCallback((nodeIds: string[]) => {
     pendingCodexReferenceNodeIdsRef.current = nodeIds;
@@ -1500,7 +1521,7 @@ function WorkflowCanvasInner({
         onCloseNodeImagePreview={closeNodeImagePreview}
         projectHomeOpen={projectHomeOpen}
         onCloseProjectHome={handleCloseProjectHome}
-        projectNavigation={navigation}
+        projectNavigation={projectHomeNavigation}
         workflowModalsProps={workflowModalsProps}
         assistantPanelProps={assistantPanelProps}
       />

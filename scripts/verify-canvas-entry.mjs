@@ -34,6 +34,7 @@ const launchPageClient = read("src/app/canvas/launch/CanvasLaunchPageClient.tsx"
 const projectPage = read("src/app/canvas/project/[projectId]/page.tsx");
 const projectPageClient = read("src/app/canvas/project/[projectId]/CanvasProjectPageClient.tsx");
 const startupProjectHelper = read("src/components/workflow/canvas-persistence/canvas-startup-project.ts");
+const workflowCanvas = read("src/components/workflow/WorkflowCanvas.tsx");
 
 assertIncludes(startScript, "http://127.0.0.1:3020/canvas/launch", "desktop browser shortcut entry");
 assertNotIncludes(startScript, "http://127.0.0.1:3020/canvas/projects", "desktop browser shortcut entry");
@@ -58,5 +59,8 @@ assertIncludes(projectPageClient, "rememberLastOpenedCanvasProjectId(projectId)"
 assertIncludes(projectPageClient, "initialProjectHomeOpen={initialProjectHomeOpen}", "project detail opens startup overlay");
 assertIncludes(projectPageClient, "onProjectHomeOpenChange={syncProjectHomeRoute}", "project home URL synchronization");
 assertIncludes(projectPageClient, "router.replace(open ? `${projectRoute}?projectHome=1` : projectRoute", "refresh-stable project home route");
+assertIncludes(workflowCanvas, "onProjectHomeOpenChange ? initialProjectHomeOpen : uncontrolledProjectHomeOpen", "project home controlled route state");
+assertIncludes(workflowCanvas, "setUncontrolledProjectHomeOpen(false);\n        navigation.push(href);", "same-project overlay navigation close");
+assertNotIncludes(workflowCanvas, "onProjectHomeOpenChange?.(projectHomeOpen)", "stale project home state route writeback");
 
 console.log("Canvas entry verification passed.");

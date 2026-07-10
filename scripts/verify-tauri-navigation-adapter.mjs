@@ -53,7 +53,8 @@ assertIncludes(projectHomeSource, "backWorkflowRoute(navigation)", "ProjectHome 
 assertIncludes(projectActionsSource, "navigation?: Pick<WorkflowNavigation, \"push\">", "project actions navigation prop");
 assertIncludes(projectActionsSource, "pushWorkflowRoute(navigation", "project actions route helper");
 assertIncludes(workflowCanvasSource, "navigation?: WorkflowNavigation", "WorkflowCanvas navigation prop");
-assertIncludes(workflowCanvasSource, "projectNavigation={navigation}", "WorkflowCanvas passes navigation to overlay");
+assertIncludes(workflowCanvasSource, "projectNavigation={projectHomeNavigation}", "WorkflowCanvas passes guarded navigation to overlay");
+assertIncludes(workflowCanvasSource, "setUncontrolledProjectHomeOpen(false);\n        navigation.push(href);", "WorkflowCanvas closes same-project overlay before navigation");
 assertIncludes(overlaysSource, "projectNavigation?: WorkflowNavigation", "CanvasOverlays navigation prop");
 assertIncludes(overlaysSource, "navigation={projectNavigation}", "CanvasOverlays passes navigation to ProjectHome");
 

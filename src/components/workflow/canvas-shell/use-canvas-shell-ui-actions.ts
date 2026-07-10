@@ -13,7 +13,7 @@ type UseCanvasShellUiActionsParams = {
   setActiveModal: Dispatch<SetStateAction<WorkflowModal>>;
   setActiveStudioSidebarItem: Dispatch<SetStateAction<CanvasStudioSidebarItemId>>;
   setApiSettingsOpen: Dispatch<SetStateAction<boolean>>;
-  setProjectHomeOpen: Dispatch<SetStateAction<boolean>>;
+  setProjectHomeOpen: (open: boolean) => void;
   setAddMenuPosition: NullableStateSetter<CanvasMenuPosition>;
   setReferenceMenu: NullableStateSetter<ReferenceMenuState>;
   setImageContextMenu: NullableStateSetter<ImageContextMenuState>;
