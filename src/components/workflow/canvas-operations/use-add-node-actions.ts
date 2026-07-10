@@ -58,13 +58,14 @@ export function useAddNodeActions({
         kind === "detail-page-stitch"
           ? createLongImageStitchCanvasNode(position, currentNodes.length)
           : createWorkflowNode(kind, position, currentNodes.length);
-      const sourceNode = referenceSourceId ? currentNodes.find((node) => node.id === referenceSourceId) : null;
+      const canAttachReference = kind !== "annotation" && Boolean(referenceSourceId);
+      const sourceNode = canAttachReference ? currentNodes.find((node) => node.id === referenceSourceId) : null;
       const sourceReference = sourceNode ? createWorkflowNodeReference(sourceNode) : null;
       const nodeWithReference = sourceReference ? upsertWorkflowNodeReference(baseNode, sourceReference) : baseNode;
       const nextNode: WorkflowCanvasNode = { ...nodeWithReference, selected: true };
       let nextNodes: WorkflowCanvasNode[] = [...currentNodes.map((node) => ({ ...node, selected: false })), nextNode];
 
-      if (referenceSourceId) {
+      if (referenceSourceId && kind !== "annotation") {
         const nextEdge: WorkflowCanvasEdge = {
           id: `edge-${referenceSourceId}-${nextNode.id}-${Date.now()}`,
           source: referenceSourceId,

@@ -109,6 +109,7 @@ function CanvasOverlaysComponent({
     !nodeDragActive &&
     !hasMultipleSelectedNodes &&
     selectedNode &&
+    selectedNode.data.kind !== "annotation" &&
     selectedNode.id !== activeRedrawNodeId &&
     selectedNode.id !== activeExpandNodeId &&
     selectedNode.id !== activeCropNodeId

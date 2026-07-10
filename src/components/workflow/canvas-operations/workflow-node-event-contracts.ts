@@ -1,6 +1,6 @@
 import type { CropAspectPreset, CropPixelRect, CropRect, CropSize } from "../crop/crop-geometry";
 import type { ExpandAspectPreset, ExpandMargins, ExpandRect, ExpandSize } from "../expand/expand-geometry";
-import type { WorkflowImageParams, WorkflowTextParams } from "../workflow-types";
+import type { WorkflowAnnotationParams, WorkflowImageParams, WorkflowTextParams } from "../workflow-types";
 
 export const IMAGE_GENERATION_CANCEL_EVENT = "minai:workflow-cancel-image-generation";
 export const NODE_RESIZE_HISTORY_EVENT = "minflow:workflow-node-resize-history";
@@ -20,7 +20,8 @@ export type ImageGenerationCancelEventDetail = {
 
 export type NodeResizeHistoryEventDetail = {
   nodeId?: string;
-  beforeParams?: Partial<WorkflowImageParams & WorkflowTextParams>;
+  beforeParams?: Partial<WorkflowAnnotationParams & WorkflowImageParams & WorkflowTextParams>;
+  label?: string;
 };
 
 export type NodeImageDownloadEventDetail = {

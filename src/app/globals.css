@@ -130,6 +130,9 @@ body {
   --mf-node-handle-bg: rgba(17, 18, 20, 0.95);
   --mf-node-handle-border: rgba(255, 255, 255, 0.4);
   --mf-node-handle-text: #e5e7eb;
+  --mf-annotation-text: #f8fafc;
+  --mf-annotation-placeholder: #71717a;
+  --mf-annotation-selected-outline: rgba(82, 255, 213, 0.76);
   --mf-callout-bg: rgba(40, 50, 61, 0.74);
   --mf-callout-border: rgba(255, 255, 255, 0.1);
   --mf-callout-title: #b6e5df;
@@ -187,6 +190,9 @@ body {
   --mf-node-handle-bg: rgba(255, 255, 255, 0.96);
   --mf-node-handle-border: rgba(15, 23, 42, 0.22);
   --mf-node-handle-text: #475569;
+  --mf-annotation-text: #0f172a;
+  --mf-annotation-placeholder: #94a3b8;
+  --mf-annotation-selected-outline: rgba(15, 23, 42, 0.46);
   --mf-callout-bg: #eef5fb;
   --mf-callout-border: rgba(100, 116, 139, 0.18);
   --mf-callout-title: #31555f;
@@ -1270,6 +1276,16 @@ body {
 
 .mf-workflow-node-text-placeholder {
   color: #52525b;
+}
+
+.mf-workflow-annotation-box {
+  background: transparent;
+  color: var(--mf-annotation-text);
+}
+
+.mf-workflow-annotation-box::placeholder,
+.mf-workflow-annotation-placeholder {
+  color: var(--mf-annotation-placeholder);
 }
 
 .mf-node-toolbar {

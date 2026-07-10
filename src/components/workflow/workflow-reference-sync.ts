@@ -1,11 +1,16 @@
 import type {
   WorkflowCanvasEdge,
   WorkflowCanvasNode,
+  WorkflowExecutableNodeKind,
   WorkflowImageParams,
   WorkflowNodeInput,
   WorkflowNodeReference,
   WorkflowTextParams,
 } from "./workflow-types";
+
+function isExecutableWorkflowNodeKind(kind: WorkflowCanvasNode["data"]["kind"]): kind is WorkflowExecutableNodeKind {
+  return kind === "text" || kind === "image";
+}
 
 function sanitizeReferenceImageUrl(imageUrl: string | undefined) {
   if (typeof imageUrl !== "string") return undefined;
@@ -20,8 +25,13 @@ function getNodeReferenceLabel(node: WorkflowCanvasNode) {
     return params.sourceImageName || node.data.title;
   }
 
-  const prompt = String(node.data.params.prompt ?? "").trim();
-  return prompt ? prompt.slice(0, 36) : node.data.title;
+  if (node.data.kind === "text") {
+    const params = node.data.params as WorkflowTextParams;
+    const prompt = String(params.prompt ?? "").trim();
+    return prompt ? prompt.slice(0, 36) : node.data.title;
+  }
+
+  return node.data.title;
 }
 
 function getReferenceSourceNodeIds(references: WorkflowNodeReference[]) {
@@ -75,6 +85,10 @@ export function syncNodeInputsSourceNodeIdsWithReferences(node: WorkflowCanvasNo
 }
 
 export function createWorkflowNodeReference(sourceNode: WorkflowCanvasNode): WorkflowNodeReference {
+  if (!isExecutableWorkflowNodeKind(sourceNode.data.kind)) {
+    throw new Error("workflow-reference-source-not-executable");
+  }
+
   const params = sourceNode.data.kind === "image" ? (sourceNode.data.params as WorkflowImageParams) : null;
 
   return {
@@ -151,6 +165,9 @@ export function ensureReferenceForEdge(
   const targetNode = nodes.find((node) => node.id === edge.target);
 
   if (!sourceNode || !targetNode) return nodes;
+  if (!isExecutableWorkflowNodeKind(sourceNode.data.kind) || !isExecutableWorkflowNodeKind(targetNode.data.kind)) {
+    return nodes;
+  }
 
   const reference = createWorkflowNodeReference(sourceNode);
   return nodes.map((node) => (node.id === targetNode.id ? upsertWorkflowNodeReference(node, reference) : node));

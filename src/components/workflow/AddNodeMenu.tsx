@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Grid3X3, History, ImageIcon, Layers3, Music2, Type, Upload, Video } from "lucide-react";
+import { Box, Grid3X3, History, ImageIcon, Layers3, MessageSquareText, Music2, Type, Upload, Video } from "lucide-react";
 import type { WorkflowNodeKind } from "./workflow-types";
 
 export type AddNodeMenuAction = WorkflowNodeKind | "detail-page-stitch";
@@ -14,6 +14,7 @@ type AddNodeMenuProps = {
 const primaryItems = [
   { kind: "text" as const, title: "文本", subtitle: "脚本、广告词、品牌文案", icon: Type },
   { kind: "image" as const, title: "图片", subtitle: "图生图、换背景、参考图", icon: ImageIcon },
+  { kind: "annotation" as const, title: "标注", subtitle: "画布说明、备注、分区标题", icon: MessageSquareText },
 ];
 
 const disabledItems = [
@@ -49,7 +50,7 @@ export default function AddNodeMenu({ position, onAddNode, variant = "add" }: Ad
     >
       <p className="mb-2 px-2 text-xs text-zinc-500">{isReference ? "引用该节点生成" : "添加节点"}</p>
       <div className="space-y-2">
-        {primaryItems.map((item) => {
+        {primaryItems.filter((item) => !isReference || item.kind !== "annotation").map((item) => {
           const Icon = item.icon;
           return (
             <button

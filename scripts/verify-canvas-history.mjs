@@ -103,6 +103,33 @@ function makeTextNode(id, references = []) {
   };
 }
 
+function makeAnnotationNode(id, position = { x: 0, y: 0 }) {
+  return {
+    id,
+    type: "workflowNode",
+    position,
+    selected: false,
+    data: {
+      kind: "annotation",
+      title: "Annotation",
+      eyebrow: "标注",
+      suggestions: [],
+      references: [],
+      inputs: [],
+      outputs: [],
+      artifacts: [],
+      history: [],
+      params: {
+        text: "note",
+        width: 260,
+        height: 48,
+        fontSize: 28,
+      },
+      status: "idle",
+    },
+  };
+}
+
 function snapshot(nodes, edges, selection = {}) {
   return history.createCanvasSnapshot(nodes, edges, {
     selectedNodeId: selection.selectedNodeId ?? null,
@@ -158,6 +185,12 @@ assert.deepEqual(
 assert.deepEqual(copiedPairTarget.data.inputs[0].sourceNodeIds, ["image-copy"], "copied references should sync input source ids");
 assert.equal(copiedPairTarget.data.params.mode, "reverse-prompt", "copied image references should keep text nodes in reverse-prompt mode");
 assert.equal(referenceSync.validateEdgeReferenceConsistency(copiedPair, [copiedEdge]).issueCount, 0, "copied internal references should match copied edges");
+
+const annotationPair = referenceSync.syncNodeReferencesWithEdges(
+  [makeAnnotationNode("annotation-a"), makeTextNode("text-a")],
+  [makeEdge("edge-annotation-text", "annotation-a", "text-a")]
+);
+assert.deepEqual(annotationPair.find((node) => node.id === "text-a").data.references, [], "annotation nodes should not become workflow references");
 
 let state = history.createCanvasHistoryState();
 const empty = snapshot([], [], emptySelection);
@@ -245,5 +278,36 @@ const beforeNewAction = snapshot([makeNode("node-a")], [], { selectedNodeId: "no
 const afterNewAction = snapshot([makeNode("node-a"), makeNode("node-c")], [], { selectedNodeId: "node-c", selectedNodeIds: ["node-c"] });
 state = commit(state, "new add after undo", beforeNewAction, afterNewAction);
 assert.equal(state.redoStack.length, 0, "new canvas operation should clear redo stack");
+
+state = history.createCanvasHistoryState();
+const beforeAnnotationResize = snapshot([makeAnnotationNode("annotation-a")], [], {
+  selectedNodeId: "annotation-a",
+  selectedNodeIds: ["annotation-a"],
+});
+const resizedAnnotation = makeAnnotationNode("annotation-a");
+resizedAnnotation.data.params.width = 460;
+resizedAnnotation.data.params.height = 220;
+resizedAnnotation.data.params.fontSize = 56;
+const afterAnnotationResize = snapshot([resizedAnnotation], [], {
+  selectedNodeId: "annotation-a",
+  selectedNodeIds: ["annotation-a"],
+});
+state = commit(state, "resize annotation", beforeAnnotationResize, afterAnnotationResize);
+result = history.undoCanvasHistory(state);
+assert.equal(result.snapshot.nodes[0].data.params.width, 260, "annotation resize should undo width");
+assert.equal(result.snapshot.nodes[0].data.params.height, 48, "annotation resize should undo height");
+assert.equal(result.snapshot.nodes[0].data.params.fontSize, 28, "annotation resize should undo font size");
+
+state = history.createCanvasHistoryState();
+const editedAnnotation = makeAnnotationNode("annotation-a");
+editedAnnotation.data.params.text = "edited note";
+state = commit(
+  state,
+  "edit annotation",
+  snapshot([makeAnnotationNode("annotation-a")], [], { selectedNodeId: "annotation-a", selectedNodeIds: ["annotation-a"] }),
+  snapshot([editedAnnotation], [], { selectedNodeId: "annotation-a", selectedNodeIds: ["annotation-a"] })
+);
+result = history.undoCanvasHistory(state);
+assert.equal(result.snapshot.nodes[0].data.params.text, "note", "annotation text edits should undo");
 
 console.log("canvas history verification passed");

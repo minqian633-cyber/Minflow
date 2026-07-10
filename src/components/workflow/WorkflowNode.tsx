@@ -3,7 +3,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import type { NodeProps } from "@xyflow/react";
 import { Handle, Position, useReactFlow, useViewport } from "@xyflow/react";
-import { Brush, ChevronDown, ChevronRight, Crop, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, Plus, Scissors, Sparkles } from "lucide-react";
+import { Brush, ChevronDown, ChevronRight, Crop, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, MessageSquareText, Plus, Scissors, Sparkles } from "lucide-react";
 import ImageCropOverlay from "./crop/ImageCropOverlay";
 import ImageExpandOverlay from "./expand/ImageExpandOverlay";
 import ImageRedrawOverlay from "./redraw/ImageRedrawOverlay";
@@ -22,7 +22,7 @@ import {
   NODE_IMAGE_SET_PRIMARY_EVENT,
   NODE_RESIZE_HISTORY_EVENT,
 } from "./canvas-operations/workflow-node-event-contracts";
-import type { WorkflowArtifact, WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams, WorkflowTextParams } from "./workflow-types";
+import type { WorkflowAnnotationParams, WorkflowArtifact, WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams, WorkflowTextParams } from "./workflow-types";
 
 const handleClassName =
   "mf-node-handle !z-[12] !flex !h-6 !w-6 !items-center !justify-center !rounded-full !border !border-[var(--mf-node-handle-border)] !bg-[var(--mf-node-handle-bg)] !text-[var(--mf-node-handle-text)] !transition hover:!border-[#52ffd5] hover:!text-[#52ffd5] shadow-[0_0_0_1px_rgba(255,255,255,0.05)]";
@@ -35,6 +35,12 @@ const RUNNING_PROGRESS_TICK_MS = 300;
 const IMAGE_NODE_TOOLBAR_BASE_SCALE = 1.1;
 const IMAGE_NODE_TOOLBAR_MIN_SCALE = 0.55;
 const IMAGE_NODE_TOOLBAR_MAX_SCALE = 3.5;
+const ANNOTATION_WIDTH_MIN = 80;
+const ANNOTATION_WIDTH_MAX = 900;
+const ANNOTATION_HEIGHT_MIN = 36;
+const ANNOTATION_HEIGHT_MAX = 520;
+const ANNOTATION_FONT_SIZE_MIN = 12;
+const ANNOTATION_FONT_SIZE_MAX = 160;
 
 const imageToolbarActions: Array<{
   key: string;
@@ -61,6 +67,7 @@ const redrawMenuOptions: Array<{
 ];
 
 type ImageResizeMode = "corner" | "bottom";
+type AnnotationResizeMode = "corner" | "bottom";
 
 type ImageResizeState = {
   pointerId: number;
@@ -71,6 +78,28 @@ type ImageResizeState = {
   startHeight: number;
   ratio: number;
 };
+
+type AnnotationResizeState = {
+  pointerId: number;
+  mode: AnnotationResizeMode;
+  startX: number;
+  startY: number;
+  startWidth: number;
+  startHeight: number;
+  startFontSize: number;
+};
+
+function constrainAnnotationFrameSize(size: { width: number; height: number }) {
+  return {
+    width: Math.min(Math.max(Math.round(size.width), ANNOTATION_WIDTH_MIN), ANNOTATION_WIDTH_MAX),
+    height: Math.min(Math.max(Math.round(size.height), ANNOTATION_HEIGHT_MIN), ANNOTATION_HEIGHT_MAX),
+  };
+}
+
+function constrainAnnotationFontSize(fontSize: number) {
+  if (!Number.isFinite(fontSize)) return 28;
+  return Math.min(Math.max(Math.round(fontSize), ANNOTATION_FONT_SIZE_MIN), ANNOTATION_FONT_SIZE_MAX);
+}
 
 function LazyWorkflowImage({
   src,
@@ -386,23 +415,32 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
   const reactFlow = useReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>();
   const { activeNodeId, activeMode } = useWorkflowRedrawContext();
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null);
+  const annotationTextAreaRef = useRef<HTMLTextAreaElement | null>(null);
   const imageResizeRef = useRef<ImageResizeState | null>(null);
+  const annotationResizeRef = useRef<AnnotationResizeState | null>(null);
   const textResizeStartRef = useRef<{ width: number; height: number } | null>(null);
+  const annotationResizeStartRef = useRef<{ width: number; height: number; fontSize: number } | null>(null);
+  const annotationTextBeforeEditRef = useRef<string | null>(null);
   const textParams = data.kind === "text" ? (data.params as WorkflowTextParams) : null;
+  const annotationParams = data.kind === "annotation" ? (data.params as WorkflowAnnotationParams) : null;
   const imageParams = data.kind === "image" ? (data.params as WorkflowImageParams) : null;
   const sourceImageUrl = imageParams?.sourceImageUrl;
   const displayImageUrl = data.kind === "image" ? getWorkflowNodeDisplayImageUrl(data, sourceImageUrl) : undefined;
   const sourceImageName = imageParams?.sourceImageName;
   const hasImageReference = data.references?.some((reference) => reference.sourceNodeKind === "image") ?? false;
   const isLongImageStitchNode = data.kind === "image" && data.workflowRole === DETAIL_PAGE_STITCH_WORKFLOW_ROLE;
-  const displayTitle = isLongImageStitchNode ? "详情页长图拼接节点" : data.kind === "text" && hasImageReference ? "视觉反推" : data.title;
-  const TitleIcon = isLongImageStitchNode ? Layers3 : data.kind === "image" ? ImageIcon : hasImageReference ? Eye : FileText;
+  const displayTitle = isLongImageStitchNode ? "详情页长图拼接节点" : data.kind === "text" && hasImageReference ? "视觉反推" : data.kind === "annotation" ? "文字标注" : data.title;
+  const TitleIcon = isLongImageStitchNode ? Layers3 : data.kind === "image" ? ImageIcon : data.kind === "annotation" ? MessageSquareText : hasImageReference ? Eye : FileText;
   const textBoxWidth = textParams?.textBoxWidth ?? 620;
   const textBoxHeight = textParams?.textBoxHeight ?? 300;
+  const annotationBoxWidth = annotationParams?.width ?? 260;
+  const annotationBoxHeight = annotationParams?.height ?? 48;
+  const annotationFontSize = constrainAnnotationFontSize(annotationParams?.fontSize ?? 28);
   const [measuredImageSize, setMeasuredImageSize] = useState<{ url: string; width: number; height: number } | null>(null);
   const [measuredTextBoxSize, setMeasuredTextBoxSize] = useState<{ width: number; height: number } | null>(null);
   const [isImageBatchExpanded, setIsImageBatchExpanded] = useState(false);
   const [isTextEditing, setIsTextEditing] = useState(false);
+  const [isAnnotationEditing, setIsAnnotationEditing] = useState(false);
   const measuredSourceImageSize = measuredImageSize?.url === sourceImageUrl ? measuredImageSize : null;
   const sourceImageWidth = imageParams?.sourceImageWidth || measuredSourceImageSize?.width;
   const sourceImageHeight = imageParams?.sourceImageHeight || measuredSourceImageSize?.height;
@@ -463,12 +501,24 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
   const handleOffset = data.kind === "text" ? -42 : -34;
   const textFrameWidth = Math.max(textBoxWidth, measuredTextBoxSize?.width ?? 0, 420);
   const textFrameHeight = Math.max(textBoxHeight, measuredTextBoxSize?.height ?? 0, 220);
+  const annotationFrame = constrainAnnotationFrameSize({ width: annotationBoxWidth, height: annotationBoxHeight });
   const textPlaceholder = hasImageReference ? "输入你的需求（留空则自动生成提示词）..." : "输入文字内容...";
   const textBoxClassName = [
     "mf-workflow-node-textarea block min-h-[220px] min-w-[420px] rounded-[16px] border bg-[#1a1b1e] px-8 py-7 text-[24px] leading-8 text-zinc-100 outline-none placeholder:text-zinc-600",
     "max-h-[620px] max-w-[920px] shadow-[0_16px_50px_rgba(0,0,0,0.28)]",
     selected ? "border-[#9b9da7] shadow-[0_0_0_2px_rgba(180,182,194,0.28),0_16px_50px_rgba(0,0,0,0.28)]" : "border-white/18 hover:border-white/32",
   ].join(" ");
+  const annotationBoxClassName = [
+    "mf-workflow-annotation-box block resize-none rounded-none border-0 bg-transparent p-0 font-extrabold leading-[1.16] outline-none",
+    "whitespace-pre-wrap break-words shadow-none",
+    selected ? "outline outline-1 outline-offset-4 outline-[var(--mf-annotation-selected-outline)]" : "",
+  ].join(" ");
+  const annotationTextStyle: CSSProperties = {
+    width: annotationFrame.width,
+    height: annotationFrame.height,
+    fontSize: annotationFontSize,
+    lineHeight: 1.16,
+  };
   const longImagePreviewHeight =
     isLongImageStitchNode && imageFrameSize && sourceImageWidth && sourceImageHeight
       ? Math.max(imageFrameSize.height, Math.round((imageFrameSize.width * sourceImageHeight) / sourceImageWidth))
@@ -494,12 +544,16 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
   const displayProgressRef = useRef(0);
 
   const dispatchResizeHistory = useCallback(
-    (beforeParams: Partial<WorkflowImageParams> | Partial<WorkflowTextParams>) => {
+    (
+      beforeParams: Partial<WorkflowAnnotationParams> | Partial<WorkflowImageParams> | Partial<WorkflowTextParams>,
+      label?: string
+    ) => {
       window.dispatchEvent(
         new CustomEvent(NODE_RESIZE_HISTORY_EVENT, {
           detail: {
             nodeId: id,
             beforeParams,
+            label,
           },
         })
       );
@@ -610,6 +664,51 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
   }, [data.kind, isTextEditing]);
 
   useEffect(() => {
+    if (!isAnnotationEditing || data.kind !== "annotation") return;
+
+    const focusAnnotationTextArea = () => {
+      const textArea = annotationTextAreaRef.current;
+      if (!textArea) return;
+
+      textArea.focus({ preventScroll: true });
+      const cursorPosition = textArea.value.length;
+      textArea.setSelectionRange(cursorPosition, cursorPosition);
+    };
+
+    const focusTimer = window.requestAnimationFrame(focusAnnotationTextArea);
+    const retryTimers = [window.setTimeout(focusAnnotationTextArea, 40), window.setTimeout(focusAnnotationTextArea, 160)];
+
+    return () => {
+      window.cancelAnimationFrame(focusTimer);
+      retryTimers.forEach((timer) => window.clearTimeout(timer));
+    };
+  }, [data.kind, isAnnotationEditing]);
+
+  useEffect(() => {
+    if (data.kind !== "annotation" || !data.autoFocusAnnotation) return;
+
+    const focusTimer = window.requestAnimationFrame(() => {
+      annotationTextBeforeEditRef.current = annotationParams?.text ?? "";
+      setIsAnnotationEditing(true);
+      reactFlow.setNodes((currentNodes) =>
+        currentNodes.map((node) =>
+          node.id === id && node.data.kind === "annotation"
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  autoFocusAnnotation: undefined,
+                },
+              }
+            : node
+        )
+      );
+    });
+
+    return () => window.cancelAnimationFrame(focusTimer);
+  }, [annotationParams?.text, data.autoFocusAnnotation, data.kind, id, reactFlow]);
+
+  useEffect(() => {
     if (selected || !isTextEditing) return;
 
     const clearTimer = window.requestAnimationFrame(() => {
@@ -634,6 +733,54 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                   params: {
                     ...(node.data.params as WorkflowTextParams),
                     prompt: value,
+                  },
+                },
+              }
+            : node
+        )
+      );
+    },
+    [id, reactFlow]
+  );
+
+  const updateAnnotationText = useCallback(
+    (value: string) => {
+      reactFlow.setNodes((currentNodes) =>
+        currentNodes.map((node) =>
+          node.id === id && node.data.kind === "annotation"
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  params: {
+                    ...(node.data.params as WorkflowAnnotationParams),
+                    text: value,
+                  },
+                },
+              }
+            : node
+        )
+      );
+    },
+    [id, reactFlow]
+  );
+
+  const updateAnnotationFrameSize = useCallback(
+    (size: { width: number; height: number; fontSize?: number }) => {
+      const nextSize = constrainAnnotationFrameSize(size);
+      const nextFontSize = size.fontSize === undefined ? null : constrainAnnotationFontSize(size.fontSize);
+      reactFlow.setNodes((currentNodes) =>
+        currentNodes.map((node) =>
+          node.id === id && node.data.kind === "annotation"
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  params: {
+                    ...(node.data.params as WorkflowAnnotationParams),
+                    width: nextSize.width,
+                    height: nextSize.height,
+                    ...(nextFontSize === null ? {} : { fontSize: nextFontSize }),
                   },
                 },
               }
@@ -678,6 +825,68 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
     stopTextResizeTracking();
     setIsTextEditing(false);
   }, [stopTextResizeTracking]);
+
+  const startAnnotationEditing = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      annotationTextBeforeEditRef.current = annotationParams?.text ?? "";
+      setIsAnnotationEditing(true);
+    },
+    [annotationParams?.text]
+  );
+
+  const stopAnnotationEditing = useCallback(() => {
+    const beforeText = annotationTextBeforeEditRef.current;
+    annotationTextBeforeEditRef.current = null;
+    setIsAnnotationEditing(false);
+    if (data.kind !== "annotation" || beforeText === null || beforeText === (annotationParams?.text ?? "")) return;
+
+    dispatchResizeHistory({
+      text: beforeText,
+    }, "编辑文字标注");
+  }, [annotationParams?.text, data.kind, dispatchResizeHistory]);
+
+  useEffect(() => {
+    if (selected || !isAnnotationEditing) return;
+
+    const clearTimer = window.requestAnimationFrame(() => {
+      stopAnnotationEditing();
+    });
+
+    return () => window.cancelAnimationFrame(clearTimer);
+  }, [isAnnotationEditing, selected, stopAnnotationEditing]);
+
+  useEffect(() => {
+    if (!isAnnotationEditing || data.kind !== "annotation") return;
+
+    const handleAnnotationKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (document.activeElement === annotationTextAreaRef.current) return;
+      if (event.key.length !== 1 && event.key !== "Backspace" && event.key !== "Enter") return;
+
+      const textArea = annotationTextAreaRef.current;
+      if (!textArea) return;
+
+      event.preventDefault();
+      textArea.focus({ preventScroll: true });
+
+      if (event.key.length === 1) {
+        updateAnnotationText(`${annotationParams?.text ?? ""}${event.key}`);
+        return;
+      }
+
+      if (event.key === "Enter") {
+        updateAnnotationText(`${annotationParams?.text ?? ""}\n`);
+        return;
+      }
+
+      updateAnnotationText((annotationParams?.text ?? "").slice(0, -1));
+    };
+
+    window.addEventListener("keydown", handleAnnotationKeyDown);
+    return () => window.removeEventListener("keydown", handleAnnotationKeyDown);
+  }, [annotationParams?.text, data.kind, isAnnotationEditing, updateAnnotationText]);
 
   const updateImageFrameSize = useCallback(
     (size: { width: number; height: number }) => {
@@ -784,6 +993,84 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
       });
     },
     [dispatchResizeHistory, imageFrameSize]
+  );
+
+  const startAnnotationResize = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>, mode: AnnotationResizeMode) => {
+      if (data.kind !== "annotation") return;
+
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      annotationResizeStartRef.current = {
+        width: annotationFrame.width,
+        height: annotationFrame.height,
+        fontSize: annotationFontSize,
+      };
+      annotationResizeRef.current = {
+        pointerId: event.pointerId,
+        mode,
+        startX: event.clientX,
+        startY: event.clientY,
+        startWidth: annotationFrame.width,
+        startHeight: annotationFrame.height,
+        startFontSize: annotationFontSize,
+      };
+    },
+    [annotationFontSize, annotationFrame.height, annotationFrame.width, data.kind]
+  );
+
+  const moveAnnotationResize = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      const resizeState = annotationResizeRef.current;
+      if (!resizeState || resizeState.pointerId !== event.pointerId) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+      const deltaX = event.clientX - resizeState.startX;
+      const deltaY = event.clientY - resizeState.startY;
+      const nextWidth = resizeState.mode === "bottom" ? resizeState.startWidth : resizeState.startWidth + deltaX;
+      const nextHeight = resizeState.startHeight + deltaY;
+      const widthScale = nextWidth / resizeState.startWidth;
+      const heightScale = nextHeight / resizeState.startHeight;
+      const nextScale = Math.max(0.1, resizeState.mode === "bottom" ? heightScale : Math.max(widthScale, heightScale));
+      updateAnnotationFrameSize({
+        width: nextWidth,
+        height: nextHeight,
+        fontSize: resizeState.startFontSize * nextScale,
+      });
+    },
+    [updateAnnotationFrameSize]
+  );
+
+  const stopAnnotationResize = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      const resizeState = annotationResizeRef.current;
+      const startSize = annotationResizeStartRef.current;
+      if (!resizeState || resizeState.pointerId !== event.pointerId) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      annotationResizeRef.current = null;
+      annotationResizeStartRef.current = null;
+
+      if (!startSize) return;
+      if (
+        Math.abs(startSize.width - annotationFrame.width) < 3 &&
+        Math.abs(startSize.height - annotationFrame.height) < 3 &&
+        Math.abs(startSize.fontSize - annotationFontSize) < 1
+      )
+        return;
+      dispatchResizeHistory({
+        width: startSize.width,
+        height: startSize.height,
+        fontSize: startSize.fontSize,
+      }, "调整文字标注大小");
+    },
+    [annotationFontSize, annotationFrame.height, annotationFrame.width, dispatchResizeHistory]
   );
 
   const cancelImageGeneration = useCallback(
@@ -921,8 +1208,19 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
   }, []);
 
   return (
-    <div className="group relative select-none" style={batchFrameSize ? { width: batchFrameSize.width } : data.kind === "text" ? { width: textFrameWidth } : undefined}>
-      <div className={`${data.kind === "image" && !isLongImageStitchNode ? "hidden " : ""}mb-2 flex items-center gap-2 px-2 text-[15px] font-semibold text-zinc-300`}>
+    <div
+      className="group relative select-none"
+      style={
+        data.kind === "annotation"
+          ? { width: annotationFrame.width }
+          : batchFrameSize
+            ? { width: batchFrameSize.width }
+            : data.kind === "text"
+              ? { width: textFrameWidth }
+              : undefined
+      }
+    >
+      <div className={`${data.kind === "annotation" || (data.kind === "image" && !isLongImageStitchNode) ? "hidden " : ""}mb-2 flex items-center gap-2 px-2 text-[15px] font-semibold text-zinc-300`}>
         <TitleIcon className="h-4 w-4 text-zinc-400" />
         <span>{displayTitle}</span>
         {data.kind === "image" && !isLongImageStitchNode ? <span className="ml-auto pr-2 text-xs text-zinc-400">上传</span> : null}
@@ -936,19 +1234,19 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
 
       <div
         className={[
-          data.kind === "text" ? "relative rounded-[16px]" : "relative shadow-[0_20px_60px_rgba(0,0,0,0.34)]",
-          data.kind === "text" ? "" : "mf-workflow-node-frame rounded-[18px] border bg-[#1f1f21]",
+          data.kind === "text" || data.kind === "annotation" ? "relative rounded-[16px]" : "relative shadow-[0_20px_60px_rgba(0,0,0,0.34)]",
+          data.kind === "text" || data.kind === "annotation" ? "" : "mf-workflow-node-frame rounded-[18px] border bg-[#1f1f21]",
           data.kind === "image" && data.highlighted ? "mf-workflow-node-highlighted" : "",
-          data.kind !== "text" && !sourceImageUrl
+          data.kind !== "text" && data.kind !== "annotation" && !sourceImageUrl
             ? isCompactImagePlaceholder
               ? "px-4 py-5"
               : isShortImagePlaceholder
                 ? "px-6 py-5"
                 : "px-8 py-7"
             : "",
-          data.kind !== "text" && selected ? "border-[#00f0bd] shadow-[0_0_0_1px_rgba(0,240,189,0.75)]" : data.kind !== "text" ? "border-white/8" : "",
+          data.kind !== "text" && data.kind !== "annotation" && selected ? "border-[#00f0bd] shadow-[0_0_0_1px_rgba(0,240,189,0.75)]" : data.kind !== "text" && data.kind !== "annotation" ? "border-white/8" : "",
         ].join(" ")}
-        style={batchFrameSize ? { height: batchFrameSize.height } : data.kind === "text" ? { width: textFrameWidth, height: textFrameHeight } : undefined}
+        style={data.kind === "annotation" ? { width: annotationFrame.width, height: annotationFrame.height } : batchFrameSize ? { height: batchFrameSize.height } : data.kind === "text" ? { width: textFrameWidth, height: textFrameHeight } : undefined}
       >
         {data.kind === "text" && textParams && isTextEditing ? (
           <textarea
@@ -985,6 +1283,32 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
               textParams.prompt
             ) : (
               <span className="mf-workflow-node-text-placeholder">{textPlaceholder}</span>
+            )}
+          </div>
+        ) : data.kind === "annotation" && annotationParams && isAnnotationEditing ? (
+          <textarea
+            ref={annotationTextAreaRef}
+            autoFocus
+            value={annotationParams.text}
+            onChange={(event) => updateAnnotationText(event.target.value)}
+            onBlur={stopAnnotationEditing}
+            placeholder="输入标注..."
+            className={[annotationBoxClassName, "nodrag nowheel h-full w-full resize-none cursor-text"].join(" ")}
+            style={annotationTextStyle}
+          />
+        ) : data.kind === "annotation" && annotationParams ? (
+          <div
+            role="textbox"
+            aria-readonly="true"
+            aria-label="文字标注"
+            onDoubleClick={startAnnotationEditing}
+            className={[annotationBoxClassName, "h-full w-full overflow-hidden cursor-grab active:cursor-grabbing"].join(" ")}
+            style={annotationTextStyle}
+          >
+            {annotationParams.text.trim() ? (
+              annotationParams.text
+            ) : (
+              <span className="mf-workflow-annotation-placeholder">双击输入标注</span>
             )}
           </div>
         ) : sourceImageUrl ? (
@@ -1183,24 +1507,42 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
           </div>
         ) : null}
 
-        <Handle
-          type="target"
-          position={Position.Left}
-          id="left"
-          style={{ left: handleOffset }}
-          className={`!top-1/2 !-translate-y-1/2 ${selected ? "!opacity-100" : "!opacity-0 group-hover:!opacity-100"} ${handleClassName}`}
-        >
-          <Plus className="pointer-events-none h-3.5 w-3.5" />
-        </Handle>
-        <Handle
-          type="source"
-          position={Position.Right}
-          id="right"
-          style={{ right: handleOffset }}
-          className={`!top-1/2 !-translate-y-1/2 ${selected ? "!opacity-100" : "!opacity-0 group-hover:!opacity-100"} ${handleClassName}`}
-        >
-          <Plus className="pointer-events-none h-3.5 w-3.5" />
-        </Handle>
+        {data.kind === "annotation" ? (
+          <>
+            <button
+              type="button"
+              aria-label="调整文字标注大小"
+              onPointerDown={(event) => startAnnotationResize(event, "corner")}
+              onPointerMove={moveAnnotationResize}
+              onPointerUp={stopAnnotationResize}
+              onPointerCancel={stopAnnotationResize}
+              className={`mf-node-selection-control nodrag nopan absolute -bottom-4 -right-4 z-20 flex h-4 w-4 cursor-nwse-resize items-center justify-center rounded-sm border border-[var(--mf-annotation-selected-outline)] bg-[var(--mf-canvas-bg)] text-[var(--mf-annotation-selected-outline)] opacity-0 shadow-none transition ${selected ? "opacity-100" : "group-hover:opacity-100"}`}
+            >
+              <Maximize2 className="h-2.5 w-2.5 rotate-90" />
+            </button>
+          </>
+        ) : (
+          <>
+            <Handle
+              type="target"
+              position={Position.Left}
+              id="left"
+              style={{ left: handleOffset }}
+              className={`!top-1/2 !-translate-y-1/2 ${selected ? "!opacity-100" : "!opacity-0 group-hover:!opacity-100"} ${handleClassName}`}
+            >
+              <Plus className="pointer-events-none h-3.5 w-3.5" />
+            </Handle>
+            <Handle
+              type="source"
+              position={Position.Right}
+              id="right"
+              style={{ right: handleOffset }}
+              className={`!top-1/2 !-translate-y-1/2 ${selected ? "!opacity-100" : "!opacity-0 group-hover:!opacity-100"} ${handleClassName}`}
+            >
+              <Plus className="pointer-events-none h-3.5 w-3.5" />
+            </Handle>
+          </>
+        )}
       </div>
     </div>
   );

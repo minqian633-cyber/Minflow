@@ -10,6 +10,7 @@ import type {
   WorkflowDocumentSelection,
   WorkflowDocumentSnapshot,
   WorkflowDocument,
+  WorkflowAnnotationParams,
   WorkflowImageParams,
   WorkflowNodeData,
   WorkflowNodeInput,
@@ -58,12 +59,28 @@ export const defaultImageParams: WorkflowImageParams = {
   price: "0.586",
 };
 
+export const defaultAnnotationParams: WorkflowAnnotationParams = {
+  text: "",
+  width: 260,
+  height: 48,
+  fontSize: 28,
+};
+
+const ANNOTATION_WIDTH_MIN = 80;
+const ANNOTATION_WIDTH_MAX = 900;
+const ANNOTATION_HEIGHT_MIN = 36;
+const ANNOTATION_HEIGHT_MAX = 520;
+const ANNOTATION_FONT_SIZE_MIN = 12;
+const ANNOTATION_FONT_SIZE_MAX = 160;
+
 const emptyWorkflowDocumentHistory: WorkflowDocumentHistory = {
   undoStack: [],
   redoStack: [],
 };
 
 function createNodeInputs(kind: WorkflowNodeKind, references: WorkflowNodeReference[]): WorkflowNodeInput[] {
+  if (kind === "annotation") return [];
+
   return [
     {
       id: "upstream",
@@ -77,6 +94,8 @@ function createNodeInputs(kind: WorkflowNodeKind, references: WorkflowNodeRefere
 }
 
 function createNodeOutputs(kind: WorkflowNodeKind, artifacts: WorkflowArtifact[]): WorkflowNodeOutput[] {
+  if (kind === "annotation") return [];
+
   const outputId = kind === "image" ? "image" : "text";
   const outputKind = kind === "image" ? "image" : "text";
 
@@ -151,6 +170,8 @@ function normalizeRunError(value: unknown): WorkflowNodeRunError | undefined {
 
 function createArtifactFromNode(node: WorkflowCanvasNode, params: WorkflowNodeParams): WorkflowArtifact | null {
   const createdAt = new Date().toISOString();
+
+  if (node.data.kind === "annotation") return null;
 
   if (node.data.kind === "image") {
     const imageParams = params as WorkflowImageParams;
@@ -242,6 +263,7 @@ function createNodeData(input: {
   artifacts?: WorkflowArtifact[];
   history?: WorkflowNodeRunHistoryEntry[];
   error?: WorkflowNodeRunError;
+  autoFocusAnnotation?: boolean;
 }): WorkflowNodeData {
   const references = input.references ?? [];
   const artifacts = input.artifacts ?? [];
@@ -259,10 +281,28 @@ function createNodeData(input: {
     artifacts,
     history: input.history ?? [],
     error: input.error,
+    autoFocusAnnotation: input.autoFocusAnnotation,
   };
 }
 
 export function createWorkflowNode(kind: WorkflowNodeKind, position: { x: number; y: number }, index: number): WorkflowCanvasNode {
+  if (kind === "annotation") {
+    return {
+      id: `annotation-${Date.now()}-${index}`,
+      type: "workflowNode",
+      position,
+      data: createNodeData({
+        kind,
+        title: "Annotation",
+        eyebrow: "标注",
+        status: "idle",
+        params: { ...defaultAnnotationParams },
+        suggestions: [],
+        autoFocusAnnotation: true,
+      }),
+    };
+  }
+
   if (kind === "text") {
     return {
       id: `text-${Date.now()}-${index}`,
@@ -309,6 +349,45 @@ function normalizeNode(node: WorkflowCanvasNode): WorkflowCanvasNode {
     : [];
   const history = normalizeRunHistory(node.data.history);
   const error = normalizeRunError(node.data.error);
+
+  if (node.data.kind === "annotation") {
+    const rawParams = node.data.params as Partial<WorkflowAnnotationParams>;
+    const defaultWidth = defaultAnnotationParams.width ?? 320;
+    const defaultHeight = defaultAnnotationParams.height ?? 140;
+    const rawWidth = typeof rawParams.width === "number" && Number.isFinite(rawParams.width) ? rawParams.width : defaultWidth;
+    const rawHeight = typeof rawParams.height === "number" && Number.isFinite(rawParams.height) ? rawParams.height : defaultHeight;
+    const rawFontSize =
+      typeof rawParams.fontSize === "number" && Number.isFinite(rawParams.fontSize)
+        ? rawParams.fontSize
+        : defaultAnnotationParams.fontSize;
+    const params = {
+      ...defaultAnnotationParams,
+      ...rawParams,
+      text: typeof rawParams.text === "string" ? rawParams.text : "",
+      width: Math.min(Math.max(Math.round(rawWidth), ANNOTATION_WIDTH_MIN), ANNOTATION_WIDTH_MAX),
+      height: Math.min(Math.max(Math.round(rawHeight), ANNOTATION_HEIGHT_MIN), ANNOTATION_HEIGHT_MAX),
+      fontSize: Math.min(Math.max(Math.round(rawFontSize ?? 28), ANNOTATION_FONT_SIZE_MIN), ANNOTATION_FONT_SIZE_MAX),
+    } satisfies WorkflowAnnotationParams;
+
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        ...createNodeData({
+          kind: node.data.kind,
+          title: node.data.title || "Annotation",
+          eyebrow: node.data.eyebrow || "标注",
+          status: "idle",
+          params,
+          references: [],
+          suggestions: [],
+          artifacts: [],
+          history: [],
+        }),
+        references: [],
+      },
+    };
+  }
 
   if (node.data.kind === "image") {
     const params = {
@@ -839,25 +918,32 @@ export function normalizeWorkflowDocument(value: unknown): WorkflowDocument | nu
 
 export function validateWorkflow(nodes: WorkflowCanvasNode[], edges: WorkflowCanvasEdge[]): WorkflowValidationIssue[] {
   const issues: WorkflowValidationIssue[] = [];
+  const executableNodes = nodes.filter((node) => node.data.kind !== "annotation");
 
-  if (nodes.length === 0) {
+  if (executableNodes.length === 0) {
     issues.push({ level: "error", message: "画布里还没有节点，请先添加 Text 或 Image 节点。" });
     return issues;
   }
 
-  for (const node of nodes) {
+  for (const node of executableNodes) {
     const hasImageReference = node.data.references?.some((reference) => reference.sourceNodeKind === "image") ?? false;
 
-    if (node.data.kind === "text" && !hasImageReference && !String(node.data.params.prompt ?? "").trim()) {
-      issues.push({ nodeId: node.id, level: "warning", message: "Text 节点还没有填写提示词。" });
+    if (node.data.kind === "text") {
+      const params = node.data.params as WorkflowTextParams;
+      if (!hasImageReference && !String(params.prompt ?? "").trim()) {
+        issues.push({ nodeId: node.id, level: "warning", message: "Text 节点还没有填写提示词。" });
+      }
     }
 
-    if (node.data.kind === "image" && !String(node.data.params.prompt ?? "").trim()) {
-      issues.push({ nodeId: node.id, level: "warning", message: "Image 节点还没有填写生成描述。" });
+    if (node.data.kind === "image") {
+      const params = node.data.params as WorkflowImageParams;
+      if (!String(params.prompt ?? "").trim()) {
+        issues.push({ nodeId: node.id, level: "warning", message: "Image 节点还没有填写生成描述。" });
+      }
     }
   }
 
-  if (nodes.length > 1 && edges.length === 0) {
+  if (executableNodes.length > 1 && edges.length === 0) {
     issues.push({ level: "warning", message: "当前有多个节点但还没有连线，后续执行时可能无法形成完整工作流。" });
   }
 

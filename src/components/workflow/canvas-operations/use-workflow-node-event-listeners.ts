@@ -136,7 +136,7 @@ export function useWorkflowNodeEventListeners({
           };
         });
 
-        commitCanvasHistory("调整节点大小", createCanvasSnapshotRef.current(beforeNodes, after.edges, after.selection), after);
+        commitCanvasHistory(detail.label || "调整节点大小", createCanvasSnapshotRef.current(beforeNodes, after.edges, after.selection), after);
       }, 0);
     };
 
