@@ -3,7 +3,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import type { NodeProps } from "@xyflow/react";
 import { Handle, Position, useReactFlow, useViewport } from "@xyflow/react";
-import { Brush, ChevronDown, ChevronRight, Crop, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, MessageSquareText, Plus, Scissors, Sparkles } from "lucide-react";
+import { Brush, ChevronDown, Crop, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, MessageSquareText, Plus, Scissors, Sparkles } from "lucide-react";
 import ImageCropOverlay from "./crop/ImageCropOverlay";
 import ImageExpandOverlay from "./expand/ImageExpandOverlay";
 import ImageRedrawOverlay from "./redraw/ImageRedrawOverlay";
@@ -33,6 +33,8 @@ const RUNNING_PROGRESS_MAX_PERCENT = 94;
 const RUNNING_PROGRESS_EASING_MS = 5200;
 const RUNNING_PROGRESS_TICK_MS = 300;
 const IMAGE_NODE_TOOLBAR_BASE_SCALE = 1.1;
+const IMAGE_BATCH_STACK_MAX_VISIBLE = 3;
+const IMAGE_BATCH_STACK_BOUNDING_PADDING = 42;
 const IMAGE_NODE_TOOLBAR_MIN_SCALE = 0.55;
 const IMAGE_NODE_TOOLBAR_MAX_SCALE = 3.5;
 const ANNOTATION_WIDTH_MIN = 80;
@@ -218,6 +220,22 @@ function getRunningProgressPercent(startedAtMs: number, nowMs: number) {
 function getImageNodeToolbarScale(zoom: number) {
   const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
   return Math.min(IMAGE_NODE_TOOLBAR_MAX_SCALE, Math.max(IMAGE_NODE_TOOLBAR_MIN_SCALE, IMAGE_NODE_TOOLBAR_BASE_SCALE / safeZoom));
+}
+
+function getImageBatchStackLayout(depth: number, isPortrait: boolean) {
+  const safeDepth = Math.min(Math.max(depth, 1), IMAGE_BATCH_STACK_MAX_VISIBLE);
+  const portraitLayouts = [
+    { x: 4, y: 4, rotation: 1.4 },
+    { x: 8, y: 7, rotation: 2.8 },
+    { x: 12, y: 10, rotation: 4.2 },
+  ];
+  const landscapeLayouts = [
+    { x: 5, y: 3, rotation: 0.9 },
+    { x: 9, y: 6, rotation: 1.8 },
+    { x: 13, y: 9, rotation: 2.7 },
+  ];
+
+  return (isPortrait ? portraitLayouts : landscapeLayouts)[safeDepth - 1];
 }
 
 function getLatestImageBatchArtifacts(data: WorkflowCanvasNode["data"]) {
@@ -526,13 +544,28 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
   const batchGridGap = 24;
   const batchGridColumns = hasImageBatch ? 2 : 1;
   const batchGridRows = hasImageBatch ? Math.ceil(imageBatchArtifacts.length / batchGridColumns) : 1;
+  const primaryBatchArtifact = hasImageBatch
+    ? imageBatchArtifacts.find((artifact) => artifact.id === imageParams?.sourceImageArtifactId || artifact.url === sourceImageUrl)
+    : undefined;
+  const stackedBatchArtifacts = hasImageBatch
+    ? imageBatchArtifacts.filter((artifact) => artifact.id !== primaryBatchArtifact?.id).slice(0, IMAGE_BATCH_STACK_MAX_VISIBLE)
+    : [];
+  const hasCollapsedImageBatch = hasImageBatch && !isImageBatchExpanded && Boolean(imageFrameSize);
+  const isPortraitImageBatch = Boolean(imageFrameSize && imageFrameSize.height > imageFrameSize.width);
+  const collapsedBatchFrameSize =
+    imageFrameSize && hasCollapsedImageBatch
+      ? {
+          width: imageFrameSize.width + IMAGE_BATCH_STACK_BOUNDING_PADDING,
+          height: imageFrameSize.height + IMAGE_BATCH_STACK_BOUNDING_PADDING,
+        }
+      : null;
   const batchFrameSize =
     imageFrameSize && hasImageBatch && isImageBatchExpanded
       ? {
           width: imageFrameSize.width * batchGridColumns + batchGridGap * (batchGridColumns - 1),
           height: imageFrameSize.height * batchGridRows + batchGridGap * (batchGridRows - 1),
         }
-      : imageFrameSize;
+      : collapsedBatchFrameSize ?? imageFrameSize;
   const runningStartedAtMs = useMemo(
     () =>
       typeof data.runningStartedAt === "string" && Number.isFinite(Date.parse(data.runningStartedAt))
@@ -1214,7 +1247,7 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
         data.kind === "annotation"
           ? { width: annotationFrame.width }
           : batchFrameSize
-            ? { width: batchFrameSize.width }
+            ? { width: batchFrameSize.width, height: batchFrameSize.height }
             : data.kind === "text"
               ? { width: textFrameWidth }
               : undefined
@@ -1232,10 +1265,41 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
         <DownloadOnlyToolbar onDownload={requestImageDownload} />
       ) : null}
 
+      {hasCollapsedImageBatch && imageFrameSize ? (
+        <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+          {stackedBatchArtifacts.map((artifact, index) => {
+            const depth = stackedBatchArtifacts.length - index;
+            const layout = getImageBatchStackLayout(depth, isPortraitImageBatch);
+
+            return (
+              <div
+                key={artifact.id}
+                className={[
+                  "mf-image-batch-stack-card absolute overflow-hidden rounded-[17px] border",
+                  index === 0 ? "mf-image-batch-stack-card-farthest" : "",
+                ].join(" ")}
+                style={{
+                  width: imageFrameSize.width,
+                  height: imageFrameSize.height,
+                  left: 0,
+                  top: 0,
+                  zIndex: index + 1,
+                  transform: `translate(${layout.x}px, ${layout.y}px) rotate(${layout.rotation}deg)`,
+                  transformOrigin: "50% 50%",
+                }}
+              >
+                <LazyWorkflowImage src={getWorkflowArtifactDisplayImageUrl(artifact)} alt="" />
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
       <div
         className={[
           data.kind === "text" || data.kind === "annotation" ? "relative rounded-[16px]" : "relative shadow-[0_20px_60px_rgba(0,0,0,0.34)]",
           data.kind === "text" || data.kind === "annotation" ? "" : "mf-workflow-node-frame rounded-[18px] border bg-[#1f1f21]",
+          hasCollapsedImageBatch ? "z-10" : "",
           data.kind === "image" && data.highlighted ? "mf-workflow-node-highlighted" : "",
           data.kind !== "text" && data.kind !== "annotation" && !sourceImageUrl
             ? isCompactImagePlaceholder
@@ -1246,7 +1310,17 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
             : "",
           data.kind !== "text" && data.kind !== "annotation" && selected ? "border-[#00f0bd] shadow-[0_0_0_1px_rgba(0,240,189,0.75)]" : data.kind !== "text" && data.kind !== "annotation" ? "border-white/8" : "",
         ].join(" ")}
-        style={data.kind === "annotation" ? { width: annotationFrame.width, height: annotationFrame.height } : batchFrameSize ? { height: batchFrameSize.height } : data.kind === "text" ? { width: textFrameWidth, height: textFrameHeight } : undefined}
+        style={
+          data.kind === "annotation"
+            ? { width: annotationFrame.width, height: annotationFrame.height }
+            : hasCollapsedImageBatch && imageFrameSize
+              ? { width: imageFrameSize.width, height: imageFrameSize.height }
+              : batchFrameSize
+                ? { height: batchFrameSize.height }
+                : data.kind === "text"
+                  ? { width: textFrameWidth, height: textFrameHeight }
+                  : undefined
+        }
       >
         {data.kind === "text" && textParams && isTextEditing ? (
           <textarea
@@ -1349,8 +1423,8 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                         <div
                           key={artifact.id}
                           className={[
-                            "group/image relative overflow-hidden rounded-[17px] bg-zinc-950/70",
-                            isPrimaryArtifact ? "ring-2 ring-[#52ffd5]/80" : "",
+                            "mf-image-batch-grid-card group/image relative overflow-hidden rounded-[17px]",
+                            isPrimaryArtifact ? "mf-image-batch-primary ring-2" : "",
                           ].join(" ")}
                         >
                           <LazyWorkflowImage src={getWorkflowArtifactDisplayImageUrl(artifact)} alt={artifact.label || data.title} />
@@ -1358,11 +1432,11 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                             <button
                               type="button"
                               onClick={toggleImageBatchExpanded}
-                              className="nodrag nopan absolute right-4 top-4 z-20 inline-flex items-center gap-1 rounded-[18px] bg-black/62 px-5 py-3 text-[26px] font-semibold text-white shadow-[0_12px_26px_rgba(0,0,0,0.3)] backdrop-blur transition hover:bg-black/76"
+                              className="mf-image-batch-toggle nodrag nopan absolute right-3 top-3 z-20 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-sm font-semibold backdrop-blur transition"
                               aria-label="收起多图结果"
                             >
+                              <ChevronDown className="h-4 w-4" />
                               {imageBatchArtifacts.length}张
-                              <ChevronDown className="h-5 w-5" />
                             </button>
                           ) : null}
                           <div className={`nodrag nopan absolute right-4 ${batchActionTopClass} flex items-center gap-2 opacity-0 transition group-hover/image:opacity-100`}>
@@ -1370,7 +1444,7 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                               type="button"
                               disabled={isPrimaryArtifact}
                               onClick={(event) => requestPrimaryImage(event, artifact.id)}
-                              className="rounded-full bg-black/68 px-4 py-2 text-[13px] font-semibold text-white shadow-[0_10px_24px_rgba(0,0,0,0.32)] backdrop-blur transition hover:bg-black/80 disabled:cursor-default disabled:text-[#52ffd5]"
+                              className="mf-image-batch-action rounded-full border px-4 py-2 text-[13px] font-semibold backdrop-blur transition disabled:cursor-default disabled:text-[var(--mf-accent)]"
                             >
                               {isPrimaryArtifact ? "主图" : "设为主图"}
                             </button>
@@ -1378,7 +1452,7 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                               type="button"
                               aria-label="下载图片"
                               onClick={(event) => requestBatchImageDownload(event, artifact.id)}
-                              className="flex h-10 w-10 items-center justify-center rounded-full bg-black/68 text-white shadow-[0_10px_24px_rgba(0,0,0,0.32)] backdrop-blur transition hover:bg-black/80"
+                              className="mf-image-batch-action flex h-10 w-10 items-center justify-center rounded-full border backdrop-blur transition"
                             >
                               <Download className="h-4 w-4" />
                             </button>
@@ -1394,11 +1468,11 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                   <button
                     type="button"
                     onClick={toggleImageBatchExpanded}
-                    className="nodrag nopan absolute right-4 top-4 z-20 inline-flex items-center gap-1 rounded-[18px] bg-black/62 px-5 py-3 text-[26px] font-semibold text-white shadow-[0_12px_26px_rgba(0,0,0,0.3)] backdrop-blur transition hover:bg-black/76"
+                    className="mf-image-batch-toggle nodrag nopan absolute right-3 top-3 z-20 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-sm font-semibold backdrop-blur transition"
                     aria-label="展开多图结果"
                   >
+                    <Maximize2 className="h-4 w-4" />
                     {imageBatchArtifacts.length}张
-                    <ChevronRight className="h-5 w-5" />
                   </button>
                 ) : null}
               </>
@@ -1454,9 +1528,9 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                   onPointerMove={moveImageResize}
                   onPointerUp={stopImageResize}
                   onPointerCancel={stopImageResize}
-                  className={`mf-node-selection-control nodrag nopan absolute -bottom-2 left-1/2 z-20 flex h-5 w-16 -translate-x-1/2 cursor-ns-resize items-center justify-center rounded-full border border-white/20 bg-[#111214]/90 opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition hover:border-[#52ffd5] hover:bg-[#1b1d20] ${selected ? "opacity-100" : "group-hover:opacity-100"}`}
+                  className={`mf-image-resize-control mf-node-selection-control nodrag nopan absolute -bottom-2 left-1/2 z-20 flex h-5 w-16 -translate-x-1/2 cursor-ns-resize items-center justify-center rounded-full border opacity-0 transition ${selected ? "opacity-100" : "group-hover:opacity-100"}`}
                 >
-                  <span className="h-0.5 w-8 rounded-full bg-zinc-400" />
+                  <span className="h-0.5 w-8 rounded-full bg-[var(--mf-image-control-muted)]" />
                 </button>
                 <button
                   type="button"
@@ -1465,7 +1539,7 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                   onPointerMove={moveImageResize}
                   onPointerUp={stopImageResize}
                   onPointerCancel={stopImageResize}
-                  className={`mf-node-selection-control nodrag nopan absolute -bottom-2 -right-2 z-20 flex h-7 w-7 cursor-nwse-resize items-center justify-center rounded-full border border-white/20 bg-[#111214]/95 text-zinc-300 opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition hover:border-[#52ffd5] hover:text-[#52ffd5] ${selected ? "opacity-100" : "group-hover:opacity-100"}`}
+                  className={`mf-image-resize-control mf-node-selection-control nodrag nopan absolute -bottom-2 -right-2 z-20 flex h-7 w-7 cursor-nwse-resize items-center justify-center rounded-full border opacity-0 transition ${selected ? "opacity-100" : "group-hover:opacity-100"}`}
                 >
                   <Maximize2 className="h-3.5 w-3.5 rotate-90" />
                 </button>

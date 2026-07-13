@@ -130,6 +130,15 @@ body {
   --mf-node-handle-bg: rgba(17, 18, 20, 0.95);
   --mf-node-handle-border: rgba(255, 255, 255, 0.4);
   --mf-node-handle-text: #e5e7eb;
+  --mf-image-control-bg: rgba(14, 15, 17, 0.76);
+  --mf-image-control-hover: rgba(20, 22, 25, 0.9);
+  --mf-image-control-border: rgba(255, 255, 255, 0.16);
+  --mf-image-control-text: #f8fafc;
+  --mf-image-control-muted: #a1a1aa;
+  --mf-image-control-shadow: 0 10px 26px rgba(0, 0, 0, 0.3);
+  --mf-image-stack-border: rgba(248, 250, 252, 0.36);
+  --mf-image-stack-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+  --mf-image-primary-ring: rgba(82, 255, 213, 0.8);
   --mf-annotation-text: #f8fafc;
   --mf-annotation-placeholder: #71717a;
   --mf-annotation-selected-outline: rgba(82, 255, 213, 0.76);
@@ -190,6 +199,15 @@ body {
   --mf-node-handle-bg: rgba(255, 255, 255, 0.96);
   --mf-node-handle-border: rgba(15, 23, 42, 0.22);
   --mf-node-handle-text: #475569;
+  --mf-image-control-bg: rgba(255, 255, 255, 0.9);
+  --mf-image-control-hover: rgba(255, 255, 255, 0.98);
+  --mf-image-control-border: rgba(15, 23, 42, 0.14);
+  --mf-image-control-text: #172033;
+  --mf-image-control-muted: #64748b;
+  --mf-image-control-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
+  --mf-image-stack-border: rgba(15, 23, 42, 0.14);
+  --mf-image-stack-shadow: 0 10px 26px rgba(15, 23, 42, 0.12);
+  --mf-image-primary-ring: rgba(0, 184, 148, 0.74);
   --mf-annotation-text: #0f172a;
   --mf-annotation-placeholder: #94a3b8;
   --mf-annotation-selected-outline: rgba(15, 23, 42, 0.46);
@@ -1259,6 +1277,41 @@ body {
 
 .mf-workflow-node-frame {
   background: #1f1f21;
+}
+
+.mf-image-batch-stack-card,
+.mf-image-batch-grid-card {
+  background: #111214;
+  border-color: var(--mf-image-stack-border);
+}
+
+.mf-image-batch-stack-card-farthest,
+.mf-image-batch-grid-card {
+  box-shadow: var(--mf-image-stack-shadow);
+}
+
+.mf-image-batch-primary {
+  --tw-ring-color: var(--mf-image-primary-ring);
+}
+
+.mf-image-batch-toggle,
+.mf-image-batch-action,
+.mf-image-resize-control {
+  background: var(--mf-image-control-bg);
+  border-color: var(--mf-image-control-border);
+  color: var(--mf-image-control-text);
+  box-shadow: var(--mf-image-control-shadow);
+}
+
+.mf-image-batch-toggle:hover,
+.mf-image-batch-action:hover,
+.mf-image-resize-control:hover {
+  background: var(--mf-image-control-hover);
+  border-color: var(--mf-accent);
+}
+
+.mf-image-resize-control:hover {
+  color: var(--mf-accent);
 }
 
 .mf-workflow-node-frame.mf-workflow-node-highlighted {
