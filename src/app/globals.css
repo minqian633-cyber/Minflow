@@ -139,6 +139,7 @@ body {
   --mf-image-stack-border: rgba(248, 250, 252, 0.36);
   --mf-image-stack-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
   --mf-image-primary-ring: rgba(82, 255, 213, 0.8);
+  --mf-image-dimension-text: rgba(203, 213, 225, 0.58);
   --mf-annotation-text: #f8fafc;
   --mf-annotation-placeholder: #71717a;
   --mf-annotation-selected-outline: rgba(82, 255, 213, 0.76);
@@ -208,6 +209,7 @@ body {
   --mf-image-stack-border: rgba(15, 23, 42, 0.14);
   --mf-image-stack-shadow: 0 10px 26px rgba(15, 23, 42, 0.12);
   --mf-image-primary-ring: rgba(0, 184, 148, 0.74);
+  --mf-image-dimension-text: rgba(71, 85, 105, 0.62);
   --mf-annotation-text: #0f172a;
   --mf-annotation-placeholder: #94a3b8;
   --mf-annotation-selected-outline: rgba(15, 23, 42, 0.46);
@@ -1292,6 +1294,10 @@ body {
 
 .mf-image-batch-primary {
   --tw-ring-color: var(--mf-image-primary-ring);
+}
+
+.mf-image-dimension-label {
+  color: var(--mf-image-dimension-text);
 }
 
 .mf-image-batch-toggle,

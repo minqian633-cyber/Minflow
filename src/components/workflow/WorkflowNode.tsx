@@ -163,6 +163,11 @@ function getWorkflowArtifactDisplayImageUrl(artifact: WorkflowArtifact & { url: 
   return thumbnailUrl && isStableWorkflowThumbnailUrl(thumbnailUrl, artifact.url) ? thumbnailUrl : artifact.url;
 }
 
+function formatImageDimensions(width?: number, height?: number) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || !width || !height || width <= 0 || height <= 0) return null;
+  return `${Math.round(width)} × ${Math.round(height)}`;
+}
+
 function getAspectRatioValue(aspectRatio?: string) {
   const match = aspectRatio?.match(/^\s*(\d+)\s*:\s*(\d+)\s*$/);
   if (!match) return 1;
@@ -552,6 +557,7 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
     : [];
   const hasCollapsedImageBatch = hasImageBatch && !isImageBatchExpanded && Boolean(imageFrameSize);
   const isPortraitImageBatch = Boolean(imageFrameSize && imageFrameSize.height > imageFrameSize.width);
+  const sourceImageDimensions = formatImageDimensions(sourceImageWidth, sourceImageHeight);
   const collapsedBatchFrameSize =
     imageFrameSize && hasCollapsedImageBatch
       ? {
@@ -1265,6 +1271,15 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
         <DownloadOnlyToolbar onDownload={requestImageDownload} />
       ) : null}
 
+      {data.kind === "image" && sourceImageUrl && !isLongImageStitchNode && !isImageBatchExpanded && sourceImageDimensions && imageFrameSize ? (
+        <div
+          className="mf-image-dimension-label pointer-events-none absolute -top-6 z-20 whitespace-nowrap text-[12px] font-medium leading-none tabular-nums"
+          style={{ left: imageFrameSize.width, transform: "translateX(-100%)" }}
+        >
+          {sourceImageDimensions}
+        </div>
+      ) : null}
+
       {hasCollapsedImageBatch && imageFrameSize ? (
         <div className="pointer-events-none absolute inset-0" aria-hidden="true">
           {stackedBatchArtifacts.map((artifact, index) => {
@@ -1418,44 +1433,54 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                     {imageBatchArtifacts.map((artifact) => {
                       const isPrimaryArtifact = artifact.id === imageParams?.sourceImageArtifactId || artifact.url === sourceImageUrl;
                       const batchActionTopClass = isPrimaryArtifact ? "top-[68px]" : "top-4";
+                      const artifactDimensions = formatImageDimensions(
+                        artifact.width ?? (isPrimaryArtifact ? sourceImageWidth : undefined),
+                        artifact.height ?? (isPrimaryArtifact ? sourceImageHeight : undefined)
+                      );
 
                       return (
-                        <div
-                          key={artifact.id}
-                          className={[
-                            "mf-image-batch-grid-card group/image relative overflow-hidden rounded-[17px]",
-                            isPrimaryArtifact ? "mf-image-batch-primary ring-2" : "",
-                          ].join(" ")}
-                        >
-                          <LazyWorkflowImage src={getWorkflowArtifactDisplayImageUrl(artifact)} alt={artifact.label || data.title} />
-                          {isPrimaryArtifact ? (
-                            <button
-                              type="button"
-                              onClick={toggleImageBatchExpanded}
-                              className="mf-image-batch-toggle nodrag nopan absolute right-3 top-3 z-20 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-sm font-semibold backdrop-blur transition"
-                              aria-label="收起多图结果"
-                            >
-                              <ChevronDown className="h-4 w-4" />
-                              {imageBatchArtifacts.length}张
-                            </button>
+                        <div key={artifact.id} className="relative" style={{ width: imageFrameSize.width, height: imageFrameSize.height }}>
+                          {artifactDimensions ? (
+                            <div className="mf-image-dimension-label pointer-events-none absolute -top-6 right-0 z-20 whitespace-nowrap text-[12px] font-medium leading-none tabular-nums">
+                              {artifactDimensions}
+                            </div>
                           ) : null}
-                          <div className={`nodrag nopan absolute right-4 ${batchActionTopClass} flex items-center gap-2 opacity-0 transition group-hover/image:opacity-100`}>
-                            <button
-                              type="button"
-                              disabled={isPrimaryArtifact}
-                              onClick={(event) => requestPrimaryImage(event, artifact.id)}
-                              className="mf-image-batch-action rounded-full border px-4 py-2 text-[13px] font-semibold backdrop-blur transition disabled:cursor-default disabled:text-[var(--mf-accent)]"
-                            >
-                              {isPrimaryArtifact ? "主图" : "设为主图"}
-                            </button>
-                            <button
-                              type="button"
-                              aria-label="下载图片"
-                              onClick={(event) => requestBatchImageDownload(event, artifact.id)}
-                              className="mf-image-batch-action flex h-10 w-10 items-center justify-center rounded-full border backdrop-blur transition"
-                            >
-                              <Download className="h-4 w-4" />
-                            </button>
+                          <div
+                            className={[
+                              "mf-image-batch-grid-card group/image relative h-full w-full overflow-hidden rounded-[17px]",
+                              isPrimaryArtifact ? "mf-image-batch-primary ring-2" : "",
+                            ].join(" ")}
+                          >
+                            <LazyWorkflowImage src={getWorkflowArtifactDisplayImageUrl(artifact)} alt={artifact.label || data.title} />
+                            {isPrimaryArtifact ? (
+                              <button
+                                type="button"
+                                onClick={toggleImageBatchExpanded}
+                                className="mf-image-batch-toggle nodrag nopan absolute right-3 top-3 z-20 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-sm font-semibold backdrop-blur transition"
+                                aria-label="收起多图结果"
+                              >
+                                <ChevronDown className="h-4 w-4" />
+                                {imageBatchArtifacts.length}张
+                              </button>
+                            ) : null}
+                            <div className={`nodrag nopan absolute right-4 ${batchActionTopClass} flex items-center gap-2 opacity-0 transition group-hover/image:opacity-100`}>
+                              <button
+                                type="button"
+                                disabled={isPrimaryArtifact}
+                                onClick={(event) => requestPrimaryImage(event, artifact.id)}
+                                className="mf-image-batch-action rounded-full border px-4 py-2 text-[13px] font-semibold backdrop-blur transition disabled:cursor-default disabled:text-[var(--mf-accent)]"
+                              >
+                                {isPrimaryArtifact ? "主图" : "设为主图"}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="下载图片"
+                                onClick={(event) => requestBatchImageDownload(event, artifact.id)}
+                                className="mf-image-batch-action flex h-10 w-10 items-center justify-center rounded-full border backdrop-blur transition"
+                              >
+                                <Download className="h-4 w-4" />
+                              </button>
+                            </div>
                           </div>
                         </div>
                       );
