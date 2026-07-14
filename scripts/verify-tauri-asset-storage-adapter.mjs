@@ -30,6 +30,7 @@ const packageJson = JSON.parse(readSource("package.json"));
 const tauriConfig = JSON.parse(readSource("src-tauri/tauri.conf.json"));
 const cargoToml = readSource("src-tauri/Cargo.toml");
 const canvasImageInputSource = readSource("src/components/workflow/canvas-interactions/canvas-image-input-helpers.ts");
+const workflowImageSource = readSource("src/components/workflow/workflow-image-source.ts");
 const desktopAssetStorageSource = readSource("src/components/workflow/desktop-asset-storage.ts");
 const tauriMainSource = readSource("src-tauri/src/main.rs");
 const tauriStorageSource = readSource("src-tauri/src/storage.rs");
@@ -61,6 +62,15 @@ assert(
   desktopImageInputBranch.indexOf("prepareDesktopWorkflowImageSourceBlob") <
     desktopImageInputBranch.indexOf("storeDesktopWorkflowImageSource"),
   "Desktop image source should be prepared before calling Tauri storage."
+);
+
+assertIncludes(workflowImageSource, "canUseDesktopAssetStorage", "stable image source desktop runtime guard");
+assertIncludes(workflowImageSource, "storeDesktopWorkflowImageSource", "stable image source desktop store call");
+assertIncludes(workflowImageSource, "fetch(STABLE_IMAGE_SOURCE_UPLOAD_ENDPOINT", "stable image source Web API fallback");
+assert(
+  workflowImageSource.indexOf("if (canUseDesktopAssetStorage())") <
+    workflowImageSource.indexOf("fetch(STABLE_IMAGE_SOURCE_UPLOAD_ENDPOINT"),
+  "Desktop stable source branch must run before the Web API fallback."
 );
 
 assertIncludes(desktopAssetStorageSource, "import(\"@tauri-apps/api/core\")", "desktop asset storage dynamic Tauri import");

@@ -1,4 +1,5 @@
 import { isStableCanvasAssetUrl, isTransientCanvasAssetUrl } from "./canvas-assets";
+import { canUseDesktopAssetStorage, storeDesktopWorkflowImageSource } from "./desktop-asset-storage";
 import { getWorkflowAsset, type StoredWorkflowAsset } from "./workflow-storage";
 import type { WorkflowArtifact, WorkflowCanvasNode, WorkflowImageParams, WorkflowNodeReference } from "./workflow-types";
 
@@ -119,8 +120,20 @@ async function defaultFetchBlob(url: string) {
 async function defaultUploadStableSource(input: StableImageSourceUploadInput): Promise<StableImageSourceUploadResult> {
   const mimeType = input.blob.type || inferMimeTypeFromFileName(input.fileName) || "image/png";
   const uploadBlob = input.blob.type ? input.blob : input.blob.slice(0, input.blob.size, mimeType);
+  const fileName = createSafeSourceFileName(input.fileName, mimeType);
+
+  if (canUseDesktopAssetStorage()) {
+    const uploaded = await storeDesktopWorkflowImageSource(uploadBlob, fileName, mimeType);
+    return {
+      imageUrl: uploaded.imageUrl,
+      mimeType: uploaded.mimeType ?? mimeType,
+      sizeBytes: uploaded.sizeBytes,
+      mediaRef: uploaded.mediaRef,
+    };
+  }
+
   const formData = new FormData();
-  formData.set("file", uploadBlob, createSafeSourceFileName(input.fileName, mimeType));
+  formData.set("file", uploadBlob, fileName);
 
   const response = await fetch(STABLE_IMAGE_SOURCE_UPLOAD_ENDPOINT, {
     method: "POST",

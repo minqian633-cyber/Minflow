@@ -88,8 +88,24 @@ function makeImageNode(params = {}, artifacts = []) {
 }
 
 const canvasAssets = loadTsModule("src/components/workflow/canvas-assets.ts");
+const desktopStableSourceCalls = [];
+let desktopAssetStorageEnabled = false;
 const workflowImageSource = loadTsModule("src/components/workflow/workflow-image-source.ts", {
   "./canvas-assets": canvasAssets,
+  "./desktop-asset-storage": {
+    canUseDesktopAssetStorage() {
+      return desktopAssetStorageEnabled;
+    },
+    async storeDesktopWorkflowImageSource(blob, fileName, mimeType) {
+      desktopStableSourceCalls.push({ blob, fileName, mimeType });
+      return {
+        imageUrl: "blob:desktop-stable-source",
+        mimeType,
+        sizeBytes: blob.size,
+        mediaRef: "assets/originals/desktop-stable-source.png",
+      };
+    },
+  },
   "./workflow-storage": {
     async getWorkflowAsset() {
       return null;
@@ -221,6 +237,37 @@ const patchedImageArtifactNode = workflowImageSource.applyWorkflowImageStableSou
 assert.equal(patchedImageArtifactNode.data.params.sourceImageArtifactId, "image-artifact-1");
 assert.equal(patchedImageArtifactNode.data.params.sourceImageUrl, "/api/asset-media/assets/originals/artifact-only.webp");
 
+desktopAssetStorageEnabled = true;
+const desktopSourceBlob = new Blob([Buffer.from("desktop-stable-source")], { type: "image/png" });
+const desktopSourceResult = await workflowImageSource.ensureWorkflowImageStableSourceUrl(
+  makeImageNode({ sourceImageUrl: "blob:http://tauri.localhost/transient", sourceImageArtifactId: "desktop-source" }),
+  {
+    async getAsset(id) {
+      assert.equal(id, "desktop-source");
+      return {
+        id,
+        kind: "image",
+        blob: desktopSourceBlob,
+        mimeType: "image/png",
+        fileName: "desktop-source.png",
+        width: 640,
+        height: 480,
+        source: "upload",
+        createdAt: "now",
+        updatedAt: "now",
+      };
+    },
+  }
+);
+desktopAssetStorageEnabled = false;
+assert.equal(desktopStableSourceCalls.length, 1, "desktop transient source should use the Tauri asset store once");
+assert.equal(desktopStableSourceCalls[0].blob, desktopSourceBlob);
+assert.equal(desktopStableSourceCalls[0].fileName, "desktop-source.png");
+assert.equal(desktopSourceResult.imageUrl, "blob:desktop-stable-source");
+assert.equal(desktopSourceResult.mediaRef, "assets/originals/desktop-stable-source.png");
+assert.equal(desktopSourceResult.sourceImageWidth, 640);
+assert.equal(desktopSourceResult.sourceImageHeight, 480);
+
 let missingUploadCalls = 0;
 await assert.rejects(
   () =>
@@ -311,6 +358,13 @@ assertNotIncludes(expandSource, "outpaintSourceImageUrl", "outpaint should not u
 assertIncludes(outpaintExecutorSource, "requestOutpaintForWorkflow", "outpaint executor should use the workflow outpaint facade");
 assertIncludes(outpaintClientSource, 'fetch("/api/ai/outpaint"', "outpaint client should keep the Web outpaint API fallback");
 assertIncludes(outpaintClientSource, "requestAiImageForWorkflow", "outpaint client should bridge desktop outpaint through the Tauri image command");
+
+assertIncludes(helperSource, "canUseDesktopAssetStorage", "stable image source should detect the Tauri runtime");
+assertIncludes(helperSource, "storeDesktopWorkflowImageSource", "stable image source should use the desktop asset store");
+assert(
+  helperSource.indexOf("if (canUseDesktopAssetStorage())") < helperSource.indexOf("fetch(STABLE_IMAGE_SOURCE_UPLOAD_ENDPOINT"),
+  "desktop stable image storage must run before the Web API fallback"
+);
 
 assertIncludes(
   workflowCanvasSource,
