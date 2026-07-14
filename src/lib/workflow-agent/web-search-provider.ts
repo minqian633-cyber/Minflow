@@ -1,30 +1,6 @@
 import { resolveApiSettingsRuntimeConfig } from "@/lib/api-settings-resolver";
 import type { AgentWebSearchSource, AgentWebSearchFailureCategory } from "./agent-types";
-
-type WebSearchProviderResult =
-  | {
-      ok: true;
-      provider: string;
-      answer: string;
-      sources: AgentWebSearchSource[];
-      searchToolUsed: boolean;
-      attemptedProviderCall: true;
-    }
-  | {
-      ok: false;
-      provider: string;
-      failureCategory: AgentWebSearchFailureCategory;
-      userMessage: string;
-      sources?: AgentWebSearchSource[];
-      searchToolUsed?: boolean;
-      attemptedProviderCall: boolean;
-    };
-
-type WebSearchProviderInput = {
-  query: string;
-  userMessage: string;
-  conversation?: Array<{ role: "user" | "assistant" | "system"; content: string }>;
-};
+import type { WorkflowAgentWebSearchInput, WorkflowAgentWebSearchResult } from "./web-search-runtime";
 
 const WEB_SEARCH_PROVIDER_NAME = "comfly_responses_web_search";
 const DEFAULT_WEB_SEARCH_TIMEOUT_MS = readPositiveIntegerEnv("MINFLOW_WEB_SEARCH_TIMEOUT_MS", 20_000);
@@ -301,7 +277,9 @@ function extractResponseText(payload: unknown) {
   return textParts.join("\n").trim();
 }
 
-export async function runWebSearchWithResponses(input: WebSearchProviderInput): Promise<WebSearchProviderResult> {
+export async function runWebSearchWithResponses(
+  input: WorkflowAgentWebSearchInput
+): Promise<WorkflowAgentWebSearchResult> {
   if (getWebSearchProviderHealth().circuitOpen) {
     return {
       ok: false,

@@ -3,16 +3,13 @@ import type {
   AgentWebSearchDiagnostics,
   AgentWebSearchSource,
 } from "./agent-types";
+import { runWorkflowAgentWebSearch } from "./web-search-runtime";
 
 export type WebAssistedChatAnswer = {
   answer: string;
   sources: AgentWebSearchSource[];
   diagnostics: AgentWebSearchDiagnostics;
 };
-
-async function loadWebSearchProvider() {
-  return import(/* @vite-ignore */ "./web-search-provider");
-}
 
 function summarizeConversation(conversation: AgentMessage[] | undefined) {
   return (conversation ?? [])
@@ -41,8 +38,7 @@ export async function planWebAssistedChatAnswer(input: {
   query: string;
   conversation?: AgentMessage[];
 }): Promise<WebAssistedChatAnswer> {
-  const { runWebSearchWithResponses } = await loadWebSearchProvider();
-  const result = await runWebSearchWithResponses({
+  const result = await runWorkflowAgentWebSearch({
     userMessage: input.userMessage,
     query: input.query,
     conversation: summarizeConversation(input.conversation),

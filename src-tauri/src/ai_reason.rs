@@ -45,10 +45,10 @@ pub struct DesktopAiReasonResult {
 }
 
 #[derive(Clone, Debug)]
-struct RuntimeConfig {
-    model_id: String,
-    base_url: String,
-    api_key: String,
+pub(crate) struct RuntimeConfig {
+    pub(crate) model_id: String,
+    pub(crate) base_url: String,
+    pub(crate) api_key: String,
 }
 
 fn settings_file_path() -> Result<PathBuf, String> {
@@ -310,7 +310,19 @@ fn resolve_settings_runtime_config(input: &DesktopAiReasonInput) -> Result<Runti
     })
 }
 
-fn endpoint(base_url: &str, path: &str) -> String {
+pub(crate) fn resolve_default_chat_runtime_config() -> Result<RuntimeConfig, String> {
+    resolve_settings_runtime_config(&DesktopAiReasonInput {
+        prompt: None,
+        image_urls: None,
+        messages: None,
+        model: None,
+        provider_id: None,
+        model_config_id: None,
+        mock: None,
+    })
+}
+
+pub(crate) fn endpoint(base_url: &str, path: &str) -> String {
     let base = normalize_base_url(base_url);
     let path = if path.starts_with('/') {
         path.to_string()

@@ -31,6 +31,7 @@ const viteTauriConfig = readSource("vite.tauri.config.ts");
 const webRunClient = readSource("src/components/workflow/agent/workflow-agent-run-client.ts");
 const desktopRunClient = readSource("src-tauri-ui/src/workflow-agent-run-client.desktop.ts");
 const webAssistedChatPlanner = readSource("src/lib/workflow-agent/web-assisted-chat-planner.ts");
+const webSearchRuntime = readSource("src/lib/workflow-agent/web-search-runtime.ts");
 const workflowAgentHook = readSource("src/components/workflow/agent/use-workflow-agent.ts");
 
 assert(
@@ -58,20 +59,24 @@ assertNotIncludes(webRunClient, "runWorkflowAgentOrchestrator", "Web run client 
 
 assertIncludes(desktopRunClient, "runWorkflowAgentOrchestrator", "Desktop run client uses shared Agent orchestrator");
 assertIncludes(desktopRunClient, "withWorkflowAgentReasoningRunner", "Desktop run client injects reasoning runner");
+assertIncludes(desktopRunClient, "withWorkflowAgentWebSearchRunner", "Desktop run client injects web search runner");
 assertIncludes(desktopRunClient, "runAiReasonForWorkflow", "Desktop run client uses Tauri AI reason facade");
+assertIncludes(desktopRunClient, '"run_desktop_web_search"', "Desktop run client uses Tauri web search command");
 assertIncludes(desktopRunClient, "serializeWorkflowAgentRunResponse", "Desktop run client serializes Agent response");
 assertNotIncludes(desktopRunClient, 'fetch("/api/workflow-agent/run"', "Desktop run client must not call Next route");
-assertNotIncludes(desktopRunClient, "@tauri-apps/api", "Desktop run client should reuse existing AI reason facade");
+assertIncludes(desktopRunClient, 'import("@tauri-apps/api/core")', "Desktop web search uses a dynamic Tauri import");
+assertNotIncludes(desktopRunClient, 'import { invoke } from "@tauri-apps/api/core"', "Desktop run client should not use a top-level Tauri import");
 
 assertIncludes(
-  webAssistedChatPlanner,
+  webSearchRuntime,
   'import(/* @vite-ignore */ "./web-search-provider")',
   "Web search provider is loaded only when web search is executed"
 );
+assertIncludes(webAssistedChatPlanner, "runWorkflowAgentWebSearch", "Web-assisted planner uses the runtime facade");
 assertNotIncludes(
   webAssistedChatPlanner,
-  'import { runWebSearchWithResponses } from "./web-search-provider"',
-  "Web search provider must not be a top-level desktop bundle dependency"
+  "web-search-provider",
+  "Web-assisted planner must not depend directly on the Web provider"
 );
 
 console.log("Tauri Workflow Agent run adapter verification passed.");

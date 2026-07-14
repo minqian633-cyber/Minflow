@@ -4,6 +4,10 @@ import {
   type AiReasonPayload,
 } from "../../src/components/workflow/ai-runtime/ai-reason-client";
 import type { WorkflowAgentReasoningInput } from "../../src/lib/workflow-agent/reasoning-runtime";
+import type {
+  WorkflowAgentWebSearchInput,
+  WorkflowAgentWebSearchResult,
+} from "../../src/lib/workflow-agent/web-search-runtime";
 
 export type WorkflowAgentRunClientInput = Pick<
   WorkflowAgentRunRequest,
@@ -53,6 +57,13 @@ async function runDesktopWorkflowAgentReasoning(input: WorkflowAgentReasoningInp
   return { content };
 }
 
+async function runDesktopWorkflowAgentWebSearch(
+  input: WorkflowAgentWebSearchInput
+): Promise<WorkflowAgentWebSearchResult> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<WorkflowAgentWebSearchResult>("run_desktop_web_search", { input });
+}
+
 export async function requestWorkflowAgentRun(
   input: WorkflowAgentRunClientInput
 ): Promise<WorkflowAgentRunResponse> {
@@ -60,18 +71,22 @@ export async function requestWorkflowAgentRun(
     { parseWorkflowAgentRunRequest, serializeWorkflowAgentRunResponse },
     { runWorkflowAgentOrchestrator },
     { withWorkflowAgentReasoningRunner },
+    { withWorkflowAgentWebSearchRunner },
   ] = await Promise.all([
     import("../../src/lib/workflow-agent/agent-schemas"),
     import("../../src/lib/workflow-agent/agent-orchestrator"),
     import("../../src/lib/workflow-agent/reasoning-runtime"),
+    import("../../src/lib/workflow-agent/web-search-runtime"),
   ]);
 
   const request = parseWorkflowAgentRunRequest(input);
-  const response = await withWorkflowAgentReasoningRunner(runDesktopWorkflowAgentReasoning, () =>
-    runWorkflowAgentOrchestrator({
-      ...request,
-      requestOrigin: getDesktopRequestOrigin(),
-    })
+  const response = await withWorkflowAgentWebSearchRunner(runDesktopWorkflowAgentWebSearch, () =>
+    withWorkflowAgentReasoningRunner(runDesktopWorkflowAgentReasoning, () =>
+      runWorkflowAgentOrchestrator({
+        ...request,
+        requestOrigin: getDesktopRequestOrigin(),
+      })
+    )
   );
 
   return serializeWorkflowAgentRunResponse(response);
