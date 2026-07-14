@@ -311,7 +311,7 @@ function logStep(message) {
 async function openSeedProject(page) {
   await page.waitForLoadState("domcontentloaded", { timeout: 30_000 }).catch(() => undefined);
 
-  if (await isCanvasVisible(page, 2_000)) {
+  if (await isCanvasProjectVisible(page, 2_000)) {
     return;
   }
 
@@ -449,9 +449,10 @@ async function waitForNewDownload(previousFiles, timeoutMs) {
   throw new Error(`Timed out waiting for a new desktop download in ${downloadsDir}.`);
 }
 
-async function isCanvasVisible(page, timeoutMs) {
+async function isCanvasProjectVisible(page, timeoutMs) {
   try {
     await page.getByTestId("workflow-canvas-root").waitFor({ state: "visible", timeout: timeoutMs });
+    await page.locator(".react-flow__node").first().waitFor({ state: "visible", timeout: timeoutMs });
     return true;
   } catch {
     return false;

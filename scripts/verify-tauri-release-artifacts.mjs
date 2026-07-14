@@ -20,7 +20,7 @@ assert(
   "Release smoke environment gate must be visible to the Tauri startup hook."
 );
 assert(
-  tauriMainSource.includes(".setup(|_app| {\n            if release_smoke::release_smoke_enabled()"),
+  /\.setup\(\|_app\|\s*\{\s*if release_smoke::release_smoke_enabled\(\)/.test(tauriMainSource),
   "Tauri startup must trigger release smoke directly when MINFLOW_TAURI_RELEASE_SMOKE=1."
 );
 assert(
