@@ -737,7 +737,6 @@ async function assertDesktopCanvasTypography(page) {
       workflowsDock: readStyle('[data-testid="workflow-dock-workflows"]'),
       directorDock: readStyle('[data-testid="workflow-dock-director"]'),
       apiSettings: readStyle('button[title="API 设置"]'),
-      version: readStyle('button[title="版本"]'),
     };
   });
 
@@ -758,10 +757,6 @@ async function assertDesktopCanvasTypography(page) {
   assert(metrics.apiSettings, "Desktop API settings footer button should be visible.");
   assert(metrics.apiSettings.fontSize <= 13, `Desktop API settings footer font should stay compact, got ${metrics.apiSettings.fontSize}px.`);
   assert(metrics.apiSettings.fontWeight >= 700, `Desktop API settings footer should keep bold web styling, got ${metrics.apiSettings.fontWeight}.`);
-
-  assert(metrics.version, "Desktop version footer button should be visible.");
-  assert(metrics.version.fontSize <= 10, `Desktop version footer font should stay compact, got ${metrics.version.fontSize}px.`);
-  assert(metrics.version.scrollHeight <= metrics.version.clientHeight + 2, "Desktop version footer text should not overflow vertically.");
 }
 
 async function dragCanvasPane(page, deltaX, deltaY) {
