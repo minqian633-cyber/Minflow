@@ -24,6 +24,9 @@ function assertNotIncludes(source, needle, label) {
 const packageJson = JSON.parse(readSource("package.json"));
 const sidecarAgentSource = readSource("src/components/workflow/agent/use-codex-sidecar-agent.ts");
 const settingsClientSource = readSource("src/components/workflow/agent/codex-sidecar-settings-client.ts");
+const settingsTypesSource = readSource("src/lib/codex-sidecar/codex-settings-types.ts");
+const webSettingsSource = readSource("src/lib/codex-sidecar/codex-settings.ts");
+const assistantPanelSource = readSource("src/components/workflow/AssistantPanel.tsx");
 const tauriSettingsSource = readSource("src-tauri/src/codex_settings.rs");
 const tauriMainSource = readSource("src-tauri/src/main.rs");
 
@@ -59,6 +62,17 @@ assertNotIncludes(sidecarAgentSource, '"/api/codex-sidecar/settings"', "Codex ho
 assertNotIncludes(sidecarAgentSource, '"/api/codex-sidecar/settings/test"', "Codex hook must not fetch settings test route directly");
 assertNotIncludes(sidecarAgentSource, "@tauri-apps/api", "Codex hook must not import Tauri APIs directly");
 
+for (const modelId of ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"]) {
+  assertIncludes(settingsTypesSource, `"${modelId}"`, `Codex settings types include ${modelId}`);
+  assertIncludes(assistantPanelSource, `id: "${modelId}"`, `Codex settings UI includes ${modelId}`);
+}
+assertIncludes(settingsTypesSource, 'DEFAULT_CODEX_SIDECAR_RUNTIME_MODEL = "gpt-5.6-sol"', "Web Codex default runtime model");
+assertIncludes(settingsTypesSource, '"xhigh", "max", "ultra"', "Web Codex reasoning efforts include max and ultra");
+assertIncludes(webSettingsSource, "DEFAULT_CODEX_SIDECAR_RUNTIME_REASONING_EFFORT", "Web Codex settings use shared default reasoning effort");
+assertIncludes(assistantPanelSource, 'displayName: "GPT-5.6 Sol"', "Codex UI labels GPT-5.6 Sol");
+assertIncludes(assistantPanelSource, 'displayName: "GPT-5.6 Terra"', "Codex UI labels GPT-5.6 Terra");
+assertIncludes(assistantPanelSource, 'displayName: "GPT-5.6 Luna"', "Codex UI labels GPT-5.6 Luna");
+
 assertIncludes(settingsClientSource, "import(\"@tauri-apps/api/core\")", "Codex settings client dynamically imports Tauri");
 assertNotIncludes(
   settingsClientSource,
@@ -80,6 +94,8 @@ assertIncludes(
 );
 
 assertIncludes(tauriSettingsSource, 'const SETTINGS_FILE_NAME: &str = "codex-sidecar-settings.json";', "Tauri Codex settings file name");
+assertIncludes(tauriSettingsSource, 'const DEFAULT_RUNTIME_MODEL: &str = "gpt-5.6-sol";', "Tauri Codex default runtime model");
+assertIncludes(tauriSettingsSource, '"xhigh" | "max" | "ultra"', "Tauri Codex settings accept max and ultra reasoning");
 assertIncludes(tauriSettingsSource, "pub struct CodexIndependentPublicSettings", "Tauri Codex settings has public independent payload");
 assertIncludes(tauriSettingsSource, "pub has_api_key: bool", "Tauri Codex settings exposes key presence only");
 assertIncludes(tauriSettingsSource, "pub masked_api_key: String", "Tauri Codex settings exposes masked key only");

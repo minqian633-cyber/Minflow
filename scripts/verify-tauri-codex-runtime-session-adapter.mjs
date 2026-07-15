@@ -25,6 +25,7 @@ const packageJson = JSON.parse(readSource("package.json"));
 const hookSource = readSource("src/components/workflow/agent/use-codex-sidecar-agent.ts");
 const runtimeClientSource = readSource("src/components/workflow/agent/codex-sidecar-runtime-client.ts");
 const webRuntimeSource = readSource("src/lib/codex-sidecar/codex-runtime.ts");
+const settingsTypesSource = readSource("src/lib/codex-sidecar/codex-settings-types.ts");
 const sendRouteSource = readSource("src/app/api/codex-sidecar/send/route.ts");
 const composerSource = readSource("src/components/workflow/agent/agent-composer.tsx");
 const canvasReferenceSource = readSource("src/components/workflow/canvas-operations/use-canvas-agent-image-references.ts");
@@ -106,6 +107,9 @@ assertIncludes(
   "command.stderr(Stdio::piped());\n        hide_child_window(&mut command);",
   "Codex app-server process is spawned without showing a Windows console"
 );
+assertIncludes(settingsTypesSource, '"xhigh", "max", "ultra"', "shared Codex runtime types preserve max and ultra reasoning");
+assertIncludes(tauriRuntimeSource, '"xhigh" | "max" | "ultra"', "Tauri Codex runtime accepts max and ultra reasoning");
+assertIncludes(tauriRuntimeSource, "parses_gpt_5_6_reasoning_efforts", "Tauri Codex runtime tests GPT-5.6 model metadata");
 assertIncludes(
   tauriRuntimeSource,
   "let mut command = Command::new(\"taskkill\");",

@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { getMinflowDataRoot } from "@/lib/minflow-data-root";
 import {
+  DEFAULT_CODEX_SIDECAR_RUNTIME_MODEL,
+  DEFAULT_CODEX_SIDECAR_RUNTIME_REASONING_EFFORT,
   isCodexSidecarConnectionMode,
   isCodexSidecarModel,
   isCodexSidecarReasoningEffort,
@@ -80,8 +82,8 @@ function normalizeModel(value: unknown) {
 
 function createDefaultRuntimeSettings(): CodexSidecarRuntimeSettings {
   return {
-    model: "gpt-5.5",
-    reasoningEffort: "medium",
+    model: DEFAULT_CODEX_SIDECAR_RUNTIME_MODEL,
+    reasoningEffort: DEFAULT_CODEX_SIDECAR_RUNTIME_REASONING_EFFORT,
     serviceTier: "standard",
   };
 }

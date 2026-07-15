@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const SETTINGS_FILE_NAME: &str = "codex-sidecar-settings.json";
+const DEFAULT_RUNTIME_MODEL: &str = "gpt-5.6-sol";
 const DEFAULT_INDEPENDENT_MODEL: &str = "gpt-5.5";
 const INDEPENDENT_PROVIDER_ID: &str = "minflow_independent";
 const INDEPENDENT_API_KEY_ENV: &str = "MINFLOW_CODEX_API_KEY";
@@ -164,7 +165,7 @@ fn is_codex_mode(value: &str) -> bool {
 }
 
 fn is_reasoning_effort(value: &str) -> bool {
-    matches!(value, "low" | "medium" | "high" | "xhigh")
+    matches!(value, "low" | "medium" | "high" | "xhigh" | "max" | "ultra")
 }
 
 fn is_model_id(value: &str) -> bool {
@@ -177,8 +178,8 @@ fn is_service_tier(value: &str) -> bool {
 
 fn create_default_runtime() -> CodexRuntimeSettings {
     CodexRuntimeSettings {
-        model: DEFAULT_INDEPENDENT_MODEL.to_string(),
-        reasoning_effort: "medium".to_string(),
+        model: DEFAULT_RUNTIME_MODEL.to_string(),
+        reasoning_effort: "low".to_string(),
         service_tier: "standard".to_string(),
     }
 }
@@ -804,8 +805,8 @@ mod tests {
         let settings = apply_settings_patch(WriteDesktopCodexSidecarSettingsInput {
             mode: Some("independent".to_string()),
             runtime: Some(CodexRuntimeSettingsPatch {
-                model: Some("gpt-5.5".to_string()),
-                reasoning_effort: Some("high".to_string()),
+                model: Some("gpt-5.6-sol".to_string()),
+                reasoning_effort: Some("ultra".to_string()),
                 service_tier: Some("priority".to_string()),
             }),
             independent: Some(CodexIndependentSettingsPatch {
@@ -823,18 +824,22 @@ mod tests {
         assert_eq!(public.independent.base_url, "https://example.test/v1");
         assert!(public.independent.has_api_key);
         assert_eq!(public.independent.masked_api_key, "sk-t...alue");
+        assert_eq!(public.runtime.model, "gpt-5.6-sol");
+        assert_eq!(public.runtime.reasoning_effort, "ultra");
 
         let updated = apply_settings_patch(WriteDesktopCodexSidecarSettingsInput {
             mode: None,
             runtime: Some(CodexRuntimeSettingsPatch {
-                model: Some("gpt-5.4".to_string()),
-                reasoning_effort: None,
+                model: Some("gpt-5.6-terra".to_string()),
+                reasoning_effort: Some("max".to_string()),
                 service_tier: None,
             }),
             independent: None,
         })
         .expect("update runtime");
         assert_eq!(updated.independent.api_key, "sk-test-secret-value");
+        assert_eq!(updated.runtime.model, "gpt-5.6-terra");
+        assert_eq!(updated.runtime.reasoning_effort, "max");
     }
 
     #[test]

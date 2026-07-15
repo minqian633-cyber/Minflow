@@ -940,7 +940,7 @@ impl OrElseValue for String {
 }
 
 fn is_reasoning_effort(value: &str) -> bool {
-    matches!(value, "low" | "medium" | "high" | "xhigh")
+    matches!(value, "low" | "medium" | "high" | "xhigh" | "max" | "ultra")
 }
 
 fn parse_reasoning_efforts(value: Option<&Value>) -> Vec<String> {
@@ -2912,6 +2912,24 @@ mod tests {
     fn first_windows_codex_path_ignores_empty_lines() {
         let found = first_windows_codex_path("\r\nC:\\Tools\\codex.cmd\r\n");
         assert_eq!(found, r"C:\Tools\codex.cmd");
+    }
+
+    #[test]
+    fn parses_gpt_5_6_reasoning_efforts() {
+        let model = parse_model_info(&json!({
+            "id": "gpt-5.6-sol",
+            "displayName": "GPT-5.6 Sol",
+            "defaultReasoningEffort": "low",
+            "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max", "ultra"]
+        }))
+        .expect("parse GPT-5.6 model info");
+
+        assert_eq!(model.id, "gpt-5.6-sol");
+        assert_eq!(model.default_reasoning_effort.as_deref(), Some("low"));
+        assert_eq!(
+            model.supported_reasoning_efforts,
+            vec!["low", "medium", "high", "xhigh", "max", "ultra"]
+        );
     }
 
     #[test]

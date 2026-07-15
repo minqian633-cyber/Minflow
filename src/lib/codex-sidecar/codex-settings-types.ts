@@ -1,7 +1,18 @@
 export const CODEX_SIDECAR_CONNECTION_MODES = ["default", "independent"] as const;
-export const CODEX_SIDECAR_MODELS = ["gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex", "gpt-5.2"] as const;
-export const CODEX_SIDECAR_REASONING_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
+export const CODEX_SIDECAR_MODELS = [
+  "gpt-5.6-sol",
+  "gpt-5.6-terra",
+  "gpt-5.6-luna",
+  "gpt-5.5",
+  "gpt-5.4",
+  "gpt-5.4-mini",
+  "gpt-5.3-codex",
+  "gpt-5.2",
+] as const;
+export const CODEX_SIDECAR_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
 export const CODEX_SIDECAR_SERVICE_TIERS = ["standard", "priority"] as const;
+export const DEFAULT_CODEX_SIDECAR_RUNTIME_MODEL = "gpt-5.6-sol";
+export const DEFAULT_CODEX_SIDECAR_RUNTIME_REASONING_EFFORT = "low";
 
 export type CodexSidecarConnectionMode = (typeof CODEX_SIDECAR_CONNECTION_MODES)[number];
 export type CodexSidecarModel = string;
@@ -71,7 +82,7 @@ export function isCodexSidecarModel(value: unknown): value is CodexSidecarModel 
 }
 
 export function isCodexSidecarReasoningEffort(value: unknown): value is CodexSidecarReasoningEffort {
-  return value === "low" || value === "medium" || value === "high" || value === "xhigh";
+  return value === "low" || value === "medium" || value === "high" || value === "xhigh" || value === "max" || value === "ultra";
 }
 
 export function isCodexSidecarServiceTier(value: unknown): value is CodexSidecarServiceTier {

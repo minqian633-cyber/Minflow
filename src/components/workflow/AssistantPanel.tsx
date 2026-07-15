@@ -30,15 +30,17 @@ import type {
   CodexSidecarInfo,
   CodexSidecarStatus,
 } from "@/lib/codex-sidecar/codex-events";
-import type {
-  CodexSidecarConnectionMode,
-  CodexSidecarConnectionTestResult,
-  CodexSidecarModel,
-  CodexSidecarModelInfo,
-  CodexSidecarPublicSettings,
-  CodexSidecarReasoningEffort,
-  CodexSidecarRuntimePublicSettings,
-  CodexSidecarServiceTier,
+import {
+  DEFAULT_CODEX_SIDECAR_RUNTIME_MODEL,
+  DEFAULT_CODEX_SIDECAR_RUNTIME_REASONING_EFFORT,
+  type CodexSidecarConnectionMode,
+  type CodexSidecarConnectionTestResult,
+  type CodexSidecarModel,
+  type CodexSidecarModelInfo,
+  type CodexSidecarPublicSettings,
+  type CodexSidecarReasoningEffort,
+  type CodexSidecarRuntimePublicSettings,
+  type CodexSidecarServiceTier,
 } from "@/lib/codex-sidecar/codex-settings-types";
 import {
   getWorkflowAgentTemplatePreviewSummary,
@@ -97,19 +99,83 @@ type CodexRuntimeOption<T extends string> = {
 
 type CodexRuntimeOptionKind = "model" | "reasoning" | "speed";
 
-const fallbackCodexModelOptions: CodexRuntimeOption<CodexSidecarModel>[] = [
-  { value: "gpt-5.5", label: "GPT-5.5" },
-  { value: "gpt-5.4", label: "GPT-5.4" },
-  { value: "gpt-5.4-mini", label: "GPT-5.4-Mini" },
-  { value: "gpt-5.3-codex", label: "GPT-5.3-Codex" },
-  { value: "gpt-5.2", label: "GPT-5.2" },
+const fallbackPriorityServiceTier = {
+  id: "priority",
+  name: "快速",
+  description: "1.5x speed, increased usage",
+};
+
+const fallbackCodexModels: CodexSidecarModelInfo[] = [
+  {
+    id: "gpt-5.6-sol",
+    displayName: "GPT-5.6 Sol",
+    defaultReasoningEffort: "low",
+    supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
+    serviceTiers: [fallbackPriorityServiceTier],
+  },
+  {
+    id: "gpt-5.6-terra",
+    displayName: "GPT-5.6 Terra",
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
+    serviceTiers: [fallbackPriorityServiceTier],
+  },
+  {
+    id: "gpt-5.6-luna",
+    displayName: "GPT-5.6 Luna",
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+    serviceTiers: [fallbackPriorityServiceTier],
+  },
+  {
+    id: "gpt-5.5",
+    displayName: "GPT-5.5",
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: ["low", "medium", "high", "xhigh"],
+    serviceTiers: [fallbackPriorityServiceTier],
+  },
+  {
+    id: "gpt-5.4",
+    displayName: "GPT-5.4",
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: ["low", "medium", "high", "xhigh"],
+    serviceTiers: [fallbackPriorityServiceTier],
+  },
+  {
+    id: "gpt-5.4-mini",
+    displayName: "GPT-5.4-Mini",
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: ["low", "medium", "high", "xhigh"],
+    serviceTiers: [fallbackPriorityServiceTier],
+  },
+  {
+    id: "gpt-5.3-codex",
+    displayName: "GPT-5.3-Codex",
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: ["low", "medium", "high", "xhigh"],
+    serviceTiers: [fallbackPriorityServiceTier],
+  },
+  {
+    id: "gpt-5.2",
+    displayName: "GPT-5.2",
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: ["low", "medium", "high", "xhigh"],
+    serviceTiers: [fallbackPriorityServiceTier],
+  },
 ];
+
+const fallbackCodexModelOptions: CodexRuntimeOption<CodexSidecarModel>[] = fallbackCodexModels.map((model) => ({
+  value: model.id,
+  label: model.displayName,
+}));
 
 const codexReasoningOptions: CodexRuntimeOption<CodexSidecarReasoningEffort>[] = [
   { value: "low", label: "低" },
   { value: "medium", label: "中" },
   { value: "high", label: "高" },
   { value: "xhigh", label: "超高" },
+  { value: "max", label: "极高" },
+  { value: "ultra", label: "极致" },
 ];
 
 const codexSpeedOptions: CodexRuntimeOption<CodexSidecarServiceTier>[] = [
@@ -118,7 +184,11 @@ const codexSpeedOptions: CodexRuntimeOption<CodexSidecarServiceTier>[] = [
 ];
 
 function codexModelDisplayName(modelId: string, models: CodexSidecarModelInfo[]) {
-  return models.find((model) => model.id === modelId)?.displayName || modelId;
+  return models.find((model) => model.id === modelId)?.displayName || fallbackCodexModels.find((model) => model.id === modelId)?.displayName || modelId;
+}
+
+function getCodexModelInfo(models: CodexSidecarModelInfo[], modelId: string) {
+  return models.find((model) => model.id === modelId) ?? fallbackCodexModels.find((model) => model.id === modelId);
 }
 
 function getCodexModelOptions(models: CodexSidecarModelInfo[], currentModel: string): CodexRuntimeOption<CodexSidecarModel>[] {
@@ -382,8 +452,8 @@ function AgentEngineSelector({
   const [open, setOpen] = useState(false);
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [connectionModeDraft, setConnectionModeDraft] = useState<CodexSidecarConnectionMode>("default");
-  const [runtimeModel, setRuntimeModel] = useState<CodexSidecarModel>("gpt-5.5");
-  const [runtimeReasoningEffort, setRuntimeReasoningEffort] = useState<CodexSidecarReasoningEffort>("medium");
+  const [runtimeModel, setRuntimeModel] = useState<CodexSidecarModel>(DEFAULT_CODEX_SIDECAR_RUNTIME_MODEL);
+  const [runtimeReasoningEffort, setRuntimeReasoningEffort] = useState<CodexSidecarReasoningEffort>(DEFAULT_CODEX_SIDECAR_RUNTIME_REASONING_EFFORT);
   const [runtimeServiceTier, setRuntimeServiceTier] = useState<CodexSidecarServiceTier>("standard");
   const [openRuntimeMenu, setOpenRuntimeMenu] = useState<CodexRuntimeOptionKind | null>(null);
   const [independentBaseUrl, setIndependentBaseUrl] = useState("");
@@ -410,15 +480,15 @@ function AgentEngineSelector({
   const defaultCanReconnect = !codexIsDetecting && !isReconnecting;
   const testStatusLabel = getCodexTestStatusLabel(independentTestResult, independentDirty);
   const independentStatusTone = independentTestResult?.ok && !independentDirty ? "success" : independentTestResult && !independentDirty ? "error" : "idle";
-  const currentRuntimeModelInfo = codexModels.find((model) => model.id === runtimeModel);
+  const currentRuntimeModelInfo = getCodexModelInfo(codexModels, runtimeModel);
   const runtimeModelOptions = getCodexModelOptions(codexModels, runtimeModel);
   const runtimeReasoningOptions = getCodexReasoningOptionsForModel(currentRuntimeModelInfo);
   const runtimeSpeedOptions = getCodexSpeedOptionsForModel(currentRuntimeModelInfo);
 
   const resetConnectionDraftFromSettings = () => {
     setConnectionModeDraft(activeConnectionMode);
-    setRuntimeModel(codexConnectionSettings?.runtime.model ?? "gpt-5.5");
-    setRuntimeReasoningEffort(codexConnectionSettings?.runtime.reasoningEffort ?? "medium");
+    setRuntimeModel(codexConnectionSettings?.runtime.model ?? DEFAULT_CODEX_SIDECAR_RUNTIME_MODEL);
+    setRuntimeReasoningEffort(codexConnectionSettings?.runtime.reasoningEffort ?? DEFAULT_CODEX_SIDECAR_RUNTIME_REASONING_EFFORT);
     setRuntimeServiceTier(codexConnectionSettings?.runtime.serviceTier ?? "standard");
     setOpenRuntimeMenu(null);
     setIndependentBaseUrl(independentSettings?.baseUrl ?? "");
@@ -439,15 +509,15 @@ function AgentEngineSelector({
   };
 
   const handleRuntimeModelChange = (model: string) => {
-    const nextModel = model.trim() || "gpt-5.5";
-    const nextModelInfo = codexModels.find((item) => item.id === nextModel);
+    const nextModel = model.trim() || DEFAULT_CODEX_SIDECAR_RUNTIME_MODEL;
+    const nextModelInfo = getCodexModelInfo(codexModels, nextModel);
     const nextReasoningOptions = getCodexReasoningOptionsForModel(nextModelInfo);
     const defaultReasoning = nextModelInfo?.defaultReasoningEffort;
     const nextReasoningEffort = nextReasoningOptions.some((option) => option.value === runtimeReasoningEffort)
       ? runtimeReasoningEffort
       : defaultReasoning && nextReasoningOptions.some((option) => option.value === defaultReasoning)
         ? defaultReasoning
-        : nextReasoningOptions[0]?.value ?? "medium";
+        : nextReasoningOptions[0]?.value ?? DEFAULT_CODEX_SIDECAR_RUNTIME_REASONING_EFFORT;
     const nextSpeedOptions = getCodexSpeedOptionsForModel(nextModelInfo);
     const nextServiceTier = nextSpeedOptions.some((option) => option.value === runtimeServiceTier) ? runtimeServiceTier : "standard";
     setRuntimeModel(nextModel);
@@ -462,7 +532,8 @@ function AgentEngineSelector({
   };
 
   const handleRuntimeReasoningChange = (reasoningEffort: string) => {
-    const nextReasoningEffort = runtimeReasoningOptions.find((option) => option.value === reasoningEffort)?.value ?? "medium";
+    const nextReasoningEffort =
+      runtimeReasoningOptions.find((option) => option.value === reasoningEffort)?.value ?? DEFAULT_CODEX_SIDECAR_RUNTIME_REASONING_EFFORT;
     setRuntimeReasoningEffort(nextReasoningEffort);
     setOpenRuntimeMenu(null);
     saveRuntimeSettings({
