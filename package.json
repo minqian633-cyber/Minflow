@@ -130,7 +130,10 @@
     "wait-on": "^9.0.10"
   },
   "overrides": {
-    "shell-quote": "1.8.4"
+    "shell-quote": "1.8.4",
+    "next": {
+      "postcss": "8.5.19"
+    }
   },
   "build": {
     "appId": "com.minflow.desktop",
