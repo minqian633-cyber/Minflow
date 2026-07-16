@@ -6,6 +6,7 @@ import {
   WORKFLOW_STORAGE_KEY,
 } from "../workflow-data";
 import { exportWorkflowProjectPackage, importWorkflowProjectPackage } from "./workflow-project-package";
+import { canUseDesktopProjectPackageExport, saveDesktopProjectPackage } from "./desktop-project-package-export";
 import { buildWorkflowProjectPackageMergeSnapshot } from "./workflow-project-package-merge";
 import {
   createCanvasProject,
@@ -128,6 +129,7 @@ export function useCanvasProjectActions({
   const exportCurrentProjectPackage = useCallback(async () => {
     if (packageExportingRef.current) return;
     packageExportingRef.current = true;
+    let desktopSaveAttempted = false;
 
     try {
       const workflowDocument = saveWorkflow(true);
@@ -137,6 +139,18 @@ export function useCanvasProjectActions({
       }
 
       const result = await exportWorkflowProjectPackage(workflowDocument);
+      if (canUseDesktopProjectPackageExport()) {
+        desktopSaveAttempted = true;
+        const savedPackage = await saveDesktopProjectPackage(result.blob, result.fileName);
+        if (!savedPackage) return;
+        showNotice(
+          result.assetCount > 0
+            ? `项目包已导出到 ${savedPackage.filePath}，包含 ${result.assetCount} 张图片。`
+            : `项目包已导出到 ${savedPackage.filePath}。`
+        );
+        return;
+      }
+
       const objectUrl = URL.createObjectURL(result.blob);
       const link = document.createElement("a");
       link.href = objectUrl;
@@ -149,7 +163,11 @@ export function useCanvasProjectActions({
       showNotice(result.assetCount > 0 ? `项目包已导出，包含 ${result.assetCount} 张图片。` : "项目包已导出。");
     } catch (error) {
       console.warn("[workflow-canvas] failed to export project package", error);
-      showNotice("导出失败：有图片资料无法读取，请确认画布图片仍可显示后再试。");
+      showNotice(
+        desktopSaveAttempted
+          ? "导出失败：项目包无法保存到所选位置，请检查目录权限和磁盘空间后重试。"
+          : "导出失败：有图片资料无法读取，请确认画布图片仍可显示后再试。"
+      );
     } finally {
       packageExportingRef.current = false;
     }

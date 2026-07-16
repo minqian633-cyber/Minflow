@@ -13,6 +13,7 @@ mod detail_page;
 mod image_composite;
 #[cfg(test)]
 mod live_api_tests;
+mod project_package_export;
 mod projects;
 mod release_smoke;
 mod storage;
@@ -113,6 +114,8 @@ fn write_probe_document(content: String) -> Result<ProbeDocument, String> {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(project_package_export::DesktopProjectPackageExportState::default())
         .setup(|_app| {
             if release_smoke::release_smoke_enabled() {
                 std::thread::spawn(|| {
@@ -136,6 +139,8 @@ fn main() {
             projects::read_desktop_project_codex_agent_chat,
             projects::write_desktop_project_codex_agent_chat,
             projects::delete_desktop_project_codex_agent_chat,
+            project_package_export::prepare_desktop_project_package_export,
+            project_package_export::write_desktop_project_package,
             assets::store_desktop_image_source,
             assets::store_desktop_asset_media,
             assets::store_desktop_asset_media_from_url,
