@@ -40,7 +40,7 @@ const functionItems = [
 
 export default function AddNodeMenu({ position, onAddNode, variant = "add" }: AddNodeMenuProps) {
   const isReference = variant === "reference";
-  const menuTop = `min(max(${position.y}px, 80px), calc(100vh - ${isReference ? 280 : 710}px))`;
+  const menuTop = `min(max(${position.y}px, 80px), max(80px, calc(100vh - ${isReference ? 280 : 710}px)))`;
 
   return (
     <div
