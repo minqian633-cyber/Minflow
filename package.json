@@ -50,6 +50,7 @@
     "verify:api-image-profiles": "node scripts/verify-api-image-profiles.mjs",
     "verify:node-snapping": "node scripts/verify-node-snapping.mjs",
     "verify:model3d-foundation": "node scripts/verify-model3d-foundation.mjs",
+    "verify:model3d-node-shell": "node scripts/verify-model3d-node-shell.mjs",
     "verify:tauri-project-storage": "node scripts/verify-tauri-project-storage-adapter.mjs",
     "verify:tauri-agent-chat-storage": "node scripts/verify-tauri-agent-chat-storage-adapter.mjs",
     "verify:tauri-api-settings": "node scripts/verify-tauri-api-settings-adapter.mjs",

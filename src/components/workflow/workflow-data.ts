@@ -3,6 +3,7 @@ import type {
   WorkflowCanvasEdge,
   WorkflowCanvasGroup,
   WorkflowCanvasNode,
+  WorkflowCanvasNodeKind,
   WorkflowArtifact,
   WorkflowDocumentAsset,
   WorkflowDocumentHistory,
@@ -12,9 +13,9 @@ import type {
   WorkflowDocument,
   WorkflowAnnotationParams,
   WorkflowImageParams,
+  WorkflowModel3DParams,
   WorkflowNodeData,
   WorkflowNodeInput,
-  WorkflowNodeKind,
   WorkflowNodeOutput,
   WorkflowNodeParams,
   WorkflowNodeRunError,
@@ -66,6 +67,8 @@ export const defaultAnnotationParams: WorkflowAnnotationParams = {
   fontSize: 28,
 };
 
+export const defaultModel3DParams: WorkflowModel3DParams = {};
+
 const ANNOTATION_WIDTH_MIN = 80;
 const ANNOTATION_WIDTH_MAX = 900;
 const ANNOTATION_HEIGHT_MIN = 36;
@@ -78,8 +81,8 @@ const emptyWorkflowDocumentHistory: WorkflowDocumentHistory = {
   redoStack: [],
 };
 
-function createNodeInputs(kind: WorkflowNodeKind, references: WorkflowNodeReference[]): WorkflowNodeInput[] {
-  if (kind === "annotation") return [];
+function createNodeInputs(kind: WorkflowCanvasNodeKind, references: WorkflowNodeReference[]): WorkflowNodeInput[] {
+  if (kind === "annotation" || kind === "model3d") return [];
 
   return [
     {
@@ -93,8 +96,8 @@ function createNodeInputs(kind: WorkflowNodeKind, references: WorkflowNodeRefere
   ];
 }
 
-function createNodeOutputs(kind: WorkflowNodeKind, artifacts: WorkflowArtifact[]): WorkflowNodeOutput[] {
-  if (kind === "annotation") return [];
+function createNodeOutputs(kind: WorkflowCanvasNodeKind, artifacts: WorkflowArtifact[]): WorkflowNodeOutput[] {
+  if (kind === "annotation" || kind === "model3d") return [];
 
   const outputId = kind === "image" ? "image" : "text";
   const outputKind = kind === "image" ? "image" : "text";
@@ -171,7 +174,7 @@ function normalizeRunError(value: unknown): WorkflowNodeRunError | undefined {
 function createArtifactFromNode(node: WorkflowCanvasNode, params: WorkflowNodeParams): WorkflowArtifact | null {
   const createdAt = new Date().toISOString();
 
-  if (node.data.kind === "annotation") return null;
+  if (node.data.kind === "annotation" || node.data.kind === "model3d") return null;
 
   if (node.data.kind === "image") {
     const imageParams = params as WorkflowImageParams;
@@ -253,7 +256,7 @@ function mergeWorkflowArtifactMetadata(
 }
 
 function createNodeData(input: {
-  kind: WorkflowNodeKind;
+  kind: WorkflowCanvasNodeKind;
   title: string;
   eyebrow: string;
   status?: WorkflowNodeData["status"];
@@ -285,7 +288,23 @@ function createNodeData(input: {
   };
 }
 
-export function createWorkflowNode(kind: WorkflowNodeKind, position: { x: number; y: number }, index: number): WorkflowCanvasNode {
+export function createWorkflowNode(kind: WorkflowCanvasNodeKind, position: { x: number; y: number }, index: number): WorkflowCanvasNode {
+  if (kind === "model3d") {
+    return {
+      id: `model3d-${Date.now()}-${index}`,
+      type: "model3dNode",
+      position,
+      data: createNodeData({
+        kind,
+        title: "3D Model",
+        eyebrow: "3D 模型",
+        status: "idle",
+        params: { ...defaultModel3DParams },
+        suggestions: [],
+      }),
+    };
+  }
+
   if (kind === "annotation") {
     return {
       id: `annotation-${Date.now()}-${index}`,
@@ -349,6 +368,28 @@ function normalizeNode(node: WorkflowCanvasNode): WorkflowCanvasNode {
     : [];
   const history = normalizeRunHistory(node.data.history);
   const error = normalizeRunError(node.data.error);
+
+  if (node.data.kind === "model3d") {
+    return {
+      ...node,
+      type: "model3dNode",
+      data: {
+        ...node.data,
+        ...createNodeData({
+          kind: node.data.kind,
+          title: node.data.title || "3D Model",
+          eyebrow: node.data.eyebrow || "3D 模型",
+          status: "idle",
+          params: { ...defaultModel3DParams },
+          references: [],
+          suggestions: [],
+          artifacts: [],
+          history: [],
+        }),
+        references: [],
+      },
+    };
+  }
 
   if (node.data.kind === "annotation") {
     const rawParams = node.data.params as Partial<WorkflowAnnotationParams>;
@@ -918,7 +959,7 @@ export function normalizeWorkflowDocument(value: unknown): WorkflowDocument | nu
 
 export function validateWorkflow(nodes: WorkflowCanvasNode[], edges: WorkflowCanvasEdge[]): WorkflowValidationIssue[] {
   const issues: WorkflowValidationIssue[] = [];
-  const executableNodes = nodes.filter((node) => node.data.kind !== "annotation");
+  const executableNodes = nodes.filter((node) => node.data.kind === "text" || node.data.kind === "image");
 
   if (executableNodes.length === 0) {
     issues.push({ level: "error", message: "画布里还没有节点，请先添加 Text 或 Image 节点。" });

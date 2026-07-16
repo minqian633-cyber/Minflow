@@ -2,6 +2,7 @@ import type {
   WorkflowCanvasEdge,
   WorkflowCanvasNode,
   WorkflowImageParams,
+  WorkflowNodeKind,
   WorkflowNodeReference,
   WorkflowTextParams,
 } from "../../components/workflow/workflow-types";
@@ -62,6 +63,10 @@ type ResolvedUsableImage = {
   width?: number;
   height?: number;
   source: "history" | "artifact" | "output" | "node" | "param_url" | "param_artifact" | "reference";
+};
+
+type WorkflowReferenceSourceNode = WorkflowCanvasNode & {
+  data: WorkflowCanvasNode["data"] & { kind: WorkflowNodeKind };
 };
 
 const DEFAULT_MAX_REFERENCE_DEPTH = 1;
@@ -248,7 +253,11 @@ function createReferenceId(sourceNodeId: string, targetNodeId: string) {
   return `ref-${sourceNodeId}-${targetNodeId}`;
 }
 
-function createEdgeReference(edge: WorkflowCanvasEdge, sourceNode: WorkflowCanvasNode): WorkflowNodeReference {
+function isWorkflowReferenceSourceNode(node: WorkflowCanvasNode): node is WorkflowReferenceSourceNode {
+  return node.data.kind === "text" || node.data.kind === "image" || node.data.kind === "annotation";
+}
+
+function createEdgeReference(edge: WorkflowCanvasEdge, sourceNode: WorkflowReferenceSourceNode): WorkflowNodeReference {
   const imageUrl = getImageUrlFromNode(sourceNode);
   const imageParams = sourceNode.data.kind === "image" ? (sourceNode.data.params as WorkflowImageParams) : undefined;
 
@@ -277,7 +286,7 @@ function collectIncomingReferencesFromEdges(params: {
     if (edge.target !== targetNodeId) return [];
 
     const sourceNode = nodesById.get(edge.source);
-    if (!sourceNode) return [];
+    if (!sourceNode || !isWorkflowReferenceSourceNode(sourceNode)) return [];
 
     return [createEdgeReference(edge, sourceNode)];
   });

@@ -1,5 +1,6 @@
 import type { NodeSnapInput } from "../node-snapping";
 import type { WorkflowCanvasNode, WorkflowImageParams, WorkflowTextParams } from "../workflow-types";
+import { MODEL3D_NODE_SIZE } from "../model3d/model3d-node-constants";
 
 const IMAGE_FRAME_MIN_RATIO = 9 / 16;
 const IMAGE_FRAME_MAX_RATIO = 2.15;
@@ -52,6 +53,14 @@ function getFallbackImageNodeSnapSize(params: WorkflowImageParams) {
 }
 
 export function getWorkflowNodeSnapInput(node: WorkflowCanvasNode): NodeSnapInput {
+  if (node.data.kind === "model3d") {
+    return {
+      id: node.id,
+      position: node.position,
+      size: MODEL3D_NODE_SIZE,
+    };
+  }
+
   if (node.data.kind === "image") {
     return {
       id: node.id,

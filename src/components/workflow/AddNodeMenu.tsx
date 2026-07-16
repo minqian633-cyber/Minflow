@@ -1,9 +1,9 @@
 "use client";
 
 import { Box, Grid3X3, History, ImageIcon, Layers3, MessageSquareText, Music2, Type, Upload, Video } from "lucide-react";
-import type { WorkflowNodeKind } from "./workflow-types";
+import type { WorkflowCanvasNodeKind } from "./workflow-types";
 
-export type AddNodeMenuAction = WorkflowNodeKind | "detail-page-stitch";
+export type AddNodeMenuAction = WorkflowCanvasNodeKind | "detail-page-stitch";
 
 type AddNodeMenuProps = {
   position: { x: number; y: number };
@@ -14,6 +14,7 @@ type AddNodeMenuProps = {
 const primaryItems = [
   { kind: "text" as const, title: "文本", subtitle: "脚本、广告词、品牌文案", icon: Type },
   { kind: "image" as const, title: "图片", subtitle: "图生图、换背景、参考图", icon: ImageIcon },
+  { kind: "model3d" as const, title: "3D 模型", subtitle: "FBX、OBJ、GLB、GLTF", icon: Box },
   { kind: "annotation" as const, title: "标注", subtitle: "画布说明、备注、分区标题", icon: MessageSquareText },
 ];
 
@@ -39,18 +40,21 @@ const functionItems = [
 
 export default function AddNodeMenu({ position, onAddNode, variant = "add" }: AddNodeMenuProps) {
   const isReference = variant === "reference";
+  const menuTop = `min(max(${position.y}px, 80px), calc(100vh - ${isReference ? 280 : 710}px))`;
 
   return (
     <div
       className="mf-panel absolute z-40 w-[300px] rounded-2xl border border-white/10 bg-[#202123]/96 p-3 text-zinc-200 shadow-[0_24px_80px_rgba(0,0,0,0.55)] backdrop-blur-xl"
       style={{
         left: `min(max(${position.x}px, 16px), calc(100vw - 330px))`,
-        top: `min(max(${position.y}px, 80px), calc(100vh - ${isReference ? 280 : 610}px))`,
+        top: menuTop,
+        maxHeight: `calc(100vh - ${menuTop} - 16px)`,
+        overflowY: "auto",
       }}
     >
       <p className="mb-2 px-2 text-xs text-zinc-500">{isReference ? "引用该节点生成" : "添加节点"}</p>
       <div className="space-y-2">
-        {primaryItems.filter((item) => !isReference || item.kind !== "annotation").map((item) => {
+        {primaryItems.filter((item) => !isReference || item.kind === "text" || item.kind === "image").map((item) => {
           const Icon = item.icon;
           return (
             <button

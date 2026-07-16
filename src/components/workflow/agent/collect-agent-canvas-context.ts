@@ -1,10 +1,18 @@
 import type { Viewport } from "@xyflow/react";
 import type { AgentCanvasContext, AgentCanvasNodeSummary, AgentImageGenerationSettings, AgentNodeReferenceSummary } from "./agent-types";
-import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams, WorkflowTextParams } from "../workflow-types";
+import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams, WorkflowNodeKind, WorkflowTextParams } from "../workflow-types";
 
 const MAX_CONTEXT_NODES = 80;
 const MAX_SUMMARY_IMAGE_URL_LENGTH = 8_192;
 const MAX_AGENT_IMAGE_MODEL_LENGTH = 120;
+
+type AgentCanvasSourceNode = WorkflowCanvasNode & {
+  data: WorkflowCanvasNode["data"] & { kind: WorkflowNodeKind };
+};
+
+function isAgentCanvasSourceNode(node: WorkflowCanvasNode): node is AgentCanvasSourceNode {
+  return node.data.kind === "text" || node.data.kind === "image" || node.data.kind === "annotation";
+}
 
 function getPrompt(node: WorkflowCanvasNode) {
   if (node.data.kind === "text") {
@@ -203,7 +211,7 @@ function resolveUsableImage(node: WorkflowCanvasNode) {
   return undefined;
 }
 
-function summarizeNode(node: WorkflowCanvasNode): AgentCanvasNodeSummary {
+function summarizeNode(node: AgentCanvasSourceNode): AgentCanvasNodeSummary {
   const baseSummary: AgentCanvasNodeSummary = {
     id: node.id,
     kind: node.data.kind,
@@ -253,7 +261,7 @@ function summarizeNode(node: WorkflowCanvasNode): AgentCanvasNodeSummary {
 }
 
 function orderNodesForAgentContext(input: {
-  nodes: WorkflowCanvasNode[];
+  nodes: AgentCanvasSourceNode[];
   edges: WorkflowCanvasEdge[];
   selectedNodeIds: string[];
   focusedNodeId: string | null;
@@ -290,18 +298,21 @@ export function collectAgentCanvasContext(input: {
   focusedNodeId: string | null;
   viewport: Viewport;
 }): AgentCanvasContext {
-  const nodes = orderNodesForAgentContext(input);
+  const nodes = orderNodesForAgentContext({
+    ...input,
+    nodes: input.nodes.filter(isAgentCanvasSourceNode),
+  });
   const includedNodeIds = new Set(nodes.map((node) => node.id));
+  const edges = input.edges.filter((edge) => includedNodeIds.has(edge.source) && includedNodeIds.has(edge.target));
+  const includedEdgeIds = new Set(edges.map((edge) => edge.id));
 
   return {
-    selectedNodeIds: [...input.selectedNodeIds],
-    selectedEdgeIds: [...input.selectedEdgeIds],
-    focusedNodeId: input.focusedNodeId,
+    selectedNodeIds: input.selectedNodeIds.filter((nodeId) => includedNodeIds.has(nodeId)),
+    selectedEdgeIds: input.selectedEdgeIds.filter((edgeId) => includedEdgeIds.has(edgeId)),
+    focusedNodeId: input.focusedNodeId && includedNodeIds.has(input.focusedNodeId) ? input.focusedNodeId : null,
     viewport: { ...input.viewport },
     nodes: nodes.map(summarizeNode),
-    edges: input.edges
-      .filter((edge) => includedNodeIds.has(edge.source) && includedNodeIds.has(edge.target))
-      .map((edge) => ({
+    edges: edges.map((edge) => ({
         id: edge.id,
         source: edge.source,
         target: edge.target,

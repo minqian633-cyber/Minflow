@@ -20,6 +20,10 @@ export function zoomToControlValue(zoom: number) {
 }
 
 export function getCanvasMinimapNodeColor(theme: WorkflowTheme, node: WorkflowCanvasNode) {
+  if (node.data.kind === "model3d") {
+    return theme === "light" ? "#9ca3af" : "#5f6671";
+  }
+
   return theme === "light"
     ? node.data.kind === "image"
       ? "#cbd5e1"
