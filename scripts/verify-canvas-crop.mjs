@@ -56,7 +56,10 @@ function assertCropRectInsideFrame(rect, frame, message) {
 const geometry = loadTsModule("src/components/workflow/crop/crop-geometry.ts");
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
 const cropRunnerSource = read("src/components/workflow/canvas-operations/use-image-crop-runner.ts");
+const nodeEventListenersSource = read("src/components/workflow/canvas-operations/use-workflow-node-event-listeners.ts");
 const workflowNodeSource = read("src/components/workflow/WorkflowNode.tsx");
+const imageFrameSource = read("src/components/workflow/canvas-core/canvas-image-frame-size.ts");
+const canvasSnapInputSource = read("src/components/workflow/canvas-core/canvas-node-snap-input.ts");
 const cropOverlaySource = read("src/components/workflow/crop/ImageCropOverlay.tsx");
 const cropExportSource = read("src/components/workflow/crop/crop-export.ts");
 const cropExecutorSource = read("src/components/workflow/crop/crop-command-executor.ts");
@@ -111,19 +114,15 @@ assertIncludes(redrawContextSource, "startCrop", "edit context should expose sta
 assertIncludes(workflowNodeSource, "startCrop(nodeId)", "crop menu should trigger startCrop");
 assertIncludes(workflowNodeSource, "ImageCropOverlay", "workflow node should render the crop overlay");
 assertIncludes(workflowNodeSource, "NODE_IMAGE_CROP_SUBMIT_EVENT", "workflow node should submit crop events");
-assertIncludes(workflowNodeSource, "const IMAGE_FRAME_MIN_RATIO = 9 / 16", "image node preview should allow exact 9:16 display");
+assertIncludes(imageFrameSource, "export const IMAGE_FRAME_MIN_RATIO = 9 / 16", "shared image sizing should preserve exact 9:16 display");
 assertNotIncludes(workflowNodeSource, "0.58", "image node preview should not clamp 9:16 images wider than their real ratio");
 assertIncludes(workflowNodeSource, "getImageFrameRatio(sourceImageWidth, sourceImageHeight, fallbackRatio)", "image node preview should derive saved display height from the natural image ratio");
 assertNotIncludes(workflowNodeSource, "displayWidth / displayHeight", "image node preview should not preserve stale saved display ratios");
-const canvasFallbackStart = workflowCanvasSource.indexOf("function getFallbackImageNodeSnapSize(params: WorkflowImageParams)");
-const canvasFallbackEnd = workflowCanvasSource.indexOf("function getWorkflowNodeSnapInput(node: WorkflowCanvasNode)", canvasFallbackStart);
-assert(canvasFallbackStart > 0 && canvasFallbackEnd > canvasFallbackStart, "canvas fallback sizing helper should be present");
-const canvasFallbackSource = workflowCanvasSource.slice(canvasFallbackStart, canvasFallbackEnd);
-assertIncludes(workflowCanvasSource, "const IMAGE_FRAME_MIN_RATIO = 9 / 16", "canvas fallback sizing should allow exact 9:16 display");
-assertIncludes(canvasFallbackSource, "IMAGE_FRAME_MIN_RATIO", "canvas fallback sizing should use the shared 9:16 minimum ratio");
-assertIncludes(canvasFallbackSource, "params.sourceImageWidth / params.sourceImageHeight", "canvas fallback sizing should prefer the natural image ratio");
-assertIncludes(canvasFallbackSource, "height: Math.round(displayWidth / ratio)", "canvas fallback sizing should correct stale saved display heights");
-assertNotIncludes(canvasFallbackSource, "0.58", "canvas fallback sizing should not clamp 9:16 images wider than their real ratio");
+assertIncludes(workflowNodeSource, 'from "./canvas-core/canvas-image-frame-size"', "image node preview should use shared image sizing");
+assertIncludes(canvasSnapInputSource, 'from "./canvas-image-frame-size"', "canvas fallback sizing should use shared image sizing");
+assertIncludes(canvasSnapInputSource, "getImageFrameRatio(params.sourceImageWidth, params.sourceImageHeight", "canvas fallback sizing should prefer the natural image ratio");
+assertIncludes(canvasSnapInputSource, "constrainImageFrameWidth(displayWidth, ratio)", "canvas fallback sizing should correct stale saved display sizes");
+assertNotIncludes(canvasSnapInputSource, "0.58", "canvas fallback sizing should not clamp 9:16 images wider than their real ratio");
 
 assertIncludes(cropOverlaySource, "mapFrameCropRectToNaturalPixels", "crop overlay should calculate natural pixel crop rect");
 assertIncludes(cropOverlaySource, "setAspectPreset(\"custom\")", "manual resize should switch the crop ratio to custom");
@@ -165,10 +164,10 @@ assertNotIncludes(cropWorkflowSource, 'fetch("/api/ai/image"', "crop workflow mu
 assertNotIncludes(cropWorkflowSource, "runOutpaintProvider", "crop workflow must not call the outpaint provider");
 assertNotIncludes(cropWorkflowSource, "runImageRedraw", "crop workflow must not call redraw execution");
 
-const cropSubmitStart = workflowCanvasSource.indexOf("const handleNodeImageCropSubmit = (event: Event) => {");
-const cropSubmitEnd = workflowCanvasSource.indexOf("window.addEventListener(NODE_IMAGE_CROP_EXIT_EVENT", cropSubmitStart);
-assert(cropSubmitStart > 0 && cropSubmitEnd > cropSubmitStart, "workflow canvas should have an isolated crop submit handler");
-const cropSubmitSource = workflowCanvasSource.slice(cropSubmitStart, cropSubmitEnd);
+const cropSubmitStart = nodeEventListenersSource.indexOf("const handleNodeImageCropSubmit = (event: Event) => {");
+const cropSubmitEnd = nodeEventListenersSource.indexOf("window.addEventListener(NODE_IMAGE_CROP_EXIT_EVENT", cropSubmitStart);
+assert(cropSubmitStart > 0 && cropSubmitEnd > cropSubmitStart, "node event listeners should have an isolated crop submit handler");
+const cropSubmitSource = nodeEventListenersSource.slice(cropSubmitStart, cropSubmitEnd);
 const cropRunIndex = cropSubmitSource.indexOf("void runImageCrop({");
 assert(cropRunIndex > 0, "crop submit should call runImageCrop");
 assert(

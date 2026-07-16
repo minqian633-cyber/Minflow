@@ -47,6 +47,7 @@
     "verify:tauri-image-question-media": "node scripts/verify-tauri-image-question-media-adapter.mjs",
     "verify:tauri-workflow-agent-image-question-smoke": "node scripts/verify-tauri-workflow-agent-image-question-smoke.mjs",
     "verify:clipboard-images": "node scripts/verify-clipboard-images.mjs",
+    "verify:canvas-long-image": "node scripts/verify-canvas-long-image.mjs",
     "verify:api-image-profiles": "node scripts/verify-api-image-profiles.mjs",
     "verify:node-snapping": "node scripts/verify-node-snapping.mjs",
     "verify:model3d-foundation": "node scripts/verify-model3d-foundation.mjs",

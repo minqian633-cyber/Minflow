@@ -10,6 +10,14 @@ import ImageRedrawOverlay from "./redraw/ImageRedrawOverlay";
 import { useWorkflowRedrawContext } from "./redraw/redraw-context";
 import { DETAIL_PAGE_STITCH_WORKFLOW_ROLE } from "./workflow-detail-page-template";
 import {
+  constrainImageFrameWidth,
+  getImageAspectRatioValue,
+  getImageFrameRatio,
+  getImageFrameSize,
+  isLongImageAspect,
+  shouldContainTallImage,
+} from "./canvas-core/canvas-image-frame-size";
+import {
   IMAGE_GENERATION_CANCEL_EVENT,
   NODE_IMAGE_CROP_EXIT_EVENT,
   NODE_IMAGE_CROP_SUBMIT_EVENT,
@@ -26,8 +34,6 @@ import type { WorkflowAnnotationParams, WorkflowArtifact, WorkflowCanvasEdge, Wo
 
 const handleClassName =
   "mf-node-handle !z-[12] !flex !h-6 !w-6 !items-center !justify-center !rounded-full !border !border-[var(--mf-node-handle-border)] !bg-[var(--mf-node-handle-bg)] !text-[var(--mf-node-handle-text)] !transition hover:!border-[#52ffd5] hover:!text-[#52ffd5] shadow-[0_0_0_1px_rgba(255,255,255,0.05)]";
-const IMAGE_FRAME_MIN_RATIO = 9 / 16;
-const IMAGE_FRAME_MAX_RATIO = 2.15;
 const RUNNING_PROGRESS_INITIAL_PERCENT = 8;
 const RUNNING_PROGRESS_MAX_PERCENT = 94;
 const RUNNING_PROGRESS_EASING_MS = 5200;
@@ -106,11 +112,13 @@ function constrainAnnotationFontSize(fontSize: number) {
 function LazyWorkflowImage({
   src,
   alt,
+  fit = "cover",
   className = "",
   style,
 }: {
   src: string;
   alt: string;
+  fit?: "cover" | "contain";
   className?: string;
   style?: CSSProperties;
 }) {
@@ -122,7 +130,11 @@ function LazyWorkflowImage({
       loading="lazy"
       decoding="async"
       draggable={false}
-      className={["block h-full w-full select-none object-cover object-center", className].filter(Boolean).join(" ")}
+      className={[
+        "block h-full w-full select-none",
+        fit === "contain" ? "object-contain object-top" : "object-cover object-center",
+        className,
+      ].filter(Boolean).join(" ")}
       style={style}
     />
   );
@@ -166,53 +178,6 @@ function getWorkflowArtifactDisplayImageUrl(artifact: WorkflowArtifact & { url: 
 function formatImageDimensions(width?: number, height?: number) {
   if (!Number.isFinite(width) || !Number.isFinite(height) || !width || !height || width <= 0 || height <= 0) return null;
   return `${Math.round(width)} × ${Math.round(height)}`;
-}
-
-function getAspectRatioValue(aspectRatio?: string) {
-  const match = aspectRatio?.match(/^\s*(\d+)\s*:\s*(\d+)\s*$/);
-  if (!match) return 1;
-
-  const width = Number(match[1]);
-  const height = Number(match[2]);
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
-    return 1;
-  }
-
-  return width / height;
-}
-
-function getImageFrameSize(width?: number, height?: number, fallbackRatio = 16 / 9) {
-  const rawRatio = width && height ? width / height : fallbackRatio;
-  const ratio = Math.min(Math.max(rawRatio, IMAGE_FRAME_MIN_RATIO), IMAGE_FRAME_MAX_RATIO);
-
-  if (ratio < 1) {
-    const frameHeight = 320;
-    return {
-      width: Math.round(frameHeight * ratio),
-      height: frameHeight,
-    };
-  }
-
-  const frameWidth = 360;
-  return {
-    width: frameWidth,
-    height: Math.round(frameWidth / ratio),
-  };
-}
-
-function getImageFrameRatio(width?: number, height?: number, fallbackRatio = 16 / 9) {
-  const rawRatio = width && height ? width / height : fallbackRatio;
-  return Math.min(Math.max(rawRatio, IMAGE_FRAME_MIN_RATIO), IMAGE_FRAME_MAX_RATIO);
-}
-
-function constrainImageFrameWidth(width: number, ratio: number) {
-  const maxWidth = Math.min(720, Math.round(760 * ratio));
-  const nextWidth = Math.min(Math.max(Math.round(width), 140), Math.max(140, maxWidth));
-
-  return {
-    width: nextWidth,
-    height: Math.round(nextWidth / ratio),
-  };
 }
 
 function getRunningProgressPercent(startedAtMs: number, nowMs: number) {
@@ -448,7 +413,6 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
   const annotationParams = data.kind === "annotation" ? (data.params as WorkflowAnnotationParams) : null;
   const imageParams = data.kind === "image" ? (data.params as WorkflowImageParams) : null;
   const sourceImageUrl = imageParams?.sourceImageUrl;
-  const displayImageUrl = data.kind === "image" ? getWorkflowNodeDisplayImageUrl(data, sourceImageUrl) : undefined;
   const sourceImageName = imageParams?.sourceImageName;
   const hasImageReference = data.references?.some((reference) => reference.sourceNodeKind === "image") ?? false;
   const isLongImageStitchNode = data.kind === "image" && data.workflowRole === DETAIL_PAGE_STITCH_WORKFLOW_ROLE;
@@ -478,17 +442,29 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
 
       const displayWidth = imageParams.displayImageWidth;
       const displayHeight = imageParams.displayImageHeight;
-      const fallbackRatio = getAspectRatioValue(imageParams.aspectRatio);
+      const fallbackRatio = getImageAspectRatioValue(imageParams.aspectRatio);
       if (displayWidth && displayHeight) {
         const resizeRatio = getImageFrameRatio(sourceImageWidth, sourceImageHeight, fallbackRatio);
 
         return constrainImageFrameWidth(displayWidth, resizeRatio);
       }
 
-      return getImageFrameSize(sourceImageWidth, sourceImageHeight, fallbackRatio);
+      return getImageFrameSize(sourceImageWidth, sourceImageHeight, imageParams.aspectRatio);
     },
     [imageParams, sourceImageHeight, sourceImageWidth]
   );
+  const shouldContainSourceImage = shouldContainTallImage(
+    sourceImageWidth,
+    sourceImageHeight,
+    imageParams ? getImageAspectRatioValue(imageParams.aspectRatio) : 16 / 9
+  );
+  const isLongSourceImage = isLongImageAspect(
+    sourceImageWidth,
+    sourceImageHeight,
+    imageParams ? getImageAspectRatioValue(imageParams.aspectRatio) : 16 / 9
+  );
+  const displayImageUrl =
+    data.kind === "image" && isLongSourceImage ? sourceImageUrl : getWorkflowNodeDisplayImageUrl(data, sourceImageUrl);
   const isCompactImagePlaceholder = data.kind === "image" && !sourceImageUrl && (imageFrameSize?.width ?? 0) < 250;
   const isShortImagePlaceholder = data.kind === "image" && !sourceImageUrl && (imageFrameSize?.height ?? 0) < 190;
   const isImageGenerating = data.kind === "image" && data.status === "running";
@@ -1303,7 +1279,11 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                   transformOrigin: "50% 50%",
                 }}
               >
-                <LazyWorkflowImage src={getWorkflowArtifactDisplayImageUrl(artifact)} alt="" />
+                <LazyWorkflowImage
+                  src={getWorkflowArtifactDisplayImageUrl(artifact)}
+                  alt=""
+                  fit={shouldContainTallImage(artifact.width, artifact.height) ? "contain" : "cover"}
+                />
               </div>
             );
           })}
@@ -1451,7 +1431,11 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                               isPrimaryArtifact ? "mf-image-batch-primary ring-2" : "",
                             ].join(" ")}
                           >
-                            <LazyWorkflowImage src={getWorkflowArtifactDisplayImageUrl(artifact)} alt={artifact.label || data.title} />
+                            <LazyWorkflowImage
+                              src={getWorkflowArtifactDisplayImageUrl(artifact)}
+                              alt={artifact.label || data.title}
+                              fit={shouldContainTallImage(artifact.width, artifact.height) ? "contain" : "cover"}
+                            />
                             {isPrimaryArtifact ? (
                               <button
                                 type="button"
@@ -1487,7 +1471,12 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                     })}
                   </div>
                 ) : (
-                  <LazyWorkflowImage src={displayImageUrl ?? sourceImageUrl} alt={sourceImageName || data.title} className="rounded-[17px] bg-zinc-950/70" />
+                  <LazyWorkflowImage
+                    src={displayImageUrl ?? sourceImageUrl}
+                    alt={sourceImageName || data.title}
+                    fit={shouldContainSourceImage ? "contain" : "cover"}
+                    className="rounded-[17px] bg-zinc-950/70"
+                  />
                 )}
                 {!isImageBatchExpanded ? (
                   <button
@@ -1502,7 +1491,12 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                 ) : null}
               </>
             ) : (
-              <LazyWorkflowImage src={displayImageUrl ?? sourceImageUrl} alt={sourceImageName || data.title} className="rounded-[17px] bg-zinc-950/70" />
+              <LazyWorkflowImage
+                src={displayImageUrl ?? sourceImageUrl}
+                alt={sourceImageName || data.title}
+                fit={shouldContainSourceImage ? "contain" : "cover"}
+                className="rounded-[17px] bg-zinc-950/70"
+              />
             )}
             {isRedrawActive && imageFrameSize && sourceImageWidth && sourceImageHeight && imageParams ? (
               <ImageRedrawOverlay
