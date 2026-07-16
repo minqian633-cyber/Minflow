@@ -220,7 +220,21 @@ fn sanitize_agent_chat_value(value: Value) -> Value {
         Value::Object(object) => Value::Object(
             object
                 .into_iter()
-                .map(|(key, value)| (key, sanitize_agent_chat_value(value)))
+                .filter_map(|(key, value)| {
+                    if key == "imageUrl" {
+                        if let Some(image_url) = value.as_str() {
+                            let normalized = image_url.trim().to_ascii_lowercase();
+                            if normalized.starts_with("data:")
+                                || normalized.starts_with("blob:")
+                                || normalized == "[inline-image-redacted]"
+                                || normalized == "[data-url-redacted]"
+                            {
+                                return None;
+                            }
+                        }
+                    }
+                    Some((key, sanitize_agent_chat_value(value)))
+                })
                 .collect(),
         ),
         other => other,
@@ -719,7 +733,16 @@ mod tests {
                         "messages": [
                             {
                                 "role": "assistant",
-                                "content": "data:image/png;base64,abc123"
+                                "content": "data:image/png;base64,abc123",
+                                "attachments": [
+                                    {
+                                        "id": "image_1",
+                                        "type": "image",
+                                        "label": "Image",
+                                        "imageUrl": "blob:http://localhost/image_1",
+                                        "mediaRef": "assets/originals/image_1.png"
+                                    }
+                                ]
                             }
                         ]
                     }
@@ -736,6 +759,13 @@ mod tests {
         assert_eq!(
             codex_chat["sessions"][0]["messages"][0]["content"],
             json!("[inline-image-redacted]")
+        );
+        assert!(codex_chat["sessions"][0]["messages"][0]["attachments"][0]
+            .get("imageUrl")
+            .is_none());
+        assert_eq!(
+            codex_chat["sessions"][0]["messages"][0]["attachments"][0]["mediaRef"],
+            json!("assets/originals/image_1.png")
         );
     }
 }

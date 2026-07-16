@@ -21,8 +21,13 @@ import AgentComposer, { type AgentComposerImageReference } from "./agent/agent-c
 import AgentErrorBoundary from "./agent/agent-error-boundary";
 import { DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS } from "./agent/agent-image-settings-popover";
 import AgentMessageList from "./agent/agent-message-list";
+import type { ResolveAgentImageAttachmentUrl } from "./agent/use-agent-attachment-thumbnail-urls";
 import type { AgentImageGenerationSettings, AgentMessageAttachment } from "./agent/agent-types";
-import { useCodexSidecarAgent, type CodexApiImageGenerationRequest } from "./agent/use-codex-sidecar-agent";
+import {
+  useCodexSidecarAgent,
+  type CodexApiImageGenerationRequest,
+  type CodexGeneratedImagePlacement,
+} from "./agent/use-codex-sidecar-agent";
 import type { WorkflowAgentController } from "./agent/use-workflow-agent";
 import type {
   CodexSidecarGeneratedImageEvent,
@@ -66,15 +71,16 @@ type AssistantPanelProps = {
     | { nodeId?: string }
     | void;
   onCodexImageGenerated?: (event: CodexSidecarGeneratedImageEvent) =>
-    | Promise<{ imageUrl?: string; imageName?: string; nodeId?: string; artifactId?: string } | void>
-    | { imageUrl?: string; imageName?: string; nodeId?: string; artifactId?: string }
+    | Promise<CodexGeneratedImagePlacement | void>
+    | CodexGeneratedImagePlacement
     | void;
   onCodexApiImageRequest?: (request: CodexApiImageGenerationRequest) =>
-    | Promise<{ imageUrl?: string; imageName?: string; nodeId?: string; artifactId?: string } | void>
-    | { imageUrl?: string; imageName?: string; nodeId?: string; artifactId?: string }
+    | Promise<CodexGeneratedImagePlacement | void>
+    | CodexGeneratedImagePlacement
     | void;
   onImageAttachmentClick?: (attachment: AgentMessageAttachment) => void;
   onImageAttachmentReferenceClick?: (attachment: AgentMessageAttachment) => void;
+  onResolveImageAttachmentUrl?: ResolveAgentImageAttachmentUrl;
 };
 
 const AGENT_PANEL_MIN_WIDTH = 460;
@@ -1006,6 +1012,7 @@ function AssistantPanel({
   onCodexApiImageRequest,
   onImageAttachmentClick,
   onImageAttachmentReferenceClick,
+  onResolveImageAttachmentUrl,
 }: AssistantPanelProps) {
   const [panelWidth, setPanelWidth] = useState(AGENT_PANEL_MIN_WIDTH);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -1349,6 +1356,7 @@ function AssistantPanel({
                 isSending={activeIsSending}
                 onImageAttachmentClick={onImageAttachmentClick}
                 onImageAttachmentReferenceClick={onImageAttachmentReferenceClick}
+                onResolveImageAttachmentUrl={onResolveImageAttachmentUrl}
               />
             </AgentErrorBoundary>
         </div>

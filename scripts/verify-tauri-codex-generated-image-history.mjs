@@ -46,6 +46,9 @@ assertIncludes(insertActions, "historyMedia", "Codex insert action consumes hist
 assertIncludes(insertActions, "historySourceUrl: loadedImage.dataUrl ?? sourceImageUrl", "Codex insert action passes stable history source fallback");
 assertIncludes(insertActions, "loadedImage.mediaRef", "Codex insert action consumes desktop media refs");
 assertIncludes(insertActions, "loadedImage.imageUrl", "Codex insert action consumes desktop asset URLs");
+assertIncludes(insertActions, "mediaRef: stableImage?.mediaRef", "Codex insert action returns stable mediaRef to chat history");
+assertIncludes(insertActions, "width: imageWidth", "Codex insert action returns image width to chat history");
+assertIncludes(insertActions, "height: imageHeight", "Codex insert action returns image height to chat history");
 assertIncludes(insertActions, "trackObjectUrl: trackAssetObjectUrl", "Codex insert action tracks desktop generated image object URLs");
 assertIncludes(insertActions, "...historyMedia", "Codex history create uses mapped media fields");
 assertIncludes(insertActions, "uploadWorkflowStableImageSource", "Codex insert action keeps stable image upload");
@@ -61,6 +64,11 @@ assertIncludes(imageLoader, 'fetch("/api/codex-sidecar/image"', "Codex image loa
 assertIncludes(imageLoader, "resolveDesktopAssetDisplayUrl", "Codex image loader uses shared desktop display URL resolver");
 assertIncludes(imageLoader, "preferBlobUrl: true", "Codex image loader avoids asset protocol 403s for canvas display");
 assertIncludes(imageLoader, "mediaRef", "Codex image loader returns desktop mediaRef");
+
+const sidecarAgent = readText("src/components/workflow/agent/use-codex-sidecar-agent.ts");
+const apiImageRunner = readText("src/components/workflow/canvas-operations/use-codex-api-image-generation-runner.ts");
+assertIncludes(sidecarAgent, "...(placement.mediaRef ? { mediaRef: placement.mediaRef } : {})", "Codex chat attachment keeps generated mediaRef");
+assertIncludes(apiImageRunner, "mediaRef: firstGeneratedResult.mediaRef", "Codex API images return stable mediaRef to chat history");
 
 const workflowCanvas = readText("src/components/workflow/WorkflowCanvas.tsx");
 assertNotIncludes(workflowCanvas, "buildCodexGeneratedImageHistoryMediaFields", "WorkflowCanvas must not own Codex history media mapping");

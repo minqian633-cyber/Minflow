@@ -16,8 +16,11 @@ import {
   ThumbsUp,
 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createWorkflowAssetObjectUrl, getWorkflowAsset } from "../workflow-storage";
 import type { AgentMessage, AgentMessageProcessBlock } from "./agent-types";
+import {
+  useAgentAttachmentThumbnailUrls,
+  type ResolveAgentImageAttachmentUrl,
+} from "./use-agent-attachment-thumbnail-urls";
 
 type AgentMessageAttachment = NonNullable<AgentMessage["attachments"]>[number];
 
@@ -26,6 +29,7 @@ type AgentMessageListProps = {
   isSending: boolean;
   onImageAttachmentClick?: (attachment: AgentMessageAttachment) => void;
   onImageAttachmentReferenceClick?: (attachment: AgentMessageAttachment) => void;
+  onResolveImageAttachmentUrl?: ResolveAgentImageAttachmentUrl;
 };
 
 type MessageFeedback = "up" | "down";
@@ -99,60 +103,20 @@ function formatProcessDuration(durationMs: number) {
 }
 
 function AgentImageAttachmentCards({
+  messageId,
   attachments,
+  getThumbnailUrl,
   onImageAttachmentClick,
 }: {
+  messageId: string;
   attachments: AgentMessage["attachments"];
+  getThumbnailUrl: (messageId: string, attachment: AgentMessageAttachment) => string | undefined;
   onImageAttachmentClick?: (attachment: AgentMessageAttachment) => void;
 }) {
   const imageAttachments = useMemo(
     () => (attachments ?? []).filter((attachment) => attachment.type === "image"),
     [attachments]
   );
-  const artifactIds = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          imageAttachments
-            .filter((attachment) => !attachment.imageUrl && attachment.artifactId)
-            .map((attachment) => attachment.artifactId as string)
-        )
-      ),
-    [imageAttachments]
-  );
-  const [artifactUrls, setArtifactUrls] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    let cancelled = false;
-    const createdUrls: string[] = [];
-
-    async function loadArtifactThumbnails() {
-      const entries = await Promise.all(
-        artifactIds.map(async (artifactId) => {
-          const asset = await getWorkflowAsset(artifactId).catch(() => null);
-          if (!asset) return null;
-          const url = createWorkflowAssetObjectUrl(asset);
-          createdUrls.push(url);
-          return [artifactId, url] as const;
-        })
-      );
-      if (cancelled) {
-        createdUrls.forEach((url) => URL.revokeObjectURL(url));
-        return;
-      }
-      setArtifactUrls(Object.fromEntries(entries.filter((entry): entry is readonly [string, string] => Boolean(entry))));
-    }
-
-    if (artifactIds.length > 0) {
-      void loadArtifactThumbnails();
-    }
-
-    return () => {
-      cancelled = true;
-      createdUrls.forEach((url) => URL.revokeObjectURL(url));
-    };
-  }, [artifactIds]);
-
   if (imageAttachments.length === 0) return null;
   const carousel = imageAttachments.length > 1;
 
@@ -160,8 +124,7 @@ function AgentImageAttachmentCards({
     <div className={carousel ? "mt-2 overflow-x-auto pb-1" : "mt-2 space-y-1"}>
       <div className={carousel ? "flex w-max max-w-full gap-2 pr-1" : "space-y-1"}>
         {imageAttachments.map((attachment) => {
-        const artifactUrl = attachment.artifactId && artifactIds.includes(attachment.artifactId) ? artifactUrls[attachment.artifactId] : undefined;
-        const thumbnailUrl = attachment.imageUrl || artifactUrl;
+        const thumbnailUrl = getThumbnailUrl(messageId, attachment);
         const isGenerating = attachment.status === "generating" && !thumbnailUrl;
         const isFailed = attachment.status === "failed";
         const statusText = isGenerating ? "正在生成图片..." : isFailed ? "生成失败" : "已生成 -> 在画布查看";
@@ -237,9 +200,11 @@ function AgentImageAttachmentCards({
 }
 
 function AgentMessageReferenceChip({
+  thumbnailUrl,
   attachment,
   onImageAttachmentReferenceClick,
 }: {
+  thumbnailUrl?: string;
   attachment: AgentMessageAttachment;
   onImageAttachmentReferenceClick?: (attachment: AgentMessageAttachment) => void;
 }) {
@@ -255,8 +220,8 @@ function AgentMessageReferenceChip({
   const chipContent = (
     <>
       <span className="h-4 w-4 shrink-0 overflow-hidden rounded border border-black/15 bg-black/10 dark:border-white/10 dark:bg-black/20">
-        {attachment.imageUrl ? (
-          <span className="block h-full w-full bg-cover bg-center" style={{ backgroundImage: `url(${attachment.imageUrl})` }} />
+        {thumbnailUrl ? (
+          <span className="block h-full w-full bg-cover bg-center" style={{ backgroundImage: `url(${thumbnailUrl})` }} />
         ) : (
           <span className="flex h-full w-full items-center justify-center text-zinc-500 dark:text-zinc-400">
             <ImageIcon className="h-2.5 w-2.5" />
@@ -1294,13 +1259,19 @@ function AgentMessageList({
   isSending,
   onImageAttachmentClick,
   onImageAttachmentReferenceClick,
+  onResolveImageAttachmentUrl,
 }: AgentMessageListProps) {
   const endRef = useRef<HTMLDivElement | null>(null);
   const [messageFeedbackById, setMessageFeedbackById] = useState<Record<string, MessageFeedback>>({});
   const [messageActionNotice, setMessageActionNotice] = useState<MessageActionNotice | null>(null);
-  const safeMessages = Array.isArray(messages)
-    ? messages.filter((message): message is AgentMessage => Boolean(message) && typeof message === "object")
-    : [];
+  const safeMessages = useMemo(
+    () =>
+      Array.isArray(messages)
+        ? messages.filter((message): message is AgentMessage => Boolean(message) && typeof message === "object")
+        : [],
+    [messages]
+  );
+  const getAttachmentThumbnailUrl = useAgentAttachmentThumbnailUrls(safeMessages, onResolveImageAttachmentUrl);
   const visibleMessages = safeMessages.filter(
     (message, index) =>
       !(
@@ -1377,6 +1348,7 @@ function AgentMessageList({
                         {attachments.map((attachment) => (
                           <AgentMessageReferenceChip
                             key={`${attachment.type}_${attachment.id}`}
+                            thumbnailUrl={getAttachmentThumbnailUrl(message.id, attachment)}
                             attachment={attachment}
                             onImageAttachmentReferenceClick={onImageAttachmentReferenceClick}
                           />
@@ -1422,7 +1394,12 @@ function AgentMessageList({
                 {hasRenderableContent || (!hasProcessBlocks && attachments.length === 0) ? (
                   <AssistantMessageContent content={content} />
                 ) : null}
-                <AgentImageAttachmentCards attachments={attachments} onImageAttachmentClick={onImageAttachmentClick} />
+                <AgentImageAttachmentCards
+                  messageId={message.id}
+                  attachments={attachments}
+                  getThumbnailUrl={getAttachmentThumbnailUrl}
+                  onImageAttachmentClick={onImageAttachmentClick}
+                />
                 <div className="relative mt-2 flex items-center gap-2.5 text-zinc-700">
                   {activeActionNotice ? (
                     <div
@@ -1490,5 +1467,6 @@ export default memo(AgentMessageList, (previous, next) =>
   previous.messages === next.messages &&
   previous.isSending === next.isSending &&
   previous.onImageAttachmentClick === next.onImageAttachmentClick &&
-  previous.onImageAttachmentReferenceClick === next.onImageAttachmentReferenceClick
+  previous.onImageAttachmentReferenceClick === next.onImageAttachmentReferenceClick &&
+  previous.onResolveImageAttachmentUrl === next.onResolveImageAttachmentUrl
 );

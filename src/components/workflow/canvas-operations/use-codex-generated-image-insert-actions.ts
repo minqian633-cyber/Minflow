@@ -266,6 +266,9 @@ export function useCodexGeneratedImageInsertActions({
         imageName: loadedImage.fileName,
         nodeId: nextNode.id,
         artifactId: artifactId ?? imageArtifactId,
+        mediaRef: stableImage?.mediaRef,
+        width: imageWidth,
+        height: imageHeight,
       };
     },
     [

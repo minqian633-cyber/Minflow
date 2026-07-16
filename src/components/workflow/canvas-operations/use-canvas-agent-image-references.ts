@@ -314,6 +314,14 @@ export function useCanvasAgentImageReferences({
     [nodesRef]
   );
 
+  const resolveAgentImageAttachmentUrl = useCallback(
+    (attachment: AgentMessageAttachment) => {
+      const targetNode = findAgentImageAttachmentReferenceNode(attachment, nodesRef.current);
+      return targetNode ? resolveAgentUsableImage(targetNode)?.imageUrl : undefined;
+    },
+    [nodesRef]
+  );
+
   return {
     assistantOpen,
     agentImageReferences,
@@ -329,5 +337,6 @@ export function useCanvasAgentImageReferences({
     clearAgentImageReferencePanel,
     removeAgentImageReference,
     addAgentImageReferenceFromAttachment,
+    resolveAgentImageAttachmentUrl,
   };
 }

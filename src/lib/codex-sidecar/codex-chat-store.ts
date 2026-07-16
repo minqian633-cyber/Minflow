@@ -55,6 +55,26 @@ function sanitizeDate(value: unknown, fallback = nowIso()) {
   return typeof value === "string" && !Number.isNaN(new Date(value).getTime()) ? value : fallback;
 }
 
+function sanitizePositiveNumber(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function sanitizeMediaRef(value: unknown) {
+  const normalized = sanitizeText(value, "").replace(/^\/+/, "");
+  if (normalized.split("/").some((segment) => segment === "..")) return "";
+  return /^(assets|history)\/(originals|thumbnails)\/[a-z0-9._/-]+$/i.test(normalized) ? normalized : "";
+}
+
+function isPersistableImageUrl(value: string) {
+  return Boolean(
+    value &&
+      !value.startsWith("blob:") &&
+      !value.startsWith("data:") &&
+      value !== "[inline-image-redacted]" &&
+      value !== "[data-url-redacted]"
+  );
+}
+
 function sanitizeProcessText(value: unknown, limit = MAX_PROCESS_TEXT_LENGTH) {
   return sanitizeText(value).slice(0, limit);
 }
@@ -171,21 +191,31 @@ function sanitizeMessage(value: unknown, index: number): AgentMessage | null {
           const label = sanitizeText(item.label, "");
           if (!type || !attachmentId || !label) return null;
           const imageUrl = sanitizeText(item.imageUrl, "");
+          const mediaRef = sanitizeMediaRef(item.mediaRef);
           const artifactId = sanitizeText(item.artifactId, "");
           const nodeId = sanitizeText(item.nodeId, "");
+          const width = sanitizePositiveNumber(item.width);
+          const height = sanitizePositiveNumber(item.height);
           const status =
             item.status === "generating" || item.status === "completed" || item.status === "failed"
               ? item.status
               : undefined;
+          const referenceStatus = item.referenceStatus === "ready" || item.referenceStatus === "unreadable" ? item.referenceStatus : undefined;
+          const referenceError = sanitizeText(item.referenceError, "");
           const placeholderId = sanitizeText(item.placeholderId, "");
           return {
             id: attachmentId,
             type,
             label,
-            ...(imageUrl && !imageUrl.startsWith("blob:") && !imageUrl.startsWith("data:image/") ? { imageUrl } : {}),
+            ...(isPersistableImageUrl(imageUrl) ? { imageUrl } : {}),
+            ...(mediaRef ? { mediaRef } : {}),
             ...(artifactId ? { artifactId } : {}),
             ...(nodeId ? { nodeId } : {}),
+            ...(width !== undefined ? { width } : {}),
+            ...(height !== undefined ? { height } : {}),
             ...(status ? { status } : {}),
+            ...(referenceStatus ? { referenceStatus } : {}),
+            ...(referenceError ? { referenceError } : {}),
             ...(placeholderId ? { placeholderId } : {}),
           };
         })

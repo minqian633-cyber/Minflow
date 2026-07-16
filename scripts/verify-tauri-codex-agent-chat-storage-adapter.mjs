@@ -24,6 +24,10 @@ function assertNotIncludes(source, needle, label) {
 const packageJson = JSON.parse(readSource("package.json"));
 const sidecarAgentSource = readSource("src/components/workflow/agent/use-codex-sidecar-agent.ts");
 const chatClientSource = readSource("src/components/workflow/agent/codex-sidecar-chat-client.ts");
+const chatStoreSource = readSource("src/lib/codex-sidecar/codex-chat-store.ts");
+const messageListSource = readSource("src/components/workflow/agent/agent-message-list.tsx");
+const thumbnailResolverSource = readSource("src/components/workflow/agent/use-agent-attachment-thumbnail-urls.ts");
+const canvasReferenceSource = readSource("src/components/workflow/canvas-operations/use-canvas-agent-image-references.ts");
 const tauriProjectsSource = readSource("src-tauri/src/projects.rs");
 const tauriMainSource = readSource("src-tauri/src/main.rs");
 
@@ -61,6 +65,15 @@ assertIncludes(
   "Codex chat client preserves Web route fallback"
 );
 
+assertIncludes(chatStoreSource, "const mediaRef = sanitizeMediaRef(item.mediaRef)", "Web Codex chat keeps stable media refs");
+assertIncludes(chatStoreSource, "...(mediaRef ? { mediaRef } : {})", "Web Codex chat persists stable media refs");
+assertIncludes(chatStoreSource, "isPersistableImageUrl(imageUrl)", "Web Codex chat rejects transient image URLs");
+assertIncludes(messageListSource, "useAgentAttachmentThumbnailUrls", "Agent messages use shared thumbnail recovery");
+assertIncludes(thumbnailResolverSource, "resolveDesktopMediaRefUrls", "Agent thumbnails recover desktop media refs");
+assertIncludes(thumbnailResolverSource, "getWorkflowAsset", "Agent thumbnails preserve Web IndexedDB fallback");
+assertIncludes(thumbnailResolverSource, "resolveCanvasImageUrl", "Agent thumbnails recover legacy attachments from canvas nodes");
+assertIncludes(canvasReferenceSource, "resolveAgentImageAttachmentUrl", "Canvas exposes legacy attachment thumbnail recovery");
+
 assertIncludes(tauriProjectsSource, "codex_agent_chat_file_path", "Tauri project storage has Codex chat file path");
 assertIncludes(tauriProjectsSource, ".codex-agent-chat.json", "Tauri Codex chat uses Web-compatible sidecar name");
 assertIncludes(
@@ -74,6 +87,8 @@ assertIncludes(
   "Tauri project list skips Codex chat sidecars"
 );
 assertIncludes(tauriProjectsSource, "normalize_codex_agent_chat", "Tauri Codex chat normalizes stored payload");
+assertIncludes(tauriProjectsSource, 'if key == "imageUrl"', "Tauri Codex chat filters transient attachment URLs");
+assertIncludes(tauriProjectsSource, 'normalized.starts_with("blob:")', "Tauri Codex chat rejects blob URLs");
 assertIncludes(tauriProjectsSource, '"version": 1', "Tauri Codex chat keeps Web-compatible version");
 assertIncludes(tauriProjectsSource, "read_desktop_project_codex_agent_chat", "Tauri Codex chat read command implemented");
 assertIncludes(tauriProjectsSource, "write_desktop_project_codex_agent_chat", "Tauri Codex chat write command implemented");

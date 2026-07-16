@@ -379,6 +379,9 @@ export function useCodexApiImageGenerationRunner({
           imageName: firstGeneratedResult.imageName,
           nodeId: nextNode.id,
           artifactId: firstGeneratedResult.imageArtifactId,
+          mediaRef: firstGeneratedResult.mediaRef,
+          width: firstGeneratedResult.dimensions.width,
+          height: firstGeneratedResult.dimensions.height,
         };
       } catch (error) {
         const cancelled = request.signal?.aborted || isCancelledGenerationError(error);

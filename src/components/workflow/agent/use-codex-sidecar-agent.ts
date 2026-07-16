@@ -93,11 +93,14 @@ type CodexGeneratingImagePlacement = {
   nodeId?: string;
 };
 
-type CodexGeneratedImagePlacement = {
+export type CodexGeneratedImagePlacement = {
   imageUrl?: string;
   imageName?: string;
   nodeId?: string;
   artifactId?: string;
+  mediaRef?: string;
+  width?: number;
+  height?: number;
 };
 
 type CodexImageDeliveryMode = "native" | "final-marker";
@@ -1940,16 +1943,19 @@ function appendAssistantGeneratedImage(
   targetMessageId?: string | null,
   placeholderId?: string | null
 ) {
-  const attachment = placement?.imageUrl
+  const attachment = placement && (placement.imageUrl || placement.mediaRef || placement.artifactId || placement.nodeId)
     ? {
         id: codexImageAttachmentId(eventId),
         type: "image" as const,
         label: placement.imageName || "Codex 生成图",
-        imageUrl: placement.imageUrl,
+        ...(placement.imageUrl ? { imageUrl: placement.imageUrl } : {}),
+        ...(placement.mediaRef ? { mediaRef: placement.mediaRef } : {}),
         status: "completed" as const,
         ...(placeholderId ? { placeholderId } : {}),
         ...(placement.artifactId ? { artifactId: placement.artifactId } : {}),
         ...(placement.nodeId ? { nodeId: placement.nodeId } : {}),
+        ...(placement.width ? { width: placement.width } : {}),
+        ...(placement.height ? { height: placement.height } : {}),
       }
     : null;
   const next = [...messages];
