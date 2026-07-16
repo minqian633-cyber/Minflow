@@ -89,6 +89,9 @@ assertIncludes(tauriAiImage, "normalize_custom_edit_size", "Rust AI image valida
 assertIncludes(tauriAiImage, "MAX_CUSTOM_EDIT_DIMENSION", "Rust AI image caps custom edit dimensions");
 assertIncludes(tauriAiImage, "create_provider_mask_data_url", "Rust AI image creates provider-safe pixel-lock masks");
 assertIncludes(tauriAiImage, "apply_pixel_locked_redraw_composite", "Rust AI image applies pixel-locked redraw composites");
+assertIncludes(tauriAiImage, "generate_with_reference_image_protocol", "Rust redraw routes non-mask providers through reference-image protocols");
+assertIncludes(tauriAiImage, "build_reference_image_edit_prompt", "Rust redraw uses a clean reference-image edit prompt");
+assertNotIncludes(tauriAiImage, "Desktop redraw currently requires a GPT image edit model.", "Rust redraw should not pre-block non-GPT models");
 assertIncludes(tauriAiImage, "redrawCompositeProfileReason", "Rust AI image records redraw composite profile reason");
 assertIncludes(tauriAiImage, "\"image_url\"", "Rust AI image supports chat image URL payloads");
 assertIncludes(tauriAiImage, "quality_compatibility_requires_high", "Rust AI image detects provider quality compatibility failures");

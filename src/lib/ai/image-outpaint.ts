@@ -25,6 +25,8 @@ export type OutpaintRequest = {
   aspectRatioPreset?: string;
   prompt?: string;
   model?: string;
+  providerId?: string;
+  modelConfigId?: string;
   resolution?: string;
   count?: number;
   dryRun?: boolean;

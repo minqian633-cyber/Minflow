@@ -149,6 +149,15 @@ function buildImageEditPrompt(userPrompt: string) {
   ].join(" ");
 }
 
+function buildReferenceImageEditPrompt(userPrompt: string) {
+  const request = userPrompt.trim() || "根据周围内容自然修复需要修改的区域";
+  return [
+    "Edit the provided reference image according to the user request.",
+    "Preserve the rest of the image, composition, lighting, perspective, style, and text as much as possible.",
+    `User request: ${request}`,
+  ].join(" ");
+}
+
 function normalizePixelLockSourceImageUrl(value: unknown, origin: string | undefined) {
   if (typeof value !== "string") return undefined;
   const trimmedUrl = value.trim();
@@ -351,8 +360,9 @@ function logImageRouteDiagnostics(input: {
   });
 }
 
-function shouldUseImageEditEndpoint(model: string | undefined) {
-  return isGptImageModelId(model || "gpt-image-2");
+function shouldUseImageEditEndpoint(model: string | undefined, runtimeConfig?: ComflyRuntimeConfig) {
+  if (!isGptImageModelId(model || "gpt-image-2")) return false;
+  return runtimeConfig?.protocol !== "grsai_nano_banana" && runtimeConfig?.protocol !== "gemini";
 }
 
 type ImageGenerationRouteInput = {
@@ -387,14 +397,14 @@ async function runImageGenerationRequest(input: ImageGenerationRouteInput): Prom
       throw new ImageGenerationInputError("局部重绘需要提供原图。", 400);
     }
 
-    if (!shouldUseImageEditEndpoint(input.model)) {
-      throw new ImageGenerationInputError("当前模型暂不支持局部重绘，请切换支持重绘的模型。", 400);
+    if (shouldUseImageEditEndpoint(input.model, input.runtimeConfig)) {
+      return generateImageWithEdit(input);
     }
 
-    return generateImageWithEdit(input);
+    return generateImageWithChat({ ...input, maskDataUrl: undefined });
   }
 
-  if (input.imageUrls.length > 0 && shouldUseImageEditEndpoint(input.model)) {
+  if (input.imageUrls.length > 0 && shouldUseImageEditEndpoint(input.model, input.runtimeConfig)) {
     return generateImageWithEdit(input);
   }
 
@@ -667,8 +677,6 @@ export async function POST(request: NextRequest) {
     const redrawCompositeProfileSelection = maskDataUrl && lockUnmaskedPixels
       ? selectRedrawCompositeProfile(prompt)
       : ({ profile: "precision", reason: maskDataUrl ? "manual_raw_edit" : "no_mask" } satisfies RedrawCompositeProfileSelection);
-    const providerMaskDataUrl =
-      maskDataUrl && lockUnmaskedPixels ? await createProviderMaskDataUrl(maskDataUrl, redrawCompositeProfileSelection.profile) : maskDataUrl;
     const pixelLockSourceImageUrl = normalizePixelLockSourceImageUrl(body.pixelLockSourceImageUrl, requestOrigin);
     const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
     const providerId = typeof body.providerId === "string" && body.providerId.trim() ? body.providerId.trim() : undefined;
@@ -689,6 +697,11 @@ export async function POST(request: NextRequest) {
     }
     const providerModel = runtimeConfig.modelId;
     const providerRuntimeConfig: ComflyRuntimeConfig = runtimeConfig;
+    const providerUsesMaskEdit = Boolean(maskDataUrl) && shouldUseImageEditEndpoint(providerModel, providerRuntimeConfig);
+    const providerMaskDataUrl =
+      maskDataUrl && lockUnmaskedPixels && providerUsesMaskEdit
+        ? await createProviderMaskDataUrl(maskDataUrl, redrawCompositeProfileSelection.profile)
+        : maskDataUrl;
     const layout = resolveImageGenerationLayout({
       ratio,
       resolution,
@@ -713,7 +726,11 @@ export async function POST(request: NextRequest) {
     });
 
     const generationInput = {
-      prompt: maskDataUrl ? buildImageEditPrompt(prompt) : prompt,
+      prompt: maskDataUrl
+        ? providerUsesMaskEdit
+          ? buildImageEditPrompt(prompt)
+          : buildReferenceImageEditPrompt(prompt)
+        : prompt,
       size,
       aspectRatio: ratio,
       imageSize: resolution,

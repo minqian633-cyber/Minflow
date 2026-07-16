@@ -788,6 +788,12 @@ fn should_use_chat_image_payload(config: &RuntimeConfig) -> bool {
     config.protocol != "gemini" || !is_official_google_gemini_base_url(&config.base_url)
 }
 
+fn should_use_native_mask_edit(config: &RuntimeConfig) -> bool {
+    should_use_image_edit_endpoint(&config.model_id)
+        && config.protocol != "grsai_nano_banana"
+        && !should_use_chat_image_payload(config)
+}
+
 fn layout_for(input: &DesktopAiImageInput, config: &RuntimeConfig) -> ImageLayout {
     let ratio = normalize_ratio(input.ratio.as_ref());
     let resolution = normalize_resolution(input.resolution.as_ref());
@@ -967,6 +973,20 @@ fn build_image_edit_prompt(user_prompt: &str) -> String {
     [
         "Edit only the selected masked area according to the user request.",
         "Keep all unmasked areas, composition, lighting, perspective, style, and text unchanged as much as possible.",
+        &format!("User request: {request}"),
+    ]
+    .join(" ")
+}
+
+fn build_reference_image_edit_prompt(user_prompt: &str) -> String {
+    let request = if user_prompt.trim().is_empty() {
+        "Naturally repair the area that needs modification based on the surrounding content."
+    } else {
+        user_prompt.trim()
+    };
+    [
+        "Edit the provided reference image according to the user request.",
+        "Preserve the rest of the image, composition, lighting, perspective, style, and text as much as possible.",
         &format!("User request: {request}"),
     ]
     .join(" ")
@@ -2142,6 +2162,21 @@ async fn generate_with_chat_endpoint(
     }
 }
 
+async fn generate_with_reference_image_protocol(
+    input: &DesktopAiImageInput,
+    config: &RuntimeConfig,
+    layout: ImageLayout,
+    image_urls: &[String],
+    cancellation: &ImageRequestCancellation,
+) -> DesktopAiImageResult {
+    if config.protocol == "grsai_nano_banana" {
+        generate_with_grsai_nano_banana_endpoint(input, config, layout, image_urls, cancellation)
+            .await
+    } else {
+        generate_with_chat_endpoint(input, config, layout, image_urls, cancellation).await
+    }
+}
+
 async fn run_image_generation(
     input: DesktopAiImageInput,
     cancellation: &ImageRequestCancellation,
@@ -2174,32 +2209,44 @@ async fn run_image_generation(
         if let Err(result) = validate_mask_data_url(mask_data_url) {
             return result;
         }
-        if !should_use_image_edit_endpoint(&config.model_id)
-            || should_use_chat_image_payload(&config)
-        {
-            return failure("Desktop redraw currently requires a GPT image edit model.");
-        }
-
-        let prompt = build_image_edit_prompt(&input.prompt);
+        let use_native_mask_edit = should_use_native_mask_edit(&config);
+        let prompt = if use_native_mask_edit {
+            build_image_edit_prompt(&input.prompt)
+        } else {
+            build_reference_image_edit_prompt(&input.prompt)
+        };
+        let mut provider_input = input.clone();
+        provider_input.prompt = prompt.clone();
         let pixel_locked_redraw =
             has_pixel_locked_redraw_intent(&input) || !is_manual_redraw(&input);
         if pixel_locked_redraw {
             let (profile, profile_reason) = select_redraw_composite_profile(&input.prompt);
-            let provider_mask_data_url = match create_provider_mask_data_url(mask_data_url, profile)
-            {
-                Ok(data_url) => data_url,
-                Err(result) => return result,
+            let result = if use_native_mask_edit {
+                let provider_mask_data_url =
+                    match create_provider_mask_data_url(mask_data_url, profile) {
+                        Ok(data_url) => data_url,
+                        Err(result) => return result,
+                    };
+                generate_with_edit_endpoint(
+                    &input,
+                    &config,
+                    layout,
+                    &image_urls,
+                    Some(&provider_mask_data_url),
+                    &prompt,
+                    cancellation,
+                )
+                .await
+            } else {
+                generate_with_reference_image_protocol(
+                    &provider_input,
+                    &config,
+                    layout,
+                    &image_urls,
+                    cancellation,
+                )
+                .await
             };
-            let result = generate_with_edit_endpoint(
-                &input,
-                &config,
-                layout,
-                &image_urls,
-                Some(&provider_mask_data_url),
-                &prompt,
-                cancellation,
-            )
-            .await;
 
             return apply_pixel_locked_redraw_composite(
                 &input,
@@ -2213,7 +2260,7 @@ async fn run_image_generation(
             .await;
         }
 
-        return with_manual_redraw_metadata(
+        let result = if use_native_mask_edit {
             generate_with_edit_endpoint(
                 &input,
                 &config,
@@ -2223,8 +2270,18 @@ async fn run_image_generation(
                 &prompt,
                 cancellation,
             )
-            .await,
-        );
+            .await
+        } else {
+            generate_with_reference_image_protocol(
+                &provider_input,
+                &config,
+                layout,
+                &image_urls,
+                cancellation,
+            )
+            .await
+        };
+        return with_manual_redraw_metadata(result);
     }
 
     if !image_urls.is_empty() {
@@ -3218,6 +3275,117 @@ mod tests {
         assert!(serialized_result.contains("\"redrawProcessMode\":\"manual\""));
         assert!(serialized_result.contains("\"savedImageKind\":\"raw_edit\""));
         assert!(serialized_result.contains("\"usedEditedRawResult\":true"));
+    }
+
+    #[test]
+    fn manual_redraw_uses_reference_image_protocol_for_banana_model() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("manual-redraw-banana-success");
+        let (base_url, handle) = spawn_server(
+            200,
+            r#"{"choices":[{"message":{"images":[{"url":"https://example.test/banana-redraw.png"}]}}]}"#,
+        );
+        write_settings(json!({
+            "global": {
+                "baseUrl": base_url,
+                "apiKey": "manual-redraw-banana-secret"
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [],
+            "providerCredentials": {}
+        }));
+        let mut request_input = input("nano banana pro");
+        request_input.prompt = "Replace the bottle cap with a red one".to_string();
+        request_input.image_urls = Some(vec!["https://example.test/source.png".to_string()]);
+        request_input.mask_data_url = Some("data:image/png;base64,bWFzaw==".to_string());
+        request_input.redraw_process_mode = Some("manual".to_string());
+        request_input.lock_unmasked_pixels = Some(false);
+
+        let result =
+            run_desktop_ai_image_blocking(request_input).expect("manual banana redraw result");
+        let request = handle.join().expect("join manual banana redraw server");
+        let serialized_result = serde_json::to_string(&result).expect("serialize result");
+
+        assert!(result.ok);
+        assert_eq!(
+            result.images[0].url,
+            "https://example.test/banana-redraw.png"
+        );
+        assert!(request.contains("POST /v1/chat/completions HTTP/1.1"));
+        assert!(request.contains("\"type\":\"image_url\""));
+        assert!(!request.contains("name=\"mask\""));
+        assert!(request.contains("Edit the provided reference image"));
+        assert!(request.contains("Replace the bottle cap with a red one"));
+        assert!(serialized_result.contains("\"redrawProcessMode\":\"manual\""));
+        assert!(serialized_result.contains("\"savedImageKind\":\"raw_edit\""));
+    }
+
+    #[test]
+    fn pixel_locked_redraw_composites_banana_reference_result() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("pixel-locked-redraw-banana-success");
+        let source_image = png_data_url(32, 32, |_x, _y| [0, 0, 0, 255]);
+        let mask_image = png_data_url(32, 32, |x, y| {
+            if (8..24).contains(&x) && (8..24).contains(&y) {
+                [0, 0, 0, 0]
+            } else {
+                [0, 0, 0, 255]
+            }
+        });
+        let edited_image = png_data_url(32, 32, |_x, _y| [255, 255, 255, 255]);
+        let response = json!({
+            "choices": [{
+                "message": {
+                    "images": [{ "url": edited_image }]
+                }
+            }]
+        })
+        .to_string();
+        let (base_url, handle) = spawn_server(200, response);
+        write_settings(json!({
+            "global": {
+                "baseUrl": base_url,
+                "apiKey": "pixel-lock-banana-secret"
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [],
+            "providerCredentials": {}
+        }));
+        let mut request_input = input("nano banana pro");
+        request_input.prompt = "Repair the selected area".to_string();
+        request_input.image_urls = Some(vec![source_image.clone()]);
+        request_input.mask_data_url = Some(mask_image);
+        request_input.redraw_process_mode = Some("auto".to_string());
+        request_input.lock_unmasked_pixels = Some(true);
+        request_input.pixel_lock_source_image_url = Some(source_image);
+
+        let result = run_desktop_ai_image_blocking(request_input)
+            .expect("pixel-locked banana redraw result");
+        let request = handle
+            .join()
+            .expect("join pixel-locked banana redraw server");
+        let serialized_result = serde_json::to_string(&result).expect("serialize result");
+        let composite_image =
+            parse_data_reference_image(&result.images[0].url).expect("parse composite result");
+        let decoded = image::load_from_memory(&composite_image.bytes)
+            .expect("decode composite result")
+            .to_rgba8();
+
+        assert!(result.ok);
+        assert!(request.contains("POST /v1/chat/completions HTTP/1.1"));
+        assert!(!request.contains("name=\"mask\""));
+        assert_eq!(decoded.get_pixel(0, 0).0, [0, 0, 0, 255]);
+        assert!(decoded.get_pixel(16, 16).0[0] > 200);
+        assert!(serialized_result.contains("\"composeMode\":\"pixel_locked\""));
+        assert!(serialized_result.contains("\"savedImageKind\":\"composite\""));
     }
 
     #[test]

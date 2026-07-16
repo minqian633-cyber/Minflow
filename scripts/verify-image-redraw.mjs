@@ -19,6 +19,12 @@ function assertIncludes(source, needle, label) {
   }
 }
 
+function assertNotIncludes(source, needle, label) {
+  if (source.includes(needle)) {
+    throw new Error(`${label} should not include: ${needle}`);
+  }
+}
+
 const workflowNode = read("src/components/workflow/WorkflowNode.tsx");
 const workflowCanvas = read("src/components/workflow/WorkflowCanvas.tsx");
 const nodeEventListeners = read("src/components/workflow/canvas-operations/use-workflow-node-event-listeners.ts");
@@ -91,6 +97,8 @@ assertIncludes(promptBar, "normalizeRedrawImageMultiplier", "redraw prompt bar n
 assertIncludes(promptBar, "自动", "redraw auto mode option");
 assertIncludes(promptBar, "手动", "redraw manual mode option");
 assertIncludes(promptBar, "onProcessModeChange", "redraw process mode change handler");
+assertIncludes(promptBar, "useApiSettingsModelOptions", "redraw uses the shared image model options");
+assertIncludes(promptBar, "providerId: option.providerId", "redraw model selection keeps provider routing");
 assertIncludes(overlay, "hasEditableMaskPixels", "empty mask guard");
 assertIncludes(overlay, "drawBrushSegment", "brush mask drawing");
 assertIncludes(overlay, "drawRect", "rect mask drawing");
@@ -101,6 +109,8 @@ assertIncludes(mask, "createOpenAiEditMaskDataUrl", "OpenAI-compatible mask expo
 assertIncludes(mask, "mapFramePointToNaturalPoint", "display-to-natural coordinate mapping");
 assertIncludes(imageRoute, "normalizeMaskDataUrl", "mask route normalization");
 assertIncludes(imageRoute, "buildImageEditPrompt", "clean backend edit prompt");
+assertIncludes(imageRoute, "buildReferenceImageEditPrompt", "reference-image redraw prompt");
+assertIncludes(imageRoute, "generateImageWithChat({ ...input, maskDataUrl: undefined })", "non-GPT redraw uses reference-image protocol");
 assertIncludes(imageRoute, "composeInpaintResult", "pixel-locked composite helper");
 assertIncludes(imageRoute, "applyPixelLockedComposite", "pixel-locked image edit branch");
 assertIncludes(imageRoute, "applyRedrawProcessMetadata", "redraw process mode route metadata");
@@ -108,7 +118,7 @@ assertIncludes(imageRoute, 'body.redrawProcessMode === "manual"', "manual redraw
 assertIncludes(imageRoute, "manual_raw_edit", "manual redraw should skip provider/composite mask pipeline");
 assertIncludes(imageRoute, "lockUnmaskedPixels", "pixel-locked route flag");
 assertIncludes(imageRoute, "transparent_is_editable", "OpenAI mask semantics for compositing");
-assertIncludes(imageRoute, "当前模型暂不支持局部重绘", "unsupported model error");
+assertNotIncludes(imageRoute, "当前模型暂不支持局部重绘", "redraw should not pre-block non-GPT image models");
 assertIncludes(comfly, 'formData.append("mask"', "provider mask form data");
 assertIncludes(read("src/lib/ai/image-composite.ts"), 'composeMode: "pixel_locked"', "pixel-locked composite metadata");
 

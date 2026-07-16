@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { resolveApiSettingsRuntimeConfig } from "@/lib/api-settings-resolver";
 import { isPotentiallyConsumableImageUrl, toAbsoluteImageUrl } from "@/lib/image-url-diagnostics";
 import { storeAssetOriginal } from "@/lib/asset-media-store";
 import {
@@ -151,6 +152,8 @@ function createOutpaintRequest(body: Record<string, unknown>, sourceImageUrl: st
     aspectRatioPreset: normalizeString(body.aspectRatioPreset) || "custom",
     prompt: normalizeString(body.prompt),
     model: normalizeModel(body.model),
+    providerId: normalizeString(body.providerId) || undefined,
+    modelConfigId: normalizeString(body.modelConfigId) || undefined,
     resolution: normalizeResolution(body.resolution),
     count: normalizeCount(body.count),
     dryRun: body.dryRun === true,
@@ -217,6 +220,8 @@ function createBaseMetadata(input: {
     marginsCanvas: input.request.marginsCanvas,
     marginsPixels: input.marginsPixels,
     model: input.request.model,
+    providerId: input.request.providerId,
+    modelConfigId: input.request.modelConfigId,
     resolution: input.request.resolution,
     count: input.request.count,
     prompt: input.request.prompt,
@@ -260,12 +265,25 @@ export async function POST(request: NextRequest) {
     });
     assertTargetSizeIsSafe(prepared.targetImage.width, prepared.targetImage.height);
 
+    const runtimeConfig = await resolveApiSettingsRuntimeConfig({
+      capability: "image",
+      providerId: outpaintRequest.providerId,
+      modelConfigId: outpaintRequest.modelConfigId,
+      requestedModelId: outpaintRequest.model,
+      allowEnvFallback: true,
+    });
+    if (!runtimeConfig.ok) {
+      throw new OutpaintInputError(runtimeConfig.message, runtimeConfig.status === "missing_model" ? 400 : 500);
+    }
+
     const prompt = buildOutpaintPrompt(outpaintRequest.prompt);
     const providerResult = await runOutpaintProvider({
       imagePng: prepared.imagePng,
       maskPng: prepared.maskPng,
       prompt,
-      model: outpaintRequest.model,
+      model: runtimeConfig.modelId,
+      modelConfigId: runtimeConfig.modelConfigId,
+      runtimeConfig,
       count: outpaintRequest.count ?? 1,
       sizeHint: {
         width: prepared.targetImage.width,

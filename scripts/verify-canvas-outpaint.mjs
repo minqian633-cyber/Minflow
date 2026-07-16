@@ -97,35 +97,62 @@ function alphaAt(raw, x, y) {
 const geometry = loadTsModule("src/components/workflow/expand/expand-geometry.ts");
 const imageDiagnostics = loadTsModule("src/lib/image-url-diagnostics.ts");
 const imageOutpaint = loadTsModule("src/lib/ai/image-outpaint.ts");
+const imageProfiles = loadTsModule("src/lib/api-settings-image-profiles.ts");
 
 const providerCalls = [];
+const providerCallKinds = [];
+async function createMockProviderResult(input, kind) {
+  providerCalls.push(input);
+  providerCallKinds.push(kind);
+  const [width, height] = String(input.size)
+    .split("x")
+    .map((value) => Number.parseInt(value, 10));
+  const count = Math.min(Math.max(Number(input.count) || 1, 1), 4);
+  const images = [];
+  for (let index = 0; index < count; index += 1) {
+    const buffer = await sharp({
+      create: {
+        width,
+        height,
+        channels: 4,
+        background: { r: 20, g: 80, b: 240, alpha: 1 },
+      },
+    })
+      .png()
+      .toBuffer();
+    images.push({ url: bufferToDataUrl(buffer) });
+  }
+  return { images, raw: { mocked: true, count, kind } };
+}
 const mockComfly = {
   async generateImageWithEdit(input) {
-    providerCalls.push(input);
-    const [width, height] = String(input.size)
-      .split("x")
-      .map((value) => Number.parseInt(value, 10));
-    const count = Math.min(Math.max(Number(input.count) || 1, 1), 4);
-    const images = [];
-    for (let index = 0; index < count; index += 1) {
-      const buffer = await sharp({
-        create: {
-          width,
-          height,
-          channels: 4,
-          background: { r: 20, g: 80, b: 240, alpha: 1 },
-        },
-      })
-        .png()
-        .toBuffer();
-      images.push({ url: bufferToDataUrl(buffer) });
-    }
-    return { images, raw: { mocked: true, count } };
+    return createMockProviderResult(input, "edit");
+  },
+  async generateImageWithChat(input) {
+    return createMockProviderResult(input, "reference");
   },
 };
 const providerModule = loadTsModule("src/lib/ai/image-outpaint-provider.ts", {
   "@/lib/comfly": mockComfly,
+  "@/lib/api-settings-image-profiles": imageProfiles,
 });
+
+const mockApiSettingsResolver = {
+  async resolveApiSettingsRuntimeConfig(input) {
+    const modelId = input.requestedModelId || "gpt-image-2";
+    return {
+      ok: true,
+      source: input.providerId ? "provider" : "env",
+      capability: "image",
+      providerId: input.providerId,
+      modelConfigId: input.modelConfigId,
+      protocol: modelId.toLowerCase().includes("banana") ? "grsai_nano_banana" : "openai",
+      modelId,
+      baseUrl: "https://example.test/v1",
+      apiKey: "test-only",
+    };
+  },
+};
 
 const storedOriginals = [];
 const mockAssetMediaStore = {
@@ -160,6 +187,7 @@ const route = loadTsModule("src/app/api/ai/outpaint/route.ts", {
     },
   },
   "@/lib/image-url-diagnostics": imageDiagnostics,
+  "@/lib/api-settings-resolver": mockApiSettingsResolver,
   "@/lib/asset-media-store": mockAssetMediaStore,
   "@/lib/ai/image-outpaint": imageOutpaint,
   "@/lib/ai/image-outpaint-provider": providerModule,
@@ -263,6 +291,7 @@ assert.equal(routeResponse.body.dryRun, false);
 assert.equal(routeResponse.body.outpaintStrategy, "single_global_outpaint");
 assert.equal(routeResponse.body.images.length, 3, "count=3 should return three images");
 assert.equal(providerCalls.length, 1, "provider should receive one global outpaint request");
+assert.equal(providerCallKinds[0], "edit", "GPT outpaint should use the native mask edit protocol");
 assert.equal(providerCalls[0].count, 3, "provider should receive the requested count");
 assert.equal(providerCalls[0].imageUrls.length, 1, "provider should receive one target canvas image");
 assert(providerCalls[0].maskDataUrl, "provider should receive one combined mask");
@@ -291,6 +320,26 @@ assert.notDeepEqual(seamPixel, [20, 80, 240, 255], "feather should not erase the
 assert(routeResponse.body.images[0].metadata.featherRadius > 0, "feather radius should be recorded");
 assert(routeResponse.body.images[0].metadata.featherRadius < 40, "feather radius should not cover the full source interior");
 
+const bananaCallIndex = providerCalls.length;
+const bananaRouteResponse = await route.POST(
+  makeRequest(
+    {
+      ...validRouteBody,
+      model: "nano banana pro",
+      providerId: "banana-provider",
+      count: 1,
+      dryRun: false,
+    },
+    { host: "127.0.0.1:3020" }
+  )
+);
+assert.equal(bananaRouteResponse.status, 200, "Banana outpaint should use its reference-image protocol");
+assert.equal(providerCallKinds[bananaCallIndex], "reference", "Banana outpaint should not use the GPT mask endpoint");
+assert.equal(providerCalls[bananaCallIndex].maskDataUrl, undefined, "Banana outpaint should not send an unsupported provider mask");
+assert.equal(providerCalls[bananaCallIndex].imageUrls.length, 1, "Banana outpaint should receive the prepared target canvas as a reference image");
+assert.equal(providerCalls[bananaCallIndex].runtimeConfig.providerId, "banana-provider", "outpaint should preserve provider routing");
+assert.equal(bananaRouteResponse.body.images[0].metadata.providerId, "banana-provider", "outpaint metadata should preserve provider id");
+
 const blobResponse = await route.POST(
   makeRequest({ ...validRouteBody, sourceImageUrl: "blob:http://127.0.0.1:3020/temporary", dryRun: false })
 );
@@ -306,20 +355,6 @@ const smallerTargetResponse = await route.POST(
 );
 assert.equal(smallerTargetResponse.status, 400, "outpaint route should reject target rects that do not contain the source");
 
-await assert.rejects(
-  () =>
-    providerModule.runOutpaintProvider({
-      imagePng: sourceImageBuffer,
-      maskPng: sourceImageBuffer,
-      prompt: "test",
-      model: "legacy-image-model",
-      count: 1,
-      sizeHint: { width: 100, height: 80 },
-    }),
-  /不支持稳定扩图/,
-  "provider should reject models without stable mask edit support"
-);
-
 const workflowCanvasSource = read("src/components/workflow/WorkflowCanvas.tsx");
 const nodeEventListenersSource = read("src/components/workflow/canvas-operations/use-workflow-node-event-listeners.ts");
 const outpaintRunnerSource = read("src/components/workflow/canvas-operations/use-image-outpaint-runner.ts");
@@ -332,6 +367,8 @@ assert(outpaintClientSource.includes('fetch("/api/ai/outpaint"'), "outpaint clie
 assert(outpaintClientSource.includes("requestAiImageForWorkflow"), "outpaint client should use the desktop AI image bridge");
 assert(outpaintClientSource.includes("pixelLockSourceImageUrl"), "desktop outpaint should pixel-lock the source area");
 assert(outpaintClientSource.includes("editSize"), "desktop outpaint should request the aligned target edit size");
+assert(read("src/components/workflow/expand/ImageExpandOverlay.tsx").includes("useApiSettingsModelOptions"), "outpaint model selector should use shared image model options");
+assert(read("src/components/workflow/expand/ImageExpandOverlay.tsx").includes("providerId: option.providerId"), "outpaint model selector should preserve provider routing");
 assert(outpaintExecutorSource.includes("sourceNaturalWidth"), "frontend executor request should include source natural width");
 assert(outpaintExecutorSource.includes("sourceNaturalHeight"), "frontend executor request should include source natural height");
 assert(outpaintExecutorSource.includes("targetCanvasRect: input.targetFrameRect"), "frontend executor should submit one target rect");

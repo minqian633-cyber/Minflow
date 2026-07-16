@@ -1,7 +1,8 @@
 "use client";
 
 import { ArrowUp, ChevronDown, LoaderCircle, Sparkles, SlidersHorizontal } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useApiSettingsModelOptions, type WorkflowApiModelOption } from "../api-settings/use-api-settings-model-options";
 import type { WorkflowImageParams } from "../workflow-types";
 
 export type RedrawProcessMode = "auto" | "manual";
@@ -18,7 +19,6 @@ type ImageRedrawPromptBarProps = {
   onSubmit: () => void;
 };
 
-const imageModels = ["gpt-image-2", "nano banana pro", "nano banana 2"];
 const resolutions: WorkflowImageParams["resolution"][] = ["1k", "2k", "4k"];
 const qualityOptions: Array<{ value: WorkflowImageParams["quality"]; label: string }> = [
   { value: "low", label: "低" },
@@ -36,6 +36,10 @@ export function normalizeRedrawImageMultiplier(multiplier: string) {
   return imageCountOptions.some((option) => option.value === multiplier) ? multiplier : "1x";
 }
 
+function getModelOptionKey(option: Pick<WorkflowApiModelOption, "model" | "providerId">) {
+  return `${option.providerId ?? "legacy"}:${option.model}`;
+}
+
 export default function ImageRedrawPromptBar({
   prompt,
   error,
@@ -47,11 +51,32 @@ export default function ImageRedrawPromptBar({
   onProcessModeChange,
   onSubmit,
 }: ImageRedrawPromptBarProps) {
+  const apiModelOptions = useApiSettingsModelOptions();
   const settingsRef = useRef<HTMLDivElement | null>(null);
   const countRef = useRef<HTMLDivElement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
-  const selectedImageModel = imageModels.includes(imageParams.model) ? imageParams.model : "gpt-image-2";
+  const selectedRawModel = imageParams.model.trim() || "gpt-image-2";
+  const selectedProviderId = imageParams.providerId?.trim() || undefined;
+  const modelOptions = useMemo(() => {
+    const hasSelected = apiModelOptions.imageModels.some(
+      (option) => option.model === selectedRawModel && (option.providerId ?? "") === (selectedProviderId ?? "")
+    );
+    if (hasSelected) return apiModelOptions.imageModels;
+    return [
+      {
+        model: selectedRawModel,
+        providerId: selectedProviderId,
+        label: selectedRawModel,
+        capability: "image" as const,
+      },
+      ...apiModelOptions.imageModels,
+    ];
+  }, [apiModelOptions.imageModels, selectedProviderId, selectedRawModel]);
+  const selectedModelOption =
+    modelOptions.find(
+      (option) => option.model === selectedRawModel && (option.providerId ?? "") === (selectedProviderId ?? "")
+    ) ?? modelOptions[0];
   const selectedImageCount = normalizeRedrawImageMultiplier(imageParams.multiplier);
   const qualityLabel = qualityOptions.find((option) => option.value === imageParams.quality)?.label ?? "高";
   const imageCountLabel = imageCountOptions.find((option) => option.value === selectedImageCount)?.label ?? "1张";
@@ -85,13 +110,16 @@ export default function ImageRedrawPromptBar({
         <label className="flex min-w-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-1.5 py-1.5 text-[13px] font-semibold hover:bg-white/7">
           <Sparkles className="h-3.5 w-3.5" />
           <select
-            value={selectedImageModel}
-            onChange={(event) => onUpdateParams({ model: event.target.value })}
+            value={getModelOptionKey(selectedModelOption)}
+            onChange={(event) => {
+              const option = modelOptions.find((candidate) => getModelOptionKey(candidate) === event.target.value);
+              if (option) onUpdateParams({ model: option.model, providerId: option.providerId });
+            }}
             className="max-w-[188px] truncate bg-transparent outline-none"
           >
-            {imageModels.map((model) => (
-              <option key={model} value={model} className="bg-[#202123] text-zinc-100">
-                {model}
+            {modelOptions.map((option) => (
+              <option key={getModelOptionKey(option)} value={getModelOptionKey(option)} className="bg-[#202123] text-zinc-100">
+                {option.providerName ? `${option.label} · ${option.providerName}` : option.label}
               </option>
             ))}
           </select>

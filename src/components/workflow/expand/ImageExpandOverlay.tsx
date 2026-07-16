@@ -2,6 +2,7 @@
 
 import { ArrowUp, ChevronDown, LoaderCircle, Maximize2, Sparkles, X } from "lucide-react";
 import { useCallback, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useApiSettingsModelOptions, type WorkflowApiModelOption } from "../api-settings/use-api-settings-model-options";
 import type { WorkflowImageParams } from "../workflow-types";
 import {
   computePresetExpandRect,
@@ -49,7 +50,6 @@ type DragState = {
   scaleY: number;
 };
 
-const imageModels = ["gpt-image-2"];
 const resolutions: WorkflowImageParams["resolution"][] = ["1k", "2k", "4k"];
 const countOptions = [1, 2, 3, 4] as const;
 const handleClassName =
@@ -65,6 +65,10 @@ function getSafeCount(multiplier: string) {
   return Math.min(Math.max(count, 1), 4);
 }
 
+function getModelOptionKey(option: Pick<WorkflowApiModelOption, "model" | "providerId">) {
+  return `${option.providerId ?? "legacy"}:${option.model}`;
+}
+
 export default function ImageExpandOverlay({
   frameSize,
   naturalSize,
@@ -73,6 +77,7 @@ export default function ImageExpandOverlay({
   onUpdateParams,
   onSubmit,
 }: ImageExpandOverlayProps) {
+  const apiModelOptions = useApiSettingsModelOptions();
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<DragState | null>(null);
   const sourceRect = useMemo(() => createSourceExpandRect(frameSize), [frameSize]);
@@ -84,6 +89,27 @@ export default function ImageExpandOverlay({
   const margins = useMemo(() => getExpandMargins(sourceRect, targetRect), [sourceRect, targetRect]);
   const canSubmit = hasExpandMargins(margins) && !isSubmitting;
   const count = getSafeCount(imageParams.multiplier);
+  const selectedRawModel = imageParams.model.trim() || "gpt-image-2";
+  const selectedProviderId = imageParams.providerId?.trim() || undefined;
+  const modelOptions = useMemo(() => {
+    const hasSelected = apiModelOptions.imageModels.some(
+      (option) => option.model === selectedRawModel && (option.providerId ?? "") === (selectedProviderId ?? "")
+    );
+    if (hasSelected) return apiModelOptions.imageModels;
+    return [
+      {
+        model: selectedRawModel,
+        providerId: selectedProviderId,
+        label: selectedRawModel,
+        capability: "image" as const,
+      },
+      ...apiModelOptions.imageModels,
+    ];
+  }, [apiModelOptions.imageModels, selectedProviderId, selectedRawModel]);
+  const selectedModelOption =
+    modelOptions.find(
+      (option) => option.model === selectedRawModel && (option.providerId ?? "") === (selectedProviderId ?? "")
+    ) ?? modelOptions[0];
   const sourceLeftInTarget = sourceRect.x - targetRect.x;
   const sourceTopInTarget = sourceRect.y - targetRect.y;
   const sourceRightInTarget = sourceLeftInTarget + sourceRect.width;
@@ -171,7 +197,7 @@ export default function ImageExpandOverlay({
         targetFrameRect: targetRect,
         marginsCanvas: margins,
         aspectRatioPreset: aspectPreset,
-        model: imageModels.includes(imageParams.model) ? imageParams.model : "gpt-image-2",
+        model: selectedModelOption.model,
         resolution: imageParams.resolution,
         count,
       });
@@ -252,14 +278,17 @@ export default function ImageExpandOverlay({
         <label className="flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1.5 hover:bg-white/7">
           <Sparkles className="h-3.5 w-3.5" />
           <select
-            value={imageModels.includes(imageParams.model) ? imageParams.model : "gpt-image-2"}
-            onChange={(event) => onUpdateParams({ model: event.target.value })}
+            value={getModelOptionKey(selectedModelOption)}
+            onChange={(event) => {
+              const option = modelOptions.find((candidate) => getModelOptionKey(candidate) === event.target.value);
+              if (option) onUpdateParams({ model: option.model, providerId: option.providerId });
+            }}
             className="max-w-[150px] bg-transparent outline-none"
             disabled={isSubmitting}
           >
-            {imageModels.map((model) => (
-              <option key={model} value={model} className="bg-[#202123] text-zinc-100">
-                {model}
+            {modelOptions.map((option) => (
+              <option key={getModelOptionKey(option)} value={getModelOptionKey(option)} className="bg-[#202123] text-zinc-100">
+                {option.providerName ? `${option.label} · ${option.providerName}` : option.label}
               </option>
             ))}
           </select>

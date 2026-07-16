@@ -1,11 +1,14 @@
 import sharp from "sharp";
-import { generateImageWithEdit } from "@/lib/comfly";
+import { generateImageWithChat, generateImageWithEdit, type ComflyRuntimeConfig } from "@/lib/comfly";
+import { isGptImageModelId, type ImageGenerationAspectRatio } from "@/lib/api-settings-image-profiles";
 
 export type OutpaintProviderInput = {
   imagePng: Buffer;
   maskPng: Buffer;
   prompt: string;
   model?: string;
+  modelConfigId?: string;
+  runtimeConfig?: ComflyRuntimeConfig;
   count: number;
   sizeHint: {
     width: number;
@@ -72,34 +75,57 @@ function normalizeProviderMimeType(mimeType: string): "image/png" | "image/webp"
   return "image/png";
 }
 
-function assertMaskSupported(model?: string) {
-  const modelName = model?.trim() || "gpt-image-2";
-  if (!modelName.toLowerCase().startsWith("gpt-image")) {
-    throw new OutpaintProviderError("当前模型不支持稳定扩图，请切换支持扩图的模型。", 400);
-  }
+const supportedAspectRatios: Array<{ value: ImageGenerationAspectRatio; ratio: number }> = [
+  { value: "1:1", ratio: 1 },
+  { value: "3:4", ratio: 3 / 4 },
+  { value: "4:3", ratio: 4 / 3 },
+  { value: "2:3", ratio: 2 / 3 },
+  { value: "3:2", ratio: 3 / 2 },
+  { value: "4:5", ratio: 4 / 5 },
+  { value: "5:4", ratio: 5 / 4 },
+  { value: "16:9", ratio: 16 / 9 },
+  { value: "9:16", ratio: 9 / 16 },
+  { value: "21:9", ratio: 21 / 9 },
+  { value: "9:21", ratio: 9 / 21 },
+];
+
+function getClosestAspectRatio(width: number, height: number): ImageGenerationAspectRatio {
+  const targetRatio = width / height;
+  return supportedAspectRatios.reduce((closest, candidate) =>
+    Math.abs(Math.log(targetRatio / candidate.ratio)) < Math.abs(Math.log(targetRatio / closest.ratio)) ? candidate : closest
+  ).value;
 }
 
 export async function runOutpaintProvider(input: OutpaintProviderInput): Promise<OutpaintProviderResult> {
-  assertMaskSupported(input.model);
-
   const imageDataUrl = bufferToDataUrl(input.imagePng);
   const maskDataUrl = bufferToDataUrl(input.maskPng);
   const size = `${input.sizeHint.width}x${input.sizeHint.height}`;
+  const model = input.runtimeConfig?.modelId || input.model || "gpt-image-2";
+  const useMaskEdit =
+    isGptImageModelId(model) && input.runtimeConfig?.protocol !== "grsai_nano_banana" && input.runtimeConfig?.protocol !== "gemini";
+  const aspectRatio = getClosestAspectRatio(input.sizeHint.width, input.sizeHint.height);
+  const imageSize = input.sizeHint.resolution?.toUpperCase();
   const requestedCount = Math.min(Math.max(Math.floor(input.count || 1), 1), 4);
   const images: OutpaintProviderResult["images"] = [];
   const rawResults: unknown[] = [];
 
   for (let attempt = 0; images.length < requestedCount && attempt < requestedCount; attempt += 1) {
     const remainingCount = requestedCount - images.length;
-    const result = await generateImageWithEdit({
+    const generationInput = {
       prompt: input.prompt,
       size,
-      quality: "high",
+      aspectRatio,
+      imageSize,
+      quality: useMaskEdit ? ("high" as const) : undefined,
       count: remainingCount,
-      model: input.model || "gpt-image-2",
+      model,
+      modelConfigId: input.modelConfigId,
+      runtimeConfig: input.runtimeConfig,
       imageUrls: [imageDataUrl],
-      maskDataUrl,
-    });
+    };
+    const result = useMaskEdit
+      ? await generateImageWithEdit({ ...generationInput, maskDataUrl })
+      : await generateImageWithChat(generationInput);
     rawResults.push(result.raw);
 
     for (const image of result.images) {
