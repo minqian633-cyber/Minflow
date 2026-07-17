@@ -76,7 +76,7 @@ for (const token of [
 const overlaySource = sources.get(
   "src/components/workflow/multi-angle/MultiAngleEditorOverlay.tsx"
 );
-for (const token of ["MultiAngleEditor", 'event.key !== "Escape"', "aria-modal", "onPointerDown={onClose}"]) {
+for (const token of ["MultiAngleEditor", 'event.key !== "Escape"', "aria-modal", "onPointerDown={closeEditor}"]) {
   assert.equal(overlaySource.includes(token), true, `overlay should include ${token}`);
 }
 

@@ -49,6 +49,7 @@ import { useImageRedrawRunner } from "./canvas-operations/use-image-redraw-runne
 import { useImageEditModeActions } from "./canvas-operations/use-image-edit-mode-actions";
 import { useImageCropRunner } from "./canvas-operations/use-image-crop-runner";
 import { useImageOutpaintRunner } from "./canvas-operations/use-image-outpaint-runner";
+import { useImageMultiAngleRunner } from "./canvas-operations/use-image-multi-angle-runner";
 import { useImageGenerationRunner } from "./canvas-operations/use-image-generation-runner";
 import { useAddNodeActions } from "./canvas-operations/use-add-node-actions";
 import { useNodeParamActions } from "./canvas-operations/use-node-param-actions";
@@ -954,6 +955,24 @@ function WorkflowCanvasInner({
     resultNodeGap: REDRAW_RESULT_NODE_GAP,
     normalizeWorkflowRunErrorMessage,
   });
+  const { runImageMultiAngle, cancelImageMultiAngle } = useImageMultiAngleRunner({
+    activeCanvasId,
+    activeModal,
+    createCanvasSnapshotRef,
+    getCurrentCanvasSnapshot,
+    applyCanvasStateChange,
+    clearHistoryListCache,
+    refreshHistory,
+    showNotice,
+    stabilizeWorkflowImageNodeSource,
+    trackAssetObjectUrl,
+    readImageDimensions,
+    getImageModelId,
+    getImageModelConfigId,
+    resolveModelImageUrl,
+    resultNodeGap: CODEX_RESULT_NODE_GAP,
+    normalizeWorkflowRunErrorMessage,
+  });
   const { runImageGeneration } = useImageGenerationRunner({
     activeCanvasId,
     activeModal,
@@ -1431,7 +1450,13 @@ function WorkflowCanvasInner({
         node: multiAngleEditorNode,
         value: multiAngleEditorValue,
         onChange: setMultiAngleEditorValue,
-        onClose: () => setActiveMultiAngleNodeId(null),
+        onGenerate: (value: typeof multiAngleEditorValue) =>
+          runImageMultiAngle({ nodeId: multiAngleEditorNode.id, editorValue: value }),
+        onCancel: cancelImageMultiAngle,
+        onClose: () => {
+          cancelImageMultiAngle();
+          setActiveMultiAngleNodeId(null);
+        },
       }
     : null;
   const canvasInteractionActive = viewportInteractionActive || nodeDragActive || selectionDragActive;
