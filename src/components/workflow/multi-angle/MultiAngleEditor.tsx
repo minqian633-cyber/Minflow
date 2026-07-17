@@ -1,7 +1,8 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { Camera, RotateCcw, SlidersHorizontal, X } from "lucide-react";
+import { useMemo, type ReactNode } from "react";
+import { Camera, Images, RotateCcw, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { useApiSettingsModelOptions, type WorkflowApiModelOption } from "../api-settings/use-api-settings-model-options";
 import {
   DEFAULT_MULTI_ANGLE_CAMERA_STATE,
   MULTI_ANGLE_CAMERA_LIMITS,
@@ -10,7 +11,13 @@ import {
 import { findMatchingMultiAnglePresetId, getMultiAnglePresetCamera, MULTI_ANGLE_PRESETS } from "./multi-angle-presets";
 import { buildMultiAngleAutoPrompt } from "./multi-angle-prompt";
 import type { MultiAngleEditorValue } from "./multi-angle-editor-state";
-import type { MultiAngleCameraState, MultiAnglePresetId } from "./multi-angle-types";
+import {
+  MULTI_ANGLE_GENERATION_COUNTS,
+  type MultiAngleCameraState,
+  type MultiAngleGenerationCount,
+  type MultiAngleOutputSizeDecision,
+  type MultiAnglePresetId,
+} from "./multi-angle-types";
 import { MultiAngleViewport } from "./MultiAngleViewport";
 
 export type { MultiAngleEditorValue } from "./multi-angle-editor-state";
@@ -23,6 +30,7 @@ export type MultiAngleEditorProps = {
   imageUrl: string;
   onChange: (value: MultiAngleEditorValue) => void;
   onClose?: () => void;
+  outputSize?: MultiAngleOutputSizeDecision;
   value: MultiAngleEditorValue;
 };
 
@@ -41,6 +49,10 @@ const CAMERA_CONTROLS: ReadonlyArray<CameraControlDefinition> = [
   { key: "roll", label: "画面滚转", step: 1, unit: "°" },
 ];
 
+function getModelOptionKey(option: Pick<WorkflowApiModelOption, "model" | "providerId">) {
+  return `${option.providerId ?? "legacy"}:${option.model}`;
+}
+
 function getCameraControlValueLabel(
   definition: CameraControlDefinition,
   value: number
@@ -57,10 +69,38 @@ export function MultiAngleEditor({
   imageUrl,
   onChange,
   onClose,
+  outputSize,
   value,
 }: MultiAngleEditorProps) {
+  const apiModelOptions = useApiSettingsModelOptions();
   const camera = normalizeMultiAngleCameraState(value.camera);
   const autoPrompt = buildMultiAngleAutoPrompt({ camera, presetId: value.presetId });
+  const selectedRawModel = value.model.trim() || "gpt-image-2";
+  const selectedProviderId = value.providerId?.trim() || undefined;
+  const modelOptions = useMemo(() => {
+    const hasSelected = apiModelOptions.imageModels.some(
+      (option) =>
+        option.model === selectedRawModel &&
+        (option.providerId ?? "") === (selectedProviderId ?? "")
+    );
+    if (hasSelected) return apiModelOptions.imageModels;
+
+    return [
+      {
+        model: selectedRawModel,
+        providerId: selectedProviderId,
+        label: selectedRawModel,
+        capability: "image" as const,
+      },
+      ...apiModelOptions.imageModels,
+    ];
+  }, [apiModelOptions.imageModels, selectedProviderId, selectedRawModel]);
+  const selectedModelOption =
+    modelOptions.find(
+      (option) =>
+        option.model === selectedRawModel &&
+        (option.providerId ?? "") === (selectedProviderId ?? "")
+    ) ?? modelOptions[0];
 
   const updateCamera = (nextCamera: MultiAngleCameraState) => {
     const normalizedCamera = normalizeMultiAngleCameraState(nextCamera);
@@ -91,6 +131,21 @@ export function MultiAngleEditor({
       camera: { ...DEFAULT_MULTI_ANGLE_CAMERA_STATE },
       presetId: "custom",
     });
+  };
+
+  const updateModel = (optionKey: string) => {
+    const option = modelOptions.find((candidate) => getModelOptionKey(candidate) === optionKey);
+    if (!option) return;
+    onChange({
+      ...value,
+      camera,
+      model: option.model,
+      providerId: option.providerId,
+    });
+  };
+
+  const updateCount = (count: MultiAngleGenerationCount) => {
+    onChange({ ...value, camera, count });
   };
 
   return (
@@ -233,7 +288,7 @@ export function MultiAngleEditor({
         </div>
       </div>
 
-      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-white/10 px-5 py-4">
+      <footer className="flex shrink-0 flex-wrap items-center gap-3 border-t border-white/10 px-5 py-4">
         <button
           className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-medium text-zinc-400 transition hover:bg-white/7 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
           disabled={disabled}
@@ -243,7 +298,63 @@ export function MultiAngleEditor({
           <RotateCcw className="h-3.5 w-3.5" />
           重置相机
         </button>
-        {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <div
+            aria-label="输出规格"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/9 bg-white/[0.035] px-3 text-xs text-zinc-400"
+            title="自动保持原图比例并匹配输出规格"
+          >
+            <Images className="h-3.5 w-3.5 text-zinc-500" />
+            原图 {outputSize ? `${outputSize.aspectRatio} · ${outputSize.resolution.toUpperCase()}` : "· 自动"}
+          </div>
+
+          <label className="inline-flex h-9 min-w-0 items-center gap-1.5 rounded-lg border border-white/9 bg-white/[0.035] px-2.5 text-xs text-zinc-300">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+            <span className="sr-only">生成模型</span>
+            <select
+              aria-label="生成模型"
+              className="max-w-48 bg-transparent outline-none disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={disabled}
+              onChange={(event) => updateModel(event.target.value)}
+              value={getModelOptionKey(selectedModelOption)}
+            >
+              {modelOptions.map((option) => (
+                <option
+                  className="bg-[#202123] text-zinc-100"
+                  key={getModelOptionKey(option)}
+                  value={getModelOptionKey(option)}
+                >
+                  {option.providerName ? `${option.label} · ${option.providerName}` : option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div
+            aria-label="生成数量"
+            className="inline-flex h-9 items-center rounded-lg border border-white/9 bg-white/[0.035] p-1"
+            role="group"
+          >
+            {MULTI_ANGLE_GENERATION_COUNTS.map((count) => (
+              <button
+                aria-pressed={value.count === count}
+                className={[
+                  "h-7 min-w-9 rounded-md px-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50",
+                  value.count === count
+                    ? "bg-white/14 text-white"
+                    : "text-zinc-500 hover:bg-white/8 hover:text-zinc-200",
+                ].join(" ")}
+                disabled={disabled}
+                key={count}
+                onClick={() => updateCount(count)}
+                type="button"
+              >
+                {count}张
+              </button>
+            ))}
+          </div>
+          {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+        </div>
       </footer>
     </section>
   );

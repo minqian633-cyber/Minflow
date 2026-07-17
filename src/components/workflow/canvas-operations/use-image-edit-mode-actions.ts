@@ -72,7 +72,15 @@ export function useImageEditModeActions({
       setActiveExpandNodeId(activeEditNodeIds.activeExpandNodeId);
       setActiveCropNodeId(activeEditNodeIds.activeCropNodeId);
       setActiveMultiAngleNodeId(activeEditNodeIds.activeMultiAngleNodeId);
-      if (mode === "multi-angle") setMultiAngleEditorValue(createDefaultMultiAngleEditorValue());
+      if (mode === "multi-angle") {
+        setMultiAngleEditorValue(
+          createDefaultMultiAngleEditorValue({
+            model: imageParams.model,
+            providerId: imageParams.providerId,
+            count: imageParams.multiplier,
+          })
+        );
+      }
       clearImageContextMenu();
       setActiveModal(null);
     },

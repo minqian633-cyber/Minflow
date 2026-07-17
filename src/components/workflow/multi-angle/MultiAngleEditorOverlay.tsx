@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import type { WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 import { MultiAngleEditor } from "./MultiAngleEditor";
 import type { MultiAngleEditorValue } from "./multi-angle-editor-state";
+import { resolveMultiAngleOutputSize } from "./multi-angle-output-size";
 
 export type MultiAngleEditorOverlayProps = {
   node: WorkflowCanvasNode;
@@ -19,6 +20,12 @@ export function MultiAngleEditorOverlay({
   value,
 }: MultiAngleEditorOverlayProps) {
   const imageParams = node.data.params as WorkflowImageParams;
+  const outputSize = resolveMultiAngleOutputSize({
+    sourceWidth: imageParams.sourceImageWidth,
+    sourceHeight: imageParams.sourceImageHeight,
+    fallbackAspectRatio: imageParams.aspectRatio,
+    fallbackResolution: imageParams.resolution,
+  });
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -47,6 +54,7 @@ export function MultiAngleEditorOverlay({
           imageUrl={imageParams.sourceImageUrl}
           onChange={onChange}
           onClose={onClose}
+          outputSize={outputSize}
           value={value}
         />
       </div>
