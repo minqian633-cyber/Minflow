@@ -51,6 +51,7 @@
     "verify:api-image-profiles": "node scripts/verify-api-image-profiles.mjs",
     "verify:node-snapping": "node scripts/verify-node-snapping.mjs",
     "verify:multi-angle-foundation": "node scripts/verify-multi-angle-foundation.mjs",
+    "verify:multi-angle-editor-shell": "node scripts/verify-multi-angle-editor-shell.mjs",
     "verify:model3d-foundation": "node scripts/verify-model3d-foundation.mjs",
     "verify:model3d-node-shell": "node scripts/verify-model3d-node-shell.mjs",
     "verify:tauri-project-storage": "node scripts/verify-tauri-project-storage-adapter.mjs",
