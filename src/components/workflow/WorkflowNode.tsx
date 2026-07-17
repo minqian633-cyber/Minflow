@@ -244,7 +244,7 @@ function ImageToolbar({
   onDownload: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   onPreview: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
-  const { startRedraw, startExpand, startCrop } = useWorkflowRedrawContext();
+  const { startRedraw, startExpand, startCrop, startMultiAngle } = useWorkflowRedrawContext();
   const viewport = useViewport();
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const [selectedRedrawOption, setSelectedRedrawOption] = useState(redrawMenuOptions[0].label);
@@ -270,6 +270,7 @@ function ImageToolbar({
     >
       {imageToolbarActions.map((action) => {
         const isRedrawAction = action.key === "redraw";
+        const isMultiAngleAction = action.key === "multi-angle";
         const selectedRedrawMenuOption = redrawMenuOptions.find((option) => option.label === selectedRedrawOption) ?? redrawMenuOptions[0];
         const Icon = isRedrawAction ? selectedRedrawMenuOption.icon : action.icon;
         const label = isRedrawAction ? selectedRedrawMenuOption.label : action.label;
@@ -288,6 +289,13 @@ function ImageToolbar({
             <button
               type="button"
               onClick={(event) => {
+                if (isMultiAngleAction) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  startMultiAngle(nodeId);
+                  setOpenMenuKey(null);
+                  return;
+                }
                 if (!isRedrawAction) return;
                 event.preventDefault();
                 event.stopPropagation();

@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "react";
 
-export type WorkflowImageEditMode = "redraw" | "expand" | "crop";
+export type WorkflowImageEditMode = "redraw" | "expand" | "crop" | "multi-angle";
 
 type WorkflowRedrawContextValue = {
   activeNodeId: string | null;
@@ -10,6 +10,7 @@ type WorkflowRedrawContextValue = {
   startRedraw: (nodeId: string) => void;
   startExpand: (nodeId: string) => void;
   startCrop: (nodeId: string) => void;
+  startMultiAngle: (nodeId: string) => void;
 };
 
 const WorkflowRedrawContext = createContext<WorkflowRedrawContextValue>({
@@ -18,6 +19,7 @@ const WorkflowRedrawContext = createContext<WorkflowRedrawContextValue>({
   startRedraw: () => undefined,
   startExpand: () => undefined,
   startCrop: () => undefined,
+  startMultiAngle: () => undefined,
 });
 
 export const WorkflowRedrawProvider = WorkflowRedrawContext.Provider;

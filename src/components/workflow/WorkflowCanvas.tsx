@@ -394,9 +394,13 @@ function WorkflowCanvasInner({
     activeRedrawNodeId,
     activeExpandNodeId,
     activeCropNodeId,
+    activeMultiAngleNodeId,
     setActiveRedrawNodeId,
     setActiveExpandNodeId,
     setActiveCropNodeId,
+    setActiveMultiAngleNodeId,
+    multiAngleEditorValue,
+    setMultiAngleEditorValue,
     activeImageEditModeState,
     redrawContextValue,
   } = useImageEditModeActions({
@@ -1419,6 +1423,17 @@ function WorkflowCanvasInner({
 
   const assistantPanelProps = assistantOpen ? openAssistantPanelProps : closedAssistantPanelProps;
   const overlaySelectedNode = nodeDragActive ? null : selectedNode;
+  const multiAngleEditorNode = activeMultiAngleNodeId
+    ? nodes.find((node) => node.id === activeMultiAngleNodeId) ?? null
+    : null;
+  const multiAngleEditorProps = multiAngleEditorNode
+    ? {
+        node: multiAngleEditorNode,
+        value: multiAngleEditorValue,
+        onChange: setMultiAngleEditorValue,
+        onClose: () => setActiveMultiAngleNodeId(null),
+      }
+    : null;
   const canvasInteractionActive = viewportInteractionActive || nodeDragActive || selectionDragActive;
 
   return (
@@ -1520,6 +1535,7 @@ function WorkflowCanvasInner({
         activeRedrawNodeId={activeRedrawNodeId}
         activeExpandNodeId={activeExpandNodeId}
         activeCropNodeId={activeCropNodeId}
+        multiAngleEditorProps={multiAngleEditorProps}
         promptPanelProps={promptPanelProps}
         notice={notice}
         nodeImagePreview={nodeImagePreview}

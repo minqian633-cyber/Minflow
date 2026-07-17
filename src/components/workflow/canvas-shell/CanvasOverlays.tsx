@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, type ChangeEventHandler, type ComponentProps, type RefObject } from "react";
+import { lazy, memo, Suspense, type ChangeEventHandler, type ComponentProps, type RefObject } from "react";
 import AssistantPanel from "../AssistantPanel";
 import AddNodeMenu, { type AddNodeMenuAction } from "../AddNodeMenu";
 import LeftDock from "../LeftDock";
@@ -9,6 +9,7 @@ import { AddCanvasAssetsDialog } from "../canvas-panels/AddCanvasAssetsDialog";
 import { CreateWorkflowDialog } from "../canvas-panels/CreateWorkflowDialog";
 import type { ImageContextMenuState } from "../canvas-interactions/use-image-context-menu-actions";
 import type { NodeImagePreviewState } from "../canvas-operations/use-node-image-actions";
+import type { MultiAngleEditorOverlayProps } from "../multi-angle/MultiAngleEditorOverlay";
 import WorkflowModals, { WorkflowImageLightbox } from "../WorkflowModals";
 import type { WorkflowCanvasNode } from "../workflow-types";
 import type { WorkflowNavigation } from "../workflow-navigation";
@@ -24,6 +25,11 @@ type ReferenceMenuState = {
   position: CanvasPoint;
   sourceNodeId: string;
 } | null;
+
+const LazyMultiAngleEditorOverlay = lazy(async () => {
+  const editorModule = await import("../multi-angle/MultiAngleEditorOverlay");
+  return { default: editorModule.MultiAngleEditorOverlay };
+});
 
 type CanvasOverlaysProps = {
   imageContextMenu: ImageContextMenuState | null;
@@ -54,6 +60,7 @@ type CanvasOverlaysProps = {
   activeRedrawNodeId: string | null;
   activeExpandNodeId: string | null;
   activeCropNodeId: string | null;
+  multiAngleEditorProps: MultiAngleEditorOverlayProps | null;
   promptPanelProps: Omit<ComponentProps<typeof PromptPanelAnchor>, "selectedNode">;
   notice: string | null;
   nodeImagePreview: NodeImagePreviewState | null;
@@ -94,6 +101,7 @@ function CanvasOverlaysComponent({
   activeRedrawNodeId,
   activeExpandNodeId,
   activeCropNodeId,
+  multiAngleEditorProps,
   promptPanelProps,
   notice,
   nodeImagePreview,
@@ -112,7 +120,8 @@ function CanvasOverlaysComponent({
     (selectedNode.data.kind === "text" || selectedNode.data.kind === "image") &&
     selectedNode.id !== activeRedrawNodeId &&
     selectedNode.id !== activeExpandNodeId &&
-    selectedNode.id !== activeCropNodeId
+    selectedNode.id !== activeCropNodeId &&
+    selectedNode.id !== multiAngleEditorProps?.node.id
   );
 
   return (
@@ -163,6 +172,17 @@ function CanvasOverlaysComponent({
         />
       ) : null}
       {shouldShowPromptPanel && selectedNode ? <PromptPanelAnchor selectedNode={selectedNode} {...promptPanelProps} /> : null}
+      {multiAngleEditorProps ? (
+        <Suspense
+          fallback={
+            <div className="absolute inset-0 z-[1850] flex items-center justify-center bg-black/68 p-6 text-sm text-zinc-400 backdrop-blur-sm">
+              正在加载 3D 多角度编辑器…
+            </div>
+          }
+        >
+          <LazyMultiAngleEditorOverlay {...multiAngleEditorProps} />
+        </Suspense>
+      ) : null}
       {notice ? (
         <div className="absolute left-1/2 top-20 z-50 -translate-x-1/2 rounded-full border border-white/10 bg-[#202123]/95 px-5 py-2 text-sm text-zinc-100 shadow-[0_18px_50px_rgba(0,0,0,0.45)] backdrop-blur">
           {notice}
@@ -232,6 +252,7 @@ function areCanvasOverlaysPropsEqual(previous: CanvasOverlaysProps, next: Canvas
     previous.activeRedrawNodeId === next.activeRedrawNodeId &&
     previous.activeExpandNodeId === next.activeExpandNodeId &&
     previous.activeCropNodeId === next.activeCropNodeId &&
+    previous.multiAngleEditorProps === next.multiAngleEditorProps &&
     previous.promptPanelProps === next.promptPanelProps &&
     previous.notice === next.notice &&
     previous.nodeImagePreview === next.nodeImagePreview &&

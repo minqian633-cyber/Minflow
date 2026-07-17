@@ -6,6 +6,10 @@ import {
   shouldClearActiveImageEditNode,
   type ImageEditMode,
 } from "../image-edit-mode";
+import {
+  createDefaultMultiAngleEditorValue,
+  type MultiAngleEditorValue,
+} from "../multi-angle/multi-angle-editor-state";
 import type { WorkflowCanvasNode, WorkflowImageParams, WorkflowModal } from "../workflow-types";
 
 type UseImageEditModeActionsOptions = {
@@ -24,6 +28,7 @@ type UseImageEditModeActionsOptions = {
 function getMissingSourceNotice(mode: ImageEditMode) {
   if (mode === "redraw") return "这个图片节点还没有可重绘的图片。";
   if (mode === "expand") return "这个图片节点还没有可扩图的图片。";
+  if (mode === "multi-angle") return "这个图片节点还没有可进行多角度处理的图片。";
   return "这个图片节点还没有可裁剪的图片。";
 }
 
@@ -42,6 +47,10 @@ export function useImageEditModeActions({
   const [activeRedrawNodeId, setActiveRedrawNodeId] = useState<string | null>(null);
   const [activeExpandNodeId, setActiveExpandNodeId] = useState<string | null>(null);
   const [activeCropNodeId, setActiveCropNodeId] = useState<string | null>(null);
+  const [activeMultiAngleNodeId, setActiveMultiAngleNodeId] = useState<string | null>(null);
+  const [multiAngleEditorValue, setMultiAngleEditorValue] = useState<MultiAngleEditorValue>(
+    createDefaultMultiAngleEditorValue
+  );
 
   const startImageEditMode = useCallback(
     (mode: ImageEditMode, nodeId: string) => {
@@ -62,6 +71,8 @@ export function useImageEditModeActions({
       setActiveRedrawNodeId(activeEditNodeIds.activeRedrawNodeId);
       setActiveExpandNodeId(activeEditNodeIds.activeExpandNodeId);
       setActiveCropNodeId(activeEditNodeIds.activeCropNodeId);
+      setActiveMultiAngleNodeId(activeEditNodeIds.activeMultiAngleNodeId);
+      if (mode === "multi-angle") setMultiAngleEditorValue(createDefaultMultiAngleEditorValue());
       clearImageContextMenu();
       setActiveModal(null);
     },
@@ -80,10 +91,20 @@ export function useImageEditModeActions({
   const startImageRedraw = useCallback((nodeId: string) => startImageEditMode("redraw", nodeId), [startImageEditMode]);
   const startImageExpand = useCallback((nodeId: string) => startImageEditMode("expand", nodeId), [startImageEditMode]);
   const startImageCrop = useCallback((nodeId: string) => startImageEditMode("crop", nodeId), [startImageEditMode]);
+  const startImageMultiAngle = useCallback(
+    (nodeId: string) => startImageEditMode("multi-angle", nodeId),
+    [startImageEditMode]
+  );
 
   const activeImageEditModeState = useMemo(
-    () => getActiveImageEditModeStateFromIds(activeRedrawNodeId, activeExpandNodeId, activeCropNodeId),
-    [activeCropNodeId, activeExpandNodeId, activeRedrawNodeId]
+    () =>
+      getActiveImageEditModeStateFromIds(
+        activeRedrawNodeId,
+        activeExpandNodeId,
+        activeCropNodeId,
+        activeMultiAngleNodeId
+      ),
+    [activeCropNodeId, activeExpandNodeId, activeMultiAngleNodeId, activeRedrawNodeId]
   );
 
   const redrawContextValue = useMemo(
@@ -92,8 +113,9 @@ export function useImageEditModeActions({
       startRedraw: startImageRedraw,
       startExpand: startImageExpand,
       startCrop: startImageCrop,
+      startMultiAngle: startImageMultiAngle,
     }),
-    [activeImageEditModeState, startImageCrop, startImageExpand, startImageRedraw]
+    [activeImageEditModeState, startImageCrop, startImageExpand, startImageMultiAngle, startImageRedraw]
   );
 
   useEffect(() => {
@@ -144,13 +166,33 @@ export function useImageEditModeActions({
     return () => window.clearTimeout(timer);
   }, [activeCropNodeId, nodes, selectedEdgeIds.length, selectedNodeIds]);
 
+  useEffect(() => {
+    if (!activeMultiAngleNodeId) return;
+    const shouldClear = shouldClearActiveImageEditNode({
+      activeNodeId: activeMultiAngleNodeId,
+      activeNode: nodes.find((node) => node.id === activeMultiAngleNodeId),
+      selectedNodeIds,
+      selectedEdgeCount: selectedEdgeIds.length,
+    });
+    if (!shouldClear) return;
+
+    const timer = window.setTimeout(() => {
+      setActiveMultiAngleNodeId((current) => (current === activeMultiAngleNodeId ? null : current));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeMultiAngleNodeId, nodes, selectedEdgeIds.length, selectedNodeIds]);
+
   return {
     activeRedrawNodeId,
     activeExpandNodeId,
     activeCropNodeId,
+    activeMultiAngleNodeId,
     setActiveRedrawNodeId,
     setActiveExpandNodeId,
     setActiveCropNodeId,
+    setActiveMultiAngleNodeId,
+    multiAngleEditorValue,
+    setMultiAngleEditorValue,
     activeImageEditModeState,
     redrawContextValue,
   };

@@ -9,17 +9,11 @@ import {
 } from "./multi-angle-camera";
 import { findMatchingMultiAnglePresetId, getMultiAnglePresetCamera, MULTI_ANGLE_PRESETS } from "./multi-angle-presets";
 import { buildMultiAngleAutoPrompt } from "./multi-angle-prompt";
-import type {
-  MultiAngleCameraState,
-  MultiAnglePresetId,
-} from "./multi-angle-types";
+import type { MultiAngleEditorValue } from "./multi-angle-editor-state";
+import type { MultiAngleCameraState, MultiAnglePresetId } from "./multi-angle-types";
 import { MultiAngleViewport } from "./MultiAngleViewport";
 
-export type MultiAngleEditorValue = {
-  camera: MultiAngleCameraState;
-  presetId: MultiAnglePresetId;
-  userPrompt: string;
-};
+export type { MultiAngleEditorValue } from "./multi-angle-editor-state";
 
 export type MultiAngleEditorProps = {
   actions?: ReactNode;

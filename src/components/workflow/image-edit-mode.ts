@@ -1,11 +1,12 @@
 import type { WorkflowCanvasNode } from "./workflow-types";
 
-export type ImageEditMode = "redraw" | "expand" | "crop";
+export type ImageEditMode = "redraw" | "expand" | "crop" | "multi-angle";
 
 export type ActiveImageEditNodeIds = {
   activeRedrawNodeId: string | null;
   activeExpandNodeId: string | null;
   activeCropNodeId: string | null;
+  activeMultiAngleNodeId: string | null;
 };
 
 export type ActiveImageEditModeState = {
@@ -23,12 +24,14 @@ export function getImageEditContextState(activeState: ActiveImageEditModeState):
 export function getActiveImageEditModeStateFromIds(
   activeRedrawNodeId: string | null,
   activeExpandNodeId: string | null,
-  activeCropNodeId: string | null
+  activeCropNodeId: string | null,
+  activeMultiAngleNodeId: string | null
 ): ActiveImageEditModeState {
   return getActiveImageEditModeState({
     activeRedrawNodeId,
     activeExpandNodeId,
     activeCropNodeId,
+    activeMultiAngleNodeId,
   });
 }
 
@@ -45,6 +48,10 @@ export function getActiveImageEditModeState(input: ActiveImageEditNodeIds): Acti
     return { activeNodeId: input.activeCropNodeId, activeMode: "crop" };
   }
 
+  if (input.activeMultiAngleNodeId) {
+    return { activeNodeId: input.activeMultiAngleNodeId, activeMode: "multi-angle" };
+  }
+
   return { activeNodeId: null, activeMode: null };
 }
 
@@ -53,6 +60,7 @@ export function getActiveImageEditNodeIds(mode: ImageEditMode, nodeId: string): 
     activeRedrawNodeId: mode === "redraw" ? nodeId : null,
     activeExpandNodeId: mode === "expand" ? nodeId : null,
     activeCropNodeId: mode === "crop" ? nodeId : null,
+    activeMultiAngleNodeId: mode === "multi-angle" ? nodeId : null,
   };
 }
 
@@ -78,6 +86,10 @@ export function isActiveExpandMode(state: ActiveImageEditModeState, nodeId?: str
 
 export function isActiveCropMode(state: ActiveImageEditModeState, nodeId?: string | null) {
   return isActiveImageEditMode(state, "crop", nodeId);
+}
+
+export function isActiveMultiAngleMode(state: ActiveImageEditModeState, nodeId?: string | null) {
+  return isActiveImageEditMode(state, "multi-angle", nodeId);
 }
 
 export function shouldClearActiveImageEditNode(input: {
