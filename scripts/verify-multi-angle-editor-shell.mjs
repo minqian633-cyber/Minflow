@@ -6,6 +6,7 @@ import ts from "typescript";
 
 const repoRoot = process.cwd();
 const sourceDir = path.join(repoRoot, "src", "components", "workflow", "multi-angle");
+const globalCss = await readFile(path.join(repoRoot, "src", "app", "globals.css"), "utf8");
 const sourceFiles = [
   "MultiAngleEditor.tsx",
   "MultiAngleViewport.tsx",
@@ -41,9 +42,20 @@ for (const token of [
   "MultiAngleViewport",
   "自动视角提示词",
   "补充提示词",
+  'data-testid="multi-angle-user-prompt"',
+  'event.key !== "Escape"',
+  "mf-multi-angle-panel",
   "actions?: ReactNode",
 ]) {
   assert.equal(editorSource.includes(token), true, `editor should include ${token}`);
+}
+
+for (const token of [
+  '.mf-theme-root[data-theme="light"] .mf-multi-angle-editor',
+  ".mf-multi-angle-user-prompt:focus",
+  ".mf-multi-angle-preset[aria-pressed=\"true\"]",
+]) {
+  assert.equal(globalCss.includes(token), true, `multi-angle theme CSS should include ${token}`);
 }
 
 for (const token of [
@@ -52,6 +64,7 @@ for (const token of [
   "onWheel",
   "onKeyDown",
   "data-multi-angle-scene-status",
+  "mf-multi-angle-viewport-chip",
 ]) {
   assert.equal(viewportSource.includes(token), true, `viewport should include ${token}`);
 }

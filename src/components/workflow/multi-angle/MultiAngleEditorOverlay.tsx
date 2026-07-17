@@ -69,7 +69,7 @@ export function MultiAngleEditorOverlay({
     <div
       aria-label="多角度编辑器弹层"
       aria-modal="true"
-      className="nodrag nopan nowheel nokey absolute inset-0 z-[1850] flex items-center justify-center bg-black/68 p-6 backdrop-blur-sm"
+      className="mf-multi-angle-overlay nodrag nopan nowheel nokey absolute inset-0 z-[1850] flex items-center justify-center bg-black/68 p-6 backdrop-blur-sm"
       data-testid="multi-angle-editor-overlay"
       onPointerDown={closeEditor}
       role="dialog"
@@ -79,13 +79,13 @@ export function MultiAngleEditorOverlay({
           actions={
             <>
               {error ? (
-                <span className="max-w-56 text-right text-xs text-red-300" role="alert">
+                <span className="mf-multi-angle-error max-w-56 text-right text-xs text-red-300" role="alert">
                   {error}
                 </span>
               ) : null}
               <button
                 aria-label={isSubmitting ? "正在生成多角度图片" : "生成多角度图片"}
-                className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/35 bg-white px-3 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-100 disabled:cursor-wait disabled:opacity-70"
+                className="mf-multi-angle-generate-button inline-flex h-9 items-center gap-2 rounded-lg border border-white/35 bg-white px-3 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-100 disabled:cursor-wait disabled:opacity-70"
                 disabled={isSubmitting}
                 onClick={submitGeneration}
                 type="button"

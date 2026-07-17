@@ -87,6 +87,17 @@ const inheritedValue = stateModule.createDefaultMultiAngleEditorValue({
 assert.equal(inheritedValue.model, "nano banana pro");
 assert.equal(inheritedValue.providerId, "provider-1");
 assert.equal(inheritedValue.count, 4);
+assert.equal(inheritedValue.userPrompt, "");
+
+const blankPromptDecision = requestModule.buildMultiAngleGenerationRequest({
+  editorValue: inheritedValue,
+  sourceImageUrl: "https://example.com/source.png",
+});
+assert.equal(
+  blankPromptDecision.prompt.includes("用户补充要求"),
+  false,
+  "blank supplemental prompt should not append a hidden default"
+);
 
 const decision = requestModule.buildMultiAngleGenerationRequest({
   editorValue: {

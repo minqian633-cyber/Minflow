@@ -1664,6 +1664,205 @@ body {
   animation-name: workflow-edge-flow-core-2;
 }
 
+.mf-multi-angle-editor {
+  --mf-multi-angle-surface: rgba(31, 32, 34, 0.99);
+  --mf-multi-angle-panel: rgba(255, 255, 255, 0.045);
+  --mf-multi-angle-field: rgba(7, 8, 10, 0.52);
+  --mf-multi-angle-control: rgba(255, 255, 255, 0.055);
+  --mf-multi-angle-selected: rgba(255, 255, 255, 0.14);
+  --mf-multi-angle-hover: rgba(255, 255, 255, 0.09);
+  --mf-multi-angle-border: rgba(255, 255, 255, 0.14);
+  --mf-multi-angle-border-strong: rgba(255, 255, 255, 0.24);
+  --mf-multi-angle-text: #f4f7fb;
+  --mf-multi-angle-text-secondary: #d7dce4;
+  --mf-multi-angle-text-muted: #b3bbc7;
+  --mf-multi-angle-text-subtle: #8993a2;
+  --mf-multi-angle-accent: #55e6c5;
+  --mf-multi-angle-accent-soft: rgba(85, 230, 197, 0.12);
+  background: var(--mf-multi-angle-surface) !important;
+  border-color: var(--mf-multi-angle-border) !important;
+  color: var(--mf-multi-angle-text) !important;
+  box-shadow: 0 34px 110px rgba(0, 0, 0, 0.62) !important;
+}
+
+.mf-multi-angle-header,
+.mf-multi-angle-preset-bar,
+.mf-multi-angle-footer {
+  border-color: var(--mf-multi-angle-border) !important;
+}
+
+.mf-multi-angle-icon {
+  background: var(--mf-multi-angle-accent-soft) !important;
+  border-color: rgba(85, 230, 197, 0.28) !important;
+  color: var(--mf-multi-angle-accent) !important;
+}
+
+.mf-multi-angle-title,
+.mf-multi-angle-section-title {
+  color: var(--mf-multi-angle-text) !important;
+}
+
+.mf-multi-angle-subtitle,
+.mf-multi-angle-hint,
+.mf-multi-angle-badge {
+  color: var(--mf-multi-angle-text-subtle) !important;
+}
+
+.mf-multi-angle-badge {
+  background: var(--mf-multi-angle-control) !important;
+  border-color: var(--mf-multi-angle-border) !important;
+}
+
+.mf-multi-angle-close,
+.mf-multi-angle-reset {
+  color: var(--mf-multi-angle-text-muted) !important;
+}
+
+.mf-multi-angle-close:hover,
+.mf-multi-angle-reset:hover {
+  background: var(--mf-multi-angle-hover) !important;
+  color: var(--mf-multi-angle-text) !important;
+}
+
+.mf-multi-angle-preset,
+.mf-multi-angle-count {
+  color: var(--mf-multi-angle-text-muted) !important;
+}
+
+.mf-multi-angle-preset {
+  background: var(--mf-multi-angle-control) !important;
+  border-color: var(--mf-multi-angle-border) !important;
+}
+
+.mf-multi-angle-preset:hover,
+.mf-multi-angle-count:hover {
+  background: var(--mf-multi-angle-hover) !important;
+  border-color: var(--mf-multi-angle-border-strong) !important;
+  color: var(--mf-multi-angle-text) !important;
+}
+
+.mf-multi-angle-preset[aria-pressed="true"],
+.mf-multi-angle-count[aria-pressed="true"] {
+  background: var(--mf-multi-angle-selected) !important;
+  border-color: var(--mf-multi-angle-border-strong) !important;
+  color: var(--mf-multi-angle-text) !important;
+}
+
+.mf-multi-angle-panel {
+  background: var(--mf-multi-angle-panel) !important;
+  border-color: var(--mf-multi-angle-border) !important;
+}
+
+.mf-multi-angle-control-label,
+.mf-multi-angle-auto-prompt,
+.mf-multi-angle-footer-control,
+.mf-multi-angle-model-select {
+  color: var(--mf-multi-angle-text-secondary) !important;
+}
+
+.mf-multi-angle-value,
+.mf-multi-angle-auto-prompt,
+.mf-multi-angle-user-prompt {
+  background: var(--mf-multi-angle-field) !important;
+  border-color: var(--mf-multi-angle-border) !important;
+}
+
+.mf-multi-angle-value,
+.mf-multi-angle-user-prompt {
+  color: var(--mf-multi-angle-text) !important;
+}
+
+.mf-multi-angle-user-prompt::placeholder {
+  color: var(--mf-multi-angle-text-subtle) !important;
+}
+
+.mf-multi-angle-user-prompt:hover {
+  border-color: var(--mf-multi-angle-border-strong) !important;
+}
+
+.mf-multi-angle-user-prompt:focus {
+  border-color: var(--mf-multi-angle-accent) !important;
+  box-shadow: 0 0 0 3px var(--mf-multi-angle-accent-soft) !important;
+}
+
+.mf-multi-angle-range {
+  accent-color: var(--mf-multi-angle-accent);
+}
+
+.mf-theme-root .mf-multi-angle-editor .mf-multi-angle-viewport-chip,
+.mf-theme-root .mf-multi-angle-editor .mf-multi-angle-viewport-status {
+  color: #d4d4d8 !important;
+}
+
+.mf-theme-root .mf-multi-angle-editor .mf-multi-angle-viewport-chip {
+  background: rgba(0, 0, 0, 0.56) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+.mf-multi-angle-live-badge {
+  background: var(--mf-multi-angle-accent-soft) !important;
+  border-color: rgba(85, 230, 197, 0.28) !important;
+  color: var(--mf-multi-angle-accent) !important;
+}
+
+.mf-multi-angle-reset,
+.mf-multi-angle-footer-control {
+  background: var(--mf-multi-angle-control) !important;
+  border-color: var(--mf-multi-angle-border) !important;
+}
+
+.mf-multi-angle-model-option {
+  background: var(--mf-multi-angle-surface) !important;
+  color: var(--mf-multi-angle-text) !important;
+}
+
+.mf-multi-angle-generate-button {
+  background: #f4f7fb !important;
+  border-color: rgba(255, 255, 255, 0.36) !important;
+  color: #18181b !important;
+}
+
+.mf-multi-angle-generate-button:hover {
+  background: #ffffff !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-multi-angle-overlay {
+  background: rgba(15, 23, 42, 0.28) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-multi-angle-editor {
+  --mf-multi-angle-surface: rgba(255, 255, 255, 0.99);
+  --mf-multi-angle-panel: #f4f6f8;
+  --mf-multi-angle-field: #ffffff;
+  --mf-multi-angle-control: #f8fafc;
+  --mf-multi-angle-selected: #e2e8f0;
+  --mf-multi-angle-hover: #eef2f7;
+  --mf-multi-angle-border: rgba(15, 23, 42, 0.14);
+  --mf-multi-angle-border-strong: rgba(15, 23, 42, 0.25);
+  --mf-multi-angle-text: #172033;
+  --mf-multi-angle-text-secondary: #334155;
+  --mf-multi-angle-text-muted: #526174;
+  --mf-multi-angle-text-subtle: #6b7280;
+  --mf-multi-angle-accent: #0f8a74;
+  --mf-multi-angle-accent-soft: rgba(15, 138, 116, 0.1);
+  box-shadow: 0 28px 90px rgba(15, 23, 42, 0.22) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-multi-angle-icon,
+.mf-theme-root[data-theme="light"] .mf-multi-angle-live-badge {
+  border-color: rgba(15, 138, 116, 0.22) !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-multi-angle-generate-button {
+  background: #172033 !important;
+  border-color: #172033 !important;
+  color: #ffffff !important;
+}
+
+.mf-theme-root[data-theme="light"] .mf-multi-angle-generate-button:hover {
+  background: #263247 !important;
+}
+
 @keyframes workflow-edge-flow-glow-0 {
   0% {
     stroke-dashoffset: 0;
