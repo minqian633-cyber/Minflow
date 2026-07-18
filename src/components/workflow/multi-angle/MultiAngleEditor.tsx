@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo, type ReactNode } from "react";
-import { Camera, RotateCcw, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { Camera, LoaderCircle, RotateCcw, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { useApiSettingsModelOptions, type WorkflowApiModelOption } from "../api-settings/use-api-settings-model-options";
 import {
   DEFAULT_MULTI_ANGLE_CAMERA_STATE,
   MULTI_ANGLE_CAMERA_LIMITS,
   normalizeMultiAngleCameraState,
 } from "./multi-angle-camera";
+import { buildMultiAngleAiPromptBasisKey } from "./multi-angle-ai-prompt";
 import { findMatchingMultiAnglePresetId, getMultiAnglePresetCamera, MULTI_ANGLE_PRESETS } from "./multi-angle-presets";
 import { buildMultiAngleAutoPrompt } from "./multi-angle-prompt";
 import type { MultiAngleEditorValue } from "./multi-angle-editor-state";
@@ -26,12 +27,17 @@ export type { MultiAngleEditorValue } from "./multi-angle-editor-state";
 
 export type MultiAngleEditorProps = {
   actions?: ReactNode;
+  aiPromptError?: string | null;
   className?: string;
   disabled?: boolean;
   imageLabel?: string;
   imageUrl: string;
+  isGeneratingAiPrompt?: boolean;
   onChange: (value: MultiAngleEditorValue) => void;
   onClose?: () => void;
+  onGenerateAiPrompt?: (
+    option: Pick<WorkflowApiModelOption, "model" | "providerId">
+  ) => Promise<void> | void;
   outputSize?: MultiAngleOutputSizeDecision;
   value: MultiAngleEditorValue;
 };
@@ -65,12 +71,15 @@ function getCameraControlValueLabel(
 
 export function MultiAngleEditor({
   actions,
+  aiPromptError,
   className,
   disabled = false,
   imageLabel = "当前图片",
   imageUrl,
+  isGeneratingAiPrompt = false,
   onChange,
   onClose,
+  onGenerateAiPrompt,
   outputSize,
   value,
 }: MultiAngleEditorProps) {
@@ -103,15 +112,62 @@ export function MultiAngleEditor({
         option.model === selectedRawModel &&
         (option.providerId ?? "") === (selectedProviderId ?? "")
     ) ?? modelOptions[0];
+  const fallbackReasoningOption = apiModelOptions.textModels[0];
+  const hasSelectedReasoningModel = Boolean(value.reasoningModel?.trim());
+  const selectedRawReasoningModel = hasSelectedReasoningModel
+    ? value.reasoningModel?.trim() ?? ""
+    : fallbackReasoningOption?.model ?? "";
+  const selectedReasoningProviderId = hasSelectedReasoningModel
+    ? value.reasoningProviderId?.trim() || undefined
+    : fallbackReasoningOption?.providerId;
+  const reasoningModelOptions = useMemo(() => {
+    if (!selectedRawReasoningModel) return apiModelOptions.textModels;
+    const hasSelected = apiModelOptions.textModels.some(
+      (option) =>
+        option.model === selectedRawReasoningModel &&
+        (option.providerId ?? "") === (selectedReasoningProviderId ?? "")
+    );
+    if (hasSelected) return apiModelOptions.textModels;
+
+    return [
+      {
+        model: selectedRawReasoningModel,
+        providerId: selectedReasoningProviderId,
+        label: selectedRawReasoningModel,
+        capability: "chat" as const,
+      },
+      ...apiModelOptions.textModels,
+    ];
+  }, [apiModelOptions.textModels, selectedRawReasoningModel, selectedReasoningProviderId]);
+  const selectedReasoningOption = reasoningModelOptions.find(
+    (option) =>
+      option.model === selectedRawReasoningModel &&
+      (option.providerId ?? "") === (selectedReasoningProviderId ?? "")
+  );
   const selectedResolution = value.resolution ?? outputSize?.resolution ?? "1k";
 
-  const updateCamera = (nextCamera: MultiAngleCameraState) => {
+  const updateCameraState = (
+    nextCamera: MultiAngleCameraState,
+    nextPresetId: MultiAnglePresetId
+  ) => {
     const normalizedCamera = normalizeMultiAngleCameraState(nextCamera);
+    const basisChanged =
+      buildMultiAngleAiPromptBasisKey({ camera, presetId: value.presetId }) !==
+      buildMultiAngleAiPromptBasisKey({
+        camera: normalizedCamera,
+        presetId: nextPresetId,
+      });
     onChange({
       ...value,
       camera: normalizedCamera,
-      presetId: findMatchingMultiAnglePresetId(normalizedCamera),
+      presetId: nextPresetId,
+      ...(basisChanged ? { aiPrompt: "", aiPromptBasisKey: undefined } : {}),
     });
+  };
+
+  const updateCamera = (nextCamera: MultiAngleCameraState) => {
+    const normalizedCamera = normalizeMultiAngleCameraState(nextCamera);
+    updateCameraState(normalizedCamera, findMatchingMultiAnglePresetId(normalizedCamera));
   };
 
   const updateCameraControl = (key: keyof MultiAngleCameraState, nextValue: number) => {
@@ -120,20 +176,15 @@ export function MultiAngleEditor({
 
   const applyPreset = (presetId: MultiAnglePresetId) => {
     if (disabled) return;
-    onChange({
-      ...value,
-      camera: presetId === "custom" ? camera : getMultiAnglePresetCamera(presetId),
-      presetId,
-    });
+    updateCameraState(
+      presetId === "custom" ? camera : getMultiAnglePresetCamera(presetId),
+      presetId
+    );
   };
 
   const resetCamera = () => {
     if (disabled) return;
-    onChange({
-      ...value,
-      camera: { ...DEFAULT_MULTI_ANGLE_CAMERA_STATE },
-      presetId: "custom",
-    });
+    updateCameraState({ ...DEFAULT_MULTI_ANGLE_CAMERA_STATE }, "custom");
   };
 
   const updateModel = (optionKey: string) => {
@@ -153,6 +204,30 @@ export function MultiAngleEditor({
 
   const updateResolution = (resolution: MultiAngleOutputResolution) => {
     onChange({ ...value, camera, resolution });
+  };
+
+  const updateReasoningModel = (optionKey: string) => {
+    const option = reasoningModelOptions.find(
+      (candidate) => getModelOptionKey(candidate) === optionKey
+    );
+    if (!option) return;
+    onChange({
+      ...value,
+      camera,
+      reasoningModel: option.model,
+      reasoningProviderId: option.providerId,
+    });
+  };
+
+  const updateAiPrompt = (aiPrompt: string) => {
+    onChange({
+      ...value,
+      camera,
+      aiPrompt,
+      aiPromptBasisKey: aiPrompt.trim()
+        ? buildMultiAngleAiPromptBasisKey({ camera, presetId: value.presetId })
+        : undefined,
+    });
   };
 
   return (
@@ -282,23 +357,72 @@ export function MultiAngleEditor({
             </div>
           </div>
 
-          <label className="mf-multi-angle-panel rounded-2xl border border-white/10 bg-black/12 p-4">
-            <span className="mf-multi-angle-section-title text-xs font-semibold text-zinc-200">补充提示词</span>
-            <span className="mf-multi-angle-hint ml-2 text-[10px] text-zinc-400">可选，留空时仅使用自动视角提示词</span>
+          <div className="mf-multi-angle-panel rounded-2xl border border-white/10 bg-black/12 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="mf-multi-angle-section-title text-xs font-semibold text-zinc-200">AI 最终提示词</span>
+                <span className="mf-multi-angle-hint ml-2 text-[10px] text-zinc-400">留空时使用左侧自动提示词</span>
+              </div>
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <label className="mf-multi-angle-reasoning-control inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg border border-white/14 bg-white/[0.05] px-2.5 text-[11px] text-zinc-200">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#55e6c5]" />
+                  <span className="sr-only">Chat 模型</span>
+                  <select
+                    aria-label="Chat 模型"
+                    className="mf-multi-angle-reasoning-select max-w-44 bg-transparent outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={disabled || isGeneratingAiPrompt || !selectedReasoningOption}
+                    onChange={(event) => updateReasoningModel(event.target.value)}
+                    value={selectedReasoningOption ? getModelOptionKey(selectedReasoningOption) : ""}
+                  >
+                    {reasoningModelOptions.map((option) => (
+                      <option
+                        className="mf-multi-angle-model-option bg-[#202123] text-zinc-100"
+                        key={getModelOptionKey(option)}
+                        value={getModelOptionKey(option)}
+                      >
+                        {option.providerName ? `${option.label} · ${option.providerName}` : option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  aria-label={isGeneratingAiPrompt ? "正在生成 AI 最终提示词" : "生成 AI 最终提示词"}
+                  className="mf-multi-angle-ai-button inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#55e6c5]/35 bg-[#55e6c5]/12 px-2.5 text-[11px] font-semibold text-[#72efd3] transition hover:bg-[#55e6c5]/20 disabled:cursor-wait disabled:opacity-55"
+                  disabled={disabled || isGeneratingAiPrompt || !selectedReasoningOption || !onGenerateAiPrompt}
+                  onClick={() => {
+                    if (selectedReasoningOption) void onGenerateAiPrompt?.(selectedReasoningOption);
+                  }}
+                  type="button"
+                >
+                  {isGeneratingAiPrompt ? (
+                    <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  {isGeneratingAiPrompt ? "生成中" : "AI 生成"}
+                </button>
+              </div>
+            </div>
+            {aiPromptError ? (
+              <p className="mf-multi-angle-ai-error mt-2 text-[11px] text-red-300" role="alert">
+                {aiPromptError}
+              </p>
+            ) : null}
             <textarea
-              className="mf-multi-angle-user-prompt nodrag nopan nowheel nokey mt-3 min-h-32 w-full cursor-text resize-none rounded-xl border border-white/14 bg-black/30 px-3.5 py-3 text-xs leading-5 text-zinc-100 outline-none transition placeholder:text-zinc-500 hover:border-white/24 focus:border-[#4de7c5]/65 focus:ring-2 focus:ring-[#4de7c5]/15 disabled:cursor-not-allowed disabled:opacity-60"
-              data-testid="multi-angle-user-prompt"
-              disabled={disabled}
-              onChange={(event) => onChange({ ...value, camera, userPrompt: event.target.value })}
+              aria-label="AI 最终提示词"
+              className="mf-multi-angle-ai-prompt mf-multi-angle-user-prompt nodrag nopan nowheel nokey mt-3 min-h-32 w-full cursor-text resize-none rounded-xl border border-white/14 bg-black/30 px-3.5 py-3 text-xs leading-5 text-zinc-100 outline-none transition placeholder:text-zinc-500 hover:border-white/24 focus:border-[#4de7c5]/65 focus:ring-2 focus:ring-[#4de7c5]/15 disabled:cursor-not-allowed disabled:opacity-60"
+              data-testid="multi-angle-ai-prompt"
+              disabled={disabled || isGeneratingAiPrompt}
+              onChange={(event) => updateAiPrompt(event.target.value)}
               onClick={(event) => event.stopPropagation()}
               onKeyDown={(event) => {
                 if (event.key !== "Escape") event.stopPropagation();
               }}
               onPointerDown={(event) => event.stopPropagation()}
-              placeholder="补充主体、材质或构图要求……"
-              value={value.userPrompt}
+              placeholder="选择 Chat 模型并点击 AI 生成，结果会显示在这里，也可以继续编辑……"
+              value={value.aiPrompt}
             />
-          </label>
+          </div>
         </div>
       </div>
 

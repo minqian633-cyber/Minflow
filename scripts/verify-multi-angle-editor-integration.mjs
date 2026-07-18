@@ -76,7 +76,16 @@ for (const token of [
 const overlaySource = sources.get(
   "src/components/workflow/multi-angle/MultiAngleEditorOverlay.tsx"
 );
-for (const token of ["MultiAngleEditor", 'event.key !== "Escape"', "aria-modal", "onPointerDown={closeEditor}"]) {
+for (const token of [
+  "MultiAngleEditor",
+  'event.key !== "Escape"',
+  "aria-modal",
+  "onPointerDown={closeEditor}",
+  "requestMultiAngleAiPrompt",
+  "submitAiPrompt",
+  "resolveSourceImageUrl",
+  "aiPromptBasisKey: result.basisKey",
+]) {
   assert.equal(overlaySource.includes(token), true, `overlay should include ${token}`);
 }
 
@@ -91,6 +100,7 @@ assert.equal(canvasOverlaysSource.includes('import("../multi-angle/MultiAngleEdi
 const workflowCanvasSource = sources.get("src/components/workflow/WorkflowCanvas.tsx");
 assert.equal(workflowCanvasSource.includes("activeMultiAngleNodeId"), true);
 assert.equal(workflowCanvasSource.includes("multiAngleEditorProps={multiAngleEditorProps}"), true);
+assert.equal(workflowCanvasSource.includes("resolveSourceImageUrl: resolveModelImageUrl"), true);
 
 for (const source of sources.values()) {
   for (const forbiddenToken of [

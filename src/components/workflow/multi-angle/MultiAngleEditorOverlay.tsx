@@ -1,9 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUp, LoaderCircle } from "lucide-react";
+import type { WorkflowApiModelOption } from "../api-settings/use-api-settings-model-options";
 import type { WorkflowCanvasNode, WorkflowImageParams } from "../workflow-types";
 import { MultiAngleEditor } from "./MultiAngleEditor";
+import { buildMultiAngleAiPromptBasisKey } from "./multi-angle-ai-prompt";
+import { requestMultiAngleAiPrompt } from "./multi-angle-ai-prompt-client";
 import type { MultiAngleEditorValue } from "./multi-angle-editor-state";
 import { resolveMultiAngleOutputSize } from "./multi-angle-output-size";
 
@@ -13,6 +16,7 @@ export type MultiAngleEditorOverlayProps = {
   onClose: () => void;
   onGenerate: (value: MultiAngleEditorValue) => Promise<unknown>;
   onCancel?: () => void;
+  resolveSourceImageUrl?: (sourceImageUrl: string) => Promise<string>;
   value: MultiAngleEditorValue;
 };
 
@@ -22,10 +26,15 @@ export function MultiAngleEditorOverlay({
   onClose,
   onGenerate,
   onCancel,
+  resolveSourceImageUrl,
   value,
 }: MultiAngleEditorOverlayProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isGeneratingAiPrompt, setIsGeneratingAiPrompt] = useState(false);
+  const [aiPromptError, setAiPromptError] = useState<string | null>(null);
+  const aiPromptRequestIdRef = useRef(0);
+  const valueRef = useRef(value);
   const imageParams = node.data.params as WorkflowImageParams;
   const outputSize = resolveMultiAngleOutputSize({
     sourceWidth: imageParams.sourceImageWidth,
@@ -34,13 +43,18 @@ export function MultiAngleEditorOverlay({
     fallbackResolution: imageParams.resolution,
   });
 
+  useEffect(() => {
+    valueRef.current = value;
+  }, [value]);
+
   const closeEditor = useCallback(() => {
+    aiPromptRequestIdRef.current += 1;
     if (isSubmitting) onCancel?.();
     onClose();
   }, [isSubmitting, onCancel, onClose]);
 
   const submitGeneration = async () => {
-    if (isSubmitting) return;
+    if (isSubmitting || isGeneratingAiPrompt) return;
     setIsSubmitting(true);
     setError(null);
     try {
@@ -50,6 +64,56 @@ export function MultiAngleEditorOverlay({
       setError(submitError instanceof Error ? submitError.message : "多角度图片生成失败。");
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const submitAiPrompt = async (
+    option: Pick<WorkflowApiModelOption, "model" | "providerId">
+  ) => {
+    if (isSubmitting || isGeneratingAiPrompt || !imageParams.sourceImageUrl) return;
+    const requestId = aiPromptRequestIdRef.current + 1;
+    aiPromptRequestIdRef.current = requestId;
+    setIsGeneratingAiPrompt(true);
+    setAiPromptError(null);
+    try {
+      const requestValue = valueRef.current;
+      const result = await requestMultiAngleAiPrompt(
+        {
+          sourceImageUrl: imageParams.sourceImageUrl,
+          camera: requestValue.camera,
+          presetId: requestValue.presetId,
+          userPrompt: requestValue.userPrompt,
+          model: option.model,
+          providerId: option.providerId,
+          mock: process.env.NEXT_PUBLIC_MINFLOW_WORKFLOW_AGENT_MOCK_AI === "true",
+        },
+        { resolveSourceImageUrl }
+      );
+      if (aiPromptRequestIdRef.current !== requestId) return;
+
+      const currentValue = valueRef.current;
+      const currentBasisKey = buildMultiAngleAiPromptBasisKey({
+        camera: currentValue.camera,
+        presetId: currentValue.presetId,
+      });
+      if (currentBasisKey !== result.basisKey) {
+        setAiPromptError("视角已经变化，请重新生成 AI 提示词。");
+        return;
+      }
+      onChange({
+        ...currentValue,
+        reasoningModel: option.model,
+        reasoningProviderId: option.providerId,
+        aiPrompt: result.aiPrompt,
+        aiPromptBasisKey: result.basisKey,
+      });
+    } catch (requestError) {
+      if (aiPromptRequestIdRef.current !== requestId) return;
+      setAiPromptError(
+        requestError instanceof Error ? requestError.message : "AI 提示词生成失败，请稍后重试。"
+      );
+    } finally {
+      if (aiPromptRequestIdRef.current === requestId) setIsGeneratingAiPrompt(false);
     }
   };
 
@@ -86,7 +150,7 @@ export function MultiAngleEditorOverlay({
               <button
                 aria-label={isSubmitting ? "正在生成多角度图片" : "生成多角度图片"}
                 className="mf-multi-angle-generate-button inline-flex h-9 items-center gap-2 rounded-lg border border-white/35 bg-white px-3 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-100 disabled:cursor-wait disabled:opacity-70"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isGeneratingAiPrompt}
                 onClick={submitGeneration}
                 type="button"
               >
@@ -99,11 +163,14 @@ export function MultiAngleEditorOverlay({
               </button>
             </>
           }
-          disabled={isSubmitting}
+          aiPromptError={aiPromptError}
+          disabled={isSubmitting || isGeneratingAiPrompt}
           imageLabel={imageParams.sourceImageName || node.data.title || "当前图片"}
           imageUrl={imageParams.sourceImageUrl}
+          isGeneratingAiPrompt={isGeneratingAiPrompt}
           onChange={onChange}
           onClose={closeEditor}
+          onGenerateAiPrompt={submitAiPrompt}
           outputSize={outputSize}
           value={value}
         />

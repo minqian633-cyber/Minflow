@@ -42,8 +42,13 @@ for (const token of [
   "buildMultiAngleAutoPrompt",
   "MultiAngleViewport",
   "自动视角提示词",
-  "补充提示词",
-  'data-testid="multi-angle-user-prompt"',
+  "AI 最终提示词",
+  'aria-label="Chat 模型"',
+  'data-testid="multi-angle-ai-prompt"',
+  "apiModelOptions.textModels",
+  "onGenerateAiPrompt",
+  "buildMultiAngleAiPromptBasisKey",
+  'aiPrompt: ""',
   'event.key !== "Escape"',
   "mf-multi-angle-panel",
   'aria-label="输出分辨率"',
@@ -53,10 +58,14 @@ for (const token of [
 }
 assert.equal(editorSource.includes('aria-label="输出规格"'), false);
 assert.equal(editorSource.includes("outputSize.aspectRatio"), false);
+assert.equal(editorSource.includes("补充提示词"), false);
+assert.equal(editorSource.includes('data-testid="multi-angle-user-prompt"'), false);
 
 for (const token of [
   '.mf-theme-root[data-theme="light"] .mf-multi-angle-editor',
   ".mf-multi-angle-user-prompt:focus",
+  ".mf-multi-angle-ai-button",
+  ".mf-multi-angle-reasoning-control",
   ".mf-multi-angle-preset[aria-pressed=\"true\"]",
   ".mf-multi-angle-resolution[aria-pressed=\"true\"]",
 ]) {
@@ -94,6 +103,7 @@ for (const source of sources.values()) {
     "requestAiImageForWorkflow",
     "run_desktop_ai_image",
     "/api/ai/image",
+    "/api/ai/reason",
     "WorkflowCanvas",
   ]) {
     assert.equal(

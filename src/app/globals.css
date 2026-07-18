@@ -1759,7 +1759,8 @@ body {
 .mf-multi-angle-control-label,
 .mf-multi-angle-auto-prompt,
 .mf-multi-angle-footer-control,
-.mf-multi-angle-model-select {
+.mf-multi-angle-model-select,
+.mf-multi-angle-reasoning-select {
   color: var(--mf-multi-angle-text-secondary) !important;
 }
 
@@ -1809,9 +1810,20 @@ body {
 }
 
 .mf-multi-angle-reset,
-.mf-multi-angle-footer-control {
+.mf-multi-angle-footer-control,
+.mf-multi-angle-reasoning-control {
   background: var(--mf-multi-angle-control) !important;
   border-color: var(--mf-multi-angle-border) !important;
+}
+
+.mf-multi-angle-ai-button {
+  background: var(--mf-multi-angle-accent-soft) !important;
+  border-color: color-mix(in srgb, var(--mf-multi-angle-accent) 38%, transparent) !important;
+  color: var(--mf-multi-angle-accent) !important;
+}
+
+.mf-multi-angle-ai-button:hover {
+  background: color-mix(in srgb, var(--mf-multi-angle-accent) 18%, transparent) !important;
 }
 
 .mf-multi-angle-model-option {

@@ -1454,6 +1454,7 @@ function WorkflowCanvasInner({
         onGenerate: (value: typeof multiAngleEditorValue) =>
           runImageMultiAngle({ nodeId: multiAngleEditorNode.id, editorValue: value }),
         onCancel: cancelImageMultiAngle,
+        resolveSourceImageUrl: resolveModelImageUrl,
         onClose: () => {
           setActiveMultiAngleNodeId(null);
         },
