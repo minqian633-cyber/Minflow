@@ -289,9 +289,15 @@ for (const forbiddenToken of [
   "setActiveMultiAngleNodeId",
   "applyCanvasStateChange",
   "commitCanvasHistory",
+  "abortControllerRef.current?.abort()",
 ]) {
   assert.equal(runnerSource.includes(forbiddenToken), false, `runner should not include ${forbiddenToken}`);
 }
+assert.equal(
+  runnerSource.includes("editorAbortControllerRef.current = null;"),
+  true,
+  "editor cancellation ownership should end after placeholder nodes take over background cancellation"
+);
 
 const overlaySource = await readFile(
   path.join(repoRoot, "src", "components", "workflow", "multi-angle", "MultiAngleEditorOverlay.tsx"),

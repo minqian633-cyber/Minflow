@@ -184,19 +184,18 @@ export function useImageMultiAngleRunner({
   resultNodeGap,
   normalizeWorkflowRunErrorMessage,
 }: UseImageMultiAngleRunnerOptions) {
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const editorAbortControllerRef = useRef<AbortController | null>(null);
 
   const cancelImageMultiAngle = useCallback(() => {
-    abortControllerRef.current?.abort();
+    editorAbortControllerRef.current?.abort();
   }, []);
 
   useEffect(() => cancelImageMultiAngle, [cancelImageMultiAngle]);
 
   const runImageMultiAngle = useCallback(
     async (input: ImageMultiAngleRunnerInput) => {
-      abortControllerRef.current?.abort();
       const abortController = new AbortController();
-      abortControllerRef.current = abortController;
+      editorAbortControllerRef.current = abortController;
       let generationStarted = false;
 
       try {
@@ -388,17 +387,18 @@ export function useImageMultiAngleRunner({
                 imageGenerationControllersRef.current.delete(nodeId);
               }
             });
-            if (abortControllerRef.current === abortController) {
-              abortControllerRef.current = null;
-            }
           }
         };
 
         void runGenerationInBackground();
+        if (editorAbortControllerRef.current === abortController) {
+          // Placeholder nodes now own background cancellation through their per-node controllers.
+          editorAbortControllerRef.current = null;
+        }
         return { placeholderNodeIds: startOperation.placeholderNodeIds };
       } catch (error) {
-        if (!generationStarted && abortControllerRef.current === abortController) {
-          abortControllerRef.current = null;
+        if (!generationStarted && editorAbortControllerRef.current === abortController) {
+          editorAbortControllerRef.current = null;
         }
         const message = isCancelledError(error)
           ? "已取消多角度生成。"
