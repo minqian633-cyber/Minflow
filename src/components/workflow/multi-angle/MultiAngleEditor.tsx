@@ -234,13 +234,13 @@ export function MultiAngleEditor({
     <section
       aria-label="多角度编辑器"
       className={[
-        "mf-multi-angle-editor flex w-[min(980px,calc(100vw-48px))] max-h-[min(820px,calc(100vh-48px))] flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#202123]/98 text-zinc-100 shadow-[0_34px_110px_rgba(0,0,0,0.62)] backdrop-blur-xl",
+        "mf-multi-angle-editor flex w-[min(980px,calc(100vw-32px))] max-h-[min(880px,calc(100vh-32px))] flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#202123]/98 text-zinc-100 shadow-[0_34px_110px_rgba(0,0,0,0.62)] backdrop-blur-xl",
         className ?? "",
       ].join(" ")}
       data-disabled={disabled}
       data-testid="multi-angle-editor"
     >
-      <header className="mf-multi-angle-header flex shrink-0 items-center justify-between border-b border-white/10 px-5 py-4">
+      <header className="mf-multi-angle-header flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <span className="mf-multi-angle-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#52e7c5]/20 bg-[#52e7c5]/10 text-[#66f0d0]">
             <Camera className="h-4.5 w-4.5" />
@@ -267,7 +267,7 @@ export function MultiAngleEditor({
         ) : null}
       </header>
 
-      <div className="mf-multi-angle-preset-bar shrink-0 overflow-x-auto border-b border-white/8 px-5 py-3">
+      <div className="mf-multi-angle-preset-bar shrink-0 overflow-x-auto border-b border-white/8 px-4 py-2">
         <div className="flex min-w-max gap-2" aria-label="多角度预设" role="list">
           {MULTI_ANGLE_PRESETS.map((preset) => {
             const selected = value.presetId === preset.id;
@@ -275,7 +275,7 @@ export function MultiAngleEditor({
               <button
                 aria-pressed={selected}
                 className={[
-                  "mf-multi-angle-preset rounded-lg border px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50",
+                  "mf-multi-angle-preset rounded-lg border px-3 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50",
                   selected
                     ? "border-white/20 bg-white/14 text-white"
                     : "border-white/12 bg-white/[0.045] text-zinc-300 hover:border-white/20 hover:bg-white/9 hover:text-white",
@@ -293,8 +293,8 @@ export function MultiAngleEditor({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-5">
-        <div className="grid gap-5 lg:grid-cols-[minmax(360px,0.95fr)_minmax(360px,1.05fr)]">
+      <div className="mf-multi-angle-content min-h-0 flex-1 p-4">
+        <div className="grid gap-4 lg:grid-cols-[minmax(360px,0.95fr)_minmax(360px,1.05fr)]">
           <MultiAngleViewport
             camera={camera}
             disabled={disabled}
@@ -303,12 +303,12 @@ export function MultiAngleEditor({
             onReset={resetCamera}
           />
 
-          <div className="mf-multi-angle-panel rounded-2xl border border-white/10 bg-black/12 p-4">
+          <div className="mf-multi-angle-panel rounded-2xl border border-white/10 bg-black/12 p-3">
             <div className="mf-multi-angle-section-title flex items-center gap-2 text-xs font-semibold text-zinc-200">
               <SlidersHorizontal className="h-4 w-4 text-zinc-400" />
               相机参数
             </div>
-            <div className="mt-4 space-y-4">
+            <div className="mt-3 space-y-2.5">
               {CAMERA_CONTROLS.map((definition) => {
                 const limits = MULTI_ANGLE_CAMERA_LIMITS[definition.key];
                 const controlValue = camera[definition.key];
@@ -322,7 +322,7 @@ export function MultiAngleEditor({
                     </span>
                     <input
                       aria-label={definition.label}
-                      className="mf-multi-angle-range mt-2 h-1.5 w-full cursor-pointer accent-[#4de7c5] disabled:cursor-not-allowed"
+                      className="mf-multi-angle-range mt-1.5 h-1.5 w-full cursor-pointer accent-[#4de7c5] disabled:cursor-not-allowed"
                       disabled={disabled}
                       max={limits.max}
                       min={limits.min}
@@ -340,8 +340,8 @@ export function MultiAngleEditor({
           </div>
         </div>
 
-        <div className="mt-5 grid gap-4 lg:grid-cols-2">
-          <div className="mf-multi-angle-panel rounded-2xl border border-white/10 bg-black/12 p-4">
+        <div className="mt-4 grid gap-3 lg:grid-cols-2">
+          <div className="mf-multi-angle-panel rounded-2xl border border-white/10 bg-black/12 p-3">
             <div className="flex items-center justify-between gap-3">
               <p className="mf-multi-angle-section-title text-xs font-semibold text-zinc-200">自动视角提示词</p>
               <span className="mf-multi-angle-live-badge rounded-full border border-[#52e7c5]/20 bg-[#52e7c5]/10 px-2 py-0.5 text-[9px] font-semibold text-[#72efd3]">
@@ -350,14 +350,14 @@ export function MultiAngleEditor({
             </div>
             <div
               aria-label="自动视角提示词"
-              className="mf-multi-angle-auto-prompt mt-3 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-xl border border-white/14 bg-black/30 px-3.5 py-3 text-xs leading-5 text-zinc-300"
+              className="mf-multi-angle-auto-prompt mt-2 h-24 overflow-y-auto whitespace-pre-wrap rounded-xl border border-white/14 bg-black/30 px-3 py-2.5 text-xs leading-5 text-zinc-300"
               data-testid="multi-angle-auto-prompt"
             >
               {autoPrompt}
             </div>
           </div>
 
-          <div className="mf-multi-angle-panel rounded-2xl border border-white/10 bg-black/12 p-4">
+          <div className="mf-multi-angle-panel rounded-2xl border border-white/10 bg-black/12 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <span className="mf-multi-angle-section-title text-xs font-semibold text-zinc-200">AI 最终提示词</span>
@@ -410,7 +410,7 @@ export function MultiAngleEditor({
             ) : null}
             <textarea
               aria-label="AI 最终提示词"
-              className="mf-multi-angle-ai-prompt mf-multi-angle-user-prompt nodrag nopan nowheel nokey mt-3 min-h-32 w-full cursor-text resize-none rounded-xl border border-white/14 bg-black/30 px-3.5 py-3 text-xs leading-5 text-zinc-100 outline-none transition placeholder:text-zinc-500 hover:border-white/24 focus:border-[#4de7c5]/65 focus:ring-2 focus:ring-[#4de7c5]/15 disabled:cursor-not-allowed disabled:opacity-60"
+              className="mf-multi-angle-ai-prompt mf-multi-angle-user-prompt nodrag nopan nowheel nokey mt-2 h-24 min-h-24 w-full cursor-text resize-none rounded-xl border border-white/14 bg-black/30 px-3 py-2.5 text-xs leading-5 text-zinc-100 outline-none transition placeholder:text-zinc-500 hover:border-white/24 focus:border-[#4de7c5]/65 focus:ring-2 focus:ring-[#4de7c5]/15 disabled:cursor-not-allowed disabled:opacity-60"
               data-testid="multi-angle-ai-prompt"
               disabled={disabled || isGeneratingAiPrompt}
               onChange={(event) => updateAiPrompt(event.target.value)}
@@ -426,7 +426,7 @@ export function MultiAngleEditor({
         </div>
       </div>
 
-      <footer className="mf-multi-angle-footer flex shrink-0 flex-wrap items-center gap-3 border-t border-white/10 px-5 py-4">
+      <footer className="mf-multi-angle-footer flex shrink-0 flex-wrap items-center gap-2.5 border-t border-white/10 px-4 py-3">
         <button
           className="mf-multi-angle-reset inline-flex items-center gap-2 rounded-lg border border-white/14 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:bg-white/9 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
           disabled={disabled}

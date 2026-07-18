@@ -133,7 +133,7 @@ export function MultiAngleEditorOverlay({
     <div
       aria-label="多角度编辑器弹层"
       aria-modal="true"
-      className="mf-multi-angle-overlay nodrag nopan nowheel nokey absolute inset-0 z-[1850] flex items-center justify-center bg-black/68 p-6 backdrop-blur-sm"
+      className="mf-multi-angle-overlay nodrag nopan nowheel nokey absolute inset-0 z-[1850] flex items-center justify-center bg-black/68 p-4 backdrop-blur-sm"
       data-testid="multi-angle-editor-overlay"
       onPointerDown={closeEditor}
       role="dialog"

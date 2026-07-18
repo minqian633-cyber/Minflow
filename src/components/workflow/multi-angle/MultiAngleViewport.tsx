@@ -106,7 +106,7 @@ export function MultiAngleViewport({
     <div
       aria-label="多角度 3D 相机视口"
       className={[
-        "relative min-h-[320px] overflow-hidden rounded-2xl border border-white/10 bg-[#17181b] outline-none transition",
+        "relative min-h-[300px] overflow-hidden rounded-2xl border border-white/10 bg-[#17181b] outline-none transition",
         disabled ? "cursor-not-allowed opacity-70" : dragging ? "cursor-grabbing" : "cursor-grab",
         "focus-visible:border-[#4ce9c6]/60 focus-visible:ring-2 focus-visible:ring-[#4ce9c6]/15",
       ].join(" ")}

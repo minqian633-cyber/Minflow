@@ -1691,6 +1691,16 @@ body {
   border-color: var(--mf-multi-angle-border) !important;
 }
 
+.mf-multi-angle-content {
+  overflow-y: hidden;
+}
+
+@media (max-width: 1023px), (max-height: 760px) {
+  .mf-multi-angle-content {
+    overflow-y: auto;
+  }
+}
+
 .mf-multi-angle-icon {
   background: var(--mf-multi-angle-accent-soft) !important;
   border-color: rgba(85, 230, 197, 0.28) !important;

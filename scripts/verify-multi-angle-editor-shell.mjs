@@ -60,12 +60,17 @@ assert.equal(editorSource.includes('aria-label="输出规格"'), false);
 assert.equal(editorSource.includes("outputSize.aspectRatio"), false);
 assert.equal(editorSource.includes("补充提示词"), false);
 assert.equal(editorSource.includes('data-testid="multi-angle-user-prompt"'), false);
+assert.equal(editorSource.includes("mf-multi-angle-content min-h-0 flex-1 p-4"), true);
+assert.equal(editorSource.includes("min-h-0 flex-1 overflow-y-auto p-5"), false);
 
 for (const token of [
   '.mf-theme-root[data-theme="light"] .mf-multi-angle-editor',
   ".mf-multi-angle-user-prompt:focus",
   ".mf-multi-angle-ai-button",
   ".mf-multi-angle-reasoning-control",
+  ".mf-multi-angle-content",
+  "overflow-y: hidden",
+  "(max-height: 760px)",
   ".mf-multi-angle-preset[aria-pressed=\"true\"]",
   ".mf-multi-angle-resolution[aria-pressed=\"true\"]",
 ]) {
