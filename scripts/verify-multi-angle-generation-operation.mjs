@@ -15,6 +15,14 @@ const operationPath = path.join(
   "multi-angle",
   "multi-angle-generation-operation.ts"
 );
+const lifecyclePath = path.join(
+  repoRoot,
+  "src",
+  "components",
+  "workflow",
+  "multi-angle",
+  "multi-angle-generation-lifecycle.ts"
+);
 const frameSizePath = path.join(
   repoRoot,
   "src",
@@ -28,6 +36,7 @@ await mkdir(outputDir, { recursive: true });
 for (const [sourcePath, outputName] of [
   [frameSizePath, "canvas-image-frame-size.mjs"],
   [operationPath, "multi-angle-generation-operation.mjs"],
+  [lifecyclePath, "multi-angle-generation-lifecycle.mjs"],
 ]) {
   const source = await readFile(sourcePath, "utf8");
   const transpiled = ts.transpileModule(source, {
@@ -48,6 +57,9 @@ for (const [sourcePath, outputName] of [
 
 const operationModule = await import(
   `${pathToFileURL(path.join(outputDir, "multi-angle-generation-operation.mjs")).href}?v=${Date.now()}`
+);
+const lifecycleModule = await import(
+  `${pathToFileURL(path.join(outputDir, "multi-angle-generation-lifecycle.mjs")).href}?v=${Date.now()}`
 );
 
 function createImageNode(position, index) {
@@ -138,6 +150,114 @@ const results = [1, 2].map((index) => ({
   imageName: `result-${index}.png`,
   completedAt: `2026-07-17T00:00:0${index}.000Z`,
 }));
+
+const lifecycleCommonInput = {
+  activeCanvasId: "canvas-1",
+  sourceNode,
+  sourceImageParams: sourceNode.data.params,
+  safeSourceImageUrl: "/api/asset-media/source.png",
+  editorValue,
+  prompt: "multi-angle prompt",
+  outputSize: { aspectRatio: "5:4", resolution: "2k", source: "natural-size" },
+  requestedCount: 2,
+  runId: "run-multi-angle-lifecycle-1",
+  startedAt: "2026-07-17T00:00:00.000Z",
+};
+const createSnapshot = (nodes, edges, selection) => ({
+  nodes,
+  edges,
+  selection,
+  canvasGroups: [],
+  canvasAssetRefs: [],
+});
+const startOperation = lifecycleModule.buildMultiAngleGenerationStartOperation({
+  ...lifecycleCommonInput,
+  beforeSnapshot,
+  generatedAt: 900,
+  resultNodeGap: 76,
+  createImageNode,
+  addResultEdge: (edge, edges) => [...edges, edge],
+  ensureReferenceForResultEdge: (nodes) => nodes,
+  createSnapshot,
+});
+
+assert.equal(startOperation.afterSnapshot.nodes.length, 3);
+assert.equal(startOperation.placeholderNodes.length, 2);
+assert.deepEqual(startOperation.placeholderNodeIds, ["result-1", "result-2"]);
+assert.equal(startOperation.edges.length, 2);
+assert.equal(startOperation.placeholderNodes[0].data.status, "running");
+assert.equal(startOperation.placeholderNodes[0].data.canCancelGeneration, true);
+assert.equal(startOperation.placeholderNodes[0].data.params.resolution, "2k");
+assert.equal(startOperation.placeholderNodes[0].data.params.aspectRatio, "5:4");
+assert.equal(startOperation.historyItemPayloads[0].payload.status, "running");
+assert.equal(startOperation.afterSnapshot.selection.selectedNodeId, "result-1");
+
+const liveSnapshot = createSnapshot(
+  startOperation.afterSnapshot.nodes.map((node) => ({
+    ...node,
+    selected: node.id === sourceNode.id,
+  })),
+  startOperation.afterSnapshot.edges,
+  { selectedNodeId: sourceNode.id, selectedNodeIds: [sourceNode.id], selectedEdgeIds: [] }
+);
+const successOperation = lifecycleModule.buildMultiAngleGenerationSuccessOperation({
+  ...lifecycleCommonInput,
+  currentSnapshot: liveSnapshot,
+  generatedAt: 1000,
+  placeholderNodeIds: startOperation.placeholderNodeIds,
+  results,
+  createSnapshot,
+});
+
+assert.equal(successOperation.afterSnapshot.nodes.length, 3, "success must update placeholders in place");
+assert.deepEqual(successOperation.resultNodeIds, startOperation.placeholderNodeIds);
+assert.equal(successOperation.resultNodes[0].position.x, startOperation.placeholderNodes[0].position.x);
+assert.equal(successOperation.resultNodes[0].data.status, "success");
+assert.equal(successOperation.resultNodes[0].data.canCancelGeneration, false);
+assert.equal(successOperation.resultNodes[0].data.params.sourceImageUrl, "blob:result-1");
+assert.equal(successOperation.resultNodes[0].data.params.resolution, "2k");
+assert.equal(successOperation.historyItemPayloads[1].payload.params.resolution, "2k");
+assert.equal(
+  successOperation.afterSnapshot.selection.selectedNodeId,
+  sourceNode.id,
+  "completion must preserve the user's live selection"
+);
+
+const partialOperation = lifecycleModule.buildMultiAngleGenerationSuccessOperation({
+  ...lifecycleCommonInput,
+  currentSnapshot: startOperation.afterSnapshot,
+  generatedAt: 1000,
+  placeholderNodeIds: startOperation.placeholderNodeIds,
+  results: results.slice(0, 1),
+  createSnapshot,
+});
+assert.deepEqual(partialOperation.missingResultNodeIds, ["result-2"]);
+assert.equal(partialOperation.afterSnapshot.nodes.find((node) => node.id === "result-2").data.status, "error");
+assert.equal(partialOperation.historyFailurePatches[0].patch.status, "failed");
+
+const failureOperation = lifecycleModule.buildMultiAngleGenerationFailureOperation({
+  currentSnapshot: startOperation.afterSnapshot,
+  placeholderNodeIds: startOperation.placeholderNodeIds,
+  inputArtifactIds: ["source-artifact"],
+  runId: lifecycleCommonInput.runId,
+  startedAt: lifecycleCommonInput.startedAt,
+  completedAt: "2026-07-17T00:00:10.000Z",
+  message: "multi-angle failed",
+  cancelled: false,
+  createSnapshot,
+});
+assert.equal(failureOperation.affectedNodeIds.length, 2);
+assert.equal(failureOperation.afterSnapshot.nodes.find((node) => node.id === "result-1").data.status, "error");
+assert.equal(failureOperation.historyPatches[0].patch.status, "failed");
+
+const lifecycleSource = await readFile(lifecyclePath, "utf8");
+for (const forbiddenToken of ["applyCanvasStateChange", "commitCanvasHistory", "canvasHistory"]) {
+  assert.equal(
+    lifecycleSource.includes(forbiddenToken),
+    false,
+    `lifecycle operation must not touch canvas undo/redo via ${forbiddenToken}`
+  );
+}
 
 const operation = operationModule.buildMultiAngleGenerationOperation({
   activeCanvasId: "canvas-1",
