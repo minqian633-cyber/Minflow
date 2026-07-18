@@ -62,6 +62,7 @@ assert.equal(editorSource.includes("补充提示词"), false);
 assert.equal(editorSource.includes('data-testid="multi-angle-user-prompt"'), false);
 assert.equal(editorSource.includes("mf-multi-angle-content min-h-0 flex-1 p-4"), true);
 assert.equal(editorSource.includes("min-h-0 flex-1 overflow-y-auto p-5"), false);
+assert.equal(editorSource.includes("mf-multi-angle-auto-prompt mt-2 h-36"), true);
 
 for (const token of [
   '.mf-theme-root[data-theme="light"] .mf-multi-angle-editor',

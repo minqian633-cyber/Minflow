@@ -350,7 +350,7 @@ export function MultiAngleEditor({
             </div>
             <div
               aria-label="自动视角提示词"
-              className="mf-multi-angle-auto-prompt mt-2 h-24 overflow-y-auto whitespace-pre-wrap rounded-xl border border-white/14 bg-black/30 px-3 py-2.5 text-xs leading-5 text-zinc-300"
+              className="mf-multi-angle-auto-prompt mt-2 h-36 overflow-y-auto whitespace-pre-wrap rounded-xl border border-white/14 bg-black/30 px-3 py-2.5 text-xs leading-5 text-zinc-300"
               data-testid="multi-angle-auto-prompt"
             >
               {autoPrompt}
