@@ -14,6 +14,10 @@ export type MultiAngleEditorValue = {
   camera: MultiAngleCameraState;
   presetId: MultiAnglePresetId;
   userPrompt: string;
+  reasoningModel?: string;
+  reasoningProviderId?: string;
+  aiPrompt: string;
+  aiPromptBasisKey?: string;
   model: string;
   providerId?: string;
   count: MultiAngleGenerationCount;
@@ -21,6 +25,8 @@ export type MultiAngleEditorValue = {
 };
 
 export type MultiAngleEditorDefaults = {
+  reasoningModel?: unknown;
+  reasoningProviderId?: unknown;
   model?: unknown;
   providerId?: unknown;
   count?: unknown;
@@ -35,6 +41,8 @@ function normalizeOptionalString(value: unknown) {
 export function createDefaultMultiAngleEditorValue(
   defaults: MultiAngleEditorDefaults = {}
 ): MultiAngleEditorValue {
+  const reasoningModel = normalizeOptionalString(defaults.reasoningModel);
+  const reasoningProviderId = normalizeOptionalString(defaults.reasoningProviderId);
   const providerId = normalizeOptionalString(defaults.providerId);
   const resolution = normalizeMultiAngleOutputResolution(defaults.resolution);
 
@@ -42,6 +50,9 @@ export function createDefaultMultiAngleEditorValue(
     camera: { ...DEFAULT_MULTI_ANGLE_CAMERA_STATE },
     presetId: "custom",
     userPrompt: "",
+    ...(reasoningModel ? { reasoningModel } : {}),
+    ...(reasoningProviderId ? { reasoningProviderId } : {}),
+    aiPrompt: "",
     model: normalizeOptionalString(defaults.model) ?? DEFAULT_MULTI_ANGLE_MODEL,
     ...(providerId ? { providerId } : {}),
     count: normalizeMultiAngleGenerationCount(defaults.count),

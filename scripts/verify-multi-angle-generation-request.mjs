@@ -13,6 +13,7 @@ const moduleNames = [
   "multi-angle-camera",
   "multi-angle-presets",
   "multi-angle-prompt",
+  "multi-angle-ai-prompt",
   "multi-angle-output-size",
   "multi-angle-editor-state",
   "multi-angle-generation-request",
@@ -88,6 +89,10 @@ assert.equal(inheritedValue.model, "nano banana pro");
 assert.equal(inheritedValue.providerId, "provider-1");
 assert.equal(inheritedValue.count, 4);
 assert.equal(inheritedValue.userPrompt, "");
+assert.equal(inheritedValue.reasoningModel, undefined);
+assert.equal(inheritedValue.reasoningProviderId, undefined);
+assert.equal(inheritedValue.aiPrompt, "");
+assert.equal(inheritedValue.aiPromptBasisKey, undefined);
 assert.equal(inheritedValue.resolution, undefined);
 
 const blankPromptDecision = requestModule.buildMultiAngleGenerationRequest({
@@ -98,6 +103,11 @@ assert.equal(
   blankPromptDecision.prompt.includes("Additional user requirements:"),
   false,
   "blank supplemental prompt should not append a hidden default"
+);
+assert.equal(
+  blankPromptDecision.prompt.includes("Create a photorealistic new-camera view"),
+  true,
+  "empty AI state should keep the existing automatic prompt path"
 );
 
 const decision = requestModule.buildMultiAngleGenerationRequest({

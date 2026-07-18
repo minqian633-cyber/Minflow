@@ -1,11 +1,11 @@
 import type { ImageGenerationApiRequestBody } from "../generation/image-generation-command-executor";
 import type { WorkflowImageParams } from "../workflow-types";
+import { resolveMultiAngleGenerationPrompt } from "./multi-angle-ai-prompt";
 import type { MultiAngleEditorValue } from "./multi-angle-editor-state";
 import {
   normalizeMultiAngleOutputResolution,
   resolveMultiAngleOutputSize,
 } from "./multi-angle-output-size";
-import { buildMultiAngleGenerationPrompt } from "./multi-angle-prompt";
 import { normalizeMultiAngleGenerationCount, type MultiAngleOutputSizeDecision } from "./multi-angle-types";
 
 export type MultiAngleGenerationRequestInput = {
@@ -57,10 +57,12 @@ export function buildMultiAngleGenerationRequest(
   const outputSize = selectedResolution
     ? { ...automaticOutputSize, resolution: selectedResolution }
     : automaticOutputSize;
-  const prompt = buildMultiAngleGenerationPrompt({
+  const prompt = resolveMultiAngleGenerationPrompt({
     camera: input.editorValue.camera,
     presetId: input.editorValue.presetId,
     userPrompt: input.editorValue.userPrompt,
+    aiPrompt: input.editorValue.aiPrompt,
+    aiPromptBasisKey: input.editorValue.aiPromptBasisKey,
   });
 
   return {
