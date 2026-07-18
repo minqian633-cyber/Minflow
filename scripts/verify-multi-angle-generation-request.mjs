@@ -95,7 +95,7 @@ const blankPromptDecision = requestModule.buildMultiAngleGenerationRequest({
   sourceImageUrl: "https://example.com/source.png",
 });
 assert.equal(
-  blankPromptDecision.prompt.includes("用户补充要求"),
+  blankPromptDecision.prompt.includes("Additional user requirements:"),
   false,
   "blank supplemental prompt should not append a hidden default"
 );

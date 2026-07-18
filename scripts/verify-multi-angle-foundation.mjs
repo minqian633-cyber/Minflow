@@ -132,28 +132,49 @@ const fisheyePrompt = buildMultiAngleAutoPrompt({
   camera: getMultiAnglePresetCamera("fisheye"),
   presetId: "fisheye",
 });
-assert.match(fisheyePrompt, /只移动虚拟相机/);
-assert.match(fisheyePrompt, /鱼眼镜头/);
-assert.match(fisheyePrompt, /不要镜像/);
-assert.match(fisheyePrompt, /结构一致、材质连续的合理推断/);
+assert.match(fisheyePrompt, /new-camera view/);
+assert.match(fisheyePrompt, /First, interpret the reference as one coherent 3D scene/);
+assert.match(fisheyePrompt, /Second, keep every subject and object fixed/);
+assert.match(fisheyePrompt, /Third, physically move the camera/);
+assert.match(fisheyePrompt, /Finally, render the scene/);
+assert.match(fisheyePrompt, /fisheye optical character/);
+assert.match(fisheyePrompt, /perspective and parallax/);
+assert.match(fisheyePrompt, /Infer previously hidden geometry coherently/);
 
 const tiltedPrompt = buildMultiAngleAutoPrompt({
   camera: getMultiAnglePresetCamera("tilted"),
   presetId: "tilted",
 });
-assert.match(tiltedPrompt, /右前方三分之四视角/);
-assert.match(tiltedPrompt, /荷兰角/);
+assert.match(tiltedPrompt, /right-front three-quarter position/);
+assert.match(tiltedPrompt, /Dutch-angle composition/);
+assert.match(tiltedPrompt, /changed foreground-to-background alignment/);
+
+const overheadPrompt = buildMultiAngleAutoPrompt({
+  camera: getMultiAnglePresetCamera("front-overhead"),
+  presetId: "front-overhead",
+});
+assert.match(overheadPrompt, /high overhead position looking downward/);
+assert.match(overheadPrompt, /top surfaces and floor layout substantially more visible/);
+
+const lowAnglePrompt = buildMultiAngleAutoPrompt({
+  camera: getMultiAnglePresetCamera("front-low-angle"),
+  presetId: "front-low-angle",
+});
+assert.match(lowAnglePrompt, /low camera position looking upward/);
+assert.match(lowAnglePrompt, /lower and underside surfaces/);
 
 const backPrompt = buildMultiAngleAutoPrompt({
   camera: getMultiAnglePresetCamera("back-view"),
   presetId: "back-view",
 });
-assert.match(backPrompt, /完整背面视角/);
-assert.match(backPrompt, /背部结构必须延续原图可见设计语言/);
+assert.match(backPrompt, /behind the original scene center/);
+assert.match(backPrompt, /camera reached the back of the scene/);
+assert.match(backPrompt, /previously hidden rear geometry/);
 
 const userPrompt = "保留包装正面的红色标签，并让金属边缘反射更克制。";
 const combinedPrompt = combineMultiAnglePrompt(fisheyePrompt, userPrompt);
 assert.match(combinedPrompt, new RegExp(userPrompt));
+assert.match(combinedPrompt, /Additional user requirements:/);
 assert.equal(combinedPrompt.endsWith(userPrompt), true);
 assert.equal(
   buildMultiAngleGenerationPrompt({
