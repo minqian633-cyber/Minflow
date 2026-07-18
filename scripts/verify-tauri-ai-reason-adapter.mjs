@@ -48,6 +48,7 @@ assertIncludes(aiReasonClient, "import(\"@tauri-apps/api/core\")", "desktop AI r
 assertNotIncludes(aiReasonClient, "import { invoke", "desktop AI reason should not use top-level Tauri imports");
 assertIncludes(aiReasonClient, "\"run_desktop_ai_reason\"", "desktop AI reason command invocation");
 assertIncludes(aiReasonClient, "fetch(\"/api/ai/reason\"", "web AI reason fallback");
+assertIncludes(aiReasonClient, "task?: string;", "shared AI reason task field");
 
 assertIncludes(visualReverseRunner, "runAiReasonForWorkflow", "visual reverse uses AI reason facade");
 assertIncludes(visualReverseRunner, "const { ok, payload }", "visual reverse reads facade response state");
@@ -58,6 +59,9 @@ assertNotIncludes(workflowCanvas, "@tauri-apps/api", "WorkflowCanvas must not im
 assertIncludes(tauriMain, "mod ai_reason;", "Tauri main registers AI reason module");
 assertIncludes(tauriMain, "ai_reason::run_desktop_ai_reason", "Tauri main registers AI reason command");
 assertIncludes(tauriAiReason, "pub async fn run_desktop_ai_reason", "Rust AI reason command implementation");
+assertIncludes(tauriAiReason, "pub task: Option<String>", "Rust AI reason task input");
+assertIncludes(tauriAiReason, "multi_angle_prompt", "Rust multi-angle task marker");
+assertIncludes(tauriAiReason, "validate_multi_angle_prompt_input", "Rust multi-angle request validation");
 assertIncludes(tauriAiReason, "run_desktop_ai_reason_blocking", "Rust AI reason keeps a blocking inner runtime");
 assertIncludes(tauriAiReason, "spawn_blocking", "Rust AI reason command must not block the Tauri UI thread");
 assertIncludes(tauriAiReason, "resolve_settings_runtime_config", "Rust AI reason resolves saved settings");

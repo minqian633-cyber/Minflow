@@ -312,6 +312,7 @@ fn live_gpt_reasoning_bridge_returns_text() {
     let _env = install_live_env("reason");
 
     let result = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
+        task: None,
         prompt: Some(
             "Return one short Chinese sentence confirming Minflow desktop GPT bridge is alive."
                 .to_string(),
@@ -438,6 +439,7 @@ fn live_desktop_main_flow_settings_models_generation_project_restore() {
     );
 
     let reason = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
+        task: None,
         prompt: Some(
             "Return one short Chinese sentence for Minflow desktop main-flow validation."
                 .to_string(),

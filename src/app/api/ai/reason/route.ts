@@ -6,6 +6,10 @@ import { join } from "node:path";
 
 export const runtime = "nodejs";
 
+const MULTI_ANGLE_PROMPT_TASK = "multi_angle_prompt" as const;
+
+type ReasonTask = typeof MULTI_ANGLE_PROMPT_TASK;
+
 type ReasonErrorSource = "request" | "mock" | "prompt_file" | "upstream" | "response_parse" | "internal";
 type ReasonErrorCode =
   | "invalid_request"
@@ -44,6 +48,7 @@ type ReasonSuccess = {
 
 type ReasonDebugDiagnostics = {
   requestId: string;
+  task: ReasonTask | null;
   requestedModel: string | null;
   resolvedModel: string | null;
   hasImages: boolean;
@@ -150,8 +155,22 @@ function buildRetryableHint(message: string) {
   return /timeout|temporar|rate limit|429|502|503|504|overloaded|network/i.test(message);
 }
 
-function buildMockReasoningText() {
+function buildMockReasoningText(task: ReasonTask | undefined) {
+  if (task === MULTI_ANGLE_PROMPT_TASK) {
+    return JSON.stringify({
+      finalPrompt:
+        "Render the same coherent scene from the selected camera position with consistent identity, geometry, perspective, parallax, lighting, and newly visible surfaces.",
+    });
+  }
   return "A cinematic premium technology poster prompt with soft lighting, refined composition, futuristic product focus, elegant typography space, and high-end visual atmosphere.";
+}
+
+function normalizeReasonTask(value: unknown): ReasonTask | undefined {
+  return value === MULTI_ANGLE_PROMPT_TASK ? value : undefined;
+}
+
+function isMultiAnglePromptTask(task: ReasonTask | undefined) {
+  return task === MULTI_ANGLE_PROMPT_TASK;
 }
 
 function shouldUseMock(body: Record<string, unknown>) {
@@ -191,7 +210,14 @@ function resolveVisionReasoningModel(requestedModel: string | undefined) {
   return undefined;
 }
 
-function resolveReasoningModel(args: { requestedModel?: string; hasImages: boolean }) {
+function resolveReasoningModel(args: {
+  requestedModel?: string;
+  hasImages: boolean;
+  task?: ReasonTask;
+}) {
+  if (isMultiAnglePromptTask(args.task)) {
+    return args.requestedModel?.trim() || undefined;
+  }
   if (!args.hasImages) {
     return args.requestedModel?.trim() || undefined;
   }
@@ -260,6 +286,7 @@ async function normalizeReasonImageInput(input: string, request: NextRequest) {
 function buildRequestLog(details: ReasonDebugDiagnostics) {
   return {
     requestId: details.requestId,
+    task: details.task,
     model: details.resolvedModel,
     apiSettingsSource: details.apiSettingsSource,
     resolvedModelId: details.resolvedModelId,
@@ -387,6 +414,7 @@ export async function POST(request: NextRequest) {
   }
 
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+  const task = normalizeReasonTask(body.task);
   const imageUrl = typeof body.imageUrl === "string" ? body.imageUrl : "";
   const imageUrls: string[] = Array.isArray(body.imageUrls)
     ? body.imageUrls.filter((url: unknown): url is string => typeof url === "string" && url.length > 0)
@@ -401,6 +429,7 @@ export async function POST(request: NextRequest) {
   const requestId = createRequestId();
   const baseDiagnostics: ReasonDebugDiagnostics = {
     requestId,
+    task: task ?? null,
     requestedModel: model ?? null,
     resolvedModel: null,
     hasImages: imageUrls.length > 0,
@@ -422,9 +451,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (isMultiAnglePromptTask(task) && (!prompt || imageUrls.length === 0)) {
+      throw new ReasonRouteError(
+        400,
+        "invalid_request",
+        "request",
+        "Multi-angle prompt generation requires both a prompt and a source image.",
+        false,
+        baseDiagnostics
+      );
+    }
+
     if (shouldUseMock(body)) {
       logReasonEvent("log", "mock_success", buildRequestLog(baseDiagnostics));
-      const text = buildMockReasoningText();
+      const text = buildMockReasoningText(task);
       const success: ReasonSuccess = {
         ok: true,
         text,
@@ -442,7 +482,7 @@ export async function POST(request: NextRequest) {
     }
 
     let reverseImagePrompt = "";
-    if (imageUrls.length > 0) {
+    if (imageUrls.length > 0 && !isMultiAnglePromptTask(task)) {
       try {
         reverseImagePrompt = await getReverseImagePrompt();
       } catch {
@@ -457,12 +497,17 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const imagePrompt = prompt ? `${reverseImagePrompt}\n\n${prompt}` : reverseImagePrompt;
+    const imagePrompt = isMultiAnglePromptTask(task)
+      ? prompt
+      : prompt
+        ? `${reverseImagePrompt}\n\n${prompt}`
+        : reverseImagePrompt;
     const normalizedImages = await Promise.all(imageUrls.map((url) => normalizeReasonImageInput(url, request)));
     const requestedModelForResolver = model
       ? resolveReasoningModel({
           requestedModel: model,
           hasImages: normalizedImages.length > 0,
+          task,
         })
       : undefined;
     const runtimeConfig = await resolveApiSettingsRuntimeConfig({
@@ -491,7 +536,7 @@ export async function POST(request: NextRequest) {
         modelConfigId: runtimeConfig.modelConfigId,
         runtimeConfig,
         messages:
-          messages ||
+          (!isMultiAnglePromptTask(task) ? messages : undefined) ||
           (normalizedImages.length > 0
             ? [
                 {

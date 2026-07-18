@@ -9,10 +9,12 @@ const REASON_REQUEST_TIMEOUT_MS: u64 = 180_000;
 const REASON_MAX_COMPLETION_TOKENS: u32 = 2048;
 const MAX_REASON_IMAGE_URL_CHARS: usize = 12 * 1024 * 1024;
 const MAX_REASON_IMAGE_URLS_TOTAL_CHARS: usize = 24 * 1024 * 1024;
+const MULTI_ANGLE_PROMPT_TASK: &str = "multi_angle_prompt";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopAiReasonInput {
+    pub task: Option<String>,
     pub prompt: Option<String>,
     pub image_urls: Option<Vec<String>>,
     pub messages: Option<Value>,
@@ -312,6 +314,7 @@ fn resolve_settings_runtime_config(input: &DesktopAiReasonInput) -> Result<Runti
 
 pub(crate) fn resolve_default_chat_runtime_config() -> Result<RuntimeConfig, String> {
     resolve_settings_runtime_config(&DesktopAiReasonInput {
+        task: None,
         prompt: None,
         image_urls: None,
         messages: None,
@@ -399,14 +402,43 @@ fn validate_image_urls(image_urls: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn request_messages(input: &DesktopAiReasonInput) -> Result<Vec<Value>, String> {
-    if let Some(messages) = input
-        .messages
+fn is_multi_angle_prompt_task(input: &DesktopAiReasonInput) -> bool {
+    input.task.as_deref().map(str::trim) == Some(MULTI_ANGLE_PROMPT_TASK)
+}
+
+fn validate_multi_angle_prompt_input(input: &DesktopAiReasonInput) -> Result<(), String> {
+    if !is_multi_angle_prompt_task(input) {
+        return Ok(());
+    }
+
+    let has_prompt = input
+        .prompt
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|value| !value.is_empty());
+    let has_image = input
+        .image_urls
         .as_ref()
-        .and_then(Value::as_array)
-        .filter(|messages| !messages.is_empty())
-    {
-        return Ok(messages.to_vec());
+        .is_some_and(|urls| urls.iter().any(|url| !url.trim().is_empty()));
+    if !has_prompt || !has_image {
+        return Err(
+            "Multi-angle prompt generation requires both a prompt and a source image.".to_string(),
+        );
+    }
+
+    Ok(())
+}
+
+fn request_messages(input: &DesktopAiReasonInput) -> Result<Vec<Value>, String> {
+    if !is_multi_angle_prompt_task(input) {
+        if let Some(messages) = input
+            .messages
+            .as_ref()
+            .and_then(Value::as_array)
+            .filter(|messages| !messages.is_empty())
+        {
+            return Ok(messages.to_vec());
+        }
     }
 
     let image_urls = input.image_urls.clone().unwrap_or_default();
@@ -492,11 +524,20 @@ fn parse_reason_text(payload: &Value) -> Option<(String, &'static str)> {
 }
 
 fn run_reasoning(input: DesktopAiReasonInput) -> DesktopAiReasonResult {
+    if let Err(message) = validate_multi_angle_prompt_input(&input) {
+        return failure("invalid_request", "request", message, false);
+    }
+
     if input.mock.unwrap_or(false) {
-        return success(
-            "A cinematic premium technology poster prompt with soft lighting, refined composition, futuristic product focus, elegant typography space, and high-end visual atmosphere.".to_string(),
-            "mock",
-        );
+        let text = if is_multi_angle_prompt_task(&input) {
+            json!({
+                "finalPrompt": "Render the same coherent scene from the selected camera position with consistent identity, geometry, perspective, parallax, lighting, and newly visible surfaces."
+            })
+            .to_string()
+        } else {
+            "A cinematic premium technology poster prompt with soft lighting, refined composition, futuristic product focus, elegant typography space, and high-end visual atmosphere.".to_string()
+        };
+        return success(text, "mock");
     }
 
     let runtime_config = match resolve_settings_runtime_config(&input) {
@@ -727,6 +768,7 @@ mod tests {
     #[test]
     fn mock_reasoning_returns_without_settings() {
         let result = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
+            task: None,
             prompt: Some("prompt".to_string()),
             image_urls: None,
             messages: None,
@@ -768,6 +810,7 @@ mod tests {
         }));
 
         let result = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
+            task: None,
             prompt: Some("Describe this image".to_string()),
             image_urls: Some(vec!["data:image/png;base64,abc".to_string()]),
             messages: None,
@@ -837,6 +880,7 @@ mod tests {
         }));
 
         let result = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
+            task: None,
             prompt: Some("Describe".to_string()),
             image_urls: None,
             messages: None,
@@ -860,12 +904,107 @@ mod tests {
     }
 
     #[test]
+    fn multi_angle_prompt_uses_direct_prompt_and_requested_provider_model() {
+        let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
+        let _env = EnvGuard::new("multi-angle-prompt");
+        let (base_url, handle) = spawn_server(
+            200,
+            r#"{"choices":[{"message":{"content":"{\"finalPrompt\":\"desktop multi-angle prompt\"}"}}]}"#,
+        );
+        write_settings(json!({
+            "global": {
+                "baseUrl": "",
+                "apiKey": ""
+            },
+            "selectedModelIds": {
+                "chat": "",
+                "image": "",
+                "video": ""
+            },
+            "models": {
+                "chat": {},
+                "image": {},
+                "video": {}
+            },
+            "providers": [
+                {
+                    "id": "multi-angle-provider",
+                    "enabled": true,
+                    "baseUrl": base_url,
+                    "protocol": "openai",
+                    "modelGroups": {
+                        "chat": ["provider-default-model", "gpt-5.6"],
+                        "image": [],
+                        "video": []
+                    }
+                }
+            ],
+            "providerCredentials": {
+                "multi-angle-provider": {
+                    "apiKey": "multi-angle-secret"
+                }
+            }
+        }));
+
+        let result = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
+            task: Some(MULTI_ANGLE_PROMPT_TASK.to_string()),
+            prompt: Some("MULTI_ANGLE_DIRECT_PROMPT".to_string()),
+            image_urls: Some(vec!["data:image/png;base64,abc".to_string()]),
+            messages: Some(json!([{
+                "role": "user",
+                "content": "CONFLICTING_MESSAGES_SHOULD_BE_IGNORED"
+            }])),
+            model: Some("gpt-5.6".to_string()),
+            provider_id: Some("multi-angle-provider".to_string()),
+            model_config_id: None,
+            mock: None,
+        })
+        .expect("multi-angle reason result");
+        let request = handle.join().expect("join multi-angle reason server");
+
+        assert!(result.ok);
+        assert_eq!(
+            result.text,
+            r#"{"finalPrompt":"desktop multi-angle prompt"}"#
+        );
+        assert!(request.contains("\"model\":\"gpt-5.6\""));
+        assert!(request.contains("MULTI_ANGLE_DIRECT_PROMPT"));
+        assert!(request.contains("\"image_url\""));
+        assert!(!request.contains("CONFLICTING_MESSAGES_SHOULD_BE_IGNORED"));
+        assert!(!serde_json::to_string(&result)
+            .expect("serialize result")
+            .contains("multi-angle-secret"));
+    }
+
+    #[test]
+    fn multi_angle_prompt_requires_prompt_and_source_image() {
+        let result = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
+            task: Some(MULTI_ANGLE_PROMPT_TASK.to_string()),
+            prompt: Some("prompt".to_string()),
+            image_urls: None,
+            messages: None,
+            model: None,
+            provider_id: None,
+            model_config_id: None,
+            mock: Some(true),
+        })
+        .expect("multi-angle validation result");
+
+        assert!(!result.ok);
+        assert_eq!(
+            result.error.as_ref().expect("error payload").code,
+            "invalid_request"
+        );
+    }
+
+    #[test]
     fn missing_config_returns_public_failure() {
         let _lock = ENV_LOCK.lock().expect("lock isolated env mutation");
         let _env = EnvGuard::new("missing-config");
         write_settings(json!({}));
 
         let result = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
+            task: None,
             prompt: Some("Describe".to_string()),
             image_urls: None,
             messages: None,

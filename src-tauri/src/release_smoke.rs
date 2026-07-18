@@ -458,6 +458,7 @@ fn run_release_smoke_inner(config: &ReleaseSmokeEnv) -> Result<ReleaseSmokeResul
 
     let reason = retry_network_step("desktop reasoning", || {
         let reason = run_desktop_ai_reason_blocking(DesktopAiReasonInput {
+            task: None,
             prompt: Some(
                 "Return one short Chinese sentence for Minflow packaged desktop validation."
                     .to_string(),

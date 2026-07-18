@@ -1,6 +1,7 @@
 type TauriInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
 export type AiReasonRequestInput = {
+  task?: string;
   prompt?: string;
   imageUrls?: string[];
   messages?: unknown[];
