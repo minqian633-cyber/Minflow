@@ -7,14 +7,6 @@ import ts from "typescript";
 
 const repoRoot = process.cwd();
 const outputDir = path.join(repoRoot, ".codex-runlogs", "multi-angle-generation-operation");
-const operationPath = path.join(
-  repoRoot,
-  "src",
-  "components",
-  "workflow",
-  "multi-angle",
-  "multi-angle-generation-operation.ts"
-);
 const lifecyclePath = path.join(
   repoRoot,
   "src",
@@ -35,7 +27,6 @@ const frameSizePath = path.join(
 await mkdir(outputDir, { recursive: true });
 for (const [sourcePath, outputName] of [
   [frameSizePath, "canvas-image-frame-size.mjs"],
-  [operationPath, "multi-angle-generation-operation.mjs"],
   [lifecyclePath, "multi-angle-generation-lifecycle.mjs"],
 ]) {
   const source = await readFile(sourcePath, "utf8");
@@ -55,9 +46,6 @@ for (const [sourcePath, outputName] of [
   await writeFile(path.join(outputDir, outputName), outputSource, "utf8");
 }
 
-const operationModule = await import(
-  `${pathToFileURL(path.join(outputDir, "multi-angle-generation-operation.mjs")).href}?v=${Date.now()}`
-);
 const lifecycleModule = await import(
   `${pathToFileURL(path.join(outputDir, "multi-angle-generation-lifecycle.mjs")).href}?v=${Date.now()}`
 );
@@ -250,6 +238,20 @@ assert.equal(failureOperation.affectedNodeIds.length, 2);
 assert.equal(failureOperation.afterSnapshot.nodes.find((node) => node.id === "result-1").data.status, "error");
 assert.equal(failureOperation.historyPatches[0].patch.status, "failed");
 
+const cancelledOperation = lifecycleModule.buildMultiAngleGenerationFailureOperation({
+  currentSnapshot: startOperation.afterSnapshot,
+  placeholderNodeIds: startOperation.placeholderNodeIds,
+  inputArtifactIds: ["source-artifact"],
+  runId: lifecycleCommonInput.runId,
+  startedAt: lifecycleCommonInput.startedAt,
+  completedAt: "2026-07-17T00:00:10.000Z",
+  message: "multi-angle cancelled",
+  cancelled: true,
+  createSnapshot,
+});
+assert.equal(cancelledOperation.afterSnapshot.nodes.find((node) => node.id === "result-1").data.status, "cancelled");
+assert.equal(cancelledOperation.historyPatches[0].patch.status, "cancelled");
+
 const lifecycleSource = await readFile(lifecyclePath, "utf8");
 for (const forbiddenToken of ["applyCanvasStateChange", "commitCanvasHistory", "canvasHistory"]) {
   assert.equal(
@@ -259,52 +261,6 @@ for (const forbiddenToken of ["applyCanvasStateChange", "commitCanvasHistory", "
   );
 }
 
-const operation = operationModule.buildMultiAngleGenerationOperation({
-  activeCanvasId: "canvas-1",
-  beforeSnapshot,
-  sourceNode,
-  sourceImageParams: sourceNode.data.params,
-  safeSourceImageUrl: "/api/asset-media/source.png",
-  editorValue,
-  prompt: "multi-angle prompt",
-  outputSize: { aspectRatio: "5:4", resolution: "2k", source: "natural-size" },
-  requestedCount: 2,
-  generatedAt: 1000,
-  runId: "run-multi-angle-1",
-  startedAt: "2026-07-17T00:00:00.000Z",
-  resultNodeGap: 76,
-  results,
-  createImageNode,
-  addResultEdge: (edge, edges) => [...edges, edge],
-  ensureReferenceForResultEdge: (nodes) => nodes,
-  createSnapshot: (nodes, edges, selection) => ({
-    nodes,
-    edges,
-    selection,
-    canvasGroups: [],
-    canvasAssetRefs: [],
-  }),
-});
-
-assert.equal(operation.actualResultCount, 2);
-assert.equal(operation.resultNodes.length, 2);
-assert.equal(operation.edges.length, 2);
-assert.equal(operation.historyItemPayloads.length, 2);
-assert.equal(operation.afterSnapshot.nodes.length, 3);
-assert.equal(operation.afterSnapshot.nodes[0].data.params.sourceImageUrl, "blob:source", "source node must remain unchanged");
-assert.equal(operation.resultNodes[0].position.x, 536);
-assert.equal(operation.resultNodes[1].position.x, 972);
-assert.equal(operation.resultNodes[0].data.params.sourceImageUrl, "blob:result-1");
-assert.equal(operation.resultNodes[0].data.params.providerId, "provider-1");
-assert.equal(operation.resultNodes[0].data.params.multiplier, "2x");
-assert.equal(operation.resultNodes[0].data.params.resolution, "2k");
-assert.equal(operation.resultNodes[0].data.params.displayImageHeight, 288);
-assert.equal(operation.resultNodes[0].data.visualOperation, "multi-angle");
-assert.equal(operation.resultNodes[0].data.artifacts[0].metadata.presetId, "custom");
-assert.equal(operation.historyItemPayloads[1].payload.source, "image_to_image");
-assert.equal(operation.historyItemPayloads[1].payload.params.resolution, "2k");
-assert.equal(operation.afterSnapshot.selection.selectedNodeId, operation.resultNodes[0].id);
-
 const runnerSource = await readFile(
   path.join(repoRoot, "src", "components", "workflow", "canvas-operations", "use-image-multi-angle-runner.ts"),
   "utf8"
@@ -313,14 +269,27 @@ for (const token of [
   "stabilizeWorkflowImageNodeSource",
   "requestMultiAngleGeneration",
   "prepareRemoteImageResultAsset",
-  "buildMultiAngleGenerationOperation",
+  "buildMultiAngleGenerationStartOperation",
+  "buildMultiAngleGenerationSuccessOperation",
+  "buildMultiAngleGenerationFailureOperation",
   "historyService.createHistoryItem",
-  "applyCanvasStateChange",
+  "historyService.updateHistoryItem",
+  "applyCanvasSnapshot",
+  "imageGenerationControllersRef.current.set",
+  "void runGenerationInBackground()",
+  "for (const entry of entries)",
+  "for (const entry of input.successEntries)",
   "AbortController",
 ]) {
   assert.equal(runnerSource.includes(token), true, `runner should include ${token}`);
 }
-for (const forbiddenToken of ["/api/ai/image", "run_desktop_ai_image", "setActiveMultiAngleNodeId"]) {
+for (const forbiddenToken of [
+  "/api/ai/image",
+  "run_desktop_ai_image",
+  "setActiveMultiAngleNodeId",
+  "applyCanvasStateChange",
+  "commitCanvasHistory",
+]) {
   assert.equal(runnerSource.includes(forbiddenToken), false, `runner should not include ${forbiddenToken}`);
 }
 
@@ -331,6 +300,11 @@ const overlaySource = await readFile(
 for (const token of ["onGenerate", "onCancel", "submitGeneration", "正在生成多角度图片", "role=\"alert\""]) {
   assert.equal(overlaySource.includes(token), true, `overlay should include ${token}`);
 }
+assert.equal(
+  overlaySource.includes("await onGenerate(value);\n      onClose();"),
+  true,
+  "overlay should close immediately after the runner confirms placeholders were started"
+);
 
 const canvasSource = await readFile(
   path.join(repoRoot, "src", "components", "workflow", "WorkflowCanvas.tsx"),
@@ -339,5 +313,12 @@ const canvasSource = await readFile(
 assert.equal(canvasSource.includes("useImageMultiAngleRunner"), true);
 assert.equal(canvasSource.includes("runImageMultiAngle({ nodeId: multiAngleEditorNode.id"), true);
 assert.equal(canvasSource.includes("onCancel: cancelImageMultiAngle"), true);
+assert.equal(canvasSource.includes("imageGenerationControllersRef,"), true);
+assert.equal(canvasSource.includes("applyCanvasSnapshot,"), true);
+assert.equal(
+  canvasSource.includes("onClose: () => {\n          cancelImageMultiAngle();"),
+  false,
+  "successful auto-close must not cancel the background generation"
+);
 
 console.log("multi-angle generation operation verification passed");

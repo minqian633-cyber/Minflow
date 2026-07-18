@@ -958,9 +958,10 @@ function WorkflowCanvasInner({
   const { runImageMultiAngle, cancelImageMultiAngle } = useImageMultiAngleRunner({
     activeCanvasId,
     activeModal,
+    imageGenerationControllersRef,
     createCanvasSnapshotRef,
     getCurrentCanvasSnapshot,
-    applyCanvasStateChange,
+    applyCanvasSnapshot,
     clearHistoryListCache,
     refreshHistory,
     showNotice,
@@ -1454,7 +1455,6 @@ function WorkflowCanvasInner({
           runImageMultiAngle({ nodeId: multiAngleEditorNode.id, editorValue: value }),
         onCancel: cancelImageMultiAngle,
         onClose: () => {
-          cancelImageMultiAngle();
           setActiveMultiAngleNodeId(null);
         },
       }
