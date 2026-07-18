@@ -66,6 +66,14 @@ assert(enlarged.height <= frameSizing.LONG_IMAGE_MAX_DISPLAY_HEIGHT, "resized lo
 assert(workflowNodeSource.includes('fit === "contain" ? "object-contain object-top"'), "WorkflowNode should render long images without cover cropping");
 assert(workflowNodeSource.includes("shouldContainSourceImage"), "WorkflowNode should detect full-height image rendering");
 assert(workflowNodeSource.includes('data.kind === "image" && isLongSourceImage ? sourceImageUrl'), "long image nodes should not upscale a tiny thumbnail");
+assert(
+  workflowNodeSource.includes('className="nowheel h-full w-full overflow-y-auto overflow-x-hidden'),
+  "long-image stitch previews should remain scrollable without blocking node dragging"
+);
+assert(
+  !workflowNodeSource.includes('className="nodrag nowheel h-full w-full overflow-y-auto overflow-x-hidden'),
+  "long-image stitch previews should not disable node dragging across the image body"
+);
 assert(snapInputSource.includes('from "./canvas-image-frame-size"'), "canvas snapping should share the image-frame sizing rules");
 assert(!snapInputSource.includes("const IMAGE_FRAME_MIN_RATIO"), "canvas snapping should not duplicate image ratio constants");
 

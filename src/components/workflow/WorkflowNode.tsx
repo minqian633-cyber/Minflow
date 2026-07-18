@@ -1392,7 +1392,7 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
           <>
             {isLongImageStitchNode ? (
               <>
-                <div className="nodrag nowheel h-full w-full overflow-y-auto overflow-x-hidden rounded-[17px] bg-zinc-950/70 overscroll-contain">
+                <div className="nowheel h-full w-full overflow-y-auto overflow-x-hidden rounded-[17px] bg-zinc-950/70 overscroll-contain">
                   <div
                     className="w-full bg-top bg-no-repeat"
                     style={{

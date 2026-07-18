@@ -29,6 +29,7 @@ function assertNotIncludes(source, needle, label) {
 
 const packageJson = JSON.parse(readSource("package.json"));
 const detailClientSource = readSource("src/components/workflow/detail-page-runtime-client.ts");
+const detailHelpersSource = readSource("src/components/workflow/canvas-operations/detail-page-generation-helpers.ts");
 const detailRunnerSource = readSource("src/components/workflow/canvas-operations/use-detail-page-generation-runner.ts");
 const workflowCanvasSource = readSource("src/components/workflow/WorkflowCanvas.tsx");
 const tauriMainSource = readSource("src-tauri/src/main.rs");
@@ -46,7 +47,13 @@ assertIncludes(detailClientSource, "\"stitch_desktop_long_image\"", "detail page
 assertIncludes(detailClientSource, "fetch(\"/api/generate-screen\"", "detail page client Web route fallback");
 assertIncludes(detailClientSource, "fetch(\"/api/workflow/long-image-stitch\"", "detail page stitch Web route fallback");
 assertIncludes(detailClientSource, "convertFileSrc", "detail page client converts desktop stitch file paths");
+assertIncludes(detailClientSource, "asset://localhost/", "detail page stitch recognizes Tauri asset protocol inputs");
+assertIncludes(detailClientSource, "asset.localhost", "detail page stitch recognizes Windows Tauri asset host inputs");
+assertIncludes(detailClientSource, "request.imageUrls.map(resolveDesktopLongImageUrl)", "detail page stitch inlines desktop-local image inputs");
+assertIncludes(detailClientSource, "reader.readAsDataURL", "detail page stitch converts desktop-local images to data URLs");
 assertNotIncludes(detailClientSource, "import { invoke", "detail page client should not use top-level Tauri imports");
+
+assertIncludes(detailHelpersSource, "asset://localhost/", "detail page stitch collects Tauri asset protocol node images");
 
 assertIncludes(detailRunnerSource, "requestDetailPageScreenGeneration", "detail page runner facade call");
 assertIncludes(detailRunnerSource, "requestLongImageStitch", "detail page stitch facade call");

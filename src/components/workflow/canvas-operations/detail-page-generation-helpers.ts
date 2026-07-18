@@ -36,7 +36,21 @@ export function isDetailPageStitchNode(node: WorkflowCanvasNode) {
 
 export function getDetailPageImageUrlFromCanvasNode(node: WorkflowCanvasNode | undefined) {
   if (!node || node.data.kind !== "image") return "";
-  return resolveAgentUsableImage(node)?.imageUrl ?? "";
+  const resolvedImageUrl = resolveAgentUsableImage(node)?.imageUrl;
+  if (resolvedImageUrl) return resolvedImageUrl;
+
+  const imageParams = node.data.params as Partial<WorkflowImageParams>;
+  const sourceImageUrl = typeof imageParams.sourceImageUrl === "string" ? imageParams.sourceImageUrl.trim() : "";
+  if (sourceImageUrl.startsWith("asset://localhost/")) return sourceImageUrl;
+
+  const sourceArtifact = (node.data.artifacts ?? []).find(
+    (artifact) =>
+      artifact.kind === "image" &&
+      typeof artifact.url === "string" &&
+      artifact.url.trim().startsWith("asset://localhost/") &&
+      (!imageParams.sourceImageArtifactId || artifact.id === imageParams.sourceImageArtifactId)
+  );
+  return sourceArtifact?.url?.trim() ?? "";
 }
 
 export function readDetailPageScreenConfig(node: WorkflowCanvasNode): DetailPageScreenConfig | null {
