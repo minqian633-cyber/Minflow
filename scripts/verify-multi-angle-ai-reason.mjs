@@ -100,7 +100,7 @@ const result = await clientModule.requestMultiAngleAiPrompt(input, {
     return {
       ok: true,
       payload: {
-        text: '```json\n{"finalPrompt":"final rewritten camera prompt"}\n```',
+        text: '```json\n{"finalPrompt":"从场景背面重新拍摄同一间厨房，并呈现明确的反向透视与遮挡关系。"}\n```',
       },
     };
   },
@@ -112,7 +112,8 @@ assert.equal(capturedRequest.providerId, "provider-chat");
 assert.deepEqual(capturedRequest.imageUrls, ["data:image/png;base64,dGVzdA=="]);
 assert.match(capturedRequest.prompt, /original reference image/);
 assert.match(capturedRequest.prompt, /no distinct subject/);
-assert.equal(result.aiPrompt, "final rewritten camera prompt");
+assert.match(capturedRequest.prompt, /entirely in Simplified Chinese/);
+assert.equal(result.aiPrompt, "从场景背面重新拍摄同一间厨房，并呈现明确的反向透视与遮挡关系。");
 assert.equal(result.basisKey, result.task.basisKey);
 
 await assert.rejects(

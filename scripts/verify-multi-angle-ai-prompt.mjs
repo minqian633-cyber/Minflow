@@ -148,6 +148,9 @@ assert.deepEqual(task.camera, camera);
 assert.equal(task.basePrompt, expectedFallback);
 assert.match(task.prompt, /original reference image/);
 assert.match(task.prompt, /may contain clear subjects or no distinct subject/);
+assert.match(task.prompt, /concrete visible evidence from this image/);
+assert.match(task.prompt, /entirely in Simplified Chinese/);
+assert.match(task.prompt, /Do not return an English prompt or a bilingual prompt/);
 assert.match(task.prompt, /"finalPrompt"/);
 assert.throws(
   () => buildMultiAngleAiPromptTask({ sourceImageUrl: " ", ...basisInput }),
