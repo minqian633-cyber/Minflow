@@ -87,6 +87,12 @@ for (const token of [
   "WebGLRenderer",
   "PerspectiveCamera",
   "PlaneGeometry",
+  "FrontSide",
+  "BackSide",
+  "frontMaterial",
+  "backMaterial",
+  "frontMesh",
+  "backMesh",
   "TextureLoader",
   "GridHelper",
   "ResizeObserver",
@@ -97,6 +103,7 @@ for (const token of [
 ]) {
   assert.equal(sceneSource.includes(token), true, `three scene should include ${token}`);
 }
+assert.equal(sceneSource.includes("DoubleSide"), false, "the source image must not render on the back face");
 
 for (const source of sources.values()) {
   for (const forbiddenToken of [

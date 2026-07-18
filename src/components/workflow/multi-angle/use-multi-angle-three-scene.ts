@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import {
+  BackSide,
   Color,
-  DoubleSide,
+  FrontSide,
   GridHelper,
   LinearFilter,
   Mesh,
@@ -26,12 +27,14 @@ export type MultiAngleSceneStatus =
   | "renderer-error";
 
 type MultiAngleThreeRuntime = {
+  backMaterial: MeshBasicMaterial;
+  backMesh: Mesh<PlaneGeometry, MeshBasicMaterial>;
   camera: PerspectiveCamera;
   container: HTMLDivElement;
+  frontMaterial: MeshBasicMaterial;
+  frontMesh: Mesh<PlaneGeometry, MeshBasicMaterial>;
   geometry: PlaneGeometry;
   grid: GridHelper;
-  material: MeshBasicMaterial;
-  mesh: Mesh<PlaneGeometry, MeshBasicMaterial>;
   renderer: WebGLRenderer;
   scene: Scene;
   texture?: Texture;
@@ -115,15 +118,22 @@ export function useMultiAngleThreeScene({
 
     const perspectiveCamera = new PerspectiveCamera(50, 1, 0.1, 100);
     const geometry = new PlaneGeometry(1, 1);
-    const material = new MeshBasicMaterial({
+    const frontMaterial = new MeshBasicMaterial({
       color: 0xffffff,
-      side: DoubleSide,
+      side: FrontSide,
       transparent: true,
     });
-    const mesh = new Mesh(geometry, material);
-    mesh.position.y = 0.1;
-    mesh.visible = false;
-    scene.add(mesh);
+    const backMaterial = new MeshBasicMaterial({
+      color: 0x73777f,
+      side: BackSide,
+    });
+    const frontMesh = new Mesh(geometry, frontMaterial);
+    const backMesh = new Mesh(geometry, backMaterial);
+    frontMesh.position.y = 0.1;
+    backMesh.position.y = 0.1;
+    frontMesh.visible = false;
+    backMesh.visible = false;
+    scene.add(frontMesh, backMesh);
 
     const grid = new GridHelper(18, 18, 0x525864, 0x30343b);
     grid.position.y = -1.75;
@@ -138,12 +148,14 @@ export function useMultiAngleThreeScene({
     container.replaceChildren(renderer.domElement);
 
     const runtime: MultiAngleThreeRuntime = {
+      backMaterial,
+      backMesh,
       camera: perspectiveCamera,
       container,
+      frontMaterial,
+      frontMesh,
       geometry,
       grid,
-      material,
-      mesh,
       renderer,
       scene,
     };
@@ -161,9 +173,10 @@ export function useMultiAngleThreeScene({
       resizeObserver?.disconnect();
       window.removeEventListener("resize", handleResize);
       runtime.texture?.dispose();
-      runtime.material.map = null;
+      runtime.frontMaterial.map = null;
       runtime.geometry.dispose();
-      runtime.material.dispose();
+      runtime.frontMaterial.dispose();
+      runtime.backMaterial.dispose();
       runtime.grid.geometry.dispose();
       disposeMaterial(runtime.grid.material);
       runtime.renderer.dispose();
@@ -186,9 +199,10 @@ export function useMultiAngleThreeScene({
 
     runtime.texture?.dispose();
     runtime.texture = undefined;
-    runtime.material.map = null;
-    runtime.material.needsUpdate = true;
-    runtime.mesh.visible = false;
+    runtime.frontMaterial.map = null;
+    runtime.frontMaterial.needsUpdate = true;
+    runtime.frontMesh.visible = false;
+    runtime.backMesh.visible = false;
 
     const normalizedImageUrl = imageUrl.trim();
     if (!normalizedImageUrl) {
@@ -225,10 +239,12 @@ export function useMultiAngleThreeScene({
         texture.colorSpace = SRGBColorSpace;
         texture.minFilter = LinearFilter;
         runtime.texture = texture;
-        runtime.material.map = texture;
-        runtime.material.needsUpdate = true;
-        runtime.mesh.scale.set(planeWidth, planeHeight, 1);
-        runtime.mesh.visible = true;
+        runtime.frontMaterial.map = texture;
+        runtime.frontMaterial.needsUpdate = true;
+        runtime.frontMesh.scale.set(planeWidth, planeHeight, 1);
+        runtime.backMesh.scale.set(planeWidth, planeHeight, 1);
+        runtime.frontMesh.visible = true;
+        runtime.backMesh.visible = true;
         setStatus("ready");
         renderRuntime(runtime);
       },
@@ -254,7 +270,7 @@ export function useMultiAngleThreeScene({
     runtime.camera.fov = normalizedCamera.fov;
     runtime.camera.position.set(position.x, position.y, position.z);
     runtime.camera.up.set(0, 1, 0);
-    runtime.camera.lookAt(runtime.mesh.position);
+    runtime.camera.lookAt(runtime.frontMesh.position);
     runtime.camera.rotateZ((normalizedCamera.roll * Math.PI) / 180);
     runtime.camera.updateProjectionMatrix();
     renderRuntime(runtime);
