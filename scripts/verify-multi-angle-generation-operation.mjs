@@ -118,6 +118,7 @@ const editorValue = {
   model: "nano-banana-pro",
   providerId: "provider-1",
   count: 2,
+  resolution: "2k",
 };
 const results = [1, 2].map((index) => ({
   sourceUrl: `https://example.com/result-${index}.png`,
@@ -146,7 +147,7 @@ const operation = operationModule.buildMultiAngleGenerationOperation({
   safeSourceImageUrl: "/api/asset-media/source.png",
   editorValue,
   prompt: "multi-angle prompt",
-  outputSize: { aspectRatio: "5:4", resolution: "1k", source: "natural-size" },
+  outputSize: { aspectRatio: "5:4", resolution: "2k", source: "natural-size" },
   requestedCount: 2,
   generatedAt: 1000,
   runId: "run-multi-angle-1",
@@ -176,10 +177,12 @@ assert.equal(operation.resultNodes[1].position.x, 972);
 assert.equal(operation.resultNodes[0].data.params.sourceImageUrl, "blob:result-1");
 assert.equal(operation.resultNodes[0].data.params.providerId, "provider-1");
 assert.equal(operation.resultNodes[0].data.params.multiplier, "2x");
+assert.equal(operation.resultNodes[0].data.params.resolution, "2k");
 assert.equal(operation.resultNodes[0].data.params.displayImageHeight, 288);
 assert.equal(operation.resultNodes[0].data.visualOperation, "multi-angle");
 assert.equal(operation.resultNodes[0].data.artifacts[0].metadata.presetId, "custom");
 assert.equal(operation.historyItemPayloads[1].payload.source, "image_to_image");
+assert.equal(operation.historyItemPayloads[1].payload.params.resolution, "2k");
 assert.equal(operation.afterSnapshot.selection.selectedNodeId, operation.resultNodes[0].id);
 
 const runnerSource = await readFile(

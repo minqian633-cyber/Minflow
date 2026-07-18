@@ -38,6 +38,7 @@ const sceneSource = sources.get("use-multi-angle-three-scene.ts");
 
 for (const token of [
   "MULTI_ANGLE_PRESETS",
+  "MULTI_ANGLE_OUTPUT_RESOLUTIONS",
   "buildMultiAngleAutoPrompt",
   "MultiAngleViewport",
   "自动视角提示词",
@@ -45,15 +46,19 @@ for (const token of [
   'data-testid="multi-angle-user-prompt"',
   'event.key !== "Escape"',
   "mf-multi-angle-panel",
+  'aria-label="输出分辨率"',
   "actions?: ReactNode",
 ]) {
   assert.equal(editorSource.includes(token), true, `editor should include ${token}`);
 }
+assert.equal(editorSource.includes('aria-label="输出规格"'), false);
+assert.equal(editorSource.includes("outputSize.aspectRatio"), false);
 
 for (const token of [
   '.mf-theme-root[data-theme="light"] .mf-multi-angle-editor',
   ".mf-multi-angle-user-prompt:focus",
   ".mf-multi-angle-preset[aria-pressed=\"true\"]",
+  ".mf-multi-angle-resolution[aria-pressed=\"true\"]",
 ]) {
   assert.equal(globalCss.includes(token), true, `multi-angle theme CSS should include ${token}`);
 }

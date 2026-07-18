@@ -1725,7 +1725,8 @@ body {
 }
 
 .mf-multi-angle-preset,
-.mf-multi-angle-count {
+.mf-multi-angle-count,
+.mf-multi-angle-resolution {
   color: var(--mf-multi-angle-text-muted) !important;
 }
 
@@ -1735,14 +1736,16 @@ body {
 }
 
 .mf-multi-angle-preset:hover,
-.mf-multi-angle-count:hover {
+.mf-multi-angle-count:hover,
+.mf-multi-angle-resolution:hover {
   background: var(--mf-multi-angle-hover) !important;
   border-color: var(--mf-multi-angle-border-strong) !important;
   color: var(--mf-multi-angle-text) !important;
 }
 
 .mf-multi-angle-preset[aria-pressed="true"],
-.mf-multi-angle-count[aria-pressed="true"] {
+.mf-multi-angle-count[aria-pressed="true"],
+.mf-multi-angle-resolution[aria-pressed="true"] {
   background: var(--mf-multi-angle-selected) !important;
   border-color: var(--mf-multi-angle-border-strong) !important;
   color: var(--mf-multi-angle-text) !important;

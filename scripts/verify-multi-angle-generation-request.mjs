@@ -88,6 +88,7 @@ assert.equal(inheritedValue.model, "nano banana pro");
 assert.equal(inheritedValue.providerId, "provider-1");
 assert.equal(inheritedValue.count, 4);
 assert.equal(inheritedValue.userPrompt, "");
+assert.equal(inheritedValue.resolution, undefined);
 
 const blankPromptDecision = requestModule.buildMultiAngleGenerationRequest({
   editorValue: inheritedValue,
@@ -105,6 +106,7 @@ const decision = requestModule.buildMultiAngleGenerationRequest({
     camera: { yaw: 45, pitch: 20, distance: 3.4, fov: 70, roll: 0 },
     presetId: "custom",
     userPrompt: "保持包装标签文字清晰",
+    resolution: "4k",
   },
   sourceImageUrl: "https://example.com/source.png",
   sourceWidth: 1920,
@@ -116,13 +118,15 @@ const decision = requestModule.buildMultiAngleGenerationRequest({
 
 assert.equal(decision.outputSize.source, "natural-size");
 assert.equal(decision.request.ratio, "16:9");
-assert.equal(decision.request.resolution, "2k");
+assert.equal(decision.request.resolution, "4k");
 assert.equal(decision.request.quality, "medium");
 assert.equal(decision.request.count, 4);
 assert.equal(decision.request.model, "nano banana pro");
 assert.equal(decision.request.providerId, "provider-1");
 assert.deepEqual(decision.request.imageUrls, ["https://example.com/source.png"]);
 assert.match(decision.prompt, /保持包装标签文字清晰/);
+assert.equal(decision.outputSize.aspectRatio, "16:9");
+assert.equal(decision.outputSize.resolution, "4k");
 assert.throws(
   () => requestModule.buildMultiAngleGenerationRequest({ editorValue: inheritedValue, sourceImageUrl: "" }),
   /缺少源图片/
@@ -183,13 +187,15 @@ const editorSource = await readFile(path.join(sourceDir, "MultiAngleEditor.tsx")
 for (const token of [
   "useApiSettingsModelOptions",
   "MULTI_ANGLE_GENERATION_COUNTS",
+  "MULTI_ANGLE_OUTPUT_RESOLUTIONS",
   'aria-label="生成模型"',
   'aria-label="生成数量"',
-  "outputSize.resolution.toUpperCase()",
+  'aria-label="输出分辨率"',
 ]) {
   assert.equal(editorSource.includes(token), true, `editor should include ${token}`);
 }
 assert.equal(editorSource.includes("aspectRatios.map"), false, "editor must not expose a size selector");
+assert.equal(editorSource.includes("outputSize.aspectRatio"), false, "editor must not display the automatic aspect ratio");
 
 const imageEditActionsSource = await readFile(
   path.join(repoRoot, "src", "components", "workflow", "canvas-operations", "use-image-edit-mode-actions.ts"),

@@ -1,7 +1,10 @@
 import type { ImageGenerationApiRequestBody } from "../generation/image-generation-command-executor";
 import type { WorkflowImageParams } from "../workflow-types";
 import type { MultiAngleEditorValue } from "./multi-angle-editor-state";
-import { resolveMultiAngleOutputSize } from "./multi-angle-output-size";
+import {
+  normalizeMultiAngleOutputResolution,
+  resolveMultiAngleOutputSize,
+} from "./multi-angle-output-size";
 import { buildMultiAngleGenerationPrompt } from "./multi-angle-prompt";
 import { normalizeMultiAngleGenerationCount, type MultiAngleOutputSizeDecision } from "./multi-angle-types";
 
@@ -44,12 +47,16 @@ export function buildMultiAngleGenerationRequest(
   const model = normalizeRequiredString(input.editorValue.model, "请选择可用的图片生成模型。");
   const providerId = normalizeOptionalString(input.editorValue.providerId);
   const modelConfigId = normalizeOptionalString(input.modelConfigId);
-  const outputSize = resolveMultiAngleOutputSize({
+  const automaticOutputSize = resolveMultiAngleOutputSize({
     sourceWidth: input.sourceWidth,
     sourceHeight: input.sourceHeight,
     fallbackAspectRatio: input.fallbackAspectRatio,
     fallbackResolution: input.fallbackResolution,
   });
+  const selectedResolution = normalizeMultiAngleOutputResolution(input.editorValue.resolution);
+  const outputSize = selectedResolution
+    ? { ...automaticOutputSize, resolution: selectedResolution }
+    : automaticOutputSize;
   const prompt = buildMultiAngleGenerationPrompt({
     camera: input.editorValue.camera,
     presetId: input.editorValue.presetId,

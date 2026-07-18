@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, type ReactNode } from "react";
-import { Camera, Images, RotateCcw, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { Camera, RotateCcw, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { useApiSettingsModelOptions, type WorkflowApiModelOption } from "../api-settings/use-api-settings-model-options";
 import {
   DEFAULT_MULTI_ANGLE_CAMERA_STATE,
@@ -13,8 +13,10 @@ import { buildMultiAngleAutoPrompt } from "./multi-angle-prompt";
 import type { MultiAngleEditorValue } from "./multi-angle-editor-state";
 import {
   MULTI_ANGLE_GENERATION_COUNTS,
+  MULTI_ANGLE_OUTPUT_RESOLUTIONS,
   type MultiAngleCameraState,
   type MultiAngleGenerationCount,
+  type MultiAngleOutputResolution,
   type MultiAngleOutputSizeDecision,
   type MultiAnglePresetId,
 } from "./multi-angle-types";
@@ -101,6 +103,7 @@ export function MultiAngleEditor({
         option.model === selectedRawModel &&
         (option.providerId ?? "") === (selectedProviderId ?? "")
     ) ?? modelOptions[0];
+  const selectedResolution = value.resolution ?? outputSize?.resolution ?? "1k";
 
   const updateCamera = (nextCamera: MultiAngleCameraState) => {
     const normalizedCamera = normalizeMultiAngleCameraState(nextCamera);
@@ -146,6 +149,10 @@ export function MultiAngleEditor({
 
   const updateCount = (count: MultiAngleGenerationCount) => {
     onChange({ ...value, camera, count });
+  };
+
+  const updateResolution = (resolution: MultiAngleOutputResolution) => {
+    onChange({ ...value, camera, resolution });
   };
 
   return (
@@ -307,12 +314,27 @@ export function MultiAngleEditor({
         </button>
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
           <div
-            aria-label="输出规格"
-            className="mf-multi-angle-footer-control inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/14 bg-white/[0.05] px-3 text-xs text-zinc-300"
-            title="自动保持原图比例并匹配输出规格"
+            aria-label="输出分辨率"
+            className="mf-multi-angle-footer-control inline-flex h-9 items-center rounded-lg border border-white/14 bg-white/[0.05] p-1"
+            role="group"
           >
-            <Images className="h-3.5 w-3.5 text-zinc-400" />
-            原图 {outputSize ? `${outputSize.aspectRatio} · ${outputSize.resolution.toUpperCase()}` : "· 自动"}
+            {MULTI_ANGLE_OUTPUT_RESOLUTIONS.map((resolution) => (
+              <button
+                aria-pressed={selectedResolution === resolution}
+                className={[
+                  "mf-multi-angle-resolution h-7 min-w-9 rounded-md px-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50",
+                  selectedResolution === resolution
+                    ? "bg-white/14 text-white"
+                    : "text-zinc-300 hover:bg-white/9 hover:text-white",
+                ].join(" ")}
+                disabled={disabled}
+                key={resolution}
+                onClick={() => updateResolution(resolution)}
+                type="button"
+              >
+                {resolution.toUpperCase()}
+              </button>
+            ))}
           </div>
 
           <label className="mf-multi-angle-footer-control inline-flex h-9 min-w-0 items-center gap-1.5 rounded-lg border border-white/14 bg-white/[0.05] px-2.5 text-xs text-zinc-200">
