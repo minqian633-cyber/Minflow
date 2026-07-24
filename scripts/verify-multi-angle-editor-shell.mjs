@@ -48,6 +48,10 @@ for (const token of [
   "apiModelOptions.textModels",
   "onGenerateAiPrompt",
   "buildMultiAngleAiPromptBasisKey",
+  "value.aiPromptBasisKey === currentAiPromptBasisKey",
+  "isEditingAiPrompt ? value.aiPrompt : value.userPrompt",
+  "userPrompt: nextPromptText",
+  'aiPromptBasisKey: currentAiPromptBasisKey',
   'aiPrompt: ""',
   'event.key !== "Escape"',
   "mf-multi-angle-panel",
@@ -60,6 +64,7 @@ assert.equal(editorSource.includes('aria-label="输出规格"'), false);
 assert.equal(editorSource.includes("outputSize.aspectRatio"), false);
 assert.equal(editorSource.includes("补充提示词"), false);
 assert.equal(editorSource.includes('data-testid="multi-angle-user-prompt"'), false);
+assert.equal(editorSource.includes("补充要求（可选）"), true);
 assert.equal(editorSource.includes("mf-multi-angle-content min-h-0 flex-1 p-4"), true);
 assert.equal(editorSource.includes("min-h-0 flex-1 overflow-y-auto p-5"), false);
 assert.equal(editorSource.includes("mf-multi-angle-auto-prompt mt-2 h-36"), true);

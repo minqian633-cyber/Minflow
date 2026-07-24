@@ -113,6 +113,8 @@ assert.deepEqual(capturedRequest.imageUrls, ["data:image/png;base64,dGVzdA=="]);
 assert.match(capturedRequest.prompt, /original reference image/);
 assert.match(capturedRequest.prompt, /no distinct subject/);
 assert.match(capturedRequest.prompt, /entirely in Simplified Chinese/);
+assert.match(capturedRequest.prompt, /Automatic camera prompt:/);
+assert.match(capturedRequest.prompt, /User additional requirements:\nPreserve the kitchen materials\./);
 assert.equal(result.aiPrompt, "从场景背面重新拍摄同一间厨房，并呈现明确的反向透视与遮挡关系。");
 assert.equal(result.basisKey, result.task.basisKey);
 

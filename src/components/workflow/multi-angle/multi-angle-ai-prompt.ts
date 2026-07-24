@@ -1,6 +1,9 @@
 import { normalizeMultiAngleCameraState } from "./multi-angle-camera";
 import { normalizeMultiAnglePresetId } from "./multi-angle-presets";
-import { buildMultiAngleGenerationPrompt } from "./multi-angle-prompt";
+import {
+  buildMultiAngleAutoPrompt,
+  buildMultiAngleGenerationPrompt,
+} from "./multi-angle-prompt";
 import type {
   MultiAngleCameraState,
   MultiAngleCameraStateInput,
@@ -82,23 +85,27 @@ export function buildMultiAngleAiPromptTask(input: {
   const camera = normalizeMultiAngleCameraState(input.camera);
   const presetId = normalizeMultiAnglePresetId(input.presetId);
   const basisKey = buildMultiAngleAiPromptBasisKey({ camera, presetId });
+  const userPrompt = normalizeOptionalString(input.userPrompt);
+  const autoPrompt = buildMultiAngleAutoPrompt({ camera, presetId });
   const basePrompt = buildMultiAngleGenerationPrompt({
     camera,
     presetId,
-    userPrompt: input.userPrompt,
+    userPrompt,
   });
   const prompt = [
     "Analyze the original reference image and rewrite the supplied camera instruction into one complete final image-generation prompt.",
     "Treat the reference as one coherent 3D scene and the camera values as a physical viewpoint change, not as a 2D rotation, mirror, crop, or warp.",
     "Identify the orientation and spatial relationship of any visible people, products, objects, architecture, and environment. The image may contain clear subjects or no distinct subject at all, so do not assume a person or product exists.",
     "Keep scene identity, object identity, world-space positions, facing directions, materials, lighting continuity, and structural relationships consistent. Determine which previously hidden surfaces and background areas become visible from the requested camera position, and infer only the missing geometry needed for a coherent result.",
-    "Use the supplied base prompt as camera and preservation constraints, but rewrite it into a concise, image-specific final prompt. For a large viewpoint change, describe concrete visible evidence from this image, including newly visible surfaces or environment, changed subject appearance, parallax, overlap, occlusion order, and perspective. Avoid vague instructions that merely say to change the angle.",
-    "Write the finalPrompt value entirely in Simplified Chinese, even though the supplied base prompt is in English. Do not return an English prompt or a bilingual prompt. Keep only unavoidable proper names, model names, and numeric camera values in their original form.",
-    "Do not explain your reasoning and do not append the base prompt verbatim after the rewritten prompt.",
+    "Use the supplied automatic camera prompt as camera and preservation constraints. When user additional requirements are supplied, treat them as explicit semantic priorities and incorporate them into the final prompt without weakening the requested physical viewpoint change.",
+    "Rewrite these inputs into a concise, image-specific final prompt. For a large viewpoint change, describe concrete visible evidence from this image, including newly visible surfaces or environment, changed subject appearance, parallax, overlap, occlusion order, and perspective. Avoid vague instructions that merely say to change the angle.",
+    "Write the finalPrompt value entirely in Simplified Chinese, even though the supplied automatic camera prompt is in English. Do not return an English prompt or a bilingual prompt. Keep only unavoidable proper names, model names, and numeric camera values in their original form.",
+    "Do not explain your reasoning and do not append the automatic camera prompt verbatim after the rewritten prompt.",
     'Return only valid JSON in this shape: {"finalPrompt":"the complete final image-generation prompt"}.',
     `Camera preset: ${presetId}`,
     `Normalized camera parameters: ${JSON.stringify(camera)}`,
-    `Base prompt:\n${basePrompt}`,
+    `Automatic camera prompt:\n${autoPrompt}`,
+    ...(userPrompt ? [`User additional requirements:\n${userPrompt}`] : []),
   ].join("\n\n");
 
   return {

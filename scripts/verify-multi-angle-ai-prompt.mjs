@@ -151,7 +151,15 @@ assert.match(task.prompt, /may contain clear subjects or no distinct subject/);
 assert.match(task.prompt, /concrete visible evidence from this image/);
 assert.match(task.prompt, /entirely in Simplified Chinese/);
 assert.match(task.prompt, /Do not return an English prompt or a bilingual prompt/);
+assert.match(task.prompt, /Automatic camera prompt:/);
+assert.match(task.prompt, /User additional requirements:/);
+assert.match(task.prompt, new RegExp(userPrompt.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 assert.match(task.prompt, /"finalPrompt"/);
+const taskWithoutUserPrompt = buildMultiAngleAiPromptTask({
+  sourceImageUrl: "https://example.com/source.png",
+  ...basisInput,
+});
+assert.equal(taskWithoutUserPrompt.prompt.includes("User additional requirements:"), false);
 assert.throws(
   () => buildMultiAngleAiPromptTask({ sourceImageUrl: " ", ...basisInput }),
   /requires a source image/

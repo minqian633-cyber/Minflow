@@ -86,6 +86,12 @@ export function MultiAngleEditor({
   const apiModelOptions = useApiSettingsModelOptions();
   const camera = normalizeMultiAngleCameraState(value.camera);
   const autoPrompt = buildMultiAngleAutoPrompt({ camera, presetId: value.presetId });
+  const currentAiPromptBasisKey = buildMultiAngleAiPromptBasisKey({
+    camera,
+    presetId: value.presetId,
+  });
+  const isEditingAiPrompt = value.aiPromptBasisKey === currentAiPromptBasisKey;
+  const promptText = isEditingAiPrompt ? value.aiPrompt : value.userPrompt;
   const selectedRawModel = value.model.trim() || "gpt-image-2";
   const selectedProviderId = value.providerId?.trim() || undefined;
   const modelOptions = useMemo(() => {
@@ -219,14 +225,23 @@ export function MultiAngleEditor({
     });
   };
 
-  const updateAiPrompt = (aiPrompt: string) => {
+  const updatePromptText = (nextPromptText: string) => {
+    if (!isEditingAiPrompt) {
+      onChange({
+        ...value,
+        camera,
+        userPrompt: nextPromptText,
+        aiPrompt: "",
+        aiPromptBasisKey: undefined,
+      });
+      return;
+    }
+
     onChange({
       ...value,
       camera,
-      aiPrompt,
-      aiPromptBasisKey: aiPrompt.trim()
-        ? buildMultiAngleAiPromptBasisKey({ camera, presetId: value.presetId })
-        : undefined,
+      aiPrompt: nextPromptText,
+      aiPromptBasisKey: currentAiPromptBasisKey,
     });
   };
 
@@ -361,7 +376,9 @@ export function MultiAngleEditor({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <span className="mf-multi-angle-section-title text-xs font-semibold text-zinc-200">AI 最终提示词</span>
-                <span className="mf-multi-angle-hint ml-2 text-[10px] text-zinc-400">留空时使用左侧自动提示词</span>
+                <span className="mf-multi-angle-hint ml-2 text-[10px] text-zinc-400">
+                  {isEditingAiPrompt ? "可直接修改" : "补充要求（可选）"}
+                </span>
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <label className="mf-multi-angle-reasoning-control inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg border border-white/14 bg-white/[0.05] px-2.5 text-[11px] text-zinc-200">
@@ -409,18 +426,22 @@ export function MultiAngleEditor({
               </p>
             ) : null}
             <textarea
-              aria-label="AI 最终提示词"
+              aria-label={isEditingAiPrompt ? "AI 最终提示词" : "补充要求（可选）"}
               className="mf-multi-angle-ai-prompt mf-multi-angle-user-prompt nodrag nopan nowheel nokey mt-2 h-24 min-h-24 w-full cursor-text resize-none rounded-xl border border-white/14 bg-black/30 px-3 py-2.5 text-xs leading-5 text-zinc-100 outline-none transition placeholder:text-zinc-500 hover:border-white/24 focus:border-[#4de7c5]/65 focus:ring-2 focus:ring-[#4de7c5]/15 disabled:cursor-not-allowed disabled:opacity-60"
               data-testid="multi-angle-ai-prompt"
               disabled={disabled || isGeneratingAiPrompt}
-              onChange={(event) => updateAiPrompt(event.target.value)}
+              onChange={(event) => updatePromptText(event.target.value)}
               onClick={(event) => event.stopPropagation()}
               onKeyDown={(event) => {
                 if (event.key !== "Escape") event.stopPropagation();
               }}
               onPointerDown={(event) => event.stopPropagation()}
-              placeholder="选择 Chat 模型并点击 AI 生成，结果会显示在这里，也可以继续编辑……"
-              value={value.aiPrompt}
+              placeholder={
+                isEditingAiPrompt
+                  ? "AI 最终提示词，可直接修改……"
+                  : "补充希望保留或改变的内容，再点击 AI 生成……"
+              }
+              value={promptText}
             />
           </div>
         </div>
