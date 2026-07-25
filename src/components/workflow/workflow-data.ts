@@ -479,6 +479,9 @@ function normalizeNode(node: WorkflowCanvasNode): WorkflowCanvasNode {
   if (node.data.kind === "control-map") {
     const params = normalizeWorkflowControlMapParams(node.data.params);
     const imageReferences = references.filter((reference) => reference.sourceNodeKind === "image").slice(0, 1);
+    const imageArtifacts = normalizeWorkflowArtifacts(node.data.artifacts).filter(
+      (artifact) => artifact.kind === "image"
+    );
 
     return {
       ...node,
@@ -493,7 +496,7 @@ function normalizeNode(node: WorkflowCanvasNode): WorkflowCanvasNode {
           params,
           references: imageReferences,
           suggestions: [],
-          artifacts: [],
+          artifacts: imageArtifacts,
           history,
           error,
         }),
