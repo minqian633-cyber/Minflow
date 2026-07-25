@@ -64,6 +64,28 @@ const depth = manifest.bundles.depth;
 const pose = manifest.bundles.pose;
 const estimates = manifest.featureInstallEstimates;
 const derivedLineart = manifest.lineartConversion.derivedArtifact;
+const requiredBaseRuntimeArtifacts = [
+  "python-embed",
+  "pip-bootstrap",
+  "numpy-runtime",
+  "opencv-runtime",
+  "onnxruntime-cpu",
+  "coloredlogs-runtime",
+  "flatbuffers-runtime",
+  "packaging-runtime",
+  "protobuf-runtime",
+  "sympy-runtime",
+  "humanfriendly-runtime",
+  "mpmath-runtime",
+  "pyreadline3-runtime",
+];
+
+assert.deepEqual(
+  [...base.artifacts].sort(),
+  requiredBaseRuntimeArtifacts.sort(),
+  "base must include the fixed ONNX Runtime dependency closure"
+);
+assert.equal(base.installedBytesMeasured, 326097309, "base installed bytes must match the clean private-runtime measurement");
 
 assert.equal(estimates.canny.cleanInstallDownloadBytes, base.downloadBytes);
 assert.equal(estimates.canny.postCleanupInstalledBytes, base.installedBytesMeasured);

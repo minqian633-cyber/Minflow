@@ -62,6 +62,7 @@
     "verify:control-map-node-foundation": "node scripts/verify-control-map-node-foundation.mjs",
     "verify:control-map-node-ui": "node scripts/verify-control-map-node-ui.mjs",
     "verify:control-map-result-operation": "node scripts/verify-control-map-result-operation.mjs",
+    "verify:control-map-runtime-contract": "node scripts/verify-control-map-runtime-contract.mjs",
     "verify:tauri-project-storage": "node scripts/verify-tauri-project-storage-adapter.mjs",
     "verify:tauri-project-package-export": "node scripts/verify-tauri-project-package-export-adapter.mjs",
     "verify:tauri-agent-chat-storage": "node scripts/verify-tauri-agent-chat-storage-adapter.mjs",

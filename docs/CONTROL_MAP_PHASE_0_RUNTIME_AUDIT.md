@@ -37,8 +37,9 @@ The persistent base runtime contains only:
 - NumPy 1.26.4
 - OpenCV Headless 4.10.0.84
 - ONNX Runtime CPU 1.20.1
+- ONNX Runtime's fixed PyPI runtime dependencies: coloredlogs, flatbuffers, packaging, protobuf, SymPy, humanfriendly, mpmath, and pyreadline3
 
-The normal pip dependency resolver installed packages such as SymPy, coloredlogs, and protobuf, but an isolated import and inference check proved they are not required for the MVP runtime. Installing the three fixed runtime wheels with `--no-deps` reduces the measured persistent base from about 328 MB to 241,152,095 bytes.
+The first audit proved that a three-wheel `--no-deps` environment could complete the four MVP inference paths. Implementation review later found that this omitted dependencies declared by the official ONNX Runtime wheel and could fail on untested code paths on a clean user machine. The production manifest therefore includes those fixed official wheels. A fresh private-runtime install and import check measured the complete persistent base at 326,097,309 bytes.
 
 The pip wheel is a temporary bootstrap tool. It is deleted after installing the fixed wheels and is not added to system Python.
 
@@ -102,11 +103,11 @@ All values below come from fixed upstream file metadata or measured extracted di
 
 | User action from a clean machine | Download bytes | Persistent bytes after cleanup |
 | --- | ---: | ---: |
-| First Canny use | 78,967,044 | 241,152,095 |
-| First line-art use | 314,253,501 | 258,369,862 |
-| First depth use | 178,027,883 | 340,212,934 |
-| First pose use | 430,112,893 | 592,297,944 |
-| Install all four processors | 764,460,189 | 708,576,550 |
+| First Canny use | 86,435,455 | 326,097,309 |
+| First line-art use | 321,721,912 | 343,315,076 |
+| First depth use | 185,496,294 | 425,158,148 |
+| First pose use | 437,581,304 | 677,243,158 |
+| Install all four processors | 771,928,600 | 793,521,764 |
 
 The line-art conversion temporarily reaches about 1.5 GB of extracted files before cleanup. The installer must require at least 2.2 GB free space before starting that conversion because download archives and atomic staging coexist with extracted files.
 
@@ -119,7 +120,7 @@ The install dialog must calculate exact remaining bytes from the manifest and cu
 - Hugging Face model URLs use 40-character revisions and never `main`.
 - Partial downloads use `.part` and HTTP Range resume.
 - The final runtime is promoted through an atomic directory switch.
-- Base inference uses only NumPy, OpenCV, and ONNX Runtime.
+- Base inference uses NumPy, OpenCV, and ONNX Runtime; the private environment also includes ONNX Runtime's fixed declared dependencies so clean-machine behavior does not depend on undeclared imports.
 - PyTorch is an install-time line-art converter and is deleted after conversion.
 - CPU inference concurrency is one.
 - The worker must use controlled stdio/JSONL and must not open a localhost port.
