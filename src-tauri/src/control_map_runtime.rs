@@ -19,6 +19,8 @@ const RUNTIME_MANIFEST_JSON: &str =
     include_str!("../../services/control-map/manifests/windows-x64.runtime.v1.json");
 const CONTROL_MAP_WORKER_SOURCE: &str =
     include_str!("../../services/control-map/runtime/control_map_worker.py");
+const LINEART_CONVERTER_SOURCE: &str =
+    include_str!("../../services/control-map/runtime/convert_lineart_to_onnx.py");
 const PROGRESS_EVENT: &str = "control-map-runtime://install-progress";
 const STATE_FILE_NAME: &str = "installed-state.json";
 const STATE_BACKUP_FILE_NAME: &str = "installed-state.backup.json";
@@ -41,6 +43,7 @@ struct RuntimeManifest {
     artifacts: Vec<RuntimeArtifact>,
     bundles: HashMap<String, RuntimeBundle>,
     feature_install_estimates: HashMap<String, FeatureInstallEstimate>,
+    lineart_conversion: LineartConversion,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -82,6 +85,32 @@ struct FeatureInstallEstimate {
     clean_install_download_bytes: u64,
     post_cleanup_installed_bytes: u64,
     temporary_peak_installed_bytes_approx: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LineartConversion {
+    source_artifact: String,
+    temporary_artifacts: Vec<String>,
+    derived_artifact: DerivedRuntimeArtifact,
+    cleanup: LineartConversionCleanup,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DerivedRuntimeArtifact {
+    file_name: String,
+    bytes: u64,
+    sha256: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LineartConversionCleanup {
+    delete_source_pth: bool,
+    delete_temporary_wheels: bool,
+    delete_temporary_site_packages: bool,
+    retain_derived_onnx_only: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -299,6 +328,40 @@ fn parse_manifest() -> Result<RuntimeManifest, String> {
     {
         return Err("Control Map runtime install estimates are incomplete.".to_string());
     }
+    let conversion = &manifest.lineart_conversion;
+    let mut expected_lineart_ids = vec![conversion.source_artifact.as_str()];
+    expected_lineart_ids.extend(conversion.temporary_artifacts.iter().map(String::as_str));
+    let lineart_bundle = manifest
+        .bundles
+        .get("lineart-conversion")
+        .ok_or_else(|| "Control Map line-art conversion bundle is missing.".to_string())?;
+    let derived_sha_is_valid = conversion.derived_artifact.sha256.len() == 64
+        && conversion
+            .derived_artifact
+            .sha256
+            .chars()
+            .all(|character| character.is_ascii_hexdigit() && !character.is_ascii_uppercase());
+    if lineart_bundle.artifacts.len() != expected_lineart_ids.len()
+        || !lineart_bundle
+            .artifacts
+            .iter()
+            .all(|id| expected_lineart_ids.contains(&id.as_str()))
+        || expected_lineart_ids.iter().any(|id| {
+            artifacts
+                .get(id)
+                .map(|artifact| artifact.retention.as_str())
+                != Some("temporary-conversion")
+        })
+        || conversion.derived_artifact.file_name.trim().is_empty()
+        || conversion.derived_artifact.bytes == 0
+        || !derived_sha_is_valid
+        || !conversion.cleanup.delete_source_pth
+        || !conversion.cleanup.delete_temporary_wheels
+        || !conversion.cleanup.delete_temporary_site_packages
+        || !conversion.cleanup.retain_derived_onnx_only
+    {
+        return Err("Control Map line-art conversion manifest is inconsistent.".to_string());
+    }
     Ok(manifest)
 }
 
@@ -473,11 +536,17 @@ fn processor_is_healthy(root: &Path, manifest: &RuntimeManifest, processor: &str
     }
     match processor {
         "canny" => true,
-        "lineart" => root
-            .join(RUNTIME_DIR_NAME)
-            .join(MODELS_DIR_NAME)
-            .join("sk_model.onnx")
-            .is_file(),
+        "lineart" => {
+            let derived = &manifest.lineart_conversion.derived_artifact;
+            integrity_is_verified(
+                &root
+                    .join(RUNTIME_DIR_NAME)
+                    .join(MODELS_DIR_NAME)
+                    .join(&derived.file_name),
+                derived.bytes,
+                &derived.sha256,
+            )
+        }
         "depth" => model_artifact_is_healthy(root, manifest, "depth-anything-v2-small"),
         "pose" => {
             model_artifact_is_healthy(root, manifest, "dwpose-wholebody")
@@ -749,11 +818,15 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 fn artifact_is_verified(path: &Path, artifact: &RuntimeArtifact) -> bool {
+    integrity_is_verified(path, artifact.bytes, &artifact.sha256)
+}
+
+fn integrity_is_verified(path: &Path, expected_bytes: u64, expected_sha256: &str) -> bool {
     fs::metadata(path)
-        .map(|metadata| metadata.len() == artifact.bytes)
+        .map(|metadata| metadata.len() == expected_bytes)
         .unwrap_or(false)
         && sha256_file(path)
-            .map(|digest| digest == artifact.sha256)
+            .map(|digest| digest == expected_sha256)
             .unwrap_or(false)
 }
 
@@ -1135,6 +1208,166 @@ fn install_model_artifact(
     Ok(())
 }
 
+fn install_lineart_model(
+    root: &Path,
+    manifest: &RuntimeManifest,
+    downloaded_paths: &HashMap<String, PathBuf>,
+) -> Result<(), String> {
+    let conversion = &manifest.lineart_conversion;
+    let artifacts = artifact_map(manifest);
+    let source_artifact = artifacts
+        .get(conversion.source_artifact.as_str())
+        .ok_or_else(|| "Control Map line-art source artifact is missing.".to_string())?;
+    let source_path = downloaded_paths
+        .get(&conversion.source_artifact)
+        .ok_or_else(|| "Downloaded Control Map line-art source is missing.".to_string())?;
+    if source_artifact.kind != "model-source" {
+        return Err("Control Map line-art source artifact is invalid.".to_string());
+    }
+    let temporary_wheels = conversion
+        .temporary_artifacts
+        .iter()
+        .map(|id| {
+            let artifact = artifacts
+                .get(id.as_str())
+                .ok_or_else(|| "Control Map line-art converter artifact is missing.".to_string())?;
+            if artifact.kind != "python-wheel" {
+                return Err("Control Map line-art converter artifact is invalid.".to_string());
+            }
+            downloaded_paths.get(id).cloned().ok_or_else(|| {
+                "Downloaded Control Map line-art converter wheel is missing.".to_string()
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let runtime = safe_child(root, RUNTIME_DIR_NAME)?;
+    fs::create_dir_all(&runtime)
+        .map_err(|_| "Control Map runtime directory could not be created.".to_string())?;
+    let staging = runtime.join("lineart-conversion.installing");
+    if !staging.starts_with(&runtime) {
+        return Err("Control Map line-art staging path escaped the private runtime.".to_string());
+    }
+    if staging.exists() {
+        fs::remove_dir_all(&staging).map_err(|_| {
+            "Old Control Map line-art staging directory could not be removed.".to_string()
+        })?;
+    }
+    let converter_site_packages = staging.join("site-packages");
+    fs::create_dir_all(&converter_site_packages).map_err(|_| {
+        "Control Map line-art converter directory could not be created.".to_string()
+    })?;
+    let converter_script = staging.join("convert_lineart_to_onnx.py");
+    let derived_staging = staging.join(&conversion.derived_artifact.file_name);
+    let python_executable = runtime.join(PYTHON_DIR_NAME).join("python.exe");
+
+    let conversion_result = (|| {
+        let mut install_command = Command::new(&python_executable);
+        install_command
+            .arg("-m")
+            .arg("pip")
+            .arg("install")
+            .arg("--no-index")
+            .arg("--no-deps")
+            .arg("--disable-pip-version-check")
+            .arg("--no-warn-script-location")
+            .arg("--target")
+            .arg(&converter_site_packages);
+        for wheel in &temporary_wheels {
+            install_command.arg(wheel);
+        }
+        run_private_python(
+            &mut install_command,
+            "Private Control Map line-art converter packages could not be installed.",
+        )?;
+
+        fs::write(&converter_script, LINEART_CONVERTER_SOURCE.as_bytes()).map_err(|_| {
+            "Control Map line-art conversion script could not be staged.".to_string()
+        })?;
+        let mut conversion_command = Command::new(&python_executable);
+        conversion_command
+            .arg(&converter_script)
+            .arg("--source")
+            .arg(source_path)
+            .arg("--output")
+            .arg(&derived_staging)
+            .arg("--converter-site-packages")
+            .arg(&converter_site_packages);
+        run_private_python(
+            &mut conversion_command,
+            "Control Map line-art model conversion failed.",
+        )?;
+        let derived = &conversion.derived_artifact;
+        if !integrity_is_verified(&derived_staging, derived.bytes, &derived.sha256) {
+            return Err("Converted Control Map line-art model failed verification.".to_string());
+        }
+
+        let models = runtime.join(MODELS_DIR_NAME);
+        fs::create_dir_all(&models)
+            .map_err(|_| "Control Map model directory could not be created.".to_string())?;
+        let target = safe_child(&models, &derived.file_name)?;
+        let previous = safe_child(&models, &format!("{}.previous", derived.file_name))?;
+        if previous.exists() {
+            fs::remove_file(&previous).map_err(|_| {
+                "Old Control Map line-art model staging file could not be removed.".to_string()
+            })?;
+        }
+        if target.exists() {
+            fs::rename(&target, &previous).map_err(|_| {
+                "Existing Control Map line-art model could not be staged.".to_string()
+            })?;
+        }
+        if let Err(error) = fs::rename(&derived_staging, &target) {
+            if previous.exists() {
+                let _ = fs::rename(&previous, &target);
+            }
+            return Err(format!(
+                "Control Map line-art model could not be activated: {error}"
+            ));
+        }
+        if previous.exists() {
+            fs::remove_file(&previous).map_err(|_| {
+                "Previous Control Map line-art model could not be removed.".to_string()
+            })?;
+        }
+        Ok(())
+    })();
+
+    let staging_cleanup = if staging.exists() {
+        fs::remove_dir_all(&staging)
+            .map_err(|_| "Control Map line-art staging cleanup failed.".to_string())
+    } else {
+        Ok(())
+    };
+    conversion_result?;
+    staging_cleanup?;
+
+    let downloads = downloads_dir(root)?;
+    for id in
+        std::iter::once(&conversion.source_artifact).chain(conversion.temporary_artifacts.iter())
+    {
+        let artifact = artifacts
+            .get(id.as_str())
+            .ok_or_else(|| "Control Map line-art cleanup artifact is missing.".to_string())?;
+        let final_path = safe_child(&downloads, &artifact.file_name)?;
+        if final_path.exists() {
+            fs::remove_file(&final_path)
+                .map_err(|_| "Control Map line-art download cleanup failed.".to_string())?;
+        }
+        let part_path = safe_child(
+            &downloads,
+            &format!(
+                "{}{}",
+                artifact.file_name, manifest.constraints.download_part_suffix
+            ),
+        )?;
+        if part_path.exists() {
+            fs::remove_file(&part_path)
+                .map_err(|_| "Control Map line-art partial cleanup failed.".to_string())?;
+        }
+    }
+    Ok(())
+}
+
 fn emit_terminal_progress(
     app: &AppHandle,
     request: &ControlMapRuntimeInstallRequest,
@@ -1180,12 +1413,6 @@ fn install_blocking(
     if !local_runtime_supported() {
         return Err("Local Control Map runtime currently requires Windows x64.".to_string());
     }
-    if request.processor == "lineart" {
-        return Err(
-            "Control Map line-art conversion is not available in this install phase.".to_string(),
-        );
-    }
-
     let manifest = parse_manifest()?;
     let root = runtime_root()?;
     let probe = probe_at(
@@ -1395,6 +1622,9 @@ fn install_blocking(
     if base_needs_install {
         install_base_runtime(&root, &manifest, &downloaded_paths)?;
     }
+    if request.processor == "lineart" {
+        install_lineart_model(&root, &manifest, &downloaded_paths)?;
+    }
     for artifact in &missing {
         if artifact.kind == "model-onnx" {
             let path = downloaded_paths
@@ -1497,7 +1727,7 @@ fn process_control_map_blocking(
     state: ControlMapRuntimeState,
     input: ControlMapProcessInput,
 ) -> Result<ControlMapProcessResult, String> {
-    if input.processor != "canny" {
+    if input.processor != "canny" && input.processor != "lineart" {
         return Err(format!(
             "The {} processor is not available in this runtime phase.",
             input.processor
@@ -1573,7 +1803,9 @@ fn process_control_map_blocking(
             .arg("--input")
             .arg(&source_path)
             .arg("--output")
-            .arg(&output_path);
+            .arg(&output_path)
+            .arg("--models")
+            .arg(root.join(RUNTIME_DIR_NAME).join(MODELS_DIR_NAME));
         hide_command_window(&mut command);
         let output = command
             .output()
@@ -1662,14 +1894,24 @@ mod tests {
     fn manifest_plans_exact_processor_bundles() {
         let manifest = parse_manifest().expect("parse manifest");
         let canny = required_artifact_ids(&manifest, "canny").expect("canny plan");
+        let lineart = required_artifact_ids(&manifest, "lineart").expect("lineart plan");
         let depth = required_artifact_ids(&manifest, "depth").expect("depth plan");
         let pose = required_artifact_ids(&manifest, "pose").expect("pose plan");
         assert_eq!(canny.len(), 13);
+        assert_eq!(lineart.len(), 18);
         assert_eq!(depth.len(), 14);
         assert_eq!(pose.len(), 15);
         assert!(depth.iter().any(|id| id == "depth-anything-v2-small"));
         assert!(pose.iter().any(|id| id == "dwpose-wholebody"));
         assert!(pose.iter().any(|id| id == "dwpose-yolox-person-detector"));
+        assert_eq!(
+            manifest.lineart_conversion.derived_artifact.bytes,
+            17_217_767
+        );
+        assert_eq!(
+            manifest.lineart_conversion.derived_artifact.sha256,
+            "9b3b4c12b07fa57612612467639a2ab013e6a5094e9032adc99c3eeb246f3e28"
+        );
         assert_eq!(
             manifest
                 .bundles
@@ -1822,6 +2064,23 @@ mod tests {
     }
 
     #[test]
+    fn lineart_health_check_rejects_a_wrong_derived_model() {
+        let base = test_root("lineart-health");
+        fs::create_dir_all(&base).expect("create base");
+        let root = runtime_root_from_base(&base).expect("runtime root");
+        let manifest = parse_manifest().expect("parse manifest");
+        let python = root.join(RUNTIME_DIR_NAME).join(PYTHON_DIR_NAME);
+        fs::create_dir_all(python.join("Lib").join("site-packages")).expect("create site-packages");
+        fs::write(python.join("python.exe"), b"fixture").expect("write python fixture");
+        fs::write(python.join("python311._pth"), b"fixture").expect("write pth fixture");
+        let models = root.join(RUNTIME_DIR_NAME).join(MODELS_DIR_NAME);
+        fs::create_dir_all(&models).expect("create models");
+        fs::write(models.join("sk_model.onnx"), b"wrong-model").expect("write wrong model");
+        assert!(!processor_is_healthy(&root, &manifest, "lineart"));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
     fn install_request_rejects_unknown_fields() {
         let request = serde_json::json!({
             "requestId": "request-1",
@@ -1856,6 +2115,47 @@ mod tests {
 
         install_base_runtime(&root, &manifest, &downloaded_paths).expect("install base runtime");
         assert!(base_runtime_is_healthy(&root));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    #[ignore = "requires MINFLOW_CONTROL_MAP_LINEART_TEST_DOWNLOADS with audited official artifacts"]
+    fn converts_and_health_checks_the_real_lineart_model_offline() {
+        let fixture_downloads = std::env::var_os("MINFLOW_CONTROL_MAP_LINEART_TEST_DOWNLOADS")
+            .map(PathBuf::from)
+            .expect("MINFLOW_CONTROL_MAP_LINEART_TEST_DOWNLOADS");
+        let manifest = parse_manifest().expect("parse manifest");
+        let required_ids = required_artifact_ids(&manifest, "lineart").expect("lineart plan");
+        let artifacts = artifact_map(&manifest);
+        let base = test_root("real-lineart-runtime");
+        fs::create_dir_all(&base).expect("create base");
+        let root = runtime_root_from_base(&base).expect("runtime root");
+        let downloads = downloads_dir(&root).expect("downloads");
+        let downloaded_paths = required_ids
+            .iter()
+            .map(|id| {
+                let artifact = artifacts.get(id.as_str()).expect("lineart artifact");
+                let source = fixture_downloads.join(&artifact.file_name);
+                assert!(artifact_is_verified(&source, artifact), "{}", artifact.id);
+                let target = downloads.join(&artifact.file_name);
+                fs::copy(&source, &target).expect("copy audited artifact");
+                (artifact.id.clone(), target)
+            })
+            .collect::<HashMap<_, _>>();
+
+        install_base_runtime(&root, &manifest, &downloaded_paths).expect("install base runtime");
+        install_lineart_model(&root, &manifest, &downloaded_paths).expect("convert line-art model");
+        assert!(processor_is_healthy(&root, &manifest, "lineart"));
+        assert!(!root
+            .join(RUNTIME_DIR_NAME)
+            .join("lineart-conversion.installing")
+            .exists());
+        for id in std::iter::once(&manifest.lineart_conversion.source_artifact)
+            .chain(manifest.lineart_conversion.temporary_artifacts.iter())
+        {
+            let artifact = artifacts.get(id.as_str()).expect("cleanup artifact");
+            assert!(!downloads.join(&artifact.file_name).exists());
+        }
         let _ = fs::remove_dir_all(base);
     }
 

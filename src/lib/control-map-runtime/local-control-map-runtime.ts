@@ -45,6 +45,24 @@ type FeatureInstallEstimate = {
   temporaryPeakInstalledBytesApprox?: number;
 };
 
+type DerivedRuntimeArtifact = {
+  fileName: string;
+  bytes: number;
+  sha256: string;
+};
+
+type LineartConversion = {
+  sourceArtifact: string;
+  temporaryArtifacts: string[];
+  derivedArtifact: DerivedRuntimeArtifact;
+  cleanup: {
+    deleteSourcePth: boolean;
+    deleteTemporaryWheels: boolean;
+    deleteTemporarySitePackages: boolean;
+    retainDerivedOnnxOnly: boolean;
+  };
+};
+
 type RuntimeManifest = {
   runtimeId: string;
   platform: { os: string; arch: string };
@@ -55,6 +73,7 @@ type RuntimeManifest = {
   artifacts: RuntimeArtifact[];
   bundles: Record<string, RuntimeBundle>;
   featureInstallEstimates: Record<string, FeatureInstallEstimate>;
+  lineartConversion: LineartConversion;
 };
 
 type InstalledRuntimeState = {
@@ -88,6 +107,12 @@ const DOWNLOADS_DIR_NAME = "downloads";
 const RUNTIME_DIR_NAME = "runtime";
 const PYTHON_DIR_NAME = "python";
 const MODELS_DIR_NAME = "models";
+const LINEART_CONVERTER_RELATIVE_PATH = path.join(
+  "services",
+  "control-map",
+  "runtime",
+  "convert_lineart_to_onnx.py"
+);
 const CANCELLED_ERROR = "control-map-install-cancelled";
 const REQUEST_TIMEOUT_MS = 15 * 60 * 1000;
 const PROGRESS_INTERVAL_MS = 180;
@@ -134,6 +159,14 @@ function readStringArray(record: Record<string, unknown>, key: string, label: st
     throw new Error(`Invalid Control Map runtime ${label}.`);
   }
   return value.map((item) => item.trim());
+}
+
+function readBoolean(record: Record<string, unknown>, key: string, label: string) {
+  const value = record[key];
+  if (typeof value !== "boolean") {
+    throw new Error(`Invalid Control Map runtime ${label}.`);
+  }
+  return value;
 }
 
 function parseRuntimeManifest(value: unknown): RuntimeManifest {
@@ -205,6 +238,71 @@ function parseRuntimeManifest(value: unknown): RuntimeManifest {
     })
   );
 
+  const lineartConversionRecord = readRecord(
+    record.lineartConversion,
+    "line-art conversion"
+  );
+  const derivedArtifactRecord = readRecord(
+    lineartConversionRecord.derivedArtifact,
+    "derived line-art artifact"
+  );
+  const derivedSha256 = readString(
+    derivedArtifactRecord,
+    "sha256",
+    "derived line-art SHA-256"
+  );
+  if (!/^[a-f0-9]{64}$/.test(derivedSha256)) {
+    throw new Error("Invalid Control Map derived line-art integrity metadata.");
+  }
+  const cleanupRecord = readRecord(lineartConversionRecord.cleanup, "line-art cleanup");
+  const lineartConversion: LineartConversion = {
+    sourceArtifact: readString(
+      lineartConversionRecord,
+      "sourceArtifact",
+      "line-art source artifact"
+    ),
+    temporaryArtifacts: readStringArray(
+      lineartConversionRecord,
+      "temporaryArtifacts",
+      "line-art temporary artifacts"
+    ),
+    derivedArtifact: {
+      fileName: readString(
+        derivedArtifactRecord,
+        "fileName",
+        "derived line-art file name"
+      ),
+      bytes: readPositiveNumber(
+        derivedArtifactRecord,
+        "bytes",
+        "derived line-art byte size"
+      ),
+      sha256: derivedSha256,
+    },
+    cleanup: {
+      deleteSourcePth: readBoolean(
+        cleanupRecord,
+        "deleteSourcePth",
+        "line-art source cleanup"
+      ),
+      deleteTemporaryWheels: readBoolean(
+        cleanupRecord,
+        "deleteTemporaryWheels",
+        "line-art wheel cleanup"
+      ),
+      deleteTemporarySitePackages: readBoolean(
+        cleanupRecord,
+        "deleteTemporarySitePackages",
+        "line-art site-packages cleanup"
+      ),
+      retainDerivedOnnxOnly: readBoolean(
+        cleanupRecord,
+        "retainDerivedOnnxOnly",
+        "line-art derived artifact retention"
+      ),
+    },
+  };
+
   const manifest: RuntimeManifest = {
     runtimeId: readString(record, "runtimeId", "ID"),
     platform: {
@@ -226,6 +324,7 @@ function parseRuntimeManifest(value: unknown): RuntimeManifest {
     artifacts,
     bundles,
     featureInstallEstimates,
+    lineartConversion,
   };
 
   if (
@@ -246,6 +345,22 @@ function parseRuntimeManifest(value: unknown): RuntimeManifest {
     if (bytes !== bundle.downloadBytes) {
       throw new Error("Control Map runtime bundle size does not match its artifacts.");
     }
+  }
+  const lineartBundle = manifest.bundles["lineart-conversion"];
+  const expectedLineartIds = [
+    manifest.lineartConversion.sourceArtifact,
+    ...manifest.lineartConversion.temporaryArtifacts,
+  ];
+  if (
+    !lineartBundle ||
+    lineartBundle.artifacts.length !== expectedLineartIds.length ||
+    !lineartBundle.artifacts.every((id) => expectedLineartIds.includes(id)) ||
+    expectedLineartIds.some(
+      (id) => artifactsById.get(id)?.retention !== "temporary-conversion"
+    ) ||
+    !Object.values(manifest.lineartConversion.cleanup).every(Boolean)
+  ) {
+    throw new Error("Control Map line-art conversion manifest is inconsistent.");
   }
   return manifest;
 }
@@ -339,7 +454,10 @@ async function sha256File(filePath: string) {
   return hasher.digest("hex");
 }
 
-async function artifactIsVerified(filePath: string, artifact: RuntimeArtifact) {
+async function artifactIsVerified(
+  filePath: string,
+  artifact: Pick<RuntimeArtifact, "bytes" | "sha256">
+) {
   return (await fileSize(filePath)) === artifact.bytes && (await sha256File(filePath)) === artifact.sha256;
 }
 
@@ -436,7 +554,13 @@ async function processorIsHealthy(root: string, processor: WorkflowControlMapPro
   if (!(await baseRuntimeIsHealthy(root))) return false;
   if (processor === "canny") return true;
   if (processor === "lineart") {
-    return pathIsFile(path.join(runtimePaths(root).models, "sk_model.onnx"));
+    return artifactIsVerified(
+      path.join(
+        runtimePaths(root).models,
+        RUNTIME_MANIFEST.lineartConversion.derivedArtifact.fileName
+      ),
+      RUNTIME_MANIFEST.lineartConversion.derivedArtifact
+    ).catch(() => false);
   }
   if (processor === "depth") return modelArtifactIsHealthy(root, "depth-anything-v2-small");
   return (
@@ -880,6 +1004,102 @@ async function installModelArtifact(root: string, artifact: RuntimeArtifact, sou
   await rm(previous, { force: true });
 }
 
+async function installLineartModel(root: string, downloadedPaths: Map<string, string>) {
+  const conversion = RUNTIME_MANIFEST.lineartConversion;
+  const artifacts = artifactMap(RUNTIME_MANIFEST);
+  const sourceArtifact = artifacts.get(conversion.sourceArtifact);
+  const sourcePath = downloadedPaths.get(conversion.sourceArtifact);
+  if (!sourceArtifact || sourceArtifact.kind !== "model-source" || !sourcePath) {
+    throw new Error("Downloaded Control Map line-art source is missing.");
+  }
+  const temporaryWheels = conversion.temporaryArtifacts.map((id) => {
+    const artifact = artifacts.get(id);
+    const wheelPath = downloadedPaths.get(id);
+    if (!artifact || artifact.kind !== "python-wheel" || !wheelPath) {
+      throw new Error("Downloaded Control Map line-art converter wheel is missing.");
+    }
+    return wheelPath;
+  });
+
+  const { runtime, python, models } = runtimePaths(root);
+  const staging = path.join(runtime, "lineart-conversion.installing");
+  if (!isPathInside(runtime, staging)) {
+    throw new Error("Control Map line-art staging path escaped the private runtime.");
+  }
+  const converterSitePackages = path.join(staging, "site-packages");
+  const derivedStaging = path.join(staging, conversion.derivedArtifact.fileName);
+  const converterScript = path.join(process.cwd(), LINEART_CONVERTER_RELATIVE_PATH);
+  const pythonExecutable = path.join(python, "python.exe");
+  await rm(staging, { recursive: true, force: true });
+  await mkdir(converterSitePackages, { recursive: true });
+  try {
+    await runPrivatePython(
+      pythonExecutable,
+      [
+        "-m",
+        "pip",
+        "install",
+        "--no-index",
+        "--no-deps",
+        "--disable-pip-version-check",
+        "--no-warn-script-location",
+        "--target",
+        converterSitePackages,
+        ...temporaryWheels,
+      ],
+      "Private Control Map line-art converter packages could not be installed."
+    );
+    if (!(await pathIsFile(converterScript))) {
+      throw new Error("Control Map line-art conversion script is missing.");
+    }
+    await runPrivatePython(
+      pythonExecutable,
+      [
+        converterScript,
+        "--source",
+        sourcePath,
+        "--output",
+        derivedStaging,
+        "--converter-site-packages",
+        converterSitePackages,
+      ],
+      "Control Map line-art model conversion failed."
+    );
+    if (!(await artifactIsVerified(derivedStaging, conversion.derivedArtifact))) {
+      throw new Error("Converted Control Map line-art model failed verification.");
+    }
+
+    await mkdir(models, { recursive: true });
+    const target = safeChild(models, conversion.derivedArtifact.fileName);
+    const previous = safeChild(models, `${conversion.derivedArtifact.fileName}.previous`);
+    await rm(previous, { force: true });
+    if (await pathIsFile(target)) await rename(target, previous);
+    try {
+      await rename(derivedStaging, target);
+    } catch (error) {
+      if (await pathIsFile(previous)) await rename(previous, target).catch(() => undefined);
+      throw error;
+    }
+    await rm(previous, { force: true });
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+
+  const downloads = path.join(root, DOWNLOADS_DIR_NAME);
+  for (const id of [conversion.sourceArtifact, ...conversion.temporaryArtifacts]) {
+    const artifact = artifacts.get(id);
+    if (!artifact) throw new Error("Control Map line-art cleanup artifact is missing.");
+    await rm(safeChild(downloads, artifact.fileName), { force: true });
+    await rm(
+      safeChild(
+        downloads,
+        `${artifact.fileName}${RUNTIME_MANIFEST.constraints.downloadPartSuffix}`
+      ),
+      { force: true }
+    );
+  }
+}
+
 function emitTerminalProgress(
   request: ControlMapRuntimeInstallRequest,
   onProgress: (progress: ControlMapRuntimeInstallProgress) => void,
@@ -922,9 +1142,6 @@ async function installAtRoot(
   active: ActiveInstall,
   onProgress: (progress: ControlMapRuntimeInstallProgress) => void
 ): Promise<ControlMapRuntimeInstallResult> {
-  if (request.processor === "lineart") {
-    throw new Error("Control Map line-art conversion is not available in this install phase.");
-  }
   await mkdir(root, { recursive: true });
   const probe = await probeAtRoot(root, request.processor);
   if (probe.availability === "ready") {
@@ -938,9 +1155,13 @@ async function installAtRoot(
   }
   const estimate = RUNTIME_MANIFEST.featureInstallEstimates[request.processor];
   if (!estimate) throw new Error("Control Map install estimate is missing.");
-  const requiredFreeBytes =
+  const requiredFreeBytes = Math.max(
     estimate.temporaryPeakInstalledBytesApprox ??
-    estimate.postCleanupInstalledBytes + probe.requiredDownloadBytes;
+      estimate.postCleanupInstalledBytes + probe.requiredDownloadBytes,
+    request.processor === "lineart"
+      ? RUNTIME_MANIFEST.constraints.minimumFreeBytesForLineartConversion
+      : 0
+  );
   const disk = await statfs(root);
   const availableBytes = Number(disk.bavail) * Number(disk.bsize);
   if (!Number.isFinite(availableBytes) || availableBytes < requiredFreeBytes) {
@@ -1060,6 +1281,9 @@ async function installAtRoot(
   if (!base) throw new Error("Control Map base runtime bundle is missing.");
   if (base.artifacts.some((id) => !installed.has(id))) {
     await installBaseRuntime(root, downloadedPaths);
+  }
+  if (request.processor === "lineart") {
+    await installLineartModel(root, downloadedPaths);
   }
   for (const artifact of missing) {
     if (artifact.kind !== "model-onnx") continue;

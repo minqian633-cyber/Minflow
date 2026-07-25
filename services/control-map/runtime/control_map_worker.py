@@ -8,6 +8,9 @@ import numpy as np
 
 
 MAX_IMAGE_PIXELS = 40_000_000
+LINEART_DETECT_RESOLUTION = 512
+LINEART_DIMENSION_MULTIPLE = 64
+MAX_LINEART_MODEL_DIMENSION = 2048
 
 
 def read_image(input_path: Path) -> np.ndarray:
@@ -40,9 +43,65 @@ def run_canny(image: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(edges, cv2.COLOR_GRAY2BGR)
 
 
-def process_image(processor: str, image: np.ndarray) -> np.ndarray:
+def lineart_model_size(height: int, width: int) -> tuple[int, int]:
+    scale = LINEART_DETECT_RESOLUTION / min(height, width)
+    if max(height, width) * scale > MAX_LINEART_MODEL_DIMENSION:
+        scale = MAX_LINEART_MODEL_DIMENSION / max(height, width)
+    target_height = max(
+        LINEART_DIMENSION_MULTIPLE,
+        int(round(height * scale / LINEART_DIMENSION_MULTIPLE)) * LINEART_DIMENSION_MULTIPLE,
+    )
+    target_width = max(
+        LINEART_DIMENSION_MULTIPLE,
+        int(round(width * scale / LINEART_DIMENSION_MULTIPLE)) * LINEART_DIMENSION_MULTIPLE,
+    )
+    return target_height, target_width
+
+
+def run_lineart(image: np.ndarray, models_path: Path) -> np.ndarray:
+    import onnxruntime as ort
+
+    model_path = models_path / "sk_model.onnx"
+    if not model_path.is_file():
+        raise ValueError("The line-art ONNX model is missing.")
+
+    bgr = to_bgr(image)
+    original_height, original_width = bgr.shape[:2]
+    target_height, target_width = lineart_model_size(original_height, original_width)
+    resized = cv2.resize(bgr, (target_width, target_height), interpolation=cv2.INTER_AREA)
+    rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+    tensor = np.ascontiguousarray(rgb.transpose(2, 0, 1)[None], dtype=np.float32) / 255.0
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    options.inter_op_num_threads = 1
+    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    session = ort.InferenceSession(
+        str(model_path),
+        sess_options=options,
+        providers=["CPUExecutionProvider"],
+    )
+    output = session.run(["line"], {"image": tensor})[0]
+    if output.shape != (1, 1, target_height, target_width):
+        raise ValueError("The line-art model returned an unsupported output shape.")
+
+    control = 255 - np.clip(output[0, 0] * 255.0, 0, 255).astype(np.uint8)
+    if (target_width, target_height) != (original_width, original_height):
+        control = cv2.resize(
+            control,
+            (original_width, original_height),
+            interpolation=cv2.INTER_LINEAR,
+        )
+    return cv2.cvtColor(control, cv2.COLOR_GRAY2BGR)
+
+
+def process_image(processor: str, image: np.ndarray, models_path: Path | None) -> np.ndarray:
     if processor == "canny":
         return run_canny(image)
+    if processor == "lineart":
+        if models_path is None:
+            raise ValueError("The line-art model directory is required.")
+        return run_lineart(image, models_path)
     raise ValueError(f"The {processor} processor is not available in this runtime phase.")
 
 
@@ -51,10 +110,15 @@ def main() -> int:
     parser.add_argument("--processor", required=True)
     parser.add_argument("--input", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--models")
     args = parser.parse_args()
 
     cv2.setNumThreads(1)
-    result = process_image(args.processor, read_image(Path(args.input)))
+    result = process_image(
+        args.processor,
+        read_image(Path(args.input)),
+        Path(args.models) if args.models else None,
+    )
     encoded_ok, encoded = cv2.imencode(".png", result, [cv2.IMWRITE_PNG_COMPRESSION, 6])
     if not encoded_ok or encoded.size == 0:
         raise ValueError("The Control Map output could not be encoded.")
@@ -68,7 +132,11 @@ def main() -> int:
                 "width": int(width),
                 "height": int(height),
                 "mimeType": "image/png",
-                "runtimeName": f"OpenCV {cv2.__version__} / Minflow Private Runtime",
+                "runtimeName": (
+                    f"ONNX Runtime / Minflow Private Runtime"
+                    if args.processor == "lineart"
+                    else f"OpenCV {cv2.__version__} / Minflow Private Runtime"
+                ),
             },
             separators=(",", ":"),
         )

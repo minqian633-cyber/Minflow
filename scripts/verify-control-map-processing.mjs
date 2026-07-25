@@ -48,6 +48,9 @@ await Promise.all([
 const packageJson = JSON.parse(readSource("package.json"));
 const nextConfig = readSource("next.config.ts");
 const workerSource = readSource("services/control-map/runtime/control_map_worker.py");
+const converterSource = readSource(
+  "services/control-map/runtime/convert_lineart_to_onnx.py"
+);
 const routeSource = readSource("src/app/api/control-map/process/route.ts");
 const clientSource = readSource(
   "src/components/workflow/control-map/control-map-process-client.ts"
@@ -105,8 +108,14 @@ assert.throws(
 );
 
 assertIncludes(workerSource, "cv2.Canny(gray, 100, 200)", "fixed Canny processing");
+assertIncludes(workerSource, 'if processor == "lineart"', "line-art worker dispatch");
+assertIncludes(workerSource, 'models_path / "sk_model.onnx"', "line-art ONNX model");
+assertIncludes(workerSource, 'providers=["CPUExecutionProvider"]', "CPU-only ONNX worker");
 assertIncludes(workerSource, "cv2.setNumThreads(1)", "single-thread worker constraint");
 assertIncludes(workerSource, "MAX_IMAGE_PIXELS", "decoded image pixel limit");
+assertIncludes(converterSource, "Generator()", "fixed line-art converter architecture");
+assertIncludes(converterSource, "opset_version=17", "fixed line-art ONNX opset");
+assertIncludes(converterSource, "onnx.checker.check_model", "line-art ONNX validation");
 assertIncludes(clientSource, 'const WEB_PROCESS_ROUTE = "/api/control-map/process"', "Web adapter route");
 assertIncludes(clientSource, "CONTROL_MAP_PROCESS_COMMAND", "Tauri process command");
 assertIncludes(routeSource, "canMutateLocalControlMapRuntime(request)", "loopback process guard");
@@ -114,17 +123,37 @@ assertIncludes(routeSource, "CONTROL_MAP_MAX_SOURCE_BYTES", "Web source size lim
 assertIncludes(localProcessorSource, "withProcessingLock", "Node CPU concurrency lock");
 assertIncludes(localProcessorSource, "PROCESS_TIMEOUT_MS", "Node worker timeout");
 assertIncludes(
+  localProcessorSource,
+  'input.processor !== "canny" && input.processor !== "lineart"',
+  "Node line-art processor dispatch"
+);
+assertIncludes(
   nextConfig,
   '"./services/control-map/runtime/control_map_worker.py"',
   "standalone worker tracing"
+);
+assertIncludes(
+  nextConfig,
+  '"./services/control-map/runtime/convert_lineart_to_onnx.py"',
+  "standalone line-art converter tracing"
 );
 assertIncludes(
   tauriRuntimeSource,
   'include_str!("../../services/control-map/runtime/control_map_worker.py")',
   "embedded desktop worker"
 );
+assertIncludes(
+  tauriRuntimeSource,
+  'include_str!("../../services/control-map/runtime/convert_lineart_to_onnx.py")',
+  "embedded desktop line-art converter"
+);
 assertIncludes(tauriRuntimeSource, "MAX_PROCESS_SOURCE_BYTES", "desktop source size limit");
 assertIncludes(tauriRuntimeSource, "processing: Arc<Mutex<()>>", "desktop CPU concurrency lock");
+assertIncludes(
+  tauriRuntimeSource,
+  'input.processor != "canny" && input.processor != "lineart"',
+  "desktop line-art processor dispatch"
+);
 assertIncludes(
   tauriMainSource,
   "control_map_runtime::process_control_map_image",
@@ -170,8 +199,71 @@ if (process.argv.includes("--live-worker")) {
   assert.ok(nonZero > 0 && nonZero < data.length, "Canny output should contain edges and background");
 }
 
+if (process.argv.includes("--live-lineart-worker")) {
+  const fixturePath = path.join(outputRoot, "lineart-fixture.png");
+  const resultPath = path.join(outputRoot, "lineart-result.png");
+  const workerPath = path.join(
+    repoRoot,
+    "services",
+    "control-map",
+    "runtime",
+    "control_map_worker.py"
+  );
+  const fixture = Buffer.alloc(320 * 240 * 3, 238);
+  for (let y = 56; y < 184; y += 1) {
+    for (let x = 80; x < 240; x += 1) {
+      const offset = (y * 320 + x) * 3;
+      fixture[offset] = 54;
+      fixture[offset + 1] = 136;
+      fixture[offset + 2] = 218;
+    }
+  }
+  await sharp(fixture, { raw: { width: 320, height: 240, channels: 3 } })
+    .png()
+    .toFile(fixturePath);
+  const python =
+    process.env.MINFLOW_CONTROL_MAP_PYTHON ||
+    path.join(repoRoot, ".codex-runlogs", "control-map-phase-0", "runtime", "python.exe");
+  const models =
+    process.env.MINFLOW_CONTROL_MAP_MODELS ||
+    path.join(repoRoot, ".codex-runlogs", "control-map-phase-0", "downloads");
+  const worker = spawnSync(
+    python,
+    [
+      workerPath,
+      "--processor",
+      "lineart",
+      "--input",
+      fixturePath,
+      "--output",
+      resultPath,
+      "--models",
+      models,
+    ],
+    { cwd: repoRoot, encoding: "utf8", windowsHide: true }
+  );
+  assert.equal(worker.status, 0, worker.stderr || "live line-art worker failed");
+  const metadata = JSON.parse(worker.stdout.trim().split(/\r?\n/).at(-1));
+  assert.equal(metadata.processor, "lineart");
+  assert.equal(metadata.width, 320);
+  assert.equal(metadata.height, 240);
+  const { data, info } = await sharp(await readFile(resultPath))
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  assert.equal(info.width, 320);
+  assert.equal(info.height, 240);
+  const minimum = data.reduce((value, item) => Math.min(value, item), 255);
+  const maximum = data.reduce((value, item) => Math.max(value, item), 0);
+  const mean = data.reduce((total, value) => total + value, 0) / data.length;
+  assert.equal(minimum, 0, "line-art output should retain a black background");
+  assert.ok(maximum > 0, "line-art output should contain visible lines");
+  assert.ok(mean < 96, "line-art output should remain black-background dominant");
+}
+
 console.log(
-  process.argv.includes("--live-worker")
-    ? "Control Map processing verification and live Canny worker passed."
+  process.argv.includes("--live-lineart-worker")
+    ? "Control Map processing verification and live line-art worker passed."
+    : process.argv.includes("--live-worker")
+      ? "Control Map processing verification and live Canny worker passed."
     : "Control Map processing verification passed."
 );

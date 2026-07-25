@@ -82,6 +82,22 @@ assertIncludes(runtimeSource, "Range: `bytes=${resumeBytes}-`", "HTTP range resu
 assertIncludes(runtimeSource, 'createHash("sha256")', "SHA-256 verification");
 assertIncludes(runtimeSource, "JSZip.loadAsync", "private Python archive extraction");
 assertIncludes(runtimeSource, "spawn(executable, args", "private Python process");
+assertIncludes(runtimeSource, "lineartConversion", "fixed line-art conversion manifest");
+assertIncludes(runtimeSource, "installLineartModel", "line-art conversion install path");
+assertIncludes(
+  runtimeSource,
+  "minimumFreeBytesForLineartConversion",
+  "line-art conversion disk preflight"
+);
+assertIncludes(
+  runtimeSource,
+  "Converted Control Map line-art model failed verification.",
+  "derived line-art integrity gate"
+);
+assert.ok(
+  !runtimeSource.includes("line-art conversion is not available in this install phase"),
+  "Web line-art install must not remain phase-blocked"
+);
 
 const localRequest = new Request("http://127.0.0.1:3020/api/control-map/runtime", {
   headers: { host: "127.0.0.1:3020", origin: "http://127.0.0.1:3020" },
@@ -244,6 +260,57 @@ if (auditedDownloads) {
     "ready"
   );
   console.log("Tauri-shared official artifacts passed the local Web offline install check.");
+}
+
+const lineartDownloads = process.env.MINFLOW_CONTROL_MAP_LINEART_TEST_DOWNLOADS;
+if (lineartDownloads) {
+  const manifest = JSON.parse(await readFile(path.join(repoRoot, manifestRelativePath), "utf8"));
+  const requiredIds = new Set([
+    ...manifest.bundles.base.artifacts,
+    ...manifest.bundles["lineart-conversion"].artifacts,
+  ]);
+  const installBase = path.join(outputRoot, "lineart-install-base");
+  const runtimeRoot = localRuntime.resolveLocalControlMapRuntimeRoot(installBase);
+  const downloads = path.join(runtimeRoot, "downloads");
+  await mkdir(downloads, { recursive: true });
+  for (const artifact of manifest.artifacts.filter((item) => requiredIds.has(item.id))) {
+    await copyFile(
+      path.join(lineartDownloads, artifact.fileName),
+      path.join(downloads, artifact.fileName)
+    );
+  }
+  const progress = [];
+  const result = await localRuntime.installLocalControlMapRuntime(
+    { requestId: "web-runtime-lineart-install", processor: "lineart" },
+    (item) => progress.push(item),
+    installBase
+  );
+  assert.equal(result.ready, true);
+  assert.equal(
+    (await localRuntime.probeLocalControlMapRuntime("lineart", installBase)).availability,
+    "ready"
+  );
+  assert.equal(progress.at(-1)?.stage, "ready");
+  const derived = manifest.lineartConversion.derivedArtifact;
+  assert.equal(
+    (await readFile(path.join(runtimeRoot, "runtime", "models", derived.fileName))).byteLength,
+    derived.bytes
+  );
+  for (const id of manifest.bundles["lineart-conversion"].artifacts) {
+    const artifact = manifest.artifacts.find((item) => item.id === id);
+    assert.ok(artifact, `missing line-art artifact ${id}`);
+    assert.equal(
+      existsSync(path.join(downloads, artifact.fileName)),
+      false,
+      `${artifact.fileName} should be removed after conversion`
+    );
+  }
+  assert.equal(
+    existsSync(path.join(runtimeRoot, "runtime", "lineart-conversion.installing")),
+    false,
+    "temporary line-art site-packages must be removed"
+  );
+  console.log("Official line-art artifacts passed the local Web offline conversion check.");
 }
 
 console.log("Control Map Web runtime adapter verification passed.");

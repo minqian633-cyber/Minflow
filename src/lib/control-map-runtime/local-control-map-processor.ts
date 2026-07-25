@@ -76,11 +76,28 @@ function parseWorkerMetadata(value: string, processor: WorkflowControlMapProcess
   };
 }
 
-function runWorker(executable: string, worker: string, input: string, output: string, processor: string) {
+function runWorker(
+  executable: string,
+  worker: string,
+  models: string,
+  input: string,
+  output: string,
+  processor: string
+) {
   return new Promise<string>((resolve, reject) => {
     const child = spawn(
       executable,
-      [worker, "--processor", processor, "--input", input, "--output", output],
+      [
+        worker,
+        "--processor",
+        processor,
+        "--input",
+        input,
+        "--output",
+        output,
+        "--models",
+        models,
+      ],
       { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }
     );
     let stdout = "";
@@ -126,7 +143,7 @@ async function processAtRoot(
   root: string,
   input: LocalControlMapProcessInput
 ): Promise<LocalControlMapProcessResult> {
-  if (input.processor !== "canny") {
+  if (input.processor !== "canny" && input.processor !== "lineart") {
     throw new Error(`The ${input.processor} processor is not available in this runtime phase.`);
   }
   if (input.sourceBytes.byteLength <= 0) throw new Error("Control Map source image is empty.");
@@ -143,6 +160,7 @@ async function processAtRoot(
     const stdout = await runWorker(
       path.join(root, "runtime", "python", "python.exe"),
       path.join(process.cwd(), WORKER_RELATIVE_PATH),
+      path.join(root, "runtime", "models"),
       sourcePath,
       outputPath,
       input.processor

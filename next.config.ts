@@ -34,6 +34,7 @@ const nextConfig: NextConfig = {
   output: "standalone",
   outputFileTracingIncludes: {
     "/api/control-map/process": ["./services/control-map/runtime/control_map_worker.py"],
+    "/api/control-map/runtime": ["./services/control-map/runtime/convert_lineart_to_onnx.py"],
   },
   outputFileTracingExcludes: {
     "/*": runtimeDataTracingExcludes,

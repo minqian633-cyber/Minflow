@@ -73,6 +73,11 @@ assertIncludes(
   'include_str!("../../services/control-map/runtime/control_map_worker.py")',
   "embedded shared Control Map worker"
 );
+assertIncludes(
+  runtimeSource,
+  'include_str!("../../services/control-map/runtime/convert_lineart_to_onnx.py")',
+  "embedded shared line-art converter"
+);
 assertIncludes(runtimeSource, 'std::env::var_os("LOCALAPPDATA")', "private LocalAppData root");
 assertIncludes(
   runtimeSource,
@@ -90,6 +95,17 @@ assertIncludes(runtimeSource, "python.installing", "atomic Python staging");
 assertIncludes(runtimeSource, "installed-state.next.json", "atomic state staging");
 assertIncludes(runtimeSource, "spawn_blocking", "non-blocking Tauri command adapter");
 assertIncludes(runtimeSource, "manager.finish(&request_id);", "install lock cleanup");
+assertIncludes(runtimeSource, "install_lineart_model", "desktop line-art conversion install path");
+assertIncludes(runtimeSource, "integrity_is_verified", "derived line-art integrity gate");
+assertIncludes(
+  runtimeSource,
+  "minimum_free_bytes_for_lineart_conversion",
+  "desktop line-art disk preflight"
+);
+assert.ok(
+  !runtimeSource.includes("line-art conversion is not available in this install phase"),
+  "desktop line-art install must not remain phase-blocked"
+);
 
 assert.equal(manifest.runtimeId, "control-map-windows-x64-v1");
 assert.equal(manifest.platform?.os, "windows");
