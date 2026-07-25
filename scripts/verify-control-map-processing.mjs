@@ -110,6 +110,15 @@ assert.throws(
 assertIncludes(workerSource, "cv2.Canny(gray, 100, 200)", "fixed Canny processing");
 assertIncludes(workerSource, 'if processor == "lineart"', "line-art worker dispatch");
 assertIncludes(workerSource, 'models_path / "sk_model.onnx"', "line-art ONNX model");
+assertIncludes(workerSource, 'if processor == "depth"', "depth worker dispatch");
+assertIncludes(
+  workerSource,
+  'models_path / "depth-anything-v2-small.onnx"',
+  "Depth Anything V2 Small ONNX model"
+);
+assertIncludes(workerSource, '"pixel_values": tensor', "fixed depth input contract");
+assertIncludes(workerSource, "DEPTH_TARGET_SIZE = 518", "fixed depth target size");
+assertIncludes(workerSource, "DEPTH_DIMENSION_MULTIPLE = 14", "fixed depth size multiple");
 assertIncludes(workerSource, 'providers=["CPUExecutionProvider"]', "CPU-only ONNX worker");
 assertIncludes(workerSource, "cv2.setNumThreads(1)", "single-thread worker constraint");
 assertIncludes(workerSource, "MAX_IMAGE_PIXELS", "decoded image pixel limit");
@@ -124,8 +133,8 @@ assertIncludes(localProcessorSource, "withProcessingLock", "Node CPU concurrency
 assertIncludes(localProcessorSource, "PROCESS_TIMEOUT_MS", "Node worker timeout");
 assertIncludes(
   localProcessorSource,
-  'input.processor !== "canny" && input.processor !== "lineart"',
-  "Node line-art processor dispatch"
+  'input.processor !== "depth"',
+  "Node depth processor dispatch"
 );
 assertIncludes(
   nextConfig,
@@ -151,8 +160,8 @@ assertIncludes(tauriRuntimeSource, "MAX_PROCESS_SOURCE_BYTES", "desktop source s
 assertIncludes(tauriRuntimeSource, "processing: Arc<Mutex<()>>", "desktop CPU concurrency lock");
 assertIncludes(
   tauriRuntimeSource,
-  'input.processor != "canny" && input.processor != "lineart"',
-  "desktop line-art processor dispatch"
+  'input.processor != "depth"',
+  "desktop depth processor dispatch"
 );
 assertIncludes(
   tauriMainSource,
@@ -260,8 +269,79 @@ if (process.argv.includes("--live-lineart-worker")) {
   assert.ok(mean < 96, "line-art output should remain black-background dominant");
 }
 
+if (process.argv.includes("--live-depth-worker")) {
+  const fixturePath = path.join(outputRoot, "depth-fixture.png");
+  const resultPath = path.join(outputRoot, "depth-result.png");
+  const workerPath = path.join(
+    repoRoot,
+    "services",
+    "control-map",
+    "runtime",
+    "control_map_worker.py"
+  );
+  const width = 320;
+  const height = 240;
+  const fixture = Buffer.alloc(width * height * 3, 0);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const offset = (y * width + x) * 3;
+      fixture[offset] = Math.round((x / (width - 1)) * 255);
+      fixture[offset + 1] = Math.round((y / (height - 1)) * 255);
+      fixture[offset + 2] = x > 80 && x < 240 && y > 56 && y < 184 ? 240 : 36;
+    }
+  }
+  await sharp(fixture, { raw: { width, height, channels: 3 } })
+    .png()
+    .toFile(fixturePath);
+  const python =
+    process.env.MINFLOW_CONTROL_MAP_PYTHON ||
+    path.join(repoRoot, ".codex-runlogs", "control-map-phase-0", "runtime", "python.exe");
+  const models =
+    process.env.MINFLOW_CONTROL_MAP_MODELS ||
+    path.join(repoRoot, ".codex-runlogs", "control-map-phase-0", "downloads");
+  const worker = spawnSync(
+    python,
+    [
+      workerPath,
+      "--processor",
+      "depth",
+      "--input",
+      fixturePath,
+      "--output",
+      resultPath,
+      "--models",
+      models,
+    ],
+    { cwd: repoRoot, encoding: "utf8", windowsHide: true }
+  );
+  assert.equal(
+    worker.status,
+    0,
+    worker.error?.message || worker.stderr || "live depth worker failed"
+  );
+  const metadata = JSON.parse(worker.stdout.trim().split(/\r?\n/).at(-1));
+  assert.equal(metadata.processor, "depth");
+  assert.equal(metadata.width, width);
+  assert.equal(metadata.height, height);
+  const { data, info } = await sharp(await readFile(resultPath))
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  assert.equal(info.width, width);
+  assert.equal(info.height, height);
+  const minimum = data.reduce((value, item) => Math.min(value, item), 255);
+  const maximum = data.reduce((value, item) => Math.max(value, item), 0);
+  assert.equal(minimum, 0, "depth output should normalize its minimum endpoint to black");
+  assert.equal(maximum, 255, "depth output should normalize its maximum endpoint to white");
+  assert.ok(
+    data.some((value) => value > 0 && value < 255),
+    "depth output should retain intermediate depth values"
+  );
+}
+
 console.log(
-  process.argv.includes("--live-lineart-worker")
+  process.argv.includes("--live-depth-worker")
+    ? "Control Map processing verification and live depth worker passed."
+    : process.argv.includes("--live-lineart-worker")
     ? "Control Map processing verification and live line-art worker passed."
     : process.argv.includes("--live-worker")
       ? "Control Map processing verification and live Canny worker passed."

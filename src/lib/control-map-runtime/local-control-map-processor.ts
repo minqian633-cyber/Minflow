@@ -143,7 +143,11 @@ async function processAtRoot(
   root: string,
   input: LocalControlMapProcessInput
 ): Promise<LocalControlMapProcessResult> {
-  if (input.processor !== "canny" && input.processor !== "lineart") {
+  if (
+    input.processor !== "canny" &&
+    input.processor !== "lineart" &&
+    input.processor !== "depth"
+  ) {
     throw new Error(`The ${input.processor} processor is not available in this runtime phase.`);
   }
   if (input.sourceBytes.byteLength <= 0) throw new Error("Control Map source image is empty.");

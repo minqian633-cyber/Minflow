@@ -313,4 +313,48 @@ if (lineartDownloads) {
   console.log("Official line-art artifacts passed the local Web offline conversion check.");
 }
 
+const depthDownloads = process.env.MINFLOW_CONTROL_MAP_DEPTH_TEST_DOWNLOADS;
+if (depthDownloads) {
+  const manifest = JSON.parse(await readFile(path.join(repoRoot, manifestRelativePath), "utf8"));
+  const requiredIds = new Set([
+    ...manifest.bundles.base.artifacts,
+    ...manifest.bundles.depth.artifacts,
+  ]);
+  const installBase = path.join(outputRoot, "depth-install-base");
+  const runtimeRoot = localRuntime.resolveLocalControlMapRuntimeRoot(installBase);
+  const downloads = path.join(runtimeRoot, "downloads");
+  await mkdir(downloads, { recursive: true });
+  for (const artifact of manifest.artifacts.filter((item) => requiredIds.has(item.id))) {
+    await copyFile(
+      path.join(depthDownloads, artifact.fileName),
+      path.join(downloads, artifact.fileName)
+    );
+  }
+  const progress = [];
+  const result = await localRuntime.installLocalControlMapRuntime(
+    { requestId: "web-runtime-depth-install", processor: "depth" },
+    (item) => progress.push(item),
+    installBase
+  );
+  assert.equal(result.ready, true);
+  assert.equal(
+    (await localRuntime.probeLocalControlMapRuntime("depth", installBase)).availability,
+    "ready"
+  );
+  assert.equal(progress.at(-1)?.stage, "ready");
+  const depthArtifact = manifest.artifacts.find(
+    (item) => item.id === "depth-anything-v2-small"
+  );
+  assert.ok(depthArtifact, "depth artifact is missing from the runtime manifest");
+  assert.equal(
+    (
+      await readFile(
+        path.join(runtimeRoot, "runtime", "models", depthArtifact.fileName)
+      )
+    ).byteLength,
+    depthArtifact.bytes
+  );
+  console.log("Official depth artifacts passed the local Web offline install check.");
+}
+
 console.log("Control Map Web runtime adapter verification passed.");

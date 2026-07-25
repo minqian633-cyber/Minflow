@@ -1727,7 +1727,7 @@ fn process_control_map_blocking(
     state: ControlMapRuntimeState,
     input: ControlMapProcessInput,
 ) -> Result<ControlMapProcessResult, String> {
-    if input.processor != "canny" && input.processor != "lineart" {
+    if input.processor != "canny" && input.processor != "lineart" && input.processor != "depth" {
         return Err(format!(
             "The {} processor is not available in this runtime phase.",
             input.processor
@@ -2156,6 +2156,47 @@ mod tests {
             let artifact = artifacts.get(id.as_str()).expect("cleanup artifact");
             assert!(!downloads.join(&artifact.file_name).exists());
         }
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    #[ignore = "requires MINFLOW_CONTROL_MAP_DEPTH_TEST_DOWNLOADS with audited official artifacts"]
+    fn installs_and_health_checks_the_real_depth_model_offline() {
+        let fixture_downloads = std::env::var_os("MINFLOW_CONTROL_MAP_DEPTH_TEST_DOWNLOADS")
+            .map(PathBuf::from)
+            .expect("MINFLOW_CONTROL_MAP_DEPTH_TEST_DOWNLOADS");
+        let manifest = parse_manifest().expect("parse manifest");
+        let required_ids = required_artifact_ids(&manifest, "depth").expect("depth plan");
+        let artifacts = artifact_map(&manifest);
+        let base = test_root("real-depth-runtime");
+        fs::create_dir_all(&base).expect("create base");
+        let root = runtime_root_from_base(&base).expect("runtime root");
+        let downloads = downloads_dir(&root).expect("downloads");
+        let downloaded_paths = required_ids
+            .iter()
+            .map(|id| {
+                let artifact = artifacts.get(id.as_str()).expect("depth artifact");
+                let source = fixture_downloads.join(&artifact.file_name);
+                assert!(artifact_is_verified(&source, artifact), "{}", artifact.id);
+                let target = downloads.join(&artifact.file_name);
+                fs::copy(&source, &target).expect("copy audited artifact");
+                (artifact.id.clone(), target)
+            })
+            .collect::<HashMap<_, _>>();
+
+        install_base_runtime(&root, &manifest, &downloaded_paths).expect("install base runtime");
+        let depth_artifact = artifacts
+            .get("depth-anything-v2-small")
+            .expect("depth model artifact");
+        install_model_artifact(
+            &root,
+            depth_artifact,
+            downloaded_paths
+                .get(&depth_artifact.id)
+                .expect("downloaded depth model"),
+        )
+        .expect("activate depth model");
+        assert!(processor_is_healthy(&root, &manifest, "depth"));
         let _ = fs::remove_dir_all(base);
     }
 

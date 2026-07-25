@@ -94,6 +94,7 @@ assertIncludes(runtimeSource, "available_space(&root)", "disk space preflight");
 assertIncludes(runtimeSource, "python.installing", "atomic Python staging");
 assertIncludes(runtimeSource, "installed-state.next.json", "atomic state staging");
 assertIncludes(runtimeSource, "spawn_blocking", "non-blocking Tauri command adapter");
+assertIncludes(runtimeSource, 'input.processor != "depth"', "desktop depth processing dispatch");
 assertIncludes(runtimeSource, "manager.finish(&request_id);", "install lock cleanup");
 assertIncludes(runtimeSource, "install_lineart_model", "desktop line-art conversion install path");
 assertIncludes(runtimeSource, "integrity_is_verified", "derived line-art integrity gate");
