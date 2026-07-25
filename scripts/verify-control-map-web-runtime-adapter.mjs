@@ -357,4 +357,48 @@ if (depthDownloads) {
   console.log("Official depth artifacts passed the local Web offline install check.");
 }
 
+const poseDownloads = process.env.MINFLOW_CONTROL_MAP_POSE_TEST_DOWNLOADS;
+if (poseDownloads) {
+  const manifest = JSON.parse(await readFile(path.join(repoRoot, manifestRelativePath), "utf8"));
+  const requiredIds = new Set([
+    ...manifest.bundles.base.artifacts,
+    ...manifest.bundles.pose.artifacts,
+  ]);
+  const installBase = path.join(outputRoot, "pose-install-base");
+  const runtimeRoot = localRuntime.resolveLocalControlMapRuntimeRoot(installBase);
+  const downloads = path.join(runtimeRoot, "downloads");
+  await mkdir(downloads, { recursive: true });
+  for (const artifact of manifest.artifacts.filter((item) => requiredIds.has(item.id))) {
+    await copyFile(
+      path.join(poseDownloads, artifact.fileName),
+      path.join(downloads, artifact.fileName)
+    );
+  }
+  const progress = [];
+  const result = await localRuntime.installLocalControlMapRuntime(
+    { requestId: "web-runtime-pose-install", processor: "pose" },
+    (item) => progress.push(item),
+    installBase
+  );
+  assert.equal(result.ready, true);
+  assert.equal(
+    (await localRuntime.probeLocalControlMapRuntime("pose", installBase)).availability,
+    "ready"
+  );
+  assert.equal(progress.at(-1)?.stage, "ready");
+  for (const artifactId of manifest.bundles.pose.artifacts) {
+    const artifact = manifest.artifacts.find((item) => item.id === artifactId);
+    assert.ok(artifact, `pose artifact ${artifactId} is missing from the runtime manifest`);
+    assert.equal(
+      (
+        await readFile(
+          path.join(runtimeRoot, "runtime", "models", artifact.fileName)
+        )
+      ).byteLength,
+      artifact.bytes
+    );
+  }
+  console.log("Official DWPose artifacts passed the local Web offline install check.");
+}
+
 console.log("Control Map Web runtime adapter verification passed.");

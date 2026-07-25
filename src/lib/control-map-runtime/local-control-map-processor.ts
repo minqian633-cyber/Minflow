@@ -146,7 +146,8 @@ async function processAtRoot(
   if (
     input.processor !== "canny" &&
     input.processor !== "lineart" &&
-    input.processor !== "depth"
+    input.processor !== "depth" &&
+    input.processor !== "pose"
   ) {
     throw new Error(`The ${input.processor} processor is not available in this runtime phase.`);
   }

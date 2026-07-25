@@ -119,6 +119,15 @@ assertIncludes(
 assertIncludes(workerSource, '"pixel_values": tensor', "fixed depth input contract");
 assertIncludes(workerSource, "DEPTH_TARGET_SIZE = 518", "fixed depth target size");
 assertIncludes(workerSource, "DEPTH_DIMENSION_MULTIPLE = 14", "fixed depth size multiple");
+assertIncludes(workerSource, 'if processor == "pose"', "pose worker dispatch");
+assertIncludes(workerSource, 'models_path / "yolox_l.onnx"', "DWPose person detector");
+assertIncludes(workerSource, 'models_path / "dw-ll_ucoco_384.onnx"', "DWPose keypoint model");
+assertIncludes(workerSource, "POSE_DETECTOR_INPUT_SIZE = (640, 640)", "fixed YOLOX input size");
+assertIncludes(workerSource, "POSE_DETECTOR_NMS_THRESHOLD = 0.45", "fixed YOLOX NMS threshold");
+assertIncludes(workerSource, "POSE_KEYPOINT_SCORE_THRESHOLD = 0.3", "fixed DWPose score threshold");
+assertIncludes(workerSource, "pose_simcc_maximum", "DWPose SimCC decoding");
+assertIncludes(workerSource, "pose_openpose_layout", "DWPose OpenPose layout conversion");
+assertIncludes(workerSource, "POSE_HAND_EDGES", "DWPose hand skeleton rendering");
 assertIncludes(workerSource, 'providers=["CPUExecutionProvider"]', "CPU-only ONNX worker");
 assertIncludes(workerSource, "cv2.setNumThreads(1)", "single-thread worker constraint");
 assertIncludes(workerSource, "MAX_IMAGE_PIXELS", "decoded image pixel limit");
@@ -135,6 +144,11 @@ assertIncludes(
   localProcessorSource,
   'input.processor !== "depth"',
   "Node depth processor dispatch"
+);
+assertIncludes(
+  localProcessorSource,
+  'input.processor !== "pose"',
+  "Node pose processor dispatch"
 );
 assertIncludes(
   nextConfig,
@@ -162,6 +176,11 @@ assertIncludes(
   tauriRuntimeSource,
   'input.processor != "depth"',
   "desktop depth processor dispatch"
+);
+assertIncludes(
+  tauriRuntimeSource,
+  'input.processor != "pose"',
+  "desktop pose processor dispatch"
 );
 assertIncludes(
   tauriMainSource,
@@ -338,8 +357,86 @@ if (process.argv.includes("--live-depth-worker")) {
   );
 }
 
+if (process.argv.includes("--live-pose-worker")) {
+  const fixturePath =
+    process.env.MINFLOW_CONTROL_MAP_POSE_TEST_INPUT ||
+    path.join(
+      repoRoot,
+      ".codex-runlogs",
+      "control-map-phase-0",
+      "dwpose-smoke-input.png"
+    );
+  assert.ok(existsSync(fixturePath), `Missing live DWPose input: ${fixturePath}`);
+  const resultPath = path.join(outputRoot, "pose-result.png");
+  const workerPath = path.join(
+    repoRoot,
+    "services",
+    "control-map",
+    "runtime",
+    "control_map_worker.py"
+  );
+  const python =
+    process.env.MINFLOW_CONTROL_MAP_PYTHON ||
+    path.join(repoRoot, ".codex-runlogs", "control-map-phase-0", "runtime", "python.exe");
+  const models =
+    process.env.MINFLOW_CONTROL_MAP_MODELS ||
+    path.join(repoRoot, ".codex-runlogs", "control-map-phase-0", "downloads");
+  const sourceMetadata = await sharp(fixturePath).metadata();
+  assert.ok(sourceMetadata.width && sourceMetadata.height, "live DWPose input dimensions are missing");
+  const worker = spawnSync(
+    python,
+    [
+      workerPath,
+      "--processor",
+      "pose",
+      "--input",
+      fixturePath,
+      "--output",
+      resultPath,
+      "--models",
+      models,
+    ],
+    { cwd: repoRoot, encoding: "utf8", windowsHide: true }
+  );
+  assert.equal(
+    worker.status,
+    0,
+    worker.error?.message || worker.stderr || "live DWPose worker failed"
+  );
+  const metadata = JSON.parse(worker.stdout.trim().split(/\r?\n/).at(-1));
+  assert.equal(metadata.processor, "pose");
+  assert.equal(metadata.width, sourceMetadata.width);
+  assert.equal(metadata.height, sourceMetadata.height);
+  const { data, info } = await sharp(await readFile(resultPath))
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  assert.equal(info.width, sourceMetadata.width);
+  assert.equal(info.height, sourceMetadata.height);
+  const visibleColors = new Set();
+  let nonBlackPixels = 0;
+  let chromaticPixels = 0;
+  for (let offset = 0; offset < data.length; offset += info.channels) {
+    const red = data[offset];
+    const green = data[offset + 1];
+    const blue = data[offset + 2];
+    if (red === 0 && green === 0 && blue === 0) continue;
+    nonBlackPixels += 1;
+    visibleColors.add(`${red},${green},${blue}`);
+    if (red !== green || green !== blue) chromaticPixels += 1;
+  }
+  assert.ok(nonBlackPixels > 0, "DWPose output should contain a visible skeleton");
+  assert.ok(
+    nonBlackPixels < info.width * info.height * 0.2,
+    "DWPose output should remain black-background dominant"
+  );
+  assert.ok(chromaticPixels > 0, "DWPose output should contain colored pose marks");
+  assert.ok(visibleColors.size >= 8, "DWPose output should retain multiple skeleton colors");
+}
+
 console.log(
-  process.argv.includes("--live-depth-worker")
+  process.argv.includes("--live-pose-worker")
+    ? "Control Map processing verification and live DWPose worker passed."
+    : process.argv.includes("--live-depth-worker")
     ? "Control Map processing verification and live depth worker passed."
     : process.argv.includes("--live-lineart-worker")
     ? "Control Map processing verification and live line-art worker passed."
