@@ -165,6 +165,7 @@ fn main() {
             control_map_runtime::probe_control_map_runtime,
             control_map_runtime::install_control_map_runtime,
             control_map_runtime::cancel_control_map_runtime_install,
+            control_map_runtime::process_control_map_image,
             api_settings::read_desktop_api_settings_status,
             api_settings::read_desktop_api_settings,
             api_settings::write_desktop_api_settings,

@@ -32,6 +32,9 @@ const runtimeDataTracingExcludes = [
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   output: "standalone",
+  outputFileTracingIncludes: {
+    "/api/control-map/process": ["./services/control-map/runtime/control_map_worker.py"],
+  },
   outputFileTracingExcludes: {
     "/*": runtimeDataTracingExcludes,
   },

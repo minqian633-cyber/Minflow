@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use fs2::available_space;
 use reqwest::blocking::Client;
 use reqwest::header::RANGE;
@@ -16,6 +17,8 @@ use zip::ZipArchive;
 
 const RUNTIME_MANIFEST_JSON: &str =
     include_str!("../../services/control-map/manifests/windows-x64.runtime.v1.json");
+const CONTROL_MAP_WORKER_SOURCE: &str =
+    include_str!("../../services/control-map/runtime/control_map_worker.py");
 const PROGRESS_EVENT: &str = "control-map-runtime://install-progress";
 const STATE_FILE_NAME: &str = "installed-state.json";
 const STATE_BACKUP_FILE_NAME: &str = "installed-state.backup.json";
@@ -26,6 +29,8 @@ const MODELS_DIR_NAME: &str = "models";
 const DOWNLOAD_CHUNK_BYTES: usize = 256 * 1024;
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(180);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const MAX_PROCESS_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_PROCESS_OUTPUT_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -151,6 +156,37 @@ pub struct ControlMapRuntimeInstallResult {
     runtime_root: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlMapProcessInput {
+    processor: String,
+    source_base64: String,
+    source_file_name: Option<String>,
+    source_mime_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlMapProcessResult {
+    processor: String,
+    output_base64: String,
+    width: u32,
+    height: u32,
+    mime_type: String,
+    file_name: String,
+    runtime_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ControlMapWorkerMetadata {
+    processor: String,
+    width: u32,
+    height: u32,
+    mime_type: String,
+    runtime_name: String,
+}
+
 #[derive(Clone)]
 struct ActiveInstall {
     processor: String,
@@ -160,6 +196,7 @@ struct ActiveInstall {
 #[derive(Clone, Default)]
 pub struct ControlMapRuntimeState {
     active: Arc<Mutex<HashMap<String, ActiveInstall>>>,
+    processing: Arc<Mutex<()>>,
 }
 
 impl ControlMapRuntimeState {
@@ -1418,6 +1455,168 @@ fn install_blocking(
         installed_artifact_ids,
         runtime_root: Some(root.display().to_string()),
     })
+}
+
+fn read_worker_error(stderr: &[u8]) -> Option<String> {
+    let line = String::from_utf8_lossy(stderr)
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())?
+        .trim()
+        .to_string();
+    serde_json::from_str::<serde_json::Value>(&line)
+        .ok()
+        .and_then(|value| value.get("error")?.as_str().map(str::to_string))
+        .or(Some(line))
+}
+
+fn parse_worker_metadata(
+    stdout: &[u8],
+    processor: &str,
+) -> Result<ControlMapWorkerMetadata, String> {
+    let stdout_text = String::from_utf8_lossy(stdout);
+    let line = stdout_text
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .ok_or_else(|| "Control Map worker returned no metadata.".to_string())?;
+    let metadata: ControlMapWorkerMetadata = serde_json::from_str(line)
+        .map_err(|_| "Control Map worker returned invalid metadata.".to_string())?;
+    if metadata.processor != processor
+        || metadata.width == 0
+        || metadata.height == 0
+        || metadata.mime_type != "image/png"
+        || metadata.runtime_name.trim().is_empty()
+    {
+        return Err("Control Map worker returned invalid metadata.".to_string());
+    }
+    Ok(metadata)
+}
+
+fn process_control_map_blocking(
+    state: ControlMapRuntimeState,
+    input: ControlMapProcessInput,
+) -> Result<ControlMapProcessResult, String> {
+    if input.processor != "canny" {
+        return Err(format!(
+            "The {} processor is not available in this runtime phase.",
+            input.processor
+        ));
+    }
+    if input
+        .source_file_name
+        .as_deref()
+        .is_some_and(|name| name.chars().count() > 260)
+    {
+        return Err("Control Map source file name is too long.".to_string());
+    }
+    if input.source_mime_type.as_deref().is_some_and(|mime_type| {
+        let normalized = mime_type.trim().to_ascii_lowercase();
+        !normalized.is_empty()
+            && !normalized.starts_with("image/")
+            && normalized != "application/octet-stream"
+    }) {
+        return Err("Control Map source MIME type is unsupported.".to_string());
+    }
+    let maximum_base64_length = ((MAX_PROCESS_SOURCE_BYTES + 2) / 3) * 4 + 4;
+    if input.source_base64.is_empty() || input.source_base64.len() > maximum_base64_length {
+        return Err("Control Map source image exceeds the 64 MB limit.".to_string());
+    }
+    let source_bytes = BASE64_STANDARD
+        .decode(input.source_base64.as_bytes())
+        .map_err(|_| "Control Map source image encoding is invalid.".to_string())?;
+    if source_bytes.is_empty() {
+        return Err("Control Map source image is empty.".to_string());
+    }
+    if source_bytes.len() > MAX_PROCESS_SOURCE_BYTES {
+        return Err("Control Map source image exceeds the 64 MB limit.".to_string());
+    }
+
+    let _processing_guard = state
+        .processing
+        .lock()
+        .map_err(|_| "Control Map processing state is unavailable.".to_string())?;
+    let root = runtime_root()?;
+    let probe = probe_at(&root, &state, &input.processor)?;
+    if probe.availability != "ready" {
+        return Err("Control Map runtime is not installed for this processor.".to_string());
+    }
+
+    let processing_root = safe_child(&root, "processing")?;
+    fs::create_dir_all(&processing_root)
+        .map_err(|_| "Control Map processing directory could not be created.".to_string())?;
+    let job_root = processing_root.join(format!("job-{}-{}", now_ms(), std::process::id()));
+    if !job_root.starts_with(&processing_root) {
+        return Err("Control Map processing path escaped its private directory.".to_string());
+    }
+    fs::create_dir(&job_root)
+        .map_err(|_| "Control Map processing job could not be created.".to_string())?;
+
+    let result = (|| {
+        let source_path = job_root.join("source-image.bin");
+        let output_path = job_root.join("control-map.png");
+        let worker_path = job_root.join("control_map_worker.py");
+        fs::write(&source_path, source_bytes)
+            .map_err(|_| "Control Map source image could not be staged.".to_string())?;
+        fs::write(&worker_path, CONTROL_MAP_WORKER_SOURCE.as_bytes())
+            .map_err(|_| "Control Map worker could not be staged.".to_string())?;
+
+        let python_executable = root
+            .join(RUNTIME_DIR_NAME)
+            .join(PYTHON_DIR_NAME)
+            .join("python.exe");
+        let mut command = Command::new(python_executable);
+        command
+            .arg(&worker_path)
+            .arg("--processor")
+            .arg(&input.processor)
+            .arg("--input")
+            .arg(&source_path)
+            .arg("--output")
+            .arg(&output_path);
+        hide_command_window(&mut command);
+        let output = command
+            .output()
+            .map_err(|_| "Private Control Map worker could not be started.".to_string())?;
+        if !output.status.success() {
+            let diagnostic = read_worker_error(&output.stderr);
+            return Err(diagnostic
+                .map(|message| format!("Private Control Map worker failed. {message}"))
+                .unwrap_or_else(|| "Private Control Map worker failed.".to_string()));
+        }
+        let metadata = parse_worker_metadata(&output.stdout, &input.processor)?;
+        let output_bytes = fs::read(&output_path)
+            .map_err(|_| "Control Map output could not be read.".to_string())?;
+        if output_bytes.is_empty() || output_bytes.len() > MAX_PROCESS_OUTPUT_BYTES {
+            return Err("Control Map worker returned an invalid output file.".to_string());
+        }
+        Ok(ControlMapProcessResult {
+            processor: input.processor.clone(),
+            output_base64: BASE64_STANDARD.encode(output_bytes),
+            width: metadata.width,
+            height: metadata.height,
+            mime_type: metadata.mime_type,
+            file_name: format!("control-map-{}-{}.png", input.processor, now_ms()),
+            runtime_name: metadata.runtime_name,
+        })
+    })();
+    let _ = fs::remove_dir_all(&job_root);
+    result
+}
+
+#[tauri::command]
+pub async fn process_control_map_image(
+    state: State<'_, ControlMapRuntimeState>,
+    input: ControlMapProcessInput,
+) -> Result<ControlMapProcessResult, String> {
+    validate_processor(&input.processor)?;
+    if !local_runtime_supported() {
+        return Err("Local Control Map processing currently requires Windows x64.".to_string());
+    }
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || process_control_map_blocking(manager, input))
+        .await
+        .map_err(|_| "Control Map processing task stopped unexpectedly.".to_string())?
 }
 
 #[tauri::command]

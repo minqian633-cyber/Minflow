@@ -65,6 +65,7 @@
     "verify:control-map-runtime-contract": "node scripts/verify-control-map-runtime-contract.mjs",
     "verify:tauri-control-map-runtime": "node scripts/verify-tauri-control-map-runtime-adapter.mjs",
     "verify:control-map-web-runtime": "node scripts/verify-control-map-web-runtime-adapter.mjs",
+    "verify:control-map-processing": "node scripts/verify-control-map-processing.mjs",
     "verify:tauri-project-storage": "node scripts/verify-tauri-project-storage-adapter.mjs",
     "verify:tauri-project-package-export": "node scripts/verify-tauri-project-package-export-adapter.mjs",
     "verify:tauri-agent-chat-storage": "node scripts/verify-tauri-agent-chat-storage-adapter.mjs",

@@ -21,6 +21,9 @@ const runtimeSource = readSource("src-tauri/src/control_map_runtime.rs");
 const runtimeContract = readSource(
   "src/components/workflow/control-map/control-map-runtime-contract.ts"
 );
+const processContract = readSource(
+  "src/components/workflow/control-map/control-map-process-contract.ts"
+);
 const manifest = JSON.parse(
   readSource("services/control-map/manifests/windows-x64.runtime.v1.json")
 );
@@ -49,11 +52,26 @@ for (const command of [
   assertIncludes(tauriMain, `control_map_runtime::${command}`, `Tauri ${command} registration`);
   assertIncludes(runtimeContract, `\"${command}\"`, `shared ${command} contract`);
 }
+assertIncludes(
+  tauriMain,
+  "control_map_runtime::process_control_map_image",
+  "Tauri process_control_map_image registration"
+);
+assertIncludes(
+  processContract,
+  '"process_control_map_image"',
+  "shared process_control_map_image contract"
+);
 
 assertIncludes(
   runtimeSource,
   'include_str!("../../services/control-map/manifests/windows-x64.runtime.v1.json")',
   "embedded audited runtime manifest"
+);
+assertIncludes(
+  runtimeSource,
+  'include_str!("../../services/control-map/runtime/control_map_worker.py")',
+  "embedded shared Control Map worker"
 );
 assertIncludes(runtimeSource, 'std::env::var_os("LOCALAPPDATA")', "private LocalAppData root");
 assertIncludes(
