@@ -41,6 +41,20 @@ assert.equal(contract.CONTROL_MAP_RUNTIME_INSTALL_COMMAND, "install_control_map_
 assert.equal(contract.CONTROL_MAP_RUNTIME_CANCEL_COMMAND, "cancel_control_map_runtime_install");
 assert.equal(contract.CONTROL_MAP_RUNTIME_PROGRESS_EVENT, "control-map-runtime://install-progress");
 
+assert.deepEqual(
+  contract.parseControlMapRuntimeInstallRequest({ requestId: "install-1", processor: "canny" }),
+  { requestId: "install-1", processor: "canny" }
+);
+assert.throws(
+  () =>
+    contract.parseControlMapRuntimeInstallRequest({
+      requestId: "install-1",
+      processor: "canny",
+      artifactUrl: "https://example.invalid/untrusted",
+    }),
+  /control-map-runtime-invalid-install-request/
+);
+
 const probe = contract.parseControlMapRuntimeProbeResult({
   runtimeId: "control-map-windows-x64-v1",
   processor: "pose",
@@ -102,6 +116,16 @@ assert.equal(progressState.currentItem, "yolox_l.onnx");
 assert.equal(progressState.speedBytesPerSecond, 8200000);
 assert.equal(progressState.etaSeconds, 31);
 assert.equal(progressState.canCancel, true);
+
+const installResult = contract.parseControlMapRuntimeInstallResult({
+  runtimeId: "control-map-windows-x64-v1",
+  processor: "canny",
+  ready: true,
+  installedArtifactIds: ["python-embed"],
+  runtimeRoot: "C:\\Users\\Min\\AppData\\Local\\Minflow\\control-map-runtime\\v1",
+});
+assert.equal(installResult.ready, true);
+assert.equal(installResult.processor, "canny");
 
 assert.throws(
   () => contract.parseControlMapRuntimeProbeResult({ ...probe, processor: "unknown" }),

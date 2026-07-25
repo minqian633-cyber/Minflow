@@ -112,6 +112,12 @@ function readRecord(value: unknown, errorCode: string): Record<string, unknown> 
   return Object.fromEntries(Object.entries(value));
 }
 
+function readExactRecord(value: unknown, keys: readonly string[], errorCode: string) {
+  const record = readRecord(value, errorCode);
+  if (Object.keys(record).some((key) => !keys.includes(key))) throw new Error(errorCode);
+  return record;
+}
+
 function readString(record: Record<string, unknown>, key: string, errorCode: string) {
   const value = record[key];
   if (typeof value !== "string" || !value.trim()) throw new Error(errorCode);
@@ -165,6 +171,20 @@ function readArtifactSummaries(record: Record<string, unknown>) {
       bytes: readNonNegativeNumber(artifact, "bytes", "control-map-runtime-invalid-artifact-bytes"),
     };
   });
+}
+
+export function parseControlMapRuntimeInstallRequest(
+  value: unknown
+): ControlMapRuntimeInstallRequest {
+  const record = readExactRecord(
+    value,
+    ["requestId", "processor"],
+    "control-map-runtime-invalid-install-request"
+  );
+  return {
+    requestId: readString(record, "requestId", "control-map-runtime-invalid-request-id"),
+    processor: readProcessor(record, "control-map-runtime-invalid-processor"),
+  };
 }
 
 export function parseControlMapRuntimeProbeResult(value: unknown): ControlMapRuntimeProbeResult {
@@ -241,6 +261,21 @@ export function parseControlMapRuntimeInstallProgress(value: unknown): ControlMa
     canRetry: readBoolean(record, "canRetry", "control-map-runtime-invalid-retry"),
     message: readOptionalString(record, "message"),
     errorMessage: readOptionalString(record, "errorMessage"),
+  };
+}
+
+export function parseControlMapRuntimeInstallResult(value: unknown): ControlMapRuntimeInstallResult {
+  const record = readRecord(value, "control-map-runtime-invalid-install-result");
+  return {
+    runtimeId: readString(record, "runtimeId", "control-map-runtime-invalid-runtime-id"),
+    processor: readProcessor(record, "control-map-runtime-invalid-processor"),
+    ready: readBoolean(record, "ready", "control-map-runtime-invalid-ready"),
+    installedArtifactIds: readStringArray(
+      record,
+      "installedArtifactIds",
+      "control-map-runtime-invalid-installed-artifacts"
+    ),
+    runtimeRoot: readOptionalString(record, "runtimeRoot"),
   };
 }
 
