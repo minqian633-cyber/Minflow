@@ -47,15 +47,19 @@ assertIncludes(
 );
 assertIncludes(
   workflowTypes,
-  'export type WorkflowCanvasNodeKind = WorkflowNodeKind | "model3d";',
-  "canvas node kinds should add model3d without widening Agent kinds"
+  'export type WorkflowCanvasNodeKind = WorkflowNodeKind | "model3d" | "control-map";',
+  "canvas node kinds should add model3d and control-map without widening Agent kinds"
 );
 assertIncludes(
   workflowTypes,
   'export type WorkflowExecutableNodeKind = "text" | "image";',
   "only text and image nodes should remain executable"
 );
-assertIncludes(workflowTypes, '"workflowNode" | "model3dNode"', "React Flow node types should include model3dNode");
+assertIncludes(
+  workflowTypes,
+  '"workflowNode" | "model3dNode" | "controlMapNode"',
+  "React Flow node types should keep model3dNode while adding controlMapNode"
+);
 
 assertIncludes(workflowData, 'if (kind === "model3d")', "workflow node factory should create model3d nodes");
 assertIncludes(workflowData, 'type: "model3dNode"', "model3d nodes should use their independent renderer");

@@ -1,6 +1,7 @@
 import { useCallback, useRef, type MutableRefObject } from "react";
 import { addEdge, type Connection, type FinalConnectionState, type OnConnectStartParams } from "@xyflow/react";
 import type { CanvasSelectionSnapshot, CanvasSnapshot } from "../canvas-history";
+import { validateControlMapConnection } from "../control-map/control-map-connection-rules";
 import { ensureReferenceForEdge } from "../workflow-reference-sync";
 import type {
   WorkflowCanvasAssetRef,
@@ -67,7 +68,19 @@ export function useEdgeConnections({
     (sourceNodeId: string, targetNodeId: string) => {
       const before = getCurrentCanvasSnapshot();
       if (sourceNodeId === targetNodeId) return false;
-      if (!before.nodes.some((node) => node.id === sourceNodeId) || !before.nodes.some((node) => node.id === targetNodeId)) return false;
+      const sourceNode = before.nodes.find((node) => node.id === sourceNodeId);
+      const targetNode = before.nodes.find((node) => node.id === targetNodeId);
+      if (!sourceNode || !targetNode) return false;
+
+      const connectionDecision = validateControlMapConnection({
+        sourceNode,
+        targetNode,
+        edges: before.edges,
+      });
+      if (!connectionDecision.allowed) {
+        showNotice(connectionDecision.message);
+        return false;
+      }
 
       const nextEdge: WorkflowCanvasEdge = {
         id: `edge-${sourceNodeId}-${targetNodeId}-${Date.now()}`,
@@ -89,7 +102,7 @@ export function useEdgeConnections({
 
       return true;
     },
-    [applyCanvasStateChange, createCanvasSnapshotRef, getCurrentCanvasSnapshot]
+    [applyCanvasStateChange, createCanvasSnapshotRef, getCurrentCanvasSnapshot, showNotice]
   );
 
   const onConnect = useCallback(

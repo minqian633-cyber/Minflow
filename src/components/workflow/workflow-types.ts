@@ -2,8 +2,9 @@ import type { Edge, Node, Viewport } from "@xyflow/react";
 import type { WorkflowVisualBriefMetadata } from "@/lib/workflow-agent/visual-brief-types";
 
 export type WorkflowNodeKind = "text" | "image" | "annotation";
-export type WorkflowCanvasNodeKind = WorkflowNodeKind | "model3d";
+export type WorkflowCanvasNodeKind = WorkflowNodeKind | "model3d" | "control-map";
 export type WorkflowExecutableNodeKind = "text" | "image";
+export type WorkflowControlMapProcessor = "canny" | "lineart" | "depth" | "pose";
 export type WorkflowRunStatus = "idle" | "ready" | "warning" | "running" | "success" | "error" | "cancelled";
 export type WorkflowArtifactKind = "text" | "image" | "video" | "asset" | "json";
 export type WorkflowNodePortKind = WorkflowArtifactKind | "any";
@@ -90,6 +91,10 @@ export type WorkflowAnnotationParams = {
 
 export type WorkflowModel3DParams = Record<string, unknown>;
 
+export type WorkflowControlMapParams = {
+  processor: WorkflowControlMapProcessor;
+};
+
 export type WorkflowImageParams = {
   prompt: string;
   model: string;
@@ -116,7 +121,12 @@ export type WorkflowImageParams = {
   price: string;
 };
 
-export type WorkflowNodeParams = WorkflowTextParams | WorkflowImageParams | WorkflowAnnotationParams | WorkflowModel3DParams;
+export type WorkflowNodeParams =
+  | WorkflowTextParams
+  | WorkflowImageParams
+  | WorkflowAnnotationParams
+  | WorkflowModel3DParams
+  | WorkflowControlMapParams;
 
 export type WorkflowNodeData = Record<string, unknown> & {
   kind: WorkflowCanvasNodeKind;
@@ -138,7 +148,7 @@ export type WorkflowNodeData = Record<string, unknown> & {
   visualBrief?: WorkflowVisualBriefMetadata;
 };
 
-export type WorkflowCanvasNode = Node<WorkflowNodeData, "workflowNode" | "model3dNode">;
+export type WorkflowCanvasNode = Node<WorkflowNodeData, "workflowNode" | "model3dNode" | "controlMapNode">;
 export type WorkflowCanvasEdge = Edge;
 
 export type WorkflowModal = "assets" | "workflows" | "history" | "director" | "edit" | null;

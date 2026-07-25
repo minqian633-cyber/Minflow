@@ -26,6 +26,12 @@ import type {
 } from "./workflow-types";
 import { cleanupCanvasAssetRefsAfterNodeDelete, normalizeCanvasAssetRefs } from "./canvas-assets";
 import { cleanupWorkflowCanvasGroups, normalizeWorkflowCanvasGroups } from "./canvas-groups";
+import {
+  CONTROL_MAP_INPUT_ID,
+  CONTROL_MAP_OUTPUT_ID,
+  defaultControlMapParams,
+  normalizeWorkflowControlMapParams,
+} from "./control-map/control-map-contract";
 
 export const WORKFLOW_STORAGE_KEY = "minflow.workflow.local.v1";
 const MAX_NODE_HISTORY = 20;
@@ -84,6 +90,19 @@ const emptyWorkflowDocumentHistory: WorkflowDocumentHistory = {
 function createNodeInputs(kind: WorkflowCanvasNodeKind, references: WorkflowNodeReference[]): WorkflowNodeInput[] {
   if (kind === "annotation" || kind === "model3d") return [];
 
+  if (kind === "control-map") {
+    return [
+      {
+        id: CONTROL_MAP_INPUT_ID,
+        label: "源图片",
+        kind: "image",
+        multiple: false,
+        required: true,
+        sourceNodeIds: references.map((reference) => reference.sourceNodeId),
+      },
+    ];
+  }
+
   return [
     {
       id: "upstream",
@@ -98,6 +117,17 @@ function createNodeInputs(kind: WorkflowCanvasNodeKind, references: WorkflowNode
 
 function createNodeOutputs(kind: WorkflowCanvasNodeKind, artifacts: WorkflowArtifact[]): WorkflowNodeOutput[] {
   if (kind === "annotation" || kind === "model3d") return [];
+
+  if (kind === "control-map") {
+    return [
+      {
+        id: CONTROL_MAP_OUTPUT_ID,
+        label: "控制图",
+        kind: "image",
+        artifactIds: artifacts.filter((artifact) => artifact.kind === "image").map((artifact) => artifact.id),
+      },
+    ];
+  }
 
   const outputId = kind === "image" ? "image" : "text";
   const outputKind = kind === "image" ? "image" : "text";
@@ -174,7 +204,7 @@ function normalizeRunError(value: unknown): WorkflowNodeRunError | undefined {
 function createArtifactFromNode(node: WorkflowCanvasNode, params: WorkflowNodeParams): WorkflowArtifact | null {
   const createdAt = new Date().toISOString();
 
-  if (node.data.kind === "annotation" || node.data.kind === "model3d") return null;
+  if (node.data.kind === "annotation" || node.data.kind === "model3d" || node.data.kind === "control-map") return null;
 
   if (node.data.kind === "image") {
     const imageParams = params as WorkflowImageParams;
@@ -322,6 +352,22 @@ export function createWorkflowNode(kind: WorkflowCanvasNodeKind, position: { x: 
     };
   }
 
+  if (kind === "control-map") {
+    return {
+      id: `control-map-${Date.now()}-${index}`,
+      type: "controlMapNode",
+      position,
+      data: createNodeData({
+        kind,
+        title: "ControlNet",
+        eyebrow: "控制图",
+        status: "idle",
+        params: { ...defaultControlMapParams },
+        suggestions: [],
+      }),
+    };
+  }
+
   if (kind === "text") {
     return {
       id: `text-${Date.now()}-${index}`,
@@ -426,6 +472,32 @@ function normalizeNode(node: WorkflowCanvasNode): WorkflowCanvasNode {
           history: [],
         }),
         references: [],
+      },
+    };
+  }
+
+  if (node.data.kind === "control-map") {
+    const params = normalizeWorkflowControlMapParams(node.data.params);
+    const imageReferences = references.filter((reference) => reference.sourceNodeKind === "image").slice(0, 1);
+
+    return {
+      ...node,
+      type: "controlMapNode",
+      data: {
+        ...node.data,
+        ...createNodeData({
+          kind: node.data.kind,
+          title: node.data.title || "ControlNet",
+          eyebrow: node.data.eyebrow || "控制图",
+          status: node.data.status,
+          params,
+          references: imageReferences,
+          suggestions: [],
+          artifacts: [],
+          history,
+          error,
+        }),
+        references: imageReferences,
       },
     };
   }

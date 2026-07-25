@@ -12,6 +12,13 @@ function isExecutableWorkflowNodeKind(kind: WorkflowCanvasNode["data"]["kind"]):
   return kind === "text" || kind === "image";
 }
 
+function canCreateWorkflowNodeReference(sourceNode: WorkflowCanvasNode, targetNode: WorkflowCanvasNode) {
+  return (
+    isExecutableWorkflowNodeKind(sourceNode.data.kind) &&
+    (isExecutableWorkflowNodeKind(targetNode.data.kind) || targetNode.data.kind === "control-map")
+  );
+}
+
 function sanitizeReferenceImageUrl(imageUrl: string | undefined) {
   if (typeof imageUrl !== "string") return undefined;
   const normalized = imageUrl.trim();
@@ -164,10 +171,7 @@ export function ensureReferenceForEdge(
   const sourceNode = nodes.find((node) => node.id === edge.source);
   const targetNode = nodes.find((node) => node.id === edge.target);
 
-  if (!sourceNode || !targetNode) return nodes;
-  if (!isExecutableWorkflowNodeKind(sourceNode.data.kind) || !isExecutableWorkflowNodeKind(targetNode.data.kind)) {
-    return nodes;
-  }
+  if (!sourceNode || !targetNode || !canCreateWorkflowNodeReference(sourceNode, targetNode)) return nodes;
 
   const reference = createWorkflowNodeReference(sourceNode);
   return nodes.map((node) => (node.id === targetNode.id ? upsertWorkflowNodeReference(node, reference) : node));
@@ -218,8 +222,9 @@ export function validateEdgeReferenceConsistency(
   let danglingInputSourceCount = 0;
 
   for (const edge of edges) {
+    const sourceNode = nodeById.get(edge.source);
     const targetNode = nodeById.get(edge.target);
-    if (!targetNode) continue;
+    if (!sourceNode || !targetNode || !canCreateWorkflowNodeReference(sourceNode, targetNode)) continue;
 
     const hasReference = (targetNode.data.references ?? []).some(
       (reference) => reference.sourceNodeId === edge.source

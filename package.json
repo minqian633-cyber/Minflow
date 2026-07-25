@@ -59,6 +59,7 @@
     "verify:multi-angle-generation-operation": "node scripts/verify-multi-angle-generation-operation.mjs",
     "verify:model3d-foundation": "node scripts/verify-model3d-foundation.mjs",
     "verify:model3d-node-shell": "node scripts/verify-model3d-node-shell.mjs",
+    "verify:control-map-node-foundation": "node scripts/verify-control-map-node-foundation.mjs",
     "verify:tauri-project-storage": "node scripts/verify-tauri-project-storage-adapter.mjs",
     "verify:tauri-project-package-export": "node scripts/verify-tauri-project-package-export-adapter.mjs",
     "verify:tauri-agent-chat-storage": "node scripts/verify-tauri-agent-chat-storage-adapter.mjs",
