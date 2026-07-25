@@ -9,6 +9,7 @@ mod assets;
 mod codex_images;
 mod codex_runtime;
 mod codex_settings;
+mod control_map_runtime;
 mod detail_page;
 mod image_composite;
 #[cfg(test)]
@@ -115,6 +116,7 @@ fn write_probe_document(content: String) -> Result<ProbeDocument, String> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(control_map_runtime::ControlMapRuntimeState::default())
         .manage(project_package_export::DesktopProjectPackageExportState::default())
         .setup(|_app| {
             if release_smoke::release_smoke_enabled() {
@@ -160,6 +162,9 @@ fn main() {
             codex_runtime::send_desktop_codex_sidecar_message,
             codex_runtime::interrupt_desktop_codex_sidecar,
             codex_runtime::stop_desktop_codex_sidecar_session,
+            control_map_runtime::probe_control_map_runtime,
+            control_map_runtime::install_control_map_runtime,
+            control_map_runtime::cancel_control_map_runtime_install,
             api_settings::read_desktop_api_settings_status,
             api_settings::read_desktop_api_settings,
             api_settings::write_desktop_api_settings,

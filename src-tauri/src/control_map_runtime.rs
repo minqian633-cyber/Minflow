@@ -1,0 +1,1684 @@
+use fs2::available_space;
+use reqwest::blocking::Client;
+use reqwest::header::RANGE;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, State};
+use zip::ZipArchive;
+
+const RUNTIME_MANIFEST_JSON: &str =
+    include_str!("../../services/control-map/manifests/windows-x64.runtime.v1.json");
+const PROGRESS_EVENT: &str = "control-map-runtime://install-progress";
+const STATE_FILE_NAME: &str = "installed-state.json";
+const STATE_BACKUP_FILE_NAME: &str = "installed-state.backup.json";
+const DOWNLOADS_DIR_NAME: &str = "downloads";
+const RUNTIME_DIR_NAME: &str = "runtime";
+const PYTHON_DIR_NAME: &str = "python";
+const MODELS_DIR_NAME: &str = "models";
+const DOWNLOAD_CHUNK_BYTES: usize = 256 * 1024;
+const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(180);
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeManifest {
+    runtime_id: String,
+    platform: RuntimePlatform,
+    constraints: RuntimeConstraints,
+    artifacts: Vec<RuntimeArtifact>,
+    bundles: HashMap<String, RuntimeBundle>,
+    feature_install_estimates: HashMap<String, FeatureInstallEstimate>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RuntimePlatform {
+    os: String,
+    arch: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeConstraints {
+    minimum_free_bytes_for_lineart_conversion: u64,
+    download_part_suffix: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeArtifact {
+    id: String,
+    kind: String,
+    file_name: String,
+    url: String,
+    bytes: u64,
+    sha256: String,
+    retention: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeBundle {
+    artifacts: Vec<String>,
+    download_bytes: u64,
+    installed_bytes_measured: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FeatureInstallEstimate {
+    clean_install_download_bytes: u64,
+    post_cleanup_installed_bytes: u64,
+    temporary_peak_installed_bytes_approx: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstalledRuntimeState {
+    runtime_id: String,
+    installed_artifact_ids: Vec<String>,
+    ready_processors: Vec<String>,
+    updated_at_ms: u128,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlMapRuntimeInstallRequest {
+    request_id: String,
+    processor: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlMapRuntimeArtifactSummary {
+    id: String,
+    file_name: String,
+    bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlMapRuntimeProbeResult {
+    runtime_id: String,
+    processor: String,
+    availability: String,
+    required_download_bytes: u64,
+    required_disk_bytes: u64,
+    downloaded_bytes: u64,
+    missing_artifacts: Vec<ControlMapRuntimeArtifactSummary>,
+    installed_artifact_ids: Vec<String>,
+    can_resume: bool,
+    active_request_id: Option<String>,
+    message: Option<String>,
+    error_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlMapRuntimeInstallProgress {
+    request_id: String,
+    processor: String,
+    stage: String,
+    progress_percent: f64,
+    downloaded_bytes: u64,
+    total_bytes: u64,
+    speed_bytes_per_second: Option<u64>,
+    eta_seconds: Option<u64>,
+    current_item: Option<String>,
+    completed_items: usize,
+    total_items: usize,
+    can_cancel: bool,
+    can_resume: bool,
+    can_retry: bool,
+    message: Option<String>,
+    error_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlMapRuntimeInstallResult {
+    runtime_id: String,
+    processor: String,
+    ready: bool,
+    installed_artifact_ids: Vec<String>,
+    runtime_root: Option<String>,
+}
+
+#[derive(Clone)]
+struct ActiveInstall {
+    processor: String,
+    cancelled: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Default)]
+pub struct ControlMapRuntimeState {
+    active: Arc<Mutex<HashMap<String, ActiveInstall>>>,
+}
+
+impl ControlMapRuntimeState {
+    fn begin(&self, request_id: &str, processor: &str) -> Result<Arc<AtomicBool>, String> {
+        let mut active = self
+            .active
+            .lock()
+            .map_err(|_| "Control Map runtime install state is unavailable.".to_string())?;
+        if active.contains_key(request_id) {
+            return Err(
+                "A Control Map runtime install with this request ID is already active.".to_string(),
+            );
+        }
+        if !active.is_empty() {
+            return Err("Another Control Map runtime install is already active.".to_string());
+        }
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        active.insert(
+            request_id.to_string(),
+            ActiveInstall {
+                processor: processor.to_string(),
+                cancelled: cancelled.clone(),
+            },
+        );
+        Ok(cancelled)
+    }
+
+    fn finish(&self, request_id: &str) {
+        if let Ok(mut active) = self.active.lock() {
+            active.remove(request_id);
+        }
+    }
+
+    fn cancel(&self, request_id: &str, processor: &str) -> Result<(), String> {
+        if let Ok(active) = self.active.lock() {
+            if let Some(install) = active.get(request_id) {
+                if install.processor != processor {
+                    return Err(
+                        "Control Map install request does not match the processor.".to_string()
+                    );
+                }
+                install.cancelled.store(true, Ordering::SeqCst);
+            }
+        }
+        Ok(())
+    }
+
+    fn active_request_for_processor(&self, processor: &str) -> Option<String> {
+        self.active.lock().ok().and_then(|active| {
+            active
+                .iter()
+                .find(|(_, install)| install.processor == processor)
+                .map(|(request_id, _)| request_id.clone())
+        })
+    }
+}
+
+fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+}
+
+fn parse_manifest() -> Result<RuntimeManifest, String> {
+    let manifest: RuntimeManifest = serde_json::from_str(RUNTIME_MANIFEST_JSON)
+        .map_err(|_| "Control Map runtime manifest could not be parsed.".to_string())?;
+    if manifest.runtime_id.trim().is_empty()
+        || manifest.constraints.download_part_suffix != ".part"
+        || manifest.platform.os != "windows"
+        || manifest.platform.arch != "x86_64"
+    {
+        return Err("Control Map runtime manifest does not match this desktop build.".to_string());
+    }
+    let artifacts = artifact_map(&manifest);
+    for bundle in manifest.bundles.values() {
+        let calculated_bytes = bundle.artifacts.iter().try_fold(0_u64, |total, id| {
+            artifacts
+                .get(id.as_str())
+                .map(|artifact| total.saturating_add(artifact.bytes))
+                .ok_or_else(|| {
+                    "Control Map runtime bundle references an unknown artifact.".to_string()
+                })
+        })?;
+        if calculated_bytes != bundle.download_bytes {
+            return Err(
+                "Control Map runtime bundle size does not match its artifacts.".to_string(),
+            );
+        }
+    }
+    let base = manifest
+        .bundles
+        .get("base")
+        .ok_or_else(|| "Control Map base runtime bundle is missing.".to_string())?;
+    if base.installed_bytes_measured.unwrap_or_default() == 0
+        || manifest.feature_install_estimates.values().any(|estimate| {
+            estimate.clean_install_download_bytes == 0 || estimate.post_cleanup_installed_bytes == 0
+        })
+    {
+        return Err("Control Map runtime install estimates are incomplete.".to_string());
+    }
+    Ok(manifest)
+}
+
+fn validate_processor(processor: &str) -> Result<(), String> {
+    match processor {
+        "canny" | "lineart" | "depth" | "pose" => Ok(()),
+        _ => Err("Unsupported Control Map processor.".to_string()),
+    }
+}
+
+fn local_runtime_supported() -> bool {
+    cfg!(target_os = "windows") && cfg!(target_arch = "x86_64")
+}
+
+fn runtime_root() -> Result<PathBuf, String> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
+        .ok_or_else(|| "Windows local app data directory is unavailable.".to_string())?;
+    runtime_root_from_base(&base)
+}
+
+fn runtime_root_from_base(base: &Path) -> Result<PathBuf, String> {
+    let root = base.join("Minflow").join("control-map-runtime").join("v1");
+    if !root.starts_with(base) {
+        return Err("Control Map runtime path escaped local app data.".to_string());
+    }
+    fs::create_dir_all(&root)
+        .map_err(|_| "Control Map runtime directory could not be created.".to_string())?;
+    Ok(root)
+}
+
+fn safe_child(root: &Path, name: &str) -> Result<PathBuf, String> {
+    if name.contains('/') || name.contains('\\') || name.contains("..") || name.trim().is_empty() {
+        return Err("Control Map runtime file name is invalid.".to_string());
+    }
+    let path = root.join(name);
+    if !path.starts_with(root) {
+        return Err("Control Map runtime path escaped its private directory.".to_string());
+    }
+    Ok(path)
+}
+
+fn downloads_dir(root: &Path) -> Result<PathBuf, String> {
+    let dir = safe_child(root, DOWNLOADS_DIR_NAME)?;
+    fs::create_dir_all(&dir)
+        .map_err(|_| "Control Map download directory could not be created.".to_string())?;
+    Ok(dir)
+}
+
+fn installed_state_paths(root: &Path) -> Result<(PathBuf, PathBuf), String> {
+    Ok((
+        safe_child(root, STATE_FILE_NAME)?,
+        safe_child(root, STATE_BACKUP_FILE_NAME)?,
+    ))
+}
+
+fn read_installed_state(root: &Path, runtime_id: &str) -> InstalledRuntimeState {
+    let Ok((state_path, backup_path)) = installed_state_paths(root) else {
+        return InstalledRuntimeState::default();
+    };
+    for path in [state_path, backup_path] {
+        let Ok(raw) = fs::read_to_string(path) else {
+            continue;
+        };
+        let Ok(state) = serde_json::from_str::<InstalledRuntimeState>(&raw) else {
+            continue;
+        };
+        if state.runtime_id == runtime_id {
+            return state;
+        }
+    }
+    InstalledRuntimeState {
+        runtime_id: runtime_id.to_string(),
+        ..InstalledRuntimeState::default()
+    }
+}
+
+fn write_installed_state(root: &Path, state: &InstalledRuntimeState) -> Result<(), String> {
+    let (state_path, backup_path) = installed_state_paths(root)?;
+    let temp_path = safe_child(root, "installed-state.next.json")?;
+    let json = serde_json::to_string_pretty(state)
+        .map_err(|_| "Control Map installed state could not be serialized.".to_string())?;
+    fs::write(&temp_path, format!("{json}\n"))
+        .map_err(|_| "Control Map installed state could not be written.".to_string())?;
+
+    if backup_path.exists() {
+        fs::remove_file(&backup_path)
+            .map_err(|_| "Control Map installed state backup could not be replaced.".to_string())?;
+    }
+    if state_path.exists() {
+        fs::rename(&state_path, &backup_path)
+            .map_err(|_| "Control Map installed state could not be staged.".to_string())?;
+    }
+    if let Err(error) = fs::rename(&temp_path, &state_path) {
+        if backup_path.exists() {
+            let _ = fs::rename(&backup_path, &state_path);
+        }
+        return Err(format!(
+            "Control Map installed state could not be finalized: {error}"
+        ));
+    }
+    if backup_path.exists() {
+        let _ = fs::remove_file(&backup_path);
+    }
+    Ok(())
+}
+
+fn artifact_map(manifest: &RuntimeManifest) -> HashMap<&str, &RuntimeArtifact> {
+    manifest
+        .artifacts
+        .iter()
+        .map(|artifact| (artifact.id.as_str(), artifact))
+        .collect()
+}
+
+fn required_artifact_ids(
+    manifest: &RuntimeManifest,
+    processor: &str,
+) -> Result<Vec<String>, String> {
+    validate_processor(processor)?;
+    let base = manifest
+        .bundles
+        .get("base")
+        .ok_or_else(|| "Control Map base runtime bundle is missing.".to_string())?;
+    let mut ids = base.artifacts.clone();
+    let feature_bundle = match processor {
+        "canny" => None,
+        "lineart" => Some("lineart-conversion"),
+        "depth" => Some("depth"),
+        "pose" => Some("pose"),
+        _ => None,
+    };
+    if let Some(bundle_id) = feature_bundle {
+        let bundle = manifest
+            .bundles
+            .get(bundle_id)
+            .ok_or_else(|| "Control Map processor bundle is missing.".to_string())?;
+        ids.extend(bundle.artifacts.iter().cloned());
+    }
+    let mut seen = HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    Ok(ids)
+}
+
+fn base_runtime_is_healthy(root: &Path) -> bool {
+    let runtime = root.join(RUNTIME_DIR_NAME);
+    let python = runtime.join(PYTHON_DIR_NAME);
+    python.join("python.exe").is_file()
+        && python.join("python311._pth").is_file()
+        && python.join("Lib").join("site-packages").is_dir()
+}
+
+fn model_artifact_is_healthy(root: &Path, manifest: &RuntimeManifest, artifact_id: &str) -> bool {
+    let Some(artifact) = manifest
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.id == artifact_id)
+    else {
+        return false;
+    };
+    let path = root
+        .join(RUNTIME_DIR_NAME)
+        .join(MODELS_DIR_NAME)
+        .join(&artifact.file_name);
+    artifact_is_verified(&path, artifact)
+}
+
+fn processor_is_healthy(root: &Path, manifest: &RuntimeManifest, processor: &str) -> bool {
+    if !base_runtime_is_healthy(root) {
+        return false;
+    }
+    match processor {
+        "canny" => true,
+        "lineart" => root
+            .join(RUNTIME_DIR_NAME)
+            .join(MODELS_DIR_NAME)
+            .join("sk_model.onnx")
+            .is_file(),
+        "depth" => model_artifact_is_healthy(root, manifest, "depth-anything-v2-small"),
+        "pose" => {
+            model_artifact_is_healthy(root, manifest, "dwpose-wholebody")
+                && model_artifact_is_healthy(root, manifest, "dwpose-yolox-person-detector")
+        }
+        _ => false,
+    }
+}
+
+fn reconciled_installed_state(
+    root: &Path,
+    manifest: &RuntimeManifest,
+) -> Result<InstalledRuntimeState, String> {
+    let mut state = read_installed_state(root, &manifest.runtime_id);
+    let known_artifacts: HashSet<&str> = manifest
+        .artifacts
+        .iter()
+        .map(|artifact| artifact.id.as_str())
+        .collect();
+    state
+        .installed_artifact_ids
+        .retain(|id| known_artifacts.contains(id.as_str()));
+
+    let base = manifest
+        .bundles
+        .get("base")
+        .ok_or_else(|| "Control Map base runtime bundle is missing.".to_string())?;
+    let installed: HashSet<&str> = state
+        .installed_artifact_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let base_complete = base
+        .artifacts
+        .iter()
+        .all(|id| installed.contains(id.as_str()))
+        && base_runtime_is_healthy(root);
+    if !base_complete {
+        let base_ids: HashSet<&str> = base.artifacts.iter().map(String::as_str).collect();
+        state
+            .installed_artifact_ids
+            .retain(|id| !base_ids.contains(id.as_str()));
+        state.ready_processors.clear();
+        return Ok(state);
+    }
+
+    for (processor, bundle_id) in [
+        ("lineart", "lineart-conversion"),
+        ("depth", "depth"),
+        ("pose", "pose"),
+    ] {
+        if processor_is_healthy(root, manifest, processor) {
+            continue;
+        }
+        state
+            .ready_processors
+            .retain(|candidate| candidate != processor);
+        let bundle = manifest
+            .bundles
+            .get(bundle_id)
+            .ok_or_else(|| "Control Map processor bundle is missing.".to_string())?;
+        let bundle_ids: HashSet<&str> = bundle.artifacts.iter().map(String::as_str).collect();
+        state
+            .installed_artifact_ids
+            .retain(|id| !bundle_ids.contains(id.as_str()));
+    }
+    Ok(state)
+}
+
+fn cached_artifact_bytes(downloads: &Path, artifact: &RuntimeArtifact) -> u64 {
+    let final_path = downloads.join(&artifact.file_name);
+    if final_path.is_file() {
+        return fs::metadata(final_path)
+            .map(|metadata| metadata.len().min(artifact.bytes))
+            .unwrap_or_default();
+    }
+    let part_path = downloads.join(format!("{}{}", artifact.file_name, ".part"));
+    fs::metadata(part_path)
+        .map(|metadata| metadata.len().min(artifact.bytes))
+        .unwrap_or_default()
+}
+
+fn probe_at(
+    root: &Path,
+    state_manager: &ControlMapRuntimeState,
+    processor: &str,
+) -> Result<ControlMapRuntimeProbeResult, String> {
+    validate_processor(processor)?;
+    let manifest = parse_manifest()?;
+    let required_ids = required_artifact_ids(&manifest, processor)?;
+    let installed_state = reconciled_installed_state(root, &manifest)?;
+    let installed_set: HashSet<&str> = installed_state
+        .installed_artifact_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let artifacts = artifact_map(&manifest);
+    let downloads = downloads_dir(root)?;
+    let mut missing_artifacts = Vec::new();
+    let mut required_download_bytes = 0_u64;
+    let mut downloaded_bytes = 0_u64;
+
+    for id in required_ids {
+        if installed_set.contains(id.as_str()) {
+            continue;
+        }
+        let artifact = artifacts.get(id.as_str()).ok_or_else(|| {
+            "Control Map runtime artifact is missing from the manifest.".to_string()
+        })?;
+        required_download_bytes = required_download_bytes.saturating_add(artifact.bytes);
+        downloaded_bytes =
+            downloaded_bytes.saturating_add(cached_artifact_bytes(&downloads, artifact));
+        missing_artifacts.push(ControlMapRuntimeArtifactSummary {
+            id: artifact.id.clone(),
+            file_name: artifact.file_name.clone(),
+            bytes: artifact.bytes,
+        });
+    }
+
+    let estimate = manifest
+        .feature_install_estimates
+        .get(processor)
+        .ok_or_else(|| "Control Map install estimate is missing.".to_string())?;
+    let active_request_id = state_manager.active_request_for_processor(processor);
+    let state_ready = installed_state
+        .ready_processors
+        .iter()
+        .any(|candidate| candidate == processor);
+    let healthy = processor_is_healthy(root, &manifest, processor);
+    let ready = state_ready && healthy && missing_artifacts.is_empty();
+    let availability = if ready {
+        "ready"
+    } else if active_request_id.is_some() {
+        "installing"
+    } else {
+        "install-required"
+    };
+
+    Ok(ControlMapRuntimeProbeResult {
+        runtime_id: manifest.runtime_id,
+        processor: processor.to_string(),
+        availability: availability.to_string(),
+        required_download_bytes: if ready { 0 } else { required_download_bytes },
+        required_disk_bytes: estimate.post_cleanup_installed_bytes,
+        downloaded_bytes: if ready { 0 } else { downloaded_bytes },
+        missing_artifacts,
+        installed_artifact_ids: installed_state.installed_artifact_ids,
+        can_resume: !ready && downloaded_bytes > 0,
+        active_request_id,
+        message: None,
+        error_message: None,
+    })
+}
+
+#[tauri::command]
+pub fn probe_control_map_runtime(
+    state: State<'_, ControlMapRuntimeState>,
+    processor: String,
+) -> Result<ControlMapRuntimeProbeResult, String> {
+    validate_processor(&processor)?;
+    if !local_runtime_supported() {
+        return Ok(ControlMapRuntimeProbeResult {
+            runtime_id: "control-map-windows-x64-v1".to_string(),
+            processor,
+            availability: "unsupported".to_string(),
+            required_download_bytes: 0,
+            required_disk_bytes: 0,
+            downloaded_bytes: 0,
+            missing_artifacts: Vec::new(),
+            installed_artifact_ids: Vec::new(),
+            can_resume: false,
+            active_request_id: None,
+            message: None,
+            error_message: Some(
+                "Local Control Map runtime currently requires Windows x64.".to_string(),
+            ),
+        });
+    }
+    let root = runtime_root()?;
+    probe_at(&root, state.inner(), &processor)
+}
+
+fn emit_progress(
+    app: &AppHandle,
+    progress: &ControlMapRuntimeInstallProgress,
+) -> Result<(), String> {
+    app.emit(PROGRESS_EVENT, progress)
+        .map_err(|_| "Control Map install progress could not be delivered.".to_string())
+}
+
+fn progress_percent(downloaded: u64, total: u64) -> f64 {
+    if total == 0 {
+        100.0
+    } else {
+        ((downloaded as f64 / total as f64) * 100.0).clamp(0.0, 100.0)
+    }
+}
+
+struct DownloadProgressContext<'a> {
+    app: &'a AppHandle,
+    request: &'a ControlMapRuntimeInstallRequest,
+    total_bytes: u64,
+    downloaded_bytes: &'a mut u64,
+    completed_items: usize,
+    total_items: usize,
+    started_at: Instant,
+    baseline_downloaded_bytes: u64,
+    cancelled: &'a AtomicBool,
+}
+
+fn emit_download_progress(
+    context: &DownloadProgressContext<'_>,
+    current_item: &str,
+) -> Result<(), String> {
+    let elapsed = context.started_at.elapsed().as_secs_f64();
+    let transferred = context
+        .downloaded_bytes
+        .saturating_sub(context.baseline_downloaded_bytes);
+    let speed = if elapsed >= 0.2 {
+        Some((transferred as f64 / elapsed).round() as u64)
+    } else {
+        None
+    };
+    let remaining = context
+        .total_bytes
+        .saturating_sub(*context.downloaded_bytes);
+    let eta = speed
+        .filter(|value| *value > 0)
+        .map(|value| remaining / value);
+    emit_progress(
+        context.app,
+        &ControlMapRuntimeInstallProgress {
+            request_id: context.request.request_id.clone(),
+            processor: context.request.processor.clone(),
+            stage: "downloading".to_string(),
+            progress_percent: progress_percent(*context.downloaded_bytes, context.total_bytes),
+            downloaded_bytes: *context.downloaded_bytes,
+            total_bytes: context.total_bytes,
+            speed_bytes_per_second: speed,
+            eta_seconds: eta,
+            current_item: Some(current_item.to_string()),
+            completed_items: context.completed_items,
+            total_items: context.total_items,
+            can_cancel: !context.cancelled.load(Ordering::SeqCst),
+            can_resume: false,
+            can_retry: false,
+            message: None,
+            error_message: None,
+        },
+    )
+}
+
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path).map_err(|_| {
+        "Control Map downloaded file could not be opened for verification.".to_string()
+    })?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; DOWNLOAD_CHUNK_BYTES];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|_| "Control Map downloaded file could not be verified.".to_string())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn artifact_is_verified(path: &Path, artifact: &RuntimeArtifact) -> bool {
+    fs::metadata(path)
+        .map(|metadata| metadata.len() == artifact.bytes)
+        .unwrap_or(false)
+        && sha256_file(path)
+            .map(|digest| digest == artifact.sha256)
+            .unwrap_or(false)
+}
+
+fn remove_cached_file(
+    path: &Path,
+    downloaded_bytes: &mut u64,
+    counted_bytes: u64,
+    failure_message: &str,
+) -> Result<(), String> {
+    fs::remove_file(path).map_err(|_| failure_message.to_string())?;
+    *downloaded_bytes = downloaded_bytes.saturating_sub(counted_bytes);
+    Ok(())
+}
+
+fn download_artifact(
+    client: &Client,
+    downloads: &Path,
+    artifact: &RuntimeArtifact,
+    context: &mut DownloadProgressContext<'_>,
+) -> Result<PathBuf, String> {
+    let final_path = safe_child(downloads, &artifact.file_name)?;
+    let part_name = format!("{}{}", artifact.file_name, ".part");
+    let part_path = safe_child(downloads, &part_name)?;
+
+    if final_path.exists() {
+        if artifact_is_verified(&final_path, artifact) {
+            return Ok(final_path);
+        }
+        let counted_bytes = fs::metadata(&final_path)
+            .map(|metadata| metadata.len().min(artifact.bytes))
+            .unwrap_or_default();
+        remove_cached_file(
+            &final_path,
+            context.downloaded_bytes,
+            counted_bytes,
+            "Invalid Control Map download could not be replaced.",
+        )?;
+    }
+
+    let mut resume_bytes = fs::metadata(&part_path)
+        .map(|metadata| metadata.len())
+        .unwrap_or_default();
+    if resume_bytes == artifact.bytes {
+        if artifact_is_verified(&part_path, artifact) {
+            fs::rename(&part_path, &final_path)
+                .map_err(|_| "Verified Control Map download could not be finalized.".to_string())?;
+            emit_download_progress(context, &artifact.file_name)?;
+            return Ok(final_path);
+        }
+        remove_cached_file(
+            &part_path,
+            context.downloaded_bytes,
+            resume_bytes,
+            "Invalid Control Map partial download could not be reset.",
+        )?;
+        resume_bytes = 0;
+    }
+    if resume_bytes > artifact.bytes {
+        remove_cached_file(
+            &part_path,
+            context.downloaded_bytes,
+            artifact.bytes,
+            "Invalid Control Map partial download could not be reset.",
+        )?;
+        resume_bytes = 0;
+    }
+
+    if context.cancelled.load(Ordering::SeqCst) {
+        return Err("control-map-install-cancelled".to_string());
+    }
+
+    let mut request = client.get(&artifact.url);
+    if resume_bytes > 0 {
+        request = request.header(RANGE, format!("bytes={resume_bytes}-"));
+    }
+    let mut response = request
+        .send()
+        .map_err(|_| format!("Download failed for {}.", artifact.id))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!(
+            "Download failed for {} with HTTP {}.",
+            artifact.id,
+            status.as_u16()
+        ));
+    }
+
+    let resumed = resume_bytes > 0 && status.as_u16() == 206;
+    if resume_bytes > 0 && !resumed {
+        *context.downloaded_bytes = context.downloaded_bytes.saturating_sub(resume_bytes);
+    }
+    let mut output = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(resumed)
+        .truncate(!resumed)
+        .open(&part_path)
+        .map_err(|_| "Control Map partial download could not be opened.".to_string())?;
+    if resumed {
+        output
+            .seek(SeekFrom::End(0))
+            .map_err(|_| "Control Map partial download could not resume.".to_string())?;
+    }
+
+    let mut buffer = vec![0_u8; DOWNLOAD_CHUNK_BYTES];
+    let mut last_emit = Instant::now() - PROGRESS_EMIT_INTERVAL;
+    loop {
+        if context.cancelled.load(Ordering::SeqCst) {
+            output.flush().ok();
+            return Err("control-map-install-cancelled".to_string());
+        }
+        let read = response.read(&mut buffer).map_err(|_| {
+            if context.cancelled.load(Ordering::SeqCst) {
+                "control-map-install-cancelled".to_string()
+            } else {
+                format!("Download was interrupted for {}.", artifact.id)
+            }
+        })?;
+        if read == 0 {
+            break;
+        }
+        output
+            .write_all(&buffer[..read])
+            .map_err(|_| "Control Map partial download could not be written.".to_string())?;
+        *context.downloaded_bytes = context.downloaded_bytes.saturating_add(read as u64);
+        if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
+            emit_download_progress(context, &artifact.file_name)?;
+            last_emit = Instant::now();
+        }
+    }
+    output
+        .flush()
+        .map_err(|_| "Control Map partial download could not be finalized.".to_string())?;
+
+    let actual_bytes = fs::metadata(&part_path)
+        .map(|metadata| metadata.len())
+        .unwrap_or_default();
+    if actual_bytes != artifact.bytes {
+        if actual_bytes > artifact.bytes {
+            remove_cached_file(
+                &part_path,
+                context.downloaded_bytes,
+                actual_bytes,
+                "Oversized Control Map partial download could not be reset.",
+            )?;
+        }
+        return Err(format!(
+            "Downloaded size did not match the manifest for {}.",
+            artifact.id
+        ));
+    }
+    if sha256_file(&part_path)? != artifact.sha256 {
+        remove_cached_file(
+            &part_path,
+            context.downloaded_bytes,
+            actual_bytes,
+            "Invalid Control Map partial download could not be reset.",
+        )?;
+        return Err(format!(
+            "Downloaded SHA-256 did not match the manifest for {}.",
+            artifact.id
+        ));
+    }
+    fs::rename(&part_path, &final_path)
+        .map_err(|_| "Verified Control Map download could not be finalized.".to_string())?;
+    emit_download_progress(context, &artifact.file_name)?;
+    Ok(final_path)
+}
+
+fn extract_zip(archive_path: &Path, destination: &Path) -> Result<(), String> {
+    let archive_file = File::open(archive_path)
+        .map_err(|_| "Python embeddable archive could not be opened.".to_string())?;
+    let mut archive = ZipArchive::new(archive_file)
+        .map_err(|_| "Python embeddable archive is invalid.".to_string())?;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|_| "Python embeddable archive entry is invalid.".to_string())?;
+        let relative = entry
+            .enclosed_name()
+            .ok_or_else(|| "Python embeddable archive contains an unsafe path.".to_string())?;
+        let output_path = destination.join(relative);
+        if !output_path.starts_with(destination) {
+            return Err("Python embeddable archive escaped its staging directory.".to_string());
+        }
+        if entry.is_dir() {
+            fs::create_dir_all(&output_path)
+                .map_err(|_| "Python staging directory could not be created.".to_string())?;
+            continue;
+        }
+        if let Some(parent) = output_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|_| "Python staging directory could not be created.".to_string())?;
+        }
+        let mut output = File::create(&output_path)
+            .map_err(|_| "Python staging file could not be created.".to_string())?;
+        std::io::copy(&mut entry, &mut output)
+            .map_err(|_| "Python embeddable archive could not be extracted.".to_string())?;
+    }
+    Ok(())
+}
+
+fn configure_embedded_python(python_root: &Path) -> Result<PathBuf, String> {
+    let pth_path = python_root.join("python311._pth");
+    let raw = fs::read_to_string(&pth_path)
+        .map_err(|_| "Python embeddable path configuration is missing.".to_string())?;
+    let mut lines: Vec<String> = raw
+        .lines()
+        .map(|line| {
+            if line.trim() == "#import site" {
+                "import site".to_string()
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    if !lines.iter().any(|line| line.trim() == "Lib\\site-packages") {
+        lines.push("Lib\\site-packages".to_string());
+    }
+    fs::write(&pth_path, format!("{}\n", lines.join("\n")))
+        .map_err(|_| "Python embeddable path configuration could not be updated.".to_string())?;
+    let site_packages = python_root.join("Lib").join("site-packages");
+    fs::create_dir_all(&site_packages)
+        .map_err(|_| "Python site-packages directory could not be created.".to_string())?;
+    Ok(site_packages)
+}
+
+#[cfg(windows)]
+fn hide_command_window(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn hide_command_window(_command: &mut Command) {}
+
+fn run_private_python(command: &mut Command, failure_message: &str) -> Result<(), String> {
+    hide_command_window(command);
+    let output = command.output().map_err(|_| failure_message.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let diagnostic = stderr.lines().last().unwrap_or_default().trim();
+    if diagnostic.is_empty() {
+        Err(failure_message.to_string())
+    } else {
+        Err(format!("{failure_message} {diagnostic}"))
+    }
+}
+
+fn install_base_runtime(
+    root: &Path,
+    manifest: &RuntimeManifest,
+    downloaded_paths: &HashMap<String, PathBuf>,
+) -> Result<(), String> {
+    let artifacts = artifact_map(manifest);
+    let base = manifest
+        .bundles
+        .get("base")
+        .ok_or_else(|| "Control Map base runtime bundle is missing.".to_string())?;
+    let runtime = safe_child(root, RUNTIME_DIR_NAME)?;
+    fs::create_dir_all(&runtime)
+        .map_err(|_| "Control Map runtime directory could not be created.".to_string())?;
+    let staging = runtime.join("python.installing");
+    let target = runtime.join(PYTHON_DIR_NAME);
+    let previous = runtime.join("python.previous");
+    for path in [&staging, &previous] {
+        if path.exists() {
+            fs::remove_dir_all(path).map_err(|_| {
+                "Old Python runtime staging directory could not be removed.".to_string()
+            })?;
+        }
+    }
+    fs::create_dir_all(&staging)
+        .map_err(|_| "Python runtime staging directory could not be created.".to_string())?;
+
+    let python_archive = downloaded_paths
+        .get("python-embed")
+        .ok_or_else(|| "Python embeddable download is missing.".to_string())?;
+    extract_zip(python_archive, &staging)?;
+    let site_packages = configure_embedded_python(&staging)?;
+    let python_exe = staging.join("python.exe");
+    let pip_wheel = downloaded_paths
+        .get("pip-bootstrap")
+        .ok_or_else(|| "Pip bootstrap download is missing.".to_string())?;
+    extract_zip(pip_wheel, &site_packages)?;
+    let mut install_command = Command::new(&python_exe);
+    install_command
+        .arg("-m")
+        .arg("pip")
+        .arg("install")
+        .arg("--no-index")
+        .arg("--no-deps")
+        .arg("--disable-pip-version-check")
+        .arg("--no-warn-script-location")
+        .arg("--target")
+        .arg(&site_packages);
+    for artifact_id in &base.artifacts {
+        let artifact = artifacts
+            .get(artifact_id.as_str())
+            .ok_or_else(|| "Control Map base artifact is missing.".to_string())?;
+        if artifact.kind == "python-wheel" && artifact.id != "pip-bootstrap" {
+            install_command.arg(
+                downloaded_paths
+                    .get(&artifact.id)
+                    .ok_or_else(|| format!("Downloaded wheel is missing for {}.", artifact.id))?,
+            );
+        }
+    }
+    run_private_python(
+        &mut install_command,
+        "Private Control Map Python packages could not be installed.",
+    )?;
+
+    let mut import_command = Command::new(&python_exe);
+    import_command.arg("-c").arg(
+        "import cv2, numpy, onnxruntime, coloredlogs, flatbuffers, packaging, google.protobuf, sympy, humanfriendly, mpmath, pyreadline3",
+    );
+    run_private_python(
+        &mut import_command,
+        "Private Control Map Python import check failed.",
+    )?;
+
+    if target.exists() {
+        fs::rename(&target, &previous).map_err(|_| {
+            "Existing Python runtime could not be staged for replacement.".to_string()
+        })?;
+    }
+    if let Err(error) = fs::rename(&staging, &target) {
+        if previous.exists() {
+            let _ = fs::rename(&previous, &target);
+        }
+        return Err(format!("Python runtime could not be activated: {error}"));
+    }
+    if previous.exists() {
+        let _ = fs::remove_dir_all(previous);
+    }
+    Ok(())
+}
+
+fn install_model_artifact(
+    root: &Path,
+    artifact: &RuntimeArtifact,
+    downloaded_path: &Path,
+) -> Result<(), String> {
+    let models = root.join(RUNTIME_DIR_NAME).join(MODELS_DIR_NAME);
+    fs::create_dir_all(&models)
+        .map_err(|_| "Control Map model directory could not be created.".to_string())?;
+    let target = safe_child(&models, &artifact.file_name)?;
+    let staging = safe_child(&models, &format!("{}.installing", artifact.file_name))?;
+    let previous = safe_child(&models, &format!("{}.previous", artifact.file_name))?;
+    for path in [&staging, &previous] {
+        if path.exists() {
+            fs::remove_file(path).map_err(|_| {
+                "Old Control Map model staging file could not be removed.".to_string()
+            })?;
+        }
+    }
+    fs::copy(downloaded_path, &staging)
+        .map_err(|_| "Control Map model could not be copied into the runtime.".to_string())?;
+    if !artifact_is_verified(&staging, artifact) {
+        let _ = fs::remove_file(&staging);
+        return Err("Installed Control Map model failed verification.".to_string());
+    }
+    if target.exists() {
+        fs::rename(&target, &previous)
+            .map_err(|_| "Existing Control Map model could not be staged.".to_string())?;
+    }
+    if let Err(error) = fs::rename(&staging, &target) {
+        if previous.exists() {
+            let _ = fs::rename(&previous, &target);
+        }
+        return Err(format!("Control Map model could not be activated: {error}"));
+    }
+    if previous.exists() {
+        let _ = fs::remove_file(previous);
+    }
+    Ok(())
+}
+
+fn emit_terminal_progress(
+    app: &AppHandle,
+    request: &ControlMapRuntimeInstallRequest,
+    stage: &str,
+    downloaded_bytes: u64,
+    total_bytes: u64,
+    completed_items: usize,
+    total_items: usize,
+    error_message: Option<String>,
+) {
+    let _ = emit_progress(
+        app,
+        &ControlMapRuntimeInstallProgress {
+            request_id: request.request_id.clone(),
+            processor: request.processor.clone(),
+            stage: stage.to_string(),
+            progress_percent: progress_percent(downloaded_bytes, total_bytes),
+            downloaded_bytes,
+            total_bytes,
+            speed_bytes_per_second: None,
+            eta_seconds: None,
+            current_item: None,
+            completed_items,
+            total_items,
+            can_cancel: false,
+            can_resume: stage == "cancelled" || stage == "error",
+            can_retry: stage == "error",
+            message: None,
+            error_message,
+        },
+    );
+}
+
+fn install_blocking(
+    app: AppHandle,
+    request: ControlMapRuntimeInstallRequest,
+    cancelled: Arc<AtomicBool>,
+) -> Result<ControlMapRuntimeInstallResult, String> {
+    validate_processor(&request.processor)?;
+    if request.request_id.trim().is_empty() {
+        return Err("Control Map runtime install request ID is required.".to_string());
+    }
+    if !local_runtime_supported() {
+        return Err("Local Control Map runtime currently requires Windows x64.".to_string());
+    }
+    if request.processor == "lineart" {
+        return Err(
+            "Control Map line-art conversion is not available in this install phase.".to_string(),
+        );
+    }
+
+    let manifest = parse_manifest()?;
+    let root = runtime_root()?;
+    let probe = probe_at(
+        &root,
+        &ControlMapRuntimeState::default(),
+        &request.processor,
+    )?;
+    if probe.availability == "ready" {
+        return Ok(ControlMapRuntimeInstallResult {
+            runtime_id: manifest.runtime_id,
+            processor: request.processor,
+            ready: true,
+            installed_artifact_ids: probe.installed_artifact_ids,
+            runtime_root: Some(root.display().to_string()),
+        });
+    }
+    let estimate = manifest
+        .feature_install_estimates
+        .get(&request.processor)
+        .ok_or_else(|| "Control Map install estimate is missing.".to_string())?;
+    let required_free_bytes = estimate
+        .temporary_peak_installed_bytes_approx
+        .unwrap_or_else(|| {
+            estimate
+                .post_cleanup_installed_bytes
+                .saturating_add(probe.required_download_bytes)
+        })
+        .max(if request.processor == "lineart" {
+            manifest
+                .constraints
+                .minimum_free_bytes_for_lineart_conversion
+        } else {
+            0
+        });
+    let free_bytes = available_space(&root)
+        .map_err(|_| "Available disk space could not be checked.".to_string())?;
+    if free_bytes < required_free_bytes {
+        return Err(format!(
+            "Control Map runtime requires at least {required_free_bytes} bytes of free disk space."
+        ));
+    }
+
+    let installed_state = reconciled_installed_state(&root, &manifest)?;
+    let installed_set: HashSet<&str> = installed_state
+        .installed_artifact_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let required_ids = required_artifact_ids(&manifest, &request.processor)?;
+    let artifacts = artifact_map(&manifest);
+    let missing: Vec<&RuntimeArtifact> = required_ids
+        .iter()
+        .filter(|id| !installed_set.contains(id.as_str()))
+        .map(|id| {
+            artifacts.get(id.as_str()).copied().ok_or_else(|| {
+                "Control Map runtime artifact is missing from the manifest.".to_string()
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    let total_bytes = missing.iter().map(|artifact| artifact.bytes).sum::<u64>();
+    let downloads = downloads_dir(&root)?;
+    let mut downloaded_bytes = missing
+        .iter()
+        .map(|artifact| cached_artifact_bytes(&downloads, artifact))
+        .sum::<u64>();
+    let total_items = missing.len();
+    emit_progress(
+        &app,
+        &ControlMapRuntimeInstallProgress {
+            request_id: request.request_id.clone(),
+            processor: request.processor.clone(),
+            stage: "preparing".to_string(),
+            progress_percent: progress_percent(downloaded_bytes, total_bytes),
+            downloaded_bytes,
+            total_bytes,
+            speed_bytes_per_second: None,
+            eta_seconds: None,
+            current_item: None,
+            completed_items: 0,
+            total_items,
+            can_cancel: true,
+            can_resume: downloaded_bytes > 0,
+            can_retry: false,
+            message: None,
+            error_message: None,
+        },
+    )?;
+
+    let client = Client::builder()
+        .user_agent("Minflow-ControlMap-Runtime/1.0")
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(900))
+        .build()
+        .map_err(|_| "Control Map download client could not be created.".to_string())?;
+    let started_at = Instant::now();
+    let baseline_downloaded_bytes = downloaded_bytes;
+    let mut downloaded_paths = HashMap::new();
+    for (index, artifact) in missing.iter().enumerate() {
+        let mut context = DownloadProgressContext {
+            app: &app,
+            request: &request,
+            total_bytes,
+            downloaded_bytes: &mut downloaded_bytes,
+            completed_items: index,
+            total_items,
+            started_at,
+            baseline_downloaded_bytes,
+            cancelled: &cancelled,
+        };
+        match download_artifact(&client, &downloads, artifact, &mut context) {
+            Ok(path) => {
+                downloaded_paths.insert(artifact.id.clone(), path);
+            }
+            Err(error) if error == "control-map-install-cancelled" => {
+                emit_terminal_progress(
+                    &app,
+                    &request,
+                    "cancelled",
+                    downloaded_bytes,
+                    total_bytes,
+                    index,
+                    total_items,
+                    None,
+                );
+                return Err(error);
+            }
+            Err(error) => {
+                emit_terminal_progress(
+                    &app,
+                    &request,
+                    "error",
+                    downloaded_bytes,
+                    total_bytes,
+                    index,
+                    total_items,
+                    Some(error.clone()),
+                );
+                return Err(error);
+            }
+        }
+        emit_progress(
+            &app,
+            &ControlMapRuntimeInstallProgress {
+                request_id: request.request_id.clone(),
+                processor: request.processor.clone(),
+                stage: "verifying".to_string(),
+                progress_percent: progress_percent(downloaded_bytes, total_bytes),
+                downloaded_bytes,
+                total_bytes,
+                speed_bytes_per_second: None,
+                eta_seconds: None,
+                current_item: Some(artifact.file_name.clone()),
+                completed_items: index + 1,
+                total_items,
+                can_cancel: true,
+                can_resume: false,
+                can_retry: false,
+                message: None,
+                error_message: None,
+            },
+        )?;
+    }
+
+    if cancelled.load(Ordering::SeqCst) {
+        emit_terminal_progress(
+            &app,
+            &request,
+            "cancelled",
+            downloaded_bytes,
+            total_bytes,
+            total_items,
+            total_items,
+            None,
+        );
+        return Err("control-map-install-cancelled".to_string());
+    }
+    emit_progress(
+        &app,
+        &ControlMapRuntimeInstallProgress {
+            request_id: request.request_id.clone(),
+            processor: request.processor.clone(),
+            stage: "installing".to_string(),
+            progress_percent: 100.0,
+            downloaded_bytes,
+            total_bytes,
+            speed_bytes_per_second: None,
+            eta_seconds: None,
+            current_item: None,
+            completed_items: total_items,
+            total_items,
+            can_cancel: false,
+            can_resume: false,
+            can_retry: false,
+            message: None,
+            error_message: None,
+        },
+    )?;
+
+    let base = manifest
+        .bundles
+        .get("base")
+        .ok_or_else(|| "Control Map base runtime bundle is missing.".to_string())?;
+    let base_needs_install = base
+        .artifacts
+        .iter()
+        .any(|id| !installed_set.contains(id.as_str()));
+    if base_needs_install {
+        install_base_runtime(&root, &manifest, &downloaded_paths)?;
+    }
+    for artifact in &missing {
+        if artifact.kind == "model-onnx" {
+            let path = downloaded_paths
+                .get(&artifact.id)
+                .ok_or_else(|| "Downloaded Control Map model is missing.".to_string())?;
+            install_model_artifact(&root, artifact, path)?;
+        }
+    }
+
+    let mut next_installed: HashSet<String> = installed_state
+        .installed_artifact_ids
+        .iter()
+        .cloned()
+        .collect();
+    next_installed.extend(missing.iter().map(|artifact| artifact.id.clone()));
+    let mut installed_artifact_ids: Vec<String> = next_installed.into_iter().collect();
+    installed_artifact_ids.sort();
+    let mut ready_processors = installed_state.ready_processors.clone();
+    if !ready_processors
+        .iter()
+        .any(|processor| processor == &request.processor)
+    {
+        ready_processors.push(request.processor.clone());
+        ready_processors.sort();
+    }
+    if !processor_is_healthy(&root, &manifest, &request.processor) {
+        return Err("Control Map runtime health check failed after installation.".to_string());
+    }
+    let next_state = InstalledRuntimeState {
+        runtime_id: manifest.runtime_id.clone(),
+        installed_artifact_ids: installed_artifact_ids.clone(),
+        ready_processors,
+        updated_at_ms: now_ms(),
+    };
+    write_installed_state(&root, &next_state)?;
+
+    for artifact in &missing {
+        if artifact.retention != "temporary-conversion" {
+            if let Some(path) = downloaded_paths.get(&artifact.id) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+    emit_terminal_progress(
+        &app,
+        &request,
+        "ready",
+        total_bytes,
+        total_bytes,
+        total_items,
+        total_items,
+        None,
+    );
+    Ok(ControlMapRuntimeInstallResult {
+        runtime_id: manifest.runtime_id,
+        processor: request.processor,
+        ready: true,
+        installed_artifact_ids,
+        runtime_root: Some(root.display().to_string()),
+    })
+}
+
+#[tauri::command]
+pub async fn install_control_map_runtime(
+    app: AppHandle,
+    state: State<'_, ControlMapRuntimeState>,
+    input: ControlMapRuntimeInstallRequest,
+) -> Result<ControlMapRuntimeInstallResult, String> {
+    validate_processor(&input.processor)?;
+    if input.request_id.trim().is_empty() {
+        return Err("Control Map runtime install request ID is required.".to_string());
+    }
+    let manager = state.inner().clone();
+    let cancelled = manager.begin(&input.request_id, &input.processor)?;
+    let request_id = input.request_id.clone();
+    let task_result =
+        tauri::async_runtime::spawn_blocking(move || install_blocking(app, input, cancelled)).await;
+    manager.finish(&request_id);
+    task_result.map_err(|_| "Control Map runtime install task stopped unexpectedly.".to_string())?
+}
+
+#[tauri::command]
+pub fn cancel_control_map_runtime_install(
+    state: State<'_, ControlMapRuntimeState>,
+    input: ControlMapRuntimeInstallRequest,
+) -> Result<(), String> {
+    validate_processor(&input.processor)?;
+    if input.request_id.trim().is_empty() {
+        return Err("Control Map runtime install request ID is required.".to_string());
+    }
+    state.cancel(&input.request_id, &input.processor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_root(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("minflow-control-map-{label}-{}", now_ms()))
+    }
+
+    #[test]
+    fn manifest_plans_exact_processor_bundles() {
+        let manifest = parse_manifest().expect("parse manifest");
+        let canny = required_artifact_ids(&manifest, "canny").expect("canny plan");
+        let depth = required_artifact_ids(&manifest, "depth").expect("depth plan");
+        let pose = required_artifact_ids(&manifest, "pose").expect("pose plan");
+        assert_eq!(canny.len(), 13);
+        assert_eq!(depth.len(), 14);
+        assert_eq!(pose.len(), 15);
+        assert!(depth.iter().any(|id| id == "depth-anything-v2-small"));
+        assert!(pose.iter().any(|id| id == "dwpose-wholebody"));
+        assert!(pose.iter().any(|id| id == "dwpose-yolox-person-detector"));
+        assert_eq!(
+            manifest
+                .bundles
+                .get("base")
+                .map(|bundle| bundle.download_bytes),
+            Some(86_435_455)
+        );
+        assert_eq!(
+            manifest
+                .bundles
+                .get("base")
+                .and_then(|bundle| bundle.installed_bytes_measured),
+            Some(326_097_309)
+        );
+        assert_eq!(
+            manifest
+                .feature_install_estimates
+                .get("pose")
+                .map(|estimate| estimate.clean_install_download_bytes),
+            Some(437_581_304)
+        );
+    }
+
+    #[test]
+    fn private_runtime_paths_stay_under_the_selected_base() {
+        let base = test_root("paths-base");
+        fs::create_dir_all(&base).expect("create base");
+        let root = runtime_root_from_base(&base).expect("runtime root");
+        assert!(root.starts_with(&base));
+        assert!(safe_child(&root, "installed-state.json")
+            .unwrap()
+            .starts_with(&root));
+        assert!(safe_child(&root, "../escape").is_err());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn installed_state_recovers_from_atomic_backup() {
+        let base = test_root("state-base");
+        fs::create_dir_all(&base).expect("create base");
+        let root = runtime_root_from_base(&base).expect("runtime root");
+        let state = InstalledRuntimeState {
+            runtime_id: "control-map-windows-x64-v1".to_string(),
+            installed_artifact_ids: vec!["python-embed".to_string()],
+            ready_processors: vec!["canny".to_string()],
+            updated_at_ms: now_ms(),
+        };
+        write_installed_state(&root, &state).expect("write state");
+        let restored = read_installed_state(&root, "control-map-windows-x64-v1");
+        assert_eq!(restored.ready_processors, vec!["canny"]);
+
+        let (state_path, backup_path) = installed_state_paths(&root).expect("state paths");
+        fs::rename(&state_path, &backup_path).expect("simulate interrupted switch");
+        let recovered = read_installed_state(&root, "control-map-windows-x64-v1");
+        assert_eq!(recovered.installed_artifact_ids, vec!["python-embed"]);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn cancellation_state_is_single_install_and_idempotent() {
+        let manager = ControlMapRuntimeState::default();
+        let cancelled = manager.begin("request-1", "pose").expect("start install");
+        assert!(manager.begin("request-2", "depth").is_err());
+        assert!(manager.cancel("request-1", "depth").is_err());
+        assert!(!cancelled.load(Ordering::SeqCst));
+        manager
+            .cancel("request-1", "pose")
+            .expect("cancel matching install");
+        assert!(cancelled.load(Ordering::SeqCst));
+        manager
+            .cancel("request-1", "pose")
+            .expect("repeat cancellation");
+        manager.finish("request-1");
+        assert!(manager.begin("request-2", "depth").is_ok());
+    }
+
+    #[test]
+    fn reconciliation_invalidates_claimed_base_when_python_is_missing() {
+        let base = test_root("reconcile-base");
+        fs::create_dir_all(&base).expect("create base");
+        let root = runtime_root_from_base(&base).expect("runtime root");
+        let manifest = parse_manifest().expect("parse manifest");
+        let base_artifacts = manifest
+            .bundles
+            .get("base")
+            .expect("base bundle")
+            .artifacts
+            .clone();
+        write_installed_state(
+            &root,
+            &InstalledRuntimeState {
+                runtime_id: manifest.runtime_id.clone(),
+                installed_artifact_ids: base_artifacts.clone(),
+                ready_processors: vec!["canny".to_string()],
+                updated_at_ms: now_ms(),
+            },
+        )
+        .expect("write claimed state");
+
+        let reconciled =
+            reconciled_installed_state(&root, &manifest).expect("reconcile installed state");
+        assert!(reconciled.ready_processors.is_empty());
+        assert!(base_artifacts
+            .iter()
+            .all(|id| !reconciled.installed_artifact_ids.contains(id)));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn removing_invalid_cache_updates_aggregate_progress() {
+        let base = test_root("cache-progress");
+        fs::create_dir_all(&base).expect("create base");
+        let file = base.join("invalid.part");
+        fs::write(&file, b"invalid").expect("write invalid cache");
+        let mut downloaded_bytes = 19_u64;
+        remove_cached_file(&file, &mut downloaded_bytes, 7, "remove cache")
+            .expect("remove invalid cache");
+        assert_eq!(downloaded_bytes, 12);
+        assert!(!file.exists());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn model_activation_replaces_existing_file_without_losing_the_new_model() {
+        let base = test_root("model-activation");
+        fs::create_dir_all(&base).expect("create base");
+        let root = runtime_root_from_base(&base).expect("runtime root");
+        let downloaded = base.join("downloaded.onnx");
+        fs::write(&downloaded, b"new-model").expect("write downloaded model");
+        let artifact = RuntimeArtifact {
+            id: "fixture-model".to_string(),
+            kind: "model-onnx".to_string(),
+            file_name: "fixture.onnx".to_string(),
+            url: "https://example.invalid/fixture.onnx".to_string(),
+            bytes: 9,
+            sha256: sha256_file(&downloaded).expect("hash downloaded model"),
+            retention: "runtime".to_string(),
+        };
+        let models = root.join(RUNTIME_DIR_NAME).join(MODELS_DIR_NAME);
+        fs::create_dir_all(&models).expect("create models");
+        fs::write(models.join("fixture.onnx"), b"old-model").expect("write old model");
+
+        install_model_artifact(&root, &artifact, &downloaded).expect("activate model");
+        assert_eq!(
+            fs::read(models.join("fixture.onnx")).expect("read active model"),
+            b"new-model"
+        );
+        assert!(!models.join("fixture.onnx.previous").exists());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn install_request_rejects_unknown_fields() {
+        let request = serde_json::json!({
+            "requestId": "request-1",
+            "processor": "canny",
+            "unexpected": true
+        });
+        assert!(serde_json::from_value::<ControlMapRuntimeInstallRequest>(request).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires MINFLOW_CONTROL_MAP_TEST_DOWNLOADS with audited official artifacts"]
+    fn installs_and_health_checks_the_real_private_base_runtime_offline() {
+        let downloads = std::env::var_os("MINFLOW_CONTROL_MAP_TEST_DOWNLOADS")
+            .map(PathBuf::from)
+            .expect("MINFLOW_CONTROL_MAP_TEST_DOWNLOADS");
+        let manifest = parse_manifest().expect("parse manifest");
+        let base_bundle = manifest.bundles.get("base").expect("base bundle");
+        let artifacts = artifact_map(&manifest);
+        let downloaded_paths = base_bundle
+            .artifacts
+            .iter()
+            .map(|id| {
+                let artifact = artifacts.get(id.as_str()).expect("base artifact");
+                let path = downloads.join(&artifact.file_name);
+                assert!(artifact_is_verified(&path, artifact), "{}", artifact.id);
+                (artifact.id.clone(), path)
+            })
+            .collect::<HashMap<_, _>>();
+        let base = test_root("real-base-runtime");
+        fs::create_dir_all(&base).expect("create base");
+        let root = runtime_root_from_base(&base).expect("runtime root");
+
+        install_base_runtime(&root, &manifest, &downloaded_paths).expect("install base runtime");
+        assert!(base_runtime_is_healthy(&root));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn sha256_verification_rejects_modified_files() {
+        let base = test_root("sha-base");
+        fs::create_dir_all(&base).expect("create base");
+        let file = base.join("artifact.bin");
+        fs::write(&file, b"minflow-control-map").expect("write fixture");
+        let digest = sha256_file(&file).expect("hash fixture");
+        let artifact = RuntimeArtifact {
+            id: "fixture".to_string(),
+            kind: "model-onnx".to_string(),
+            file_name: "artifact.bin".to_string(),
+            url: "https://example.invalid/artifact.bin".to_string(),
+            bytes: 19,
+            sha256: digest,
+            retention: "runtime".to_string(),
+        };
+        assert!(artifact_is_verified(&file, &artifact));
+        fs::write(&file, b"modified").expect("modify fixture");
+        assert!(!artifact_is_verified(&file, &artifact));
+        let _ = fs::remove_dir_all(base);
+    }
+}
