@@ -1,0 +1,323 @@
+{
+  "manifestVersion": "1.0.0",
+  "runtimeId": "control-map-windows-x64-v1",
+  "platform": {
+    "os": "windows",
+    "arch": "x86_64"
+  },
+  "installRootTemplate": "{localAppData}/Minflow/control-map-runtime/v1",
+  "constraints": {
+    "cpuConcurrency": 1,
+    "minimumFreeBytesForLineartConversion": 2200000000,
+    "downloadPartSuffix": ".part",
+    "requiresAtomicInstallSwitch": true
+  },
+  "artifacts": [
+    {
+      "id": "python-embed",
+      "kind": "python-embed-archive",
+      "version": "3.11.9",
+      "fileName": "python-3.11.9-embed-amd64.zip",
+      "url": "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip",
+      "bytes": 11249023,
+      "sha256": "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b",
+      "license": "PSF-2.0",
+      "licenseReview": "approved-for-mvp",
+      "retention": "runtime"
+    },
+    {
+      "id": "pip-bootstrap",
+      "kind": "python-wheel",
+      "version": "24.3.1",
+      "fileName": "pip-24.3.1-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/ef/7d/500c9ad20238fcfcb4cb9243eede163594d7020ce87bd9610c9e02771876/pip-24.3.1-py3-none-any.whl",
+      "bytes": 1822182,
+      "sha256": "3790624780082365f47549d032f3770eeb2b1e8bd1f7b2e02dace1afa361b4ed",
+      "license": "MIT",
+      "licenseReview": "approved-for-mvp",
+      "retention": "temporary-bootstrap"
+    },
+    {
+      "id": "numpy-runtime",
+      "kind": "python-wheel",
+      "version": "1.26.4",
+      "fileName": "numpy-1.26.4-cp311-cp311-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/3f/6b/5610004206cf7f8e7ad91c5a85a8c71b2f2f8051a0c0c4d5916b76d6cbb2/numpy-1.26.4-cp311-cp311-win_amd64.whl",
+      "bytes": 15811913,
+      "sha256": "cd25bcecc4974d09257ffcd1f098ee778f7834c3ad767fe5db785be9a4aa9cb2",
+      "license": "BSD-3-Clause",
+      "licenseReview": "approved-for-mvp",
+      "retention": "runtime"
+    },
+    {
+      "id": "opencv-runtime",
+      "kind": "python-wheel",
+      "version": "4.10.0.84",
+      "fileName": "opencv_python_headless-4.10.0.84-cp37-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/26/d0/22f68eb23eea053a31655960f133c0be9726c6a881547e6e9e7e2a946c4f/opencv_python_headless-4.10.0.84-cp37-abi3-win_amd64.whl",
+      "bytes": 38754031,
+      "sha256": "afcf28bd1209dd58810d33defb622b325d3cbe49dcd7a43a902982c33e5fad05",
+      "license": "Apache-2.0",
+      "licenseReview": "approved-for-mvp",
+      "retention": "runtime"
+    },
+    {
+      "id": "onnxruntime-cpu",
+      "kind": "python-wheel",
+      "version": "1.20.1",
+      "fileName": "onnxruntime-1.20.1-cp311-cp311-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/2c/2d/2d4d202c0bcfb3a4cc2b171abb9328672d7f91d7af9ea52572722c6d8d96/onnxruntime-1.20.1-cp311-cp311-win_amd64.whl",
+      "bytes": 11329895,
+      "sha256": "8508887eb1c5f9537a4071768723ec7c30c28eb2518a00d0adcd32c89dea3221",
+      "license": "MIT",
+      "licenseReview": "approved-for-mvp",
+      "retention": "runtime"
+    },
+    {
+      "id": "lineart-source-pth",
+      "kind": "model-source",
+      "version": "982e7edaec38759d914a963c48c4726685de7d96",
+      "fileName": "sk_model.pth",
+      "url": "https://huggingface.co/lllyasviel/Annotators/resolve/982e7edaec38759d914a963c48c4726685de7d96/sk_model.pth?download=true",
+      "bytes": 17173511,
+      "sha256": "c686ced2a666b4850b4bb6ccf0748031c3eda9f822de73a34b8979970d90f0c6",
+      "license": "other",
+      "licenseReview": "required-before-commercial-release",
+      "retention": "temporary-conversion"
+    },
+    {
+      "id": "torch-lineart-converter",
+      "kind": "python-wheel",
+      "version": "2.5.1",
+      "fileName": "torch-2.5.1-cp311-cp311-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/0d/4a/e51420d46cfc90562e85af2fee912237c662ab31140ab179e49bd69401d6/torch-2.5.1-cp311-cp311-win_amd64.whl",
+      "bytes": 203098237,
+      "sha256": "603c52d2fe06433c18b747d25f5c333f9c1d58615620578c326d66f258686f9a",
+      "license": "BSD-3-Clause",
+      "licenseReview": "approved-for-mvp",
+      "retention": "temporary-conversion"
+    },
+    {
+      "id": "typing-extensions-lineart-converter",
+      "kind": "python-wheel",
+      "version": "4.16.0",
+      "fileName": "typing_extensions-4.16.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",
+      "bytes": 45571,
+      "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+      "license": "PSF-2.0",
+      "licenseReview": "approved-for-mvp",
+      "retention": "temporary-conversion"
+    },
+    {
+      "id": "onnx-lineart-converter",
+      "kind": "python-wheel",
+      "version": "1.17.0",
+      "fileName": "onnx-1.17.0-cp311-cp311-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/51/a5/19b0dfcb567b62e7adf1a21b08b23224f0c2d13842aee4d0abc6f07f9cf5/onnx-1.17.0-cp311-cp311-win_amd64.whl",
+      "bytes": 14529142,
+      "sha256": "95c03e38671785036bb704c30cd2e150825f6ab4763df3a4f1d249da48525957",
+      "license": "Apache-2.0",
+      "licenseReview": "approved-for-mvp",
+      "retention": "temporary-conversion"
+    },
+    {
+      "id": "protobuf-lineart-converter",
+      "kind": "python-wheel",
+      "version": "7.35.1",
+      "fileName": "protobuf-7.35.1-cp310-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/0a/19/8d0cb6f20a1ef7b18f1c8986ad5783f22f84cce39c6ce9a6e645ea55192e/protobuf-7.35.1-cp310-abi3-win_amd64.whl",
+      "bytes": 439996,
+      "sha256": "230a75ddfc2de4806e56696ce9640c1cdfdb6543b7cfce98d42a4c0a0e7bdb87",
+      "license": "BSD-3-Clause",
+      "licenseReview": "approved-for-mvp",
+      "retention": "temporary-conversion"
+    },
+    {
+      "id": "depth-anything-v2-small",
+      "kind": "model-onnx",
+      "version": "4472b7362082ad9968fee890ca0f1e5aca36b93d",
+      "fileName": "depth-anything-v2-small.onnx",
+      "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx?download=true",
+      "bytes": 99060839,
+      "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c",
+      "license": "Apache-2.0",
+      "licenseReview": "approved-for-mvp",
+      "retention": "runtime"
+    },
+    {
+      "id": "dwpose-wholebody",
+      "kind": "model-onnx",
+      "version": "1a7144101628d69ee7a3768d1ee3a094070dc388",
+      "fileName": "dw-ll_ucoco_384.onnx",
+      "url": "https://huggingface.co/yzd-v/DWPose/resolve/1a7144101628d69ee7a3768d1ee3a094070dc388/dw-ll_ucoco_384.onnx?download=true",
+      "bytes": 134399116,
+      "sha256": "724f4ff2439ed61afb86fb8a1951ec39c6220682803b4a8bd4f598cd913b1843",
+      "license": "Apache-2.0",
+      "licenseReview": "approved-for-mvp",
+      "retention": "runtime"
+    },
+    {
+      "id": "dwpose-yolox-person-detector",
+      "kind": "model-onnx",
+      "version": "1a7144101628d69ee7a3768d1ee3a094070dc388",
+      "fileName": "yolox_l.onnx",
+      "url": "https://huggingface.co/yzd-v/DWPose/resolve/1a7144101628d69ee7a3768d1ee3a094070dc388/yolox_l.onnx?download=true",
+      "bytes": 216746733,
+      "sha256": "7860ae79de6c89a3c1eb72ae9a2756c0ccfbe04b7791bb5880afabd97855a411",
+      "license": "Apache-2.0",
+      "licenseReview": "approved-for-mvp",
+      "retention": "runtime"
+    }
+  ],
+  "bundles": {
+    "base": {
+      "artifacts": [
+        "python-embed",
+        "pip-bootstrap",
+        "numpy-runtime",
+        "opencv-runtime",
+        "onnxruntime-cpu"
+      ],
+      "downloadBytes": 78967044,
+      "installedBytesMeasured": 241152095
+    },
+    "lineart-conversion": {
+      "artifacts": [
+        "lineart-source-pth",
+        "torch-lineart-converter",
+        "typing-extensions-lineart-converter",
+        "onnx-lineart-converter",
+        "protobuf-lineart-converter"
+      ],
+      "downloadBytes": 235286457,
+      "cleanupRequired": true
+    },
+    "depth": {
+      "artifacts": [
+        "depth-anything-v2-small"
+      ],
+      "downloadBytes": 99060839
+    },
+    "pose": {
+      "artifacts": [
+        "dwpose-wholebody",
+        "dwpose-yolox-person-detector"
+      ],
+      "downloadBytes": 351145849
+    }
+  },
+  "featureInstallEstimates": {
+    "canny": {
+      "cleanInstallDownloadBytes": 78967044,
+      "postCleanupInstalledBytes": 241152095
+    },
+    "lineart": {
+      "cleanInstallDownloadBytes": 314253501,
+      "baseInstalledIncrementalDownloadBytes": 235286457,
+      "postCleanupInstalledBytes": 258369862,
+      "temporaryPeakInstalledBytesApprox": 1504000000
+    },
+    "depth": {
+      "cleanInstallDownloadBytes": 178027883,
+      "baseInstalledIncrementalDownloadBytes": 99060839,
+      "postCleanupInstalledBytes": 340212934
+    },
+    "pose": {
+      "cleanInstallDownloadBytes": 430112893,
+      "baseInstalledIncrementalDownloadBytes": 351145849,
+      "postCleanupInstalledBytes": 592297944
+    },
+    "all": {
+      "cleanInstallDownloadBytes": 764460189,
+      "postCleanupInstalledBytes": 708576550
+    }
+  },
+  "processors": {
+    "canny": {
+      "runtime": "opencv",
+      "defaultLowThreshold": 100,
+      "defaultHighThreshold": 200,
+      "outputChannels": 3
+    },
+    "lineart": {
+      "runtime": "onnxruntime",
+      "defaultDetectResolution": 512,
+      "dimensionMultiple": 64,
+      "outputFormat": "black-background-light-lines"
+    },
+    "depth": {
+      "runtime": "onnxruntime",
+      "inputName": "pixel_values",
+      "targetWidth": 518,
+      "targetHeight": 518,
+      "ensureMultipleOf": 14,
+      "keepAspectRatio": true,
+      "imageMean": [0.485, 0.456, 0.406],
+      "imageStd": [0.229, 0.224, 0.225]
+    },
+    "pose": {
+      "runtime": "onnxruntime",
+      "detectorInput": [1, 3, 640, 640],
+      "poseInput": [1, 3, 384, 288],
+      "detectorScoreThreshold": 0.3,
+      "detectorNmsThreshold": 0.45,
+      "keypointScoreThreshold": 0.3
+    }
+  },
+  "lineartConversion": {
+    "sourceArtifact": "lineart-source-pth",
+    "temporaryArtifacts": [
+      "torch-lineart-converter",
+      "typing-extensions-lineart-converter",
+      "onnx-lineart-converter",
+      "protobuf-lineart-converter"
+    ],
+    "recipe": {
+      "torchVersion": "2.5.1",
+      "onnxVersion": "1.17.0",
+      "opset": 17,
+      "inputName": "image",
+      "outputName": "line",
+      "dynamicSpatialAxes": true
+    },
+    "derivedArtifact": {
+      "fileName": "sk_model.onnx",
+      "bytes": 17217767,
+      "sha256": "9b3b4c12b07fa57612612467639a2ab013e6a5094e9032adc99c3eeb246f3e28"
+    },
+    "validation": {
+      "onnxCheckerRequired": true,
+      "maxAbsErrorLimit": 0.00021,
+      "meanAbsErrorLimit": 0.000002
+    },
+    "cleanup": {
+      "deleteSourcePth": true,
+      "deleteTemporaryWheels": true,
+      "deleteTemporarySitePackages": true,
+      "retainDerivedOnnxOnly": true
+    }
+  },
+  "implementationSources": [
+    {
+      "id": "controlnet-aux-lineart",
+      "repository": "https://github.com/huggingface/controlnet_aux",
+      "revision": "b1aac318b15c4e65a21bc516dc236ad4bf593d46",
+      "path": "src/controlnet_aux/lineart/__init__.py",
+      "sha256": "132f72c3a8848e02e8d76e3be70a4d0c9ebb975d39925c3981b5ec00adfc5f44",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "dwpose-processing",
+      "repository": "https://github.com/IDEA-Research/DWPose",
+      "revision": "3dca5db79d9f9ffdd378753ddf6ec66535aace88",
+      "paths": [
+        "ControlNet-v1-1-nightly/annotator/dwpose/onnxdet.py",
+        "ControlNet-v1-1-nightly/annotator/dwpose/onnxpose.py",
+        "ControlNet-v1-1-nightly/annotator/dwpose/wholebody.py",
+        "ControlNet-v1-1-nightly/annotator/dwpose/util.py"
+      ],
+      "license": "Apache-2.0"
+    }
+  ]
+}
