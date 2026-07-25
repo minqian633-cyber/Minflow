@@ -81,6 +81,27 @@ export function isControlMapRuntimeInstallState(value: unknown): value is Contro
   );
 }
 
+export function isControlMapRunRequest(value: unknown): value is ControlMapRunRequest {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<ControlMapRunRequest>;
+  return isNonEmptyString(candidate.nodeId) && isWorkflowControlMapProcessor(candidate.processor);
+}
+
+export function isControlMapRuntimeInstallActionEventDetail(
+  value: unknown
+): value is ControlMapRuntimeInstallActionEventDetail {
+  if (!isControlMapRunRequest(value)) return false;
+  const action = (value as Partial<ControlMapRuntimeInstallActionEventDetail>).action;
+  return (
+    action === "install" ||
+    action === "cancel" ||
+    action === "retry" ||
+    action === "resume" ||
+    action === "continue" ||
+    action === "close"
+  );
+}
+
 export function requestControlMapRun(detail: ControlMapRunRequest) {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent<ControlMapRunRequest>(CONTROL_MAP_RUN_REQUEST_EVENT, { detail }));

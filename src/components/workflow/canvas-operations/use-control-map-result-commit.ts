@@ -29,6 +29,7 @@ export type CommitControlMapResultInput = {
   runId: string;
   startedAt: string;
   completedAt: string;
+  beforeRunControlMapNode?: WorkflowCanvasNode;
 };
 
 type UseControlMapResultCommitOptions = {
@@ -59,7 +60,28 @@ export function useControlMapResultCommit({
   const commitControlMapResult = useCallback(
     async (input: CommitControlMapResultInput) => {
       try {
-        const before = getCurrentCanvasSnapshot();
+        const currentBefore = getCurrentCanvasSnapshot();
+        const beforeRunNode = input.beforeRunControlMapNode;
+        const before = beforeRunNode?.data.kind === "control-map"
+          ? {
+              ...currentBefore,
+              nodes: currentBefore.nodes.map((node) =>
+                node.id === input.controlMapNodeId && node.data.kind === "control-map"
+                  ? {
+                      ...node,
+                      data: {
+                        ...node.data,
+                        status: beforeRunNode.data.status,
+                        runningStartedAt: beforeRunNode.data.runningStartedAt,
+                        canCancelGeneration: beforeRunNode.data.canCancelGeneration,
+                        params: beforeRunNode.data.params,
+                        error: beforeRunNode.data.error,
+                      },
+                    }
+                  : node
+              ),
+            }
+          : currentBefore;
         const controlMapNode = before.nodes.find((node) => node.id === input.controlMapNodeId);
         if (!controlMapNode || controlMapNode.data.kind !== "control-map") {
           throw new Error("没有找到要运行的 ControlNet 节点。");

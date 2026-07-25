@@ -63,6 +63,8 @@ import { useDetailPageGenerationRunner } from "./canvas-operations/use-detail-pa
 import { useCodexImagePlaceholderActions } from "./canvas-operations/use-codex-image-placeholder-actions";
 import { useNodeImageActions, type NodeImagePreviewState } from "./canvas-operations/use-node-image-actions";
 import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated-image-result-commit";
+import { useControlMapResultCommit } from "./canvas-operations/use-control-map-result-commit";
+import { useControlMapRunner } from "./canvas-operations/use-control-map-runner";
 import { useWorkflowCheckActions } from "./canvas-operations/use-workflow-check-actions";
 import { useCanvasAgentImageReferences } from "./canvas-operations/use-canvas-agent-image-references";
 import { useWorkflowImageSourceStabilizer } from "./canvas-operations/use-workflow-image-source-stabilizer";
@@ -881,6 +883,30 @@ function WorkflowCanvasInner({
     upsertNodeArtifact,
     upsertNodeHistoryEntry,
     updateNodeOutputArtifacts,
+  });
+
+  const { commitControlMapResult } = useControlMapResultCommit({
+    activeCanvasId,
+    activeModal,
+    createCanvasSnapshotRef,
+    getCurrentCanvasSnapshot,
+    applyCanvasStateChange,
+    clearHistoryListCache,
+    refreshHistory,
+    showNotice,
+    trackAssetObjectUrl,
+    normalizeWorkflowRunErrorMessage,
+  });
+
+  useControlMapRunner({
+    getCurrentCanvasSnapshot,
+    nodesRef,
+    setNodes,
+    stabilizeWorkflowImageNodeSource,
+    commitControlMapResult,
+    showNotice,
+    trackAssetObjectUrl,
+    normalizeWorkflowRunErrorMessage,
   });
 
   const { runDetailPageScreenGeneration, runLongImageStitch } = useDetailPageGenerationRunner({
