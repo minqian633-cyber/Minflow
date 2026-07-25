@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Grid3X3, History, ImageIcon, Layers3, MessageSquareText, Music2, Type, Upload, Video } from "lucide-react";
+import { Box, Grid3X3, History, ImageIcon, Layers3, MessageSquareText, Music2, ScanLine, Type, Upload, Video } from "lucide-react";
 import type { WorkflowCanvasNodeKind } from "./workflow-types";
 
 export type AddNodeMenuAction = WorkflowCanvasNodeKind | "detail-page-stitch";
@@ -28,6 +28,12 @@ const disabledItems = [
 ];
 
 const functionItems = [
+  {
+    kind: "control-map" as const,
+    title: "ControlNet",
+    subtitle: "Canny、线稿、深度、姿态",
+    icon: ScanLine,
+  },
   {
     kind: "detail-page-stitch" as const,
     title: "长图拼接",

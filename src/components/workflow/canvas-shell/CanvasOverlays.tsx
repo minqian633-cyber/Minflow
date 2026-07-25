@@ -7,6 +7,10 @@ import LeftDock from "../LeftDock";
 import ProjectHome from "../ProjectHome";
 import { AddCanvasAssetsDialog } from "../canvas-panels/AddCanvasAssetsDialog";
 import { CreateWorkflowDialog } from "../canvas-panels/CreateWorkflowDialog";
+import {
+  ControlMapRuntimeInstallDialog,
+  type ControlMapRuntimeInstallDialogProps,
+} from "../control-map/ControlMapRuntimeInstallDialog";
 import type { ImageContextMenuState } from "../canvas-interactions/use-image-context-menu-actions";
 import type { NodeImagePreviewState } from "../canvas-operations/use-node-image-actions";
 import type { MultiAngleEditorOverlayProps } from "../multi-angle/MultiAngleEditorOverlay";
@@ -65,6 +69,7 @@ type CanvasOverlaysProps = {
   notice: string | null;
   nodeImagePreview: NodeImagePreviewState | null;
   onCloseNodeImagePreview: () => void;
+  controlMapRuntimeInstallDialogProps: ControlMapRuntimeInstallDialogProps | null;
   workflowModalsProps: ComponentProps<typeof WorkflowModals>;
   assistantPanelProps: ComponentProps<typeof AssistantPanel>;
   projectHomeOpen: boolean;
@@ -106,6 +111,7 @@ function CanvasOverlaysComponent({
   notice,
   nodeImagePreview,
   onCloseNodeImagePreview,
+  controlMapRuntimeInstallDialogProps,
   workflowModalsProps,
   assistantPanelProps,
   projectHomeOpen,
@@ -198,6 +204,9 @@ function CanvasOverlaysComponent({
           onClose={onCloseNodeImagePreview}
         />
       ) : null}
+      {controlMapRuntimeInstallDialogProps ? (
+        <ControlMapRuntimeInstallDialog {...controlMapRuntimeInstallDialogProps} />
+      ) : null}
       <WorkflowModals {...workflowModalsProps} />
       <AssistantPanel {...assistantPanelProps} />
     </>
@@ -257,6 +266,7 @@ function areCanvasOverlaysPropsEqual(previous: CanvasOverlaysProps, next: Canvas
     previous.notice === next.notice &&
     previous.nodeImagePreview === next.nodeImagePreview &&
     previous.onCloseNodeImagePreview === next.onCloseNodeImagePreview &&
+    previous.controlMapRuntimeInstallDialogProps === next.controlMapRuntimeInstallDialogProps &&
     previous.projectHomeOpen === next.projectHomeOpen &&
     previous.onCloseProjectHome === next.onCloseProjectHome &&
     previous.projectNavigation === next.projectNavigation &&

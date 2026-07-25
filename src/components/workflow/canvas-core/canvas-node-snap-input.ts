@@ -1,5 +1,6 @@
 import type { NodeSnapInput } from "../node-snapping";
 import type { WorkflowCanvasNode, WorkflowImageParams, WorkflowTextParams } from "../workflow-types";
+import { CONTROL_MAP_NODE_SIZE } from "../control-map/control-map-node-constants";
 import { MODEL3D_NODE_SIZE } from "../model3d/model3d-node-constants";
 import { constrainImageFrameWidth, getImageFrameRatio, getImageFrameSize } from "./canvas-image-frame-size";
 
@@ -14,6 +15,14 @@ function getFallbackImageNodeSnapSize(params: WorkflowImageParams) {
 }
 
 export function getWorkflowNodeSnapInput(node: WorkflowCanvasNode): NodeSnapInput {
+  if (node.data.kind === "control-map") {
+    return {
+      id: node.id,
+      position: node.position,
+      size: CONTROL_MAP_NODE_SIZE,
+    };
+  }
+
   if (node.data.kind === "model3d") {
     return {
       id: node.id,

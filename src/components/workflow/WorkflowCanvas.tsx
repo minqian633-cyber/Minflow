@@ -42,6 +42,7 @@ import { useCanvasImageInputActions } from "./canvas-interactions/use-canvas-ima
 import { useCanvasImageFocusActions } from "./canvas-interactions/use-canvas-image-focus-actions";
 import { usePaneClickActions } from "./canvas-interactions/use-pane-click-actions";
 import { useCanvasDropActions } from "./canvas-interactions/use-canvas-drop-actions";
+import { useControlMapRuntimeInstallDialog } from "./control-map/use-control-map-runtime-install-dialog";
 import { ASSET_DRAG_MIME } from "./canvas-interactions/canvas-asset-drag-helpers";
 import { isEditableEventTarget } from "./canvas-interactions/canvas-editable-target-helpers";
 import { readImageDimensions } from "./canvas-interactions/canvas-image-input-helpers";
@@ -232,6 +233,7 @@ function WorkflowCanvasInner({
   const projectHomeOpen = onProjectHomeOpenChange ? initialProjectHomeOpen : uncontrolledProjectHomeOpen;
   const [activeStudioSidebarItem, setActiveStudioSidebarItem] = useState<CanvasStudioSidebarItemId>("canvas");
   const { notice, showNotice } = useCanvasNotice();
+  const controlMapRuntimeInstallDialogProps = useControlMapRuntimeInstallDialog();
 
   const setProjectHomeOpen = useCallback(
     (open: boolean) => {
@@ -1566,6 +1568,7 @@ function WorkflowCanvasInner({
         notice={notice}
         nodeImagePreview={nodeImagePreview}
         onCloseNodeImagePreview={closeNodeImagePreview}
+        controlMapRuntimeInstallDialogProps={controlMapRuntimeInstallDialogProps}
         projectHomeOpen={projectHomeOpen}
         onCloseProjectHome={handleCloseProjectHome}
         projectNavigation={projectHomeNavigation}
