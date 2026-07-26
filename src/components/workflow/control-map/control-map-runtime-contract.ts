@@ -81,6 +81,33 @@ export type ControlMapRuntimeAdapter = {
   cancel: (request: ControlMapRuntimeCancelRequest) => Promise<void>;
 };
 
+const CONTROL_MAP_DOWNLOAD_CONNECTION_ERROR =
+  /download failed|download timed out|fetch failed|failed to fetch|networkerror|socket hang up|econn|etimedout|enotfound|proxy|tunnel/i;
+const CONTROL_MAP_DOWNLOAD_INTEGRITY_ERROR =
+  /downloaded size did not match|downloaded sha-256 did not match/i;
+const CONTROL_MAP_DOWNLOAD_FILE =
+  /\b([a-z0-9][a-z0-9._-]*\.(?:onnx|pth|whl|zip))\b/i;
+
+export function formatControlMapRuntimeInstallError(error: unknown) {
+  const fallback = "Control Map 依赖安装失败";
+  const message =
+    error instanceof Error
+      ? error.message.trim()
+      : typeof error === "string"
+        ? error.trim()
+        : "";
+  const failedFile = message.match(CONTROL_MAP_DOWNLOAD_FILE)?.[1];
+  const failedSource = failedFile ? `${failedFile} 所在的` : "";
+
+  if (CONTROL_MAP_DOWNLOAD_CONNECTION_ERROR.test(message)) {
+    return `${fallback}：${failedSource}官方依赖下载源暂时无法连接。其他可下载文件会继续完成并保留；点击“继续下载”只重试未完成文件。`;
+  }
+  if (CONTROL_MAP_DOWNLOAD_INTEGRITY_ERROR.test(message)) {
+    return `${fallback}：${failedFile ? `${failedFile} ` : ""}官方依赖文件校验失败。其他已完成文件会保留；点击“继续下载”只重试未完成文件。`;
+  }
+  return message || `${fallback}。`;
+}
+
 const availabilityValues: readonly ControlMapRuntimeAvailability[] = [
   "ready",
   "install-required",

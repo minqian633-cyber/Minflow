@@ -9,8 +9,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, State};
 use zip::ZipArchive;
@@ -29,6 +29,7 @@ const RUNTIME_DIR_NAME: &str = "runtime";
 const PYTHON_DIR_NAME: &str = "python";
 const MODELS_DIR_NAME: &str = "models";
 const DOWNLOAD_CHUNK_BYTES: usize = 256 * 1024;
+const MAX_CONCURRENT_DOWNLOADS: usize = 3;
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(180);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_PROCESS_SOURCE_BYTES: usize = 64 * 1024 * 1024;
@@ -749,30 +750,46 @@ struct DownloadProgressContext<'a> {
     app: &'a AppHandle,
     request: &'a ControlMapRuntimeInstallRequest,
     total_bytes: u64,
-    downloaded_bytes: &'a mut u64,
-    completed_items: usize,
+    downloaded_bytes: &'a AtomicU64,
+    completed_items: &'a AtomicUsize,
+    active_items: &'a Mutex<Vec<String>>,
     total_items: usize,
     started_at: Instant,
     baseline_downloaded_bytes: u64,
     cancelled: &'a AtomicBool,
 }
 
+fn mark_download_active(context: &DownloadProgressContext<'_>, current_item: &str) {
+    if let Ok(mut active_items) = context.active_items.lock() {
+        if !active_items.iter().any(|item| item == current_item) {
+            active_items.push(current_item.to_string());
+        }
+    }
+}
+
+fn finish_download_active(context: &DownloadProgressContext<'_>, current_item: &str) -> String {
+    if let Ok(mut active_items) = context.active_items.lock() {
+        active_items.retain(|item| item != current_item);
+        if let Some(item) = active_items.first() {
+            return item.clone();
+        }
+    }
+    current_item.to_string()
+}
+
 fn emit_download_progress(
     context: &DownloadProgressContext<'_>,
     current_item: &str,
 ) -> Result<(), String> {
+    let downloaded_bytes = context.downloaded_bytes.load(Ordering::SeqCst);
     let elapsed = context.started_at.elapsed().as_secs_f64();
-    let transferred = context
-        .downloaded_bytes
-        .saturating_sub(context.baseline_downloaded_bytes);
+    let transferred = downloaded_bytes.saturating_sub(context.baseline_downloaded_bytes);
     let speed = if elapsed >= 0.2 {
         Some((transferred as f64 / elapsed).round() as u64)
     } else {
         None
     };
-    let remaining = context
-        .total_bytes
-        .saturating_sub(*context.downloaded_bytes);
+    let remaining = context.total_bytes.saturating_sub(downloaded_bytes);
     let eta = speed
         .filter(|value| *value > 0)
         .map(|value| remaining / value);
@@ -782,13 +799,13 @@ fn emit_download_progress(
             request_id: context.request.request_id.clone(),
             processor: context.request.processor.clone(),
             stage: "downloading".to_string(),
-            progress_percent: progress_percent(*context.downloaded_bytes, context.total_bytes),
-            downloaded_bytes: *context.downloaded_bytes,
+            progress_percent: progress_percent(downloaded_bytes, context.total_bytes),
+            downloaded_bytes,
             total_bytes: context.total_bytes,
             speed_bytes_per_second: speed,
             eta_seconds: eta,
             current_item: Some(current_item.to_string()),
-            completed_items: context.completed_items,
+            completed_items: context.completed_items.load(Ordering::SeqCst),
             total_items: context.total_items,
             can_cancel: !context.cancelled.load(Ordering::SeqCst),
             can_resume: false,
@@ -832,12 +849,14 @@ fn integrity_is_verified(path: &Path, expected_bytes: u64, expected_sha256: &str
 
 fn remove_cached_file(
     path: &Path,
-    downloaded_bytes: &mut u64,
+    downloaded_bytes: &AtomicU64,
     counted_bytes: u64,
     failure_message: &str,
 ) -> Result<(), String> {
     fs::remove_file(path).map_err(|_| failure_message.to_string())?;
-    *downloaded_bytes = downloaded_bytes.saturating_sub(counted_bytes);
+    let _ = downloaded_bytes.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
+        Some(value.saturating_sub(counted_bytes))
+    });
     Ok(())
 }
 
@@ -845,7 +864,7 @@ fn download_artifact(
     client: &Client,
     downloads: &Path,
     artifact: &RuntimeArtifact,
-    context: &mut DownloadProgressContext<'_>,
+    context: &DownloadProgressContext<'_>,
 ) -> Result<PathBuf, String> {
     let final_path = safe_child(downloads, &artifact.file_name)?;
     let part_name = format!("{}{}", artifact.file_name, ".part");
@@ -904,19 +923,24 @@ fn download_artifact(
     }
     let mut response = request
         .send()
-        .map_err(|_| format!("Download failed for {}.", artifact.id))?;
+        .map_err(|_| format!("Download failed for {}.", artifact.file_name))?;
     let status = response.status();
     if !status.is_success() {
         return Err(format!(
             "Download failed for {} with HTTP {}.",
-            artifact.id,
+            artifact.file_name,
             status.as_u16()
         ));
     }
 
     let resumed = resume_bytes > 0 && status.as_u16() == 206;
     if resume_bytes > 0 && !resumed {
-        *context.downloaded_bytes = context.downloaded_bytes.saturating_sub(resume_bytes);
+        let _ =
+            context
+                .downloaded_bytes
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
+                    Some(value.saturating_sub(resume_bytes))
+                });
     }
     let mut output = OpenOptions::new()
         .create(true)
@@ -942,7 +966,7 @@ fn download_artifact(
             if context.cancelled.load(Ordering::SeqCst) {
                 "control-map-install-cancelled".to_string()
             } else {
-                format!("Download was interrupted for {}.", artifact.id)
+                format!("Download was interrupted for {}.", artifact.file_name)
             }
         })?;
         if read == 0 {
@@ -951,7 +975,9 @@ fn download_artifact(
         output
             .write_all(&buffer[..read])
             .map_err(|_| "Control Map partial download could not be written.".to_string())?;
-        *context.downloaded_bytes = context.downloaded_bytes.saturating_add(read as u64);
+        context
+            .downloaded_bytes
+            .fetch_add(read as u64, Ordering::SeqCst);
         if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
             emit_download_progress(context, &artifact.file_name)?;
             last_emit = Instant::now();
@@ -975,7 +1001,7 @@ fn download_artifact(
         }
         return Err(format!(
             "Downloaded size did not match the manifest for {}.",
-            artifact.id
+            artifact.file_name
         ));
     }
     if sha256_file(&part_path)? != artifact.sha256 {
@@ -987,13 +1013,27 @@ fn download_artifact(
         )?;
         return Err(format!(
             "Downloaded SHA-256 did not match the manifest for {}.",
-            artifact.id
+            artifact.file_name
         ));
     }
     fs::rename(&part_path, &final_path)
         .map_err(|_| "Verified Control Map download could not be finalized.".to_string())?;
     emit_download_progress(context, &artifact.file_name)?;
     Ok(final_path)
+}
+
+fn download_artifact_with_fallback(
+    system_proxy_client: &Client,
+    direct_client: &Client,
+    downloads: &Path,
+    artifact: &RuntimeArtifact,
+    context: &DownloadProgressContext<'_>,
+) -> Result<PathBuf, String> {
+    match download_artifact(system_proxy_client, downloads, artifact, context) {
+        Ok(path) => Ok(path),
+        Err(error) if error == "control-map-install-cancelled" => Err(error),
+        Err(_) => download_artifact(direct_client, downloads, artifact, context),
+    }
 }
 
 fn extract_zip(archive_path: &Path, destination: &Path) -> Result<(), String> {
@@ -1474,7 +1514,7 @@ fn install_blocking(
         .collect::<Result<_, _>>()?;
     let total_bytes = missing.iter().map(|artifact| artifact.bytes).sum::<u64>();
     let downloads = downloads_dir(&root)?;
-    let mut downloaded_bytes = missing
+    let initial_downloaded_bytes = missing
         .iter()
         .map(|artifact| cached_artifact_bytes(&downloads, artifact))
         .sum::<u64>();
@@ -1485,8 +1525,8 @@ fn install_blocking(
             request_id: request.request_id.clone(),
             processor: request.processor.clone(),
             stage: "preparing".to_string(),
-            progress_percent: progress_percent(downloaded_bytes, total_bytes),
-            downloaded_bytes,
+            progress_percent: progress_percent(initial_downloaded_bytes, total_bytes),
+            downloaded_bytes: initial_downloaded_bytes,
             total_bytes,
             speed_bytes_per_second: None,
             eta_seconds: None,
@@ -1494,88 +1534,107 @@ fn install_blocking(
             completed_items: 0,
             total_items,
             can_cancel: true,
-            can_resume: downloaded_bytes > 0,
+            can_resume: initial_downloaded_bytes > 0,
             can_retry: false,
             message: None,
             error_message: None,
         },
     )?;
 
-    let client = Client::builder()
+    let system_proxy_client = Client::builder()
         .user_agent("Minflow-ControlMap-Runtime/1.0")
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(900))
         .build()
         .map_err(|_| "Control Map download client could not be created.".to_string())?;
+    let direct_client = Client::builder()
+        .user_agent("Minflow-ControlMap-Runtime/1.0")
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(900))
+        .no_proxy()
+        .build()
+        .map_err(|_| "Control Map direct download client could not be created.".to_string())?;
     let started_at = Instant::now();
-    let baseline_downloaded_bytes = downloaded_bytes;
-    let mut downloaded_paths = HashMap::new();
-    for (index, artifact) in missing.iter().enumerate() {
-        let mut context = DownloadProgressContext {
-            app: &app,
-            request: &request,
-            total_bytes,
-            downloaded_bytes: &mut downloaded_bytes,
-            completed_items: index,
-            total_items,
-            started_at,
-            baseline_downloaded_bytes,
-            cancelled: &cancelled,
-        };
-        match download_artifact(&client, &downloads, artifact, &mut context) {
-            Ok(path) => {
-                downloaded_paths.insert(artifact.id.clone(), path);
-            }
-            Err(error) if error == "control-map-install-cancelled" => {
-                emit_terminal_progress(
-                    &app,
-                    &request,
-                    "cancelled",
-                    downloaded_bytes,
-                    total_bytes,
-                    index,
-                    total_items,
-                    None,
-                );
-                return Err(error);
-            }
-            Err(error) => {
-                emit_terminal_progress(
-                    &app,
-                    &request,
-                    "error",
-                    downloaded_bytes,
-                    total_bytes,
-                    index,
-                    total_items,
-                    Some(error.clone()),
-                );
-                return Err(error);
-            }
+    let baseline_downloaded_bytes = initial_downloaded_bytes;
+    let downloaded_bytes = AtomicU64::new(initial_downloaded_bytes);
+    let completed_items = AtomicUsize::new(0);
+    let active_items = Mutex::new(Vec::new());
+    let next_index = AtomicUsize::new(0);
+    let (result_sender, result_receiver) = mpsc::channel();
+    std::thread::scope(|scope| {
+        for _ in 0..MAX_CONCURRENT_DOWNLOADS.min(missing.len()) {
+            let result_sender = result_sender.clone();
+            let missing = &missing;
+            let downloads = &downloads;
+            let app = &app;
+            let request = &request;
+            let cancelled = &cancelled;
+            let downloaded_bytes = &downloaded_bytes;
+            let completed_items = &completed_items;
+            let active_items = &active_items;
+            let next_index = &next_index;
+            let system_proxy_client = &system_proxy_client;
+            let direct_client = &direct_client;
+            scope.spawn(move || {
+                while !cancelled.load(Ordering::SeqCst) {
+                    let index = next_index.fetch_add(1, Ordering::SeqCst);
+                    if index >= missing.len() {
+                        return;
+                    }
+                    let artifact = missing[index];
+                    let context = DownloadProgressContext {
+                        app,
+                        request,
+                        total_bytes,
+                        downloaded_bytes,
+                        completed_items,
+                        active_items,
+                        total_items,
+                        started_at,
+                        baseline_downloaded_bytes,
+                        cancelled,
+                    };
+                    mark_download_active(&context, &artifact.file_name);
+                    let _ = emit_download_progress(&context, &artifact.file_name);
+                    match download_artifact_with_fallback(
+                        system_proxy_client,
+                        direct_client,
+                        downloads,
+                        artifact,
+                        &context,
+                    ) {
+                        Ok(path) => {
+                            completed_items.fetch_add(1, Ordering::SeqCst);
+                            let current_item =
+                                finish_download_active(&context, &artifact.file_name);
+                            let _ = emit_download_progress(&context, &current_item);
+                            let _ = result_sender.send(Ok((artifact.id.clone(), path)));
+                        }
+                        Err(error) => {
+                            finish_download_active(&context, &artifact.file_name);
+                            let _ = result_sender.send(Err(error));
+                        }
+                    }
+                }
+            });
         }
-        emit_progress(
-            &app,
-            &ControlMapRuntimeInstallProgress {
-                request_id: request.request_id.clone(),
-                processor: request.processor.clone(),
-                stage: "verifying".to_string(),
-                progress_percent: progress_percent(downloaded_bytes, total_bytes),
-                downloaded_bytes,
-                total_bytes,
-                speed_bytes_per_second: None,
-                eta_seconds: None,
-                current_item: Some(artifact.file_name.clone()),
-                completed_items: index + 1,
-                total_items,
-                can_cancel: true,
-                can_resume: false,
-                can_retry: false,
-                message: None,
-                error_message: None,
-            },
-        )?;
+        drop(result_sender);
+    });
+
+    let mut downloaded_paths = HashMap::new();
+    let mut first_error = None;
+    for result in result_receiver {
+        match result {
+            Ok((artifact_id, path)) => {
+                downloaded_paths.insert(artifact_id, path);
+            }
+            Err(error) if first_error.is_none() => first_error = Some(error),
+            Err(_) => {}
+        }
     }
 
+    let downloaded_bytes = downloaded_bytes.load(Ordering::SeqCst);
+    let completed_items = completed_items.load(Ordering::SeqCst);
     if cancelled.load(Ordering::SeqCst) {
         emit_terminal_progress(
             &app,
@@ -1583,12 +1642,46 @@ fn install_blocking(
             "cancelled",
             downloaded_bytes,
             total_bytes,
-            total_items,
+            completed_items,
             total_items,
             None,
         );
         return Err("control-map-install-cancelled".to_string());
     }
+    if let Some(error) = first_error {
+        emit_terminal_progress(
+            &app,
+            &request,
+            "error",
+            downloaded_bytes,
+            total_bytes,
+            completed_items,
+            total_items,
+            Some(error.clone()),
+        );
+        return Err(error);
+    }
+    emit_progress(
+        &app,
+        &ControlMapRuntimeInstallProgress {
+            request_id: request.request_id.clone(),
+            processor: request.processor.clone(),
+            stage: "verifying".to_string(),
+            progress_percent: progress_percent(downloaded_bytes, total_bytes),
+            downloaded_bytes,
+            total_bytes,
+            speed_bytes_per_second: None,
+            eta_seconds: None,
+            current_item: None,
+            completed_items,
+            total_items,
+            can_cancel: true,
+            can_resume: false,
+            can_retry: false,
+            message: None,
+            error_message: None,
+        },
+    )?;
     emit_progress(
         &app,
         &ControlMapRuntimeInstallProgress {
@@ -2030,10 +2123,10 @@ mod tests {
         fs::create_dir_all(&base).expect("create base");
         let file = base.join("invalid.part");
         fs::write(&file, b"invalid").expect("write invalid cache");
-        let mut downloaded_bytes = 19_u64;
-        remove_cached_file(&file, &mut downloaded_bytes, 7, "remove cache")
+        let downloaded_bytes = AtomicU64::new(19);
+        remove_cached_file(&file, &downloaded_bytes, 7, "remove cache")
             .expect("remove invalid cache");
-        assert_eq!(downloaded_bytes, 12);
+        assert_eq!(downloaded_bytes.load(Ordering::SeqCst), 12);
         assert!(!file.exists());
         let _ = fs::remove_dir_all(base);
     }

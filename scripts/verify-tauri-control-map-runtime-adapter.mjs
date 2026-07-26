@@ -37,6 +37,7 @@ assert.equal(
 for (const dependency of ["fs2", "sha2", "zip"]) {
   assert.match(cargoToml, new RegExp(`^${dependency}\\s*=`, "m"), `${dependency} dependency is missing`);
 }
+assertIncludes(cargoToml, '"system-proxy"', "reqwest Windows system proxy support");
 
 assertIncludes(tauriMain, "mod control_map_runtime;", "Tauri runtime module registration");
 assertIncludes(
@@ -89,6 +90,19 @@ assertIncludes(runtimeContract, '"control-map-runtime://install-progress"', "sha
 assertIncludes(runtimeSource, "deny_unknown_fields", "strict install request payload");
 assertIncludes(runtimeSource, "local_runtime_supported()", "Windows x64 runtime guard");
 assertIncludes(runtimeSource, "header(RANGE", "HTTP range resume");
+assertIncludes(runtimeSource, "MAX_CONCURRENT_DOWNLOADS: usize = 3", "bounded parallel downloads");
+assertIncludes(runtimeSource, "download_artifact_with_fallback", "proxy failure direct fallback");
+assertIncludes(runtimeSource, "finish_download_active", "active download item tracking");
+assertIncludes(runtimeSource, ".no_proxy()", "explicit direct fallback client");
+assertIncludes(
+  runtimeSource,
+  "while !cancelled.load(Ordering::SeqCst) {",
+  "a single artifact failure must not stop healthy desktop downloads"
+);
+assert.ok(
+  !runtimeSource.includes("failed.store(true, Ordering::SeqCst)"),
+  "a single desktop artifact failure must not stop the whole download batch"
+);
 assertIncludes(runtimeSource, "Sha256::new()", "SHA-256 download verification");
 assertIncludes(runtimeSource, "available_space(&root)", "disk space preflight");
 assertIncludes(runtimeSource, "python.installing", "atomic Python staging");

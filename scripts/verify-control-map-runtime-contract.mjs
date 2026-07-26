@@ -41,6 +41,24 @@ assert.equal(contract.CONTROL_MAP_RUNTIME_INSTALL_COMMAND, "install_control_map_
 assert.equal(contract.CONTROL_MAP_RUNTIME_CANCEL_COMMAND, "cancel_control_map_runtime_install");
 assert.equal(contract.CONTROL_MAP_RUNTIME_PROGRESS_EVENT, "control-map-runtime://install-progress");
 
+const downloadConnectionError = contract.formatControlMapRuntimeInstallError(
+  new Error("Download timed out for sk_model.pth.")
+);
+assert.match(downloadConnectionError, /官方依赖下载源暂时无法连接/);
+assert.match(downloadConnectionError, /sk_model\.pth/);
+assert.match(downloadConnectionError, /只重试未完成文件/);
+assert.doesNotMatch(downloadConnectionError, /模型服务|API 地址/);
+assert.match(
+  contract.formatControlMapRuntimeInstallError(
+    "Downloaded SHA-256 did not match the manifest for lineart-source-pth."
+  ),
+  /官方依赖文件校验失败/
+);
+assert.equal(
+  contract.formatControlMapRuntimeInstallError(new Error("Control Map runtime health check failed.")),
+  "Control Map runtime health check failed."
+);
+
 assert.deepEqual(
   contract.parseControlMapRuntimeInstallRequest({ requestId: "install-1", processor: "canny" }),
   { requestId: "install-1", processor: "canny" }

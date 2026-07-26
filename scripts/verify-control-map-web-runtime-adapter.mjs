@@ -39,13 +39,18 @@ async function transpile(relativePath) {
 }
 
 await rm(outputRoot, { recursive: true, force: true });
-const [policyOutput, runtimeOutput, clientOutput] = await Promise.all([
+const transpiledOutputs = await Promise.all([
   transpile("src/lib/control-map-runtime/web-runtime-policy.ts"),
   transpile("src/lib/control-map-runtime/local-control-map-runtime.ts"),
   transpile("src/components/workflow/control-map/control-map-runtime-client.ts"),
   transpile("src/components/workflow/control-map/control-map-contract.ts"),
   transpile("src/components/workflow/control-map/control-map-runtime-contract.ts"),
+  transpile("src/lib/control-map-runtime/control-map-download-transport.ts"),
+  transpile("src/lib/control-map-runtime/control-map-download-pool.ts"),
 ]);
+const [policyOutput, runtimeOutput, clientOutput] = transpiledOutputs;
+const downloadPoolOutput = transpiledOutputs.at(-1);
+assert.ok(downloadPoolOutput, "download pool transpile output is missing");
 const manifestRelativePath = "services/control-map/manifests/windows-x64.runtime.v1.json";
 const manifestOutput = path.join(outputRoot, manifestRelativePath);
 await mkdir(path.dirname(manifestOutput), { recursive: true });
@@ -57,9 +62,16 @@ const clientSource = readSource(
 );
 const routeSource = readSource("src/app/api/control-map/runtime/route.ts");
 const runtimeSource = readSource("src/lib/control-map-runtime/local-control-map-runtime.ts");
+const transportSource = readSource(
+  "src/lib/control-map-runtime/control-map-download-transport.ts"
+);
 const policy = require(policyOutput);
 const localRuntime = require(runtimeOutput);
 const runtimeClient = require(clientOutput);
+const downloadTransport = require(
+  path.join(outputRoot, "src/lib/control-map-runtime/control-map-download-transport.js")
+);
+const downloadPool = require(downloadPoolOutput);
 
 assert.equal(
   packageJson.scripts?.["verify:control-map-web-runtime"],
@@ -79,6 +91,23 @@ assertIncludes(runtimeSource, "runtimeManifestJson", "shared fixed manifest");
 assertIncludes(runtimeSource, "process.env.LOCALAPPDATA", "shared LocalAppData root");
 assertIncludes(runtimeSource, "AbortController", "cancellable Web download");
 assertIncludes(runtimeSource, "Range: `bytes=${resumeBytes}-`", "HTTP range resume");
+assertIncludes(runtimeSource, "MAX_CONCURRENT_DOWNLOADS = 3", "bounded parallel downloads");
+assertIncludes(runtimeSource, "downloadArtifactWithFallback", "proxy failure direct fallback");
+assertIncludes(runtimeSource, "activeItems.values().next().value", "active download item tracking");
+assert.ok(
+  !runtimeSource.includes("abortActiveDownloads(active);\n        throw error;"),
+  "a single Web artifact failure must not abort the whole download batch"
+);
+assertIncludes(
+  transportSource,
+  "resolveControlMapSystemProxyUrl",
+  "automatic system proxy resolution"
+);
+assertIncludes(transportSource, 'method: "CONNECT"', "HTTPS-over-proxy tunnel");
+assert.ok(
+  !/agent\s*:\s*false/.test(transportSource),
+  "proxy tunnel requests must not disable the custom connection"
+);
 assertIncludes(runtimeSource, 'createHash("sha256")', "SHA-256 verification");
 assertIncludes(runtimeSource, "JSZip.loadAsync", "private Python archive extraction");
 assertIncludes(runtimeSource, "spawn(executable, args", "private Python process");
@@ -97,6 +126,40 @@ assertIncludes(
 assert.ok(
   !runtimeSource.includes("line-art conversion is not available in this install phase"),
   "Web line-art install must not remain phase-blocked"
+);
+
+assert.equal(
+  await downloadTransport.resolveControlMapSystemProxyUrl(
+    { HTTPS_PROXY: "http://127.0.0.1:7890" },
+    "linux"
+  ),
+  "http://127.0.0.1:7890/"
+);
+assert.equal(
+  await downloadTransport.resolveControlMapSystemProxyUrl(
+    { HTTPS_PROXY: "http://127.0.0.1:7890", NO_PROXY: "*" },
+    "linux"
+  ),
+  undefined,
+  "NO_PROXY=* must preserve the direct path"
+);
+
+const completedAfterFailure = [];
+const pooledFailure = await downloadPool.runControlMapDownloadPool(
+  ["healthy-a", "failed-source", "healthy-b", "healthy-c"],
+  2,
+  () => false,
+  async (item) => {
+    if (item === "failed-source") throw new Error("fixture source failed");
+    completedAfterFailure.push(item);
+  }
+);
+assert.equal(pooledFailure.hasError, true);
+assert.equal(pooledFailure.error?.message, "fixture source failed");
+assert.deepEqual(
+  completedAfterFailure.sort(),
+  ["healthy-a", "healthy-b", "healthy-c"],
+  "one failed source must not stop the remaining healthy Web downloads"
 );
 
 const localRequest = new Request("http://127.0.0.1:3020/api/control-map/runtime", {

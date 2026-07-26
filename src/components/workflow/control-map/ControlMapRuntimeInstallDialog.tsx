@@ -190,9 +190,12 @@ export function ControlMapRuntimeInstallDialog({
                 <div className="min-w-0">
                   <p className="text-zinc-600">速度</p>
                   <p className="mt-1 truncate tabular-nums text-zinc-300">
-                    {state.speedBytesPerSecond
+                    {typeof state.speedBytesPerSecond === "number" &&
+                    state.speedBytesPerSecond > 0
                       ? `${formatControlMapBytes(state.speedBytesPerSecond)}/s`
-                      : "--"}
+                      : state.stage === "downloading"
+                        ? "等待数据"
+                        : "--"}
                   </p>
                 </div>
                 <div className="min-w-0">

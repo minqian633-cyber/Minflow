@@ -17,6 +17,7 @@ import {
   controlMapRuntimeAdapter,
 } from "../control-map/control-map-runtime-client";
 import {
+  formatControlMapRuntimeInstallError,
   mapControlMapRuntimeProbeToInstallState,
   mapControlMapRuntimeProgressToInstallState,
   type ControlMapRuntimeInstallRequest,
@@ -300,14 +301,14 @@ export function useControlMapRunner({
             canCancel: false,
             canRetry: true,
             canResume: true,
-            errorMessage: normalizeWorkflowRunErrorMessage(error, "Control Map 依赖安装失败"),
+            errorMessage: formatControlMapRuntimeInstallError(error),
           });
         }
       } finally {
         activeInstallRef.current = null;
       }
     },
-    [normalizeWorkflowRunErrorMessage, runProcessor]
+    [runProcessor]
   );
 
   useEffect(() => {

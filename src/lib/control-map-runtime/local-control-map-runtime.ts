@@ -22,6 +22,11 @@ import type {
   ControlMapRuntimeInstallResult,
   ControlMapRuntimeProbeResult,
 } from "@/components/workflow/control-map/control-map-runtime-contract";
+import {
+  openControlMapDownload,
+  resolveControlMapSystemProxyUrl,
+} from "./control-map-download-transport";
+import { runControlMapDownloadPool } from "./control-map-download-pool";
 
 type RuntimeArtifact = {
   id: string;
@@ -86,7 +91,7 @@ type InstalledRuntimeState = {
 type ActiveInstall = {
   processor: WorkflowControlMapProcessor;
   cancelled: boolean;
-  currentAbortController?: AbortController;
+  abortControllers: Set<AbortController>;
 };
 
 type DownloadProgressContext = {
@@ -94,7 +99,8 @@ type DownloadProgressContext = {
   active: ActiveInstall;
   totalBytes: number;
   downloadedBytes: { value: number };
-  completedItems: number;
+  completedItems: { value: number };
+  activeItems: Set<string>;
   totalItems: number;
   startedAtMs: number;
   baselineDownloadedBytes: number;
@@ -116,6 +122,7 @@ const LINEART_CONVERTER_RELATIVE_PATH = path.join(
 const CANCELLED_ERROR = "control-map-install-cancelled";
 const REQUEST_TIMEOUT_MS = 15 * 60 * 1000;
 const PROGRESS_INTERVAL_MS = 180;
+const MAX_CONCURRENT_DOWNLOADS = 3;
 const PROCESSORS: readonly WorkflowControlMapProcessor[] = ["canny", "lineart", "depth", "pose"];
 
 const runtimeGlobal = globalThis as typeof globalThis & {
@@ -718,7 +725,7 @@ function emitDownloadProgress(context: DownloadProgressContext, currentItem: str
         ? Math.floor(remaining / speedBytesPerSecond)
         : undefined,
     currentItem,
-    completedItems: context.completedItems,
+    completedItems: context.completedItems.value,
     totalItems: context.totalItems,
     canCancel: !context.active.cancelled,
     canResume: false,
@@ -743,7 +750,8 @@ async function writeChunk(file: Awaited<ReturnType<typeof open>>, chunk: Uint8Ar
 async function downloadArtifact(
   downloads: string,
   artifact: RuntimeArtifact,
-  context: DownloadProgressContext
+  context: DownloadProgressContext,
+  proxyUrl?: string
 ) {
   const finalPath = safeChild(downloads, artifact.fileName);
   const partPath = safeChild(
@@ -775,45 +783,41 @@ async function downloadArtifact(
   if (context.active.cancelled) throw new Error(CANCELLED_ERROR);
 
   const abortController = new AbortController();
-  context.active.currentAbortController = abortController;
+  context.active.abortControllers.add(abortController);
   let requestTimedOut = false;
   const timeout = setTimeout(() => {
     requestTimedOut = true;
     abortController.abort();
   }, REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(artifact.url, {
+    const response = await openControlMapDownload(artifact.url, {
       headers: resumeBytes > 0 ? { Range: `bytes=${resumeBytes}-` } : undefined,
-      redirect: "follow",
+      proxyUrl,
       signal: abortController.signal,
     });
-    if (!response.ok) {
-      throw new Error(`Download failed for ${artifact.id} with HTTP ${response.status}.`);
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(`Download failed for ${artifact.fileName} with HTTP ${response.status}.`);
     }
-    if (!response.body) throw new Error(`Download response was empty for ${artifact.id}.`);
 
     const resumed = resumeBytes > 0 && response.status === 206;
     if (resumeBytes > 0 && !resumed) {
       context.downloadedBytes.value = Math.max(0, context.downloadedBytes.value - resumeBytes);
     }
     const output = await open(partPath, resumed ? "a" : "w");
-    const reader = response.body.getReader();
     let lastProgressAt = 0;
     try {
-      while (true) {
+      await response.read(async (value) => {
         if (context.active.cancelled) {
-          await reader.cancel().catch(() => undefined);
+          await response.cancel();
           throw new Error(CANCELLED_ERROR);
         }
-        const { done, value } = await reader.read();
-        if (done) break;
         await writeChunk(output, value);
         context.downloadedBytes.value += value.byteLength;
         if (Date.now() - lastProgressAt >= PROGRESS_INTERVAL_MS) {
           emitDownloadProgress(context, artifact.fileName);
           lastProgressAt = Date.now();
         }
-      }
+      });
       await output.sync();
     } finally {
       await output.close();
@@ -822,26 +826,43 @@ async function downloadArtifact(
     const actualBytes = await fileSize(partPath);
     if (actualBytes !== artifact.bytes) {
       if (actualBytes > artifact.bytes) await removeCachedFile(partPath, context, actualBytes);
-      throw new Error(`Downloaded size did not match the manifest for ${artifact.id}.`);
+      throw new Error(`Downloaded size did not match the manifest for ${artifact.fileName}.`);
     }
     if ((await sha256File(partPath)) !== artifact.sha256) {
       await removeCachedFile(partPath, context, actualBytes);
-      throw new Error(`Downloaded SHA-256 did not match the manifest for ${artifact.id}.`);
+      throw new Error(`Downloaded SHA-256 did not match the manifest for ${artifact.fileName}.`);
     }
     await rename(partPath, finalPath);
     emitDownloadProgress(context, artifact.fileName);
     return finalPath;
   } catch (error) {
     if (context.active.cancelled) throw new Error(CANCELLED_ERROR);
-    if (requestTimedOut) throw new Error(`Download timed out for ${artifact.id}.`);
-    if (!(error instanceof Error)) throw new Error(`Download failed for ${artifact.id}.`);
+    if (requestTimedOut) throw new Error(`Download timed out for ${artifact.fileName}.`);
+    if (!(error instanceof Error)) throw new Error(`Download failed for ${artifact.fileName}.`);
     throw error;
   } finally {
     clearTimeout(timeout);
-    if (context.active.currentAbortController === abortController) {
-      context.active.currentAbortController = undefined;
-    }
+    context.active.abortControllers.delete(abortController);
   }
+}
+
+async function downloadArtifactWithFallback(
+  downloads: string,
+  artifact: RuntimeArtifact,
+  context: DownloadProgressContext,
+  proxyUrl?: string
+) {
+  if (!proxyUrl) return downloadArtifact(downloads, artifact, context);
+  try {
+    return await downloadArtifact(downloads, artifact, context, proxyUrl);
+  } catch {
+    if (context.active.cancelled) throw new Error(CANCELLED_ERROR);
+    return downloadArtifact(downloads, artifact, context);
+  }
+}
+
+function abortActiveDownloads(active: ActiveInstall) {
+  for (const controller of active.abortControllers) controller.abort();
 }
 
 function safeZipEntryPath(destination: string, entry: JSZip.JSZipObject) {
@@ -1131,7 +1152,11 @@ function beginInstall(request: ControlMapRuntimeInstallRequest) {
     throw new Error("A Control Map runtime install with this request ID is already active.");
   }
   if (activeInstalls.size > 0) throw new Error("Another Control Map runtime install is already active.");
-  const active: ActiveInstall = { processor: request.processor, cancelled: false };
+  const active: ActiveInstall = {
+    processor: request.processor,
+    cancelled: false,
+    abortControllers: new Set(),
+  };
   activeInstalls.set(request.requestId, active);
   return active;
 }
@@ -1204,53 +1229,48 @@ async function installAtRoot(
   const startedAtMs = Date.now();
   const baselineDownloadedBytes = downloadedBytes.value;
   const downloadedPaths = new Map<string, string>();
-  for (const [index, artifact] of missing.entries()) {
-    const context: DownloadProgressContext = {
-      request,
-      active,
-      totalBytes,
-      downloadedBytes,
-      completedItems: index,
-      totalItems,
-      startedAtMs,
-      baselineDownloadedBytes,
-      onProgress,
-    };
-    try {
-      downloadedPaths.set(
-        artifact.id,
-        await downloadArtifact(downloads, artifact, context)
-      );
-    } catch (error) {
-      const message = controlMapRuntimeErrorMessage(error);
-      const cancelled = message === CANCELLED_ERROR;
-      emitTerminalProgress(
+  const completedItems = { value: 0 };
+  const activeItems = new Set<string>();
+  const proxyUrl = await resolveControlMapSystemProxyUrl();
+  const failure = await runControlMapDownloadPool(
+    missing,
+    MAX_CONCURRENT_DOWNLOADS,
+    () => active.cancelled,
+    async (artifact) => {
+      const context: DownloadProgressContext = {
         request,
-        onProgress,
-        cancelled ? "cancelled" : "error",
-        downloadedBytes.value,
+        active,
         totalBytes,
-        index,
+        downloadedBytes,
+        completedItems,
+        activeItems,
         totalItems,
-        cancelled ? undefined : message
-      );
-      throw error;
+        startedAtMs,
+        baselineDownloadedBytes,
+        onProgress,
+      };
+      activeItems.add(artifact.fileName);
+      emitDownloadProgress(context, artifact.fileName);
+      try {
+        const downloadedPath = await downloadArtifactWithFallback(
+          downloads,
+          artifact,
+          context,
+          proxyUrl
+        );
+        downloadedPaths.set(artifact.id, downloadedPath);
+        completedItems.value += 1;
+        activeItems.delete(artifact.fileName);
+        emitDownloadProgress(
+          context,
+          activeItems.values().next().value ?? artifact.fileName
+        );
+      } catch (error) {
+        activeItems.delete(artifact.fileName);
+        throw error;
+      }
     }
-    publishProgress(onProgress, {
-      requestId: request.requestId,
-      processor: request.processor,
-      stage: "verifying",
-      progressPercent: progressPercent(downloadedBytes.value, totalBytes),
-      downloadedBytes: downloadedBytes.value,
-      totalBytes,
-      currentItem: artifact.fileName,
-      completedItems: index + 1,
-      totalItems,
-      canCancel: true,
-      canResume: false,
-      canRetry: false,
-    });
-  }
+  );
   if (active.cancelled) {
     emitTerminalProgress(
       request,
@@ -1258,11 +1278,38 @@ async function installAtRoot(
       "cancelled",
       downloadedBytes.value,
       totalBytes,
-      totalItems,
+      completedItems.value,
       totalItems
     );
     throw new Error(CANCELLED_ERROR);
   }
+  if (failure.hasError) {
+    const message = controlMapRuntimeErrorMessage(failure.error);
+    emitTerminalProgress(
+      request,
+      onProgress,
+      "error",
+      downloadedBytes.value,
+      totalBytes,
+      completedItems.value,
+      totalItems,
+      message
+    );
+    throw failure.error;
+  }
+  publishProgress(onProgress, {
+    requestId: request.requestId,
+    processor: request.processor,
+    stage: "verifying",
+    progressPercent: progressPercent(downloadedBytes.value, totalBytes),
+    downloadedBytes: downloadedBytes.value,
+    totalBytes,
+    completedItems: completedItems.value,
+    totalItems,
+    canCancel: true,
+    canResume: false,
+    canRetry: false,
+  });
   publishProgress(onProgress, {
     requestId: request.requestId,
     processor: request.processor,
@@ -1361,7 +1408,7 @@ export function cancelLocalControlMapRuntime(requestInput: ControlMapRuntimeInst
     throw new Error("Control Map install request does not match the processor.");
   }
   active.cancelled = true;
-  active.currentAbortController?.abort();
+  abortActiveDownloads(active);
 }
 
 export function controlMapRuntimeErrorMessage(error: unknown) {

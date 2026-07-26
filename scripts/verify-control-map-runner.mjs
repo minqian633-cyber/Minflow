@@ -43,6 +43,11 @@ assertIncludes(runnerSource, "CONTROL_MAP_RUNTIME_INSTALL_ACTION_EVENT", "instal
 assertIncludes(runnerSource, "controlMapRuntimeAdapter.probe", "runtime probe");
 assertIncludes(runnerSource, "controlMapRuntimeAdapter.install", "runtime installation");
 assertIncludes(runnerSource, "controlMapRuntimeAdapter.cancel", "runtime cancellation");
+assertIncludes(
+  runnerSource,
+  "formatControlMapRuntimeInstallError(error)",
+  "Control Map-specific install error classification"
+);
 assertIncludes(runnerSource, "controlMapProcessAdapter.process", "real processor invocation");
 assertIncludes(runnerSource, "stabilizeWorkflowImageNodeSource", "stable source resolution");
 assertIncludes(runnerSource, "storeControlMapResult", "result storage");

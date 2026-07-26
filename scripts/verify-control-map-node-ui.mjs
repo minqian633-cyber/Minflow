@@ -61,6 +61,7 @@ for (const action of ["install", "cancel", "retry", "resume", "continue"]) {
 }
 assertIncludes(dialogSource, 'role="progressbar"', "downloads should expose accessible progress");
 assertIncludes(dialogSource, "speedBytesPerSecond", "downloads should show transfer speed");
+assertIncludes(dialogSource, '"等待数据"', "zero-throughput downloads should show a waiting state");
 assertIncludes(dialogSource, "etaSeconds", "downloads should show remaining time");
 assertIncludes(hookSource, "CONTROL_MAP_RUNTIME_INSTALL_STATE_EVENT", "the dialog hook should consume runtime state");
 assertIncludes(overlaysSource, "<ControlMapRuntimeInstallDialog", "CanvasOverlays should own the dialog rendering");
