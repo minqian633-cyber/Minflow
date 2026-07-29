@@ -26,7 +26,9 @@ assertIncludes(adapterSource, "new Uint8Array(await blob.arrayBuffer())", "binar
 assertIncludes(adapterSource, "x-minflow-project-package-export-token", "one-time export token header");
 
 assertIncludes(actionsSource, "canUseDesktopProjectPackageExport()", "desktop project package branch");
-assertIncludes(actionsSource, "saveDesktopProjectPackage(result.blob, result.fileName)", "desktop project package save");
+assertIncludes(actionsSource, "saveDesktopProjectPackage(result.blob, result.fileName, {", "desktop project package save");
+assertIncludes(adapterSource, 'onPhaseChange?.("selecting-location")', "desktop save dialog progress phase");
+assertIncludes(adapterSource, 'onPhaseChange?.("writing-file")', "desktop file write progress phase");
 assertIncludes(actionsSource, "URL.createObjectURL(result.blob)", "Web download fallback");
 assertIncludes(actionsSource, "项目包已导出到 ${savedPackage.filePath}", "desktop exact path notice");
 

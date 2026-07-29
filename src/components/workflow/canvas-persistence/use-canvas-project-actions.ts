@@ -1,11 +1,15 @@
-import { useCallback, useRef, type ChangeEvent, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useRef, useState, type ChangeEvent, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { createCanvasHistoryState, type CanvasHistoryState, type CanvasSelectionSnapshot, type CanvasSnapshot } from "../canvas-history";
 import {
   buildWorkflowDocument,
   normalizeWorkflowDocument,
   WORKFLOW_STORAGE_KEY,
 } from "../workflow-data";
-import { exportWorkflowProjectPackage, importWorkflowProjectPackage } from "./workflow-project-package";
+import {
+  exportWorkflowProjectPackage,
+  importWorkflowProjectPackage,
+  type WorkflowProjectPackageExportProgress,
+} from "./workflow-project-package";
 import { canUseDesktopProjectPackageExport, saveDesktopProjectPackage } from "./desktop-project-package-export";
 import { buildWorkflowProjectPackageMergeSnapshot } from "./workflow-project-package-merge";
 import {
@@ -45,6 +49,30 @@ type CanvasPoint = {
 };
 
 type ApplyCanvasStateChange = (label: string, after: CanvasSnapshot, before?: CanvasSnapshot) => void;
+
+export type CanvasProjectExportState =
+  | { phase: "preparing" }
+  | { phase: "collecting-assets"; completedItems: number; totalItems: number }
+  | { phase: "compressing"; percent: number }
+  | { phase: "selecting-location" }
+  | { phase: "writing-file" }
+  | { phase: "starting-download" };
+
+function waitForCanvasProjectExportPaint() {
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(fallbackTimer);
+      resolve();
+    };
+    const fallbackTimer = window.setTimeout(finish, 160);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(finish);
+    });
+  });
+}
 
 type UseCanvasProjectActionsOptions = {
   projectId?: string;
@@ -88,6 +116,7 @@ export function useCanvasProjectActions({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const packageExportingRef = useRef(false);
   const packageImportingRef = useRef(false);
+  const [projectExportState, setProjectExportState] = useState<CanvasProjectExportState | null>(null);
 
   const openProjectHome = useCallback(() => {
     saveWorkflow(false);
@@ -132,16 +161,25 @@ export function useCanvasProjectActions({
     let desktopSaveAttempted = false;
 
     try {
+      setProjectExportState({ phase: "preparing" });
+      await waitForCanvasProjectExportPaint();
       const workflowDocument = saveWorkflow(true);
       if (!workflowDocument) {
         showNotice("导出失败：当前画布还没有可导出的项目数据。");
         return;
       }
 
-      const result = await exportWorkflowProjectPackage(workflowDocument);
+      const result = await exportWorkflowProjectPackage(
+        workflowDocument,
+        (progress: WorkflowProjectPackageExportProgress) => setProjectExportState(progress)
+      );
       if (canUseDesktopProjectPackageExport()) {
         desktopSaveAttempted = true;
-        const savedPackage = await saveDesktopProjectPackage(result.blob, result.fileName);
+        setProjectExportState({ phase: "selecting-location" });
+        await waitForCanvasProjectExportPaint();
+        const savedPackage = await saveDesktopProjectPackage(result.blob, result.fileName, {
+          onPhaseChange: (phase) => setProjectExportState({ phase }),
+        });
         if (!savedPackage) return;
         showNotice(
           result.assetCount > 0
@@ -151,6 +189,8 @@ export function useCanvasProjectActions({
         return;
       }
 
+      setProjectExportState({ phase: "starting-download" });
+      await waitForCanvasProjectExportPaint();
       const objectUrl = URL.createObjectURL(result.blob);
       const link = document.createElement("a");
       link.href = objectUrl;
@@ -170,6 +210,7 @@ export function useCanvasProjectActions({
       );
     } finally {
       packageExportingRef.current = false;
+      setProjectExportState(null);
     }
   }, [saveWorkflow, showNotice]);
 
@@ -408,6 +449,8 @@ export function useCanvasProjectActions({
     createNewProjectFromCanvas,
     deleteCurrentProject,
     exportCurrentProjectPackage,
+    projectExportState,
+    projectExportBlocking: projectExportState !== null,
     importProjectPackageFromCanvasDrop,
     onWorkflowImportInputChange,
   };

@@ -8,6 +8,7 @@ import ProjectHome from "../ProjectHome";
 import { AddCanvasAssetsDialog } from "../canvas-panels/AddCanvasAssetsDialog";
 import { CreateWorkflowDialog } from "../canvas-panels/CreateWorkflowDialog";
 import type { CanvasProjectLoadState } from "../canvas-persistence/use-canvas-persistence";
+import type { CanvasProjectExportState } from "../canvas-persistence/use-canvas-project-actions";
 import {
   ControlMapRuntimeInstallDialog,
   type ControlMapRuntimeInstallDialogProps,
@@ -20,6 +21,7 @@ import type { WorkflowCanvasNode } from "../workflow-types";
 import type { WorkflowNavigation } from "../workflow-navigation";
 import { CanvasControls } from "./CanvasToolbarComponents";
 import { CanvasBlockingProgressOverlay } from "./CanvasBlockingProgressOverlay";
+import { CanvasProjectExportOverlay } from "./CanvasProjectExportOverlay";
 import { EmptyState } from "./EmptyState";
 import { ImageNodeContextMenu } from "./ImageNodeContextMenu";
 import { PromptPanelAnchor } from "./PromptPanelAnchor";
@@ -42,6 +44,7 @@ type CanvasOverlaysProps = {
   projectLoadState: CanvasProjectLoadState;
   onRetryProjectLoad: () => void;
   onExitProjectLoad: () => void;
+  projectExportState: CanvasProjectExportState | null;
   imageContextMenu: ImageContextMenuState | null;
   imageContextMenuNode: WorkflowCanvasNode | null;
   onToggleImageNodeHighlight: (nodeId: string) => void;
@@ -88,6 +91,7 @@ function CanvasOverlaysComponent({
   projectLoadState,
   onRetryProjectLoad,
   onExitProjectLoad,
+  projectExportState,
   imageContextMenu,
   imageContextMenuNode,
   onToggleImageNodeHighlight,
@@ -228,6 +232,7 @@ function CanvasOverlaysComponent({
           onExit={onExitProjectLoad}
         />
       ) : null}
+      {projectExportState ? <CanvasProjectExportOverlay state={projectExportState} /> : null}
     </>
   );
 }
@@ -256,6 +261,7 @@ function areCanvasOverlaysPropsEqual(previous: CanvasOverlaysProps, next: Canvas
     previous.projectLoadState === next.projectLoadState &&
     previous.onRetryProjectLoad === next.onRetryProjectLoad &&
     previous.onExitProjectLoad === next.onExitProjectLoad &&
+    previous.projectExportState === next.projectExportState &&
     previous.imageContextMenu === next.imageContextMenu &&
     previous.imageContextMenuNode === next.imageContextMenuNode &&
     previous.onToggleImageNodeHighlight === next.onToggleImageNodeHighlight &&

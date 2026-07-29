@@ -83,6 +83,17 @@ export type WorkflowProjectPackageExportResult = {
   assetCount: number;
 };
 
+export type WorkflowProjectPackageExportProgress =
+  | {
+      phase: "collecting-assets";
+      completedItems: number;
+      totalItems: number;
+    }
+  | {
+      phase: "compressing";
+      percent: number;
+    };
+
 export type WorkflowProjectPackageImportResult = {
   document: WorkflowDocument;
   assetCount: number;
@@ -385,7 +396,8 @@ function createManifest(document: WorkflowDocument, assets: PackageAssetManifest
 }
 
 export async function exportWorkflowProjectPackage(
-  document: WorkflowDocument
+  document: WorkflowDocument,
+  onProgress?: (progress: WorkflowProjectPackageExportProgress) => void
 ): Promise<WorkflowProjectPackageExportResult> {
   const normalizedDocument = normalizeWorkflowDocument(document);
   if (!normalizedDocument) throw new Error("workflow-project-package-invalid-document");
@@ -395,11 +407,17 @@ export async function exportWorkflowProjectPackage(
   const zip = new JSZip();
   const manifestAssets: PackageAssetManifestEntry[] = [];
   const missingAssets: string[] = [];
+  onProgress?.({ phase: "collecting-assets", completedItems: 0, totalItems: drafts.length });
 
   for (const [index, draft] of drafts.entries()) {
     const blob = await readPackageAssetBlob(draft);
     if (!blob) {
       missingAssets.push(draft.fileName);
+      onProgress?.({
+        phase: "collecting-assets",
+        completedItems: index + 1,
+        totalItems: drafts.length,
+      });
       continue;
     }
 
@@ -421,6 +439,11 @@ export async function exportWorkflowProjectPackage(
       mediaRefs: Array.from(draft.mediaRefs),
       urls: Array.from(draft.urls),
     });
+    onProgress?.({
+      phase: "collecting-assets",
+      completedItems: index + 1,
+      totalItems: drafts.length,
+    });
   }
 
   if (missingAssets.length > 0) {
@@ -430,11 +453,23 @@ export async function exportWorkflowProjectPackage(
   zip.file(WORKFLOW_FILE, `${JSON.stringify(portableDocument, null, 2)}\n`);
   zip.file(MANIFEST_FILE, `${JSON.stringify(createManifest(portableDocument, manifestAssets), null, 2)}\n`);
 
-  const blob = await zip.generateAsync({
-    type: "blob",
-    compression: "DEFLATE",
-    compressionOptions: { level: 6 },
-  });
+  let lastCompressionPercent = -1;
+  onProgress?.({ phase: "compressing", percent: 0 });
+  const blob = await zip.generateAsync(
+    {
+      type: "blob",
+      compression: "DEFLATE",
+      compressionOptions: { level: 6 },
+    },
+    (metadata) => {
+      const percent = Number.isFinite(metadata.percent)
+        ? Math.min(100, Math.max(0, Math.round(metadata.percent)))
+        : 0;
+      if (percent === lastCompressionPercent) return;
+      lastCompressionPercent = percent;
+      onProgress?.({ phase: "compressing", percent });
+    }
+  );
 
   return {
     blob,

@@ -594,6 +594,8 @@ function WorkflowCanvasInner({
     createNewProjectFromCanvas,
     deleteCurrentProject,
     exportCurrentProjectPackage,
+    projectExportState,
+    projectExportBlocking,
     importProjectPackageFromCanvasDrop,
     onWorkflowImportInputChange,
   } = useCanvasProjectActions({
@@ -1090,7 +1092,7 @@ function WorkflowCanvasInner({
   });
 
   useCanvasShortcuts({
-    disabled: projectLoadBlocking,
+    disabled: projectLoadBlocking || projectExportBlocking,
     selectedNodeIds,
     selectedEdgeIds,
     nodesRef,
@@ -1497,6 +1499,7 @@ function WorkflowCanvasInner({
       }
     : null;
   const canvasInteractionActive = viewportInteractionActive || nodeDragActive || selectionDragActive;
+  const canvasInteractionLocked = projectLoadBlocking || projectExportBlocking;
 
   return (
     <WorkflowRedrawProvider value={redrawContextValue}>
@@ -1508,6 +1511,7 @@ function WorkflowCanvasInner({
       data-selection-drag-active={selectionDragActive ? "true" : undefined}
       data-canvas-interacting={canvasInteractionActive ? "true" : undefined}
       data-project-loading={projectLoadBlocking ? projectLoadState.phase : undefined}
+      data-project-exporting={projectExportState?.phase}
       className="mf-theme-root mf-workflow-canvas fixed inset-0 z-[100] overflow-hidden bg-black text-white"
       onDragOver={onCanvasDragOver}
       onDrop={onCanvasDrop}
@@ -1520,7 +1524,7 @@ function WorkflowCanvasInner({
       onContextMenuCapture={handleCanvasContextMenu}
     >
       <CanvasStage
-        interactionLocked={projectLoadBlocking}
+        interactionLocked={canvasInteractionLocked}
         nodes={renderedCanvasNodes}
         edges={renderedCanvasEdges}
         nodeTypes={workflowCanvasNodeTypes}
@@ -1575,6 +1579,7 @@ function WorkflowCanvasInner({
         projectLoadState={projectLoadState}
         onRetryProjectLoad={retryProjectLoad}
         onExitProjectLoad={exitProjectLoad}
+        projectExportState={projectExportState}
         imageContextMenu={imageContextMenu}
         imageContextMenuNode={imageContextMenuNode}
         onToggleImageNodeHighlight={toggleImageNodeHighlight}

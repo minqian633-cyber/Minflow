@@ -16,6 +16,12 @@ export type DesktopProjectPackageExportResult = {
   sizeBytes: number;
 };
 
+export type DesktopProjectPackageExportPhase = "selecting-location" | "writing-file";
+
+type DesktopProjectPackageExportOptions = {
+  onPhaseChange?: (phase: DesktopProjectPackageExportPhase) => void;
+};
+
 const EXPORT_TOKEN_HEADER = "x-minflow-project-package-export-token";
 
 export function canUseDesktopProjectPackageExport() {
@@ -36,15 +42,18 @@ function readPayloadSize(value: unknown) {
 
 export async function saveDesktopProjectPackage(
   blob: Blob,
-  fileName: string
+  fileName: string,
+  options: DesktopProjectPackageExportOptions = {}
 ): Promise<DesktopProjectPackageExportResult | null> {
   const { invoke } = await getTauriCore();
+  options.onPhaseChange?.("selecting-location");
   const ticket = await invoke<DesktopProjectPackageExportTicket | null>("prepare_desktop_project_package_export", {
     fileName,
   });
   const token = readPayloadString(ticket?.token);
   if (!token) return null;
 
+  options.onPhaseChange?.("writing-file");
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const payload = await invoke<DesktopProjectPackageExportPayload>("write_desktop_project_package", bytes, {
     headers: {
