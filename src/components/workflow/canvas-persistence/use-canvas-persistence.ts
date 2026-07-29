@@ -56,6 +56,15 @@ type CanvasPersistenceAutoSaveState = {
   workflowName: string;
 };
 
+export type CanvasProjectLoadPhase = "loading" | "hydrating" | "applying" | "ready" | "error";
+
+export type CanvasProjectLoadState = {
+  projectId: string | null;
+  phase: CanvasProjectLoadPhase;
+  completedItems?: number;
+  totalItems?: number;
+};
+
 type UseCanvasPersistenceOptions = {
   projectId?: string;
   workflowIdRef: MutableRefObject<string>;
@@ -77,10 +86,17 @@ type QueuedProjectDocumentSave = {
   manual: boolean;
   documentSignature: string;
   serverDocument?: WorkflowDocument;
+  loadGeneration: number;
 };
 
 const WORKFLOW_AUTO_SAVE_DEBOUNCE_MS = 900;
 const WORKFLOW_AUTO_SAVE_IDLE_TIMEOUT_MS = 2400;
+
+function createProjectLoadState(projectId?: string): CanvasProjectLoadState {
+  return projectId
+    ? { projectId, phase: "loading" }
+    : { projectId: null, phase: "ready" };
+}
 
 function createWorkflowDocumentPersistenceSnapshot(document: WorkflowDocument) {
   const serverDocument = buildServerWorkflowDocument(document);
@@ -137,13 +153,25 @@ export function useCanvasPersistence({
     workflowName: autoSaveWorkflowName,
   } = autoSaveState;
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [projectLoadState, setProjectLoadState] = useState<CanvasProjectLoadState>(() =>
+    createProjectLoadState(projectId)
+  );
+  const [projectLoadAttempt, setProjectLoadAttempt] = useState(0);
   const restoredRef = useRef(false);
+  const activeProjectIdRef = useRef(projectId);
+  const activeLoadGenerationRef = useRef(0);
   const lastPersistedWorkflowDocumentSignatureRef = useRef<string | null>(null);
   const workflowStorageQuotaNoticeShownRef = useRef(false);
   const projectFileSaveNoticeShownRef = useRef(false);
   const queuedProjectSaveRef = useRef<QueuedProjectDocumentSave | null>(null);
   const projectSaveInFlightRef = useRef(false);
   const flushQueuedProjectSaveRef = useRef<() => void>(() => undefined);
+
+  const currentProjectLoadState =
+    projectId && projectLoadState.projectId !== projectId
+      ? createProjectLoadState(projectId)
+      : projectLoadState;
+  const projectLoadBlocking = Boolean(projectId && currentProjectLoadState.phase !== "ready");
 
   const flushQueuedProjectSave = useCallback(() => {
     if (projectSaveInFlightRef.current) return;
@@ -162,7 +190,12 @@ export function useCanvasPersistence({
     })
       .then(
         () => {
-          lastPersistedWorkflowDocumentSignatureRef.current = request.documentSignature;
+          if (
+            activeProjectIdRef.current === request.targetProjectId &&
+            activeLoadGenerationRef.current === request.loadGeneration
+          ) {
+            lastPersistedWorkflowDocumentSignatureRef.current = request.documentSignature;
+          }
           projectFileSaveNoticeShownRef.current = false;
         },
         (error) => {
@@ -197,6 +230,7 @@ export function useCanvasPersistence({
         manual,
         documentSignature,
         serverDocument,
+        loadGeneration: activeLoadGenerationRef.current,
       };
       flushQueuedProjectSave();
     },
@@ -205,6 +239,11 @@ export function useCanvasPersistence({
 
   const saveWorkflow = useCallback(
     (manual = false) => {
+      if (projectLoadBlocking || (!projectId && !restoredRef.current)) {
+        if (manual) showNotice("项目仍在加载，完成后才能保存或导出。");
+        return undefined;
+      }
+
       const document = createDocument();
       const persistenceSnapshot = createWorkflowDocumentPersistenceSnapshot(document);
       const documentSignature = persistenceSnapshot.signature;
@@ -245,16 +284,35 @@ export function useCanvasPersistence({
       if (manual) showNotice("工作流已保存到本地浏览器。");
       return document;
     },
-    [createDocument, persistProjectDocumentToServer, projectId, showNotice]
+    [createDocument, persistProjectDocumentToServer, projectId, projectLoadBlocking, showNotice]
   );
+
+  const retryProjectLoad = useCallback(() => {
+    if (!projectId) return;
+    setProjectLoadState(createProjectLoadState(projectId));
+    setProjectLoadAttempt((attempt) => attempt + 1);
+  }, [projectId]);
+
+  useEffect(() => {
+    activeProjectIdRef.current = projectId;
+  }, [projectId]);
 
   useEffect(() => {
     let cancelled = false;
+    const loadGeneration = activeLoadGenerationRef.current + 1;
+    activeLoadGenerationRef.current = loadGeneration;
     restoredRef.current = false;
     lastPersistedWorkflowDocumentSignatureRef.current = null;
     queuedProjectSaveRef.current = null;
     const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      setProjectLoadState(createProjectLoadState(projectId));
       void (async () => {
+        const isActiveLoad = () =>
+          !cancelled &&
+          activeLoadGenerationRef.current === loadGeneration &&
+          activeProjectIdRef.current === projectId;
+
         try {
           let document: ReturnType<typeof readLegacyWorkflowDocument> = null;
           let documentLoadedFromServer = false;
@@ -277,13 +335,36 @@ export function useCanvasPersistence({
           } else {
             document = readLegacyWorkflowDocument();
           }
-          if (document && !cancelled) {
+          if (document && isActiveLoad()) {
             const persistedDocumentSignature = getWorkflowDocumentPersistenceSignature(document);
             if (documentLoadedFromServer || !projectId) {
               lastPersistedWorkflowDocumentSignatureRef.current = persistedDocumentSignature;
             }
-            const hydratedNodes = await hydrateWorkflowNodeAssets(document.nodes, trackAssetObjectUrl);
-            if (cancelled) return;
+            if (projectId) {
+              setProjectLoadState({
+                projectId,
+                phase: "hydrating",
+                totalItems: document.nodes.length,
+              });
+            }
+            let lastHydrationProgressAt = 0;
+            const hydratedNodes = await hydrateWorkflowNodeAssets(
+              document.nodes,
+              trackAssetObjectUrl,
+              (progress) => {
+                if (!projectId || !isActiveLoad()) return;
+                const now = performance.now();
+                if (progress.completedItems < progress.totalItems && now - lastHydrationProgressAt < 80) return;
+                lastHydrationProgressAt = now;
+                setProjectLoadState({
+                  projectId,
+                  phase: "hydrating",
+                  completedItems: progress.completedItems,
+                  totalItems: progress.totalItems,
+                });
+              }
+            );
+            if (!isActiveLoad()) return;
             const restoredNodes = hydratedNodes.map((node) =>
               clearInterruptedImageGeneration(node, "上次图片生成在页面关闭或刷新时中断，请重新生成。")
             );
@@ -309,6 +390,9 @@ export function useCanvasPersistence({
               );
             }
 
+            if (projectId) {
+              setProjectLoadState({ projectId, phase: "applying" });
+            }
             workflowIdRef.current = projectId ?? document.id;
             setWorkflowName(document.name);
             applyCanvasSnapshot(
@@ -321,24 +405,31 @@ export function useCanvasPersistence({
             setCanvasHistory(document.history ?? createCanvasHistoryState());
             setLastSavedAt(new Date(document.updatedAt).toLocaleTimeString("zh-CN", { hour12: false }));
             requestAnimationFrame(() => {
-              void setViewport(document.viewport, { duration: 0 });
+              void Promise.resolve(setViewport(document.viewport, { duration: 0 })).finally(() => {
+                if (!isActiveLoad()) return;
+                restoredRef.current = true;
+                setProjectLoadState({ projectId: projectId ?? null, phase: "ready" });
+              });
             });
-          } else if (projectId && !cancelled) {
+          } else if (projectId && isActiveLoad()) {
             const project = readCanvasProjectMeta(projectId);
             workflowIdRef.current = projectId;
             setWorkflowName(project?.name ?? "未命名项目");
-            applyCanvasSnapshot(
-              createCanvasSnapshotRef.current([], [], {
-                selectedNodeId: null,
-                selectedNodeIds: [],
-                selectedEdgeIds: [],
-              }, [], [])
-            );
-            setCanvasHistory(createCanvasHistoryState());
-          }
-        } finally {
-          if (!cancelled) {
+            setProjectLoadState({ projectId, phase: "error" });
+            showNotice("未能安全加载项目，已阻止空画布覆盖原项目。");
+          } else if (!projectId && isActiveLoad()) {
             restoredRef.current = true;
+            setProjectLoadState({ projectId: null, phase: "ready" });
+          }
+        } catch (error) {
+          console.warn("[workflow-canvas] failed to restore workflow document", error);
+          if (!isActiveLoad()) return;
+          if (projectId) {
+            setProjectLoadState({ projectId, phase: "error" });
+            showNotice("未能安全加载项目，已阻止空画布覆盖原项目。");
+          } else {
+            restoredRef.current = true;
+            setProjectLoadState({ projectId: null, phase: "ready" });
           }
         }
       })();
@@ -354,6 +445,7 @@ export function useCanvasPersistence({
     createCanvasSnapshotRef,
     persistProjectDocumentToServer,
     projectId,
+    projectLoadAttempt,
     setCanvasHistory,
     setViewport,
     setWorkflowName,
@@ -363,7 +455,7 @@ export function useCanvasPersistence({
   ]);
 
   useEffect(() => {
-    if (!restoredRef.current) return;
+    if (projectLoadBlocking || !restoredRef.current) return;
     let cancelIdleSave: (() => void) | null = null;
     const timer = window.setTimeout(() => {
       cancelIdleSave = requestWorkflowIdleCallback(() => saveWorkflow(false));
@@ -379,6 +471,7 @@ export function useCanvasPersistence({
     autoSaveEdges,
     autoSaveNodes,
     autoSaveWorkflowName,
+    projectLoadBlocking,
     saveWorkflow,
   ]);
 
@@ -387,5 +480,8 @@ export function useCanvasPersistence({
     setLastSavedAt,
     saveWorkflow,
     persistProjectDocumentToServer,
+    projectLoadState: currentProjectLoadState,
+    projectLoadBlocking,
+    retryProjectLoad,
   };
 }

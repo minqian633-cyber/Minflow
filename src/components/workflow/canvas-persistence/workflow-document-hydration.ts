@@ -17,6 +17,11 @@ type HydratedWorkflowAsset = {
   height?: number;
 };
 
+export type WorkflowDocumentHydrationProgress = {
+  completedItems: number;
+  totalItems: number;
+};
+
 function readString(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
@@ -103,11 +108,18 @@ export function isWorkflowStorageQuotaError(error: unknown) {
 
 export async function hydrateWorkflowNodeAssets(
   nodes: WorkflowCanvasNode[],
-  trackObjectUrl: (url: string) => string
+  trackObjectUrl: (url: string) => string,
+  onProgress?: (progress: WorkflowDocumentHydrationProgress) => void
 ): Promise<WorkflowCanvasNode[]> {
   const assetCache = new globalThis.Map<string, Promise<HydratedWorkflowAsset | null>>();
   const artifactsById = collectWorkflowArtifactsById(nodes);
   const mediaRefUrls = await resolveWorkflowMediaRefUrls(artifactsById, trackObjectUrl);
+  let completedItems = 0;
+
+  const reportCompletedNode = () => {
+    completedItems += 1;
+    onProgress?.({ completedItems, totalItems: nodes.length });
+  };
 
   const loadAsset = (assetId?: string) => {
     if (!assetId) return Promise.resolve(null);
@@ -151,78 +163,82 @@ export async function hydrateWorkflowNodeAssets(
 
   return Promise.all(
     nodes.map(async (node) => {
-      let changed = false;
-      let params = node.data.params;
+      try {
+        let changed = false;
+        let params = node.data.params;
 
-      if (node.data.kind === "image") {
-        const imageParams = node.data.params as WorkflowImageParams;
-        const hydratableArtifact = findHydratableImageArtifact(node, imageParams);
-        const imageArtifactId = imageParams.sourceImageArtifactId || hydratableArtifact?.id;
-        const desktopAsset = loadDesktopAsset(imageArtifactId);
-        const asset = desktopAsset ?? (imageArtifactId ? await loadAsset(imageArtifactId) : null);
-        const shouldHydrateImageUrl = Boolean(desktopAsset) || shouldHydrateStoredImageUrl(imageParams.sourceImageUrl);
+        if (node.data.kind === "image") {
+          const imageParams = node.data.params as WorkflowImageParams;
+          const hydratableArtifact = findHydratableImageArtifact(node, imageParams);
+          const imageArtifactId = imageParams.sourceImageArtifactId || hydratableArtifact?.id;
+          const desktopAsset = loadDesktopAsset(imageArtifactId);
+          const asset = desktopAsset ?? (imageArtifactId ? await loadAsset(imageArtifactId) : null);
+          const shouldHydrateImageUrl = Boolean(desktopAsset) || shouldHydrateStoredImageUrl(imageParams.sourceImageUrl);
 
-        if (asset && imageArtifactId && (!imageParams.sourceImageArtifactId || shouldHydrateImageUrl)) {
-          changed = true;
-          params = {
-            ...imageParams,
-            sourceImageArtifactId: imageArtifactId,
-            sourceImageUrl: asset.url,
-            sourceImageName: imageParams.sourceImageName || asset.fileName,
-            sourceImageWidth: imageParams.sourceImageWidth || asset.width,
-            sourceImageHeight: imageParams.sourceImageHeight || asset.height,
-          };
+          if (asset && imageArtifactId && (!imageParams.sourceImageArtifactId || shouldHydrateImageUrl)) {
+            changed = true;
+            params = {
+              ...imageParams,
+              sourceImageArtifactId: imageArtifactId,
+              sourceImageUrl: asset.url,
+              sourceImageName: imageParams.sourceImageName || asset.fileName,
+              sourceImageWidth: imageParams.sourceImageWidth || asset.width,
+              sourceImageHeight: imageParams.sourceImageHeight || asset.height,
+            };
+          }
         }
+
+        const references = await Promise.all(
+          (node.data.references ?? []).map(async (reference) => {
+            const desktopAsset = loadDesktopAsset(reference.imageArtifactId);
+            const shouldHydrateReferenceUrl = Boolean(desktopAsset) || shouldHydrateStoredImageUrl(reference.imageUrl);
+            if (!reference.imageArtifactId || !shouldHydrateReferenceUrl) return reference;
+
+            const asset = desktopAsset ?? (await loadAsset(reference.imageArtifactId));
+            if (!asset) return reference;
+
+            changed = true;
+            return {
+              ...reference,
+              imageUrl: asset.url,
+              imageName: reference.imageName || asset.fileName,
+            };
+          })
+        );
+
+        const artifacts = await Promise.all(
+          (node.data.artifacts ?? []).map(async (artifact) => {
+            const desktopAsset = loadDesktopAsset(artifact.id);
+            const shouldHydrateArtifactUrl = Boolean(desktopAsset) || shouldHydrateStoredImageUrl(artifact.url);
+            if (artifact.kind !== "image" || !shouldHydrateArtifactUrl) return artifact;
+
+            const asset = desktopAsset ?? (await loadAsset(artifact.id));
+            if (!asset) return artifact;
+
+            changed = true;
+            return {
+              ...artifact,
+              url: asset.url,
+              width: artifact.width ?? asset.width,
+              height: artifact.height ?? asset.height,
+            };
+          })
+        );
+
+        if (!changed) return node;
+
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            params,
+            references,
+            artifacts,
+          },
+        };
+      } finally {
+        reportCompletedNode();
       }
-
-      const references = await Promise.all(
-        (node.data.references ?? []).map(async (reference) => {
-          const desktopAsset = loadDesktopAsset(reference.imageArtifactId);
-          const shouldHydrateReferenceUrl = Boolean(desktopAsset) || shouldHydrateStoredImageUrl(reference.imageUrl);
-          if (!reference.imageArtifactId || !shouldHydrateReferenceUrl) return reference;
-
-          const asset = desktopAsset ?? (await loadAsset(reference.imageArtifactId));
-          if (!asset) return reference;
-
-          changed = true;
-          return {
-            ...reference,
-            imageUrl: asset.url,
-            imageName: reference.imageName || asset.fileName,
-          };
-        })
-      );
-
-      const artifacts = await Promise.all(
-        (node.data.artifacts ?? []).map(async (artifact) => {
-          const desktopAsset = loadDesktopAsset(artifact.id);
-          const shouldHydrateArtifactUrl = Boolean(desktopAsset) || shouldHydrateStoredImageUrl(artifact.url);
-          if (artifact.kind !== "image" || !shouldHydrateArtifactUrl) return artifact;
-
-          const asset = desktopAsset ?? (await loadAsset(artifact.id));
-          if (!asset) return artifact;
-
-          changed = true;
-          return {
-            ...artifact,
-            url: asset.url,
-            width: artifact.width ?? asset.width,
-            height: artifact.height ?? asset.height,
-          };
-        })
-      );
-
-      if (!changed) return node;
-
-      return {
-        ...node,
-        data: {
-          ...node.data,
-          params,
-          references,
-          artifacts,
-        },
-      };
     })
   );
 }

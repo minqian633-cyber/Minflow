@@ -7,6 +7,7 @@ import LeftDock from "../LeftDock";
 import ProjectHome from "../ProjectHome";
 import { AddCanvasAssetsDialog } from "../canvas-panels/AddCanvasAssetsDialog";
 import { CreateWorkflowDialog } from "../canvas-panels/CreateWorkflowDialog";
+import type { CanvasProjectLoadState } from "../canvas-persistence/use-canvas-persistence";
 import {
   ControlMapRuntimeInstallDialog,
   type ControlMapRuntimeInstallDialogProps,
@@ -18,6 +19,7 @@ import WorkflowModals, { WorkflowImageLightbox } from "../WorkflowModals";
 import type { WorkflowCanvasNode } from "../workflow-types";
 import type { WorkflowNavigation } from "../workflow-navigation";
 import { CanvasControls } from "./CanvasToolbarComponents";
+import { CanvasBlockingProgressOverlay } from "./CanvasBlockingProgressOverlay";
 import { EmptyState } from "./EmptyState";
 import { ImageNodeContextMenu } from "./ImageNodeContextMenu";
 import { PromptPanelAnchor } from "./PromptPanelAnchor";
@@ -36,6 +38,10 @@ const LazyMultiAngleEditorOverlay = lazy(async () => {
 });
 
 type CanvasOverlaysProps = {
+  projectLoadBlocking: boolean;
+  projectLoadState: CanvasProjectLoadState;
+  onRetryProjectLoad: () => void;
+  onExitProjectLoad: () => void;
   imageContextMenu: ImageContextMenuState | null;
   imageContextMenuNode: WorkflowCanvasNode | null;
   onToggleImageNodeHighlight: (nodeId: string) => void;
@@ -78,6 +84,10 @@ type CanvasOverlaysProps = {
 };
 
 function CanvasOverlaysComponent({
+  projectLoadBlocking,
+  projectLoadState,
+  onRetryProjectLoad,
+  onExitProjectLoad,
   imageContextMenu,
   imageContextMenuNode,
   onToggleImageNodeHighlight,
@@ -166,7 +176,9 @@ function CanvasOverlaysComponent({
       {projectHomeOpen ? <ProjectHome variant="canvas-overlay" onBack={onCloseProjectHome} navigation={projectNavigation} /> : null}
       <LeftDock {...leftDockProps} />
       <CanvasControls {...controlsProps} />
-      {nodesCount === 0 ? <EmptyState onAddNode={(kind) => onAddNodeAtScreenPoint(kind)} /> : null}
+      {nodesCount === 0 && !projectLoadBlocking ? (
+        <EmptyState onAddNode={(kind) => onAddNodeAtScreenPoint(kind)} />
+      ) : null}
       {addMenuPosition ? (
         <AddNodeMenu position={addMenuPosition} onAddNode={(kind) => onAddNodeAtScreenPoint(kind, addMenuPosition)} />
       ) : null}
@@ -209,6 +221,13 @@ function CanvasOverlaysComponent({
       ) : null}
       <WorkflowModals {...workflowModalsProps} />
       <AssistantPanel {...assistantPanelProps} />
+      {projectLoadBlocking ? (
+        <CanvasBlockingProgressOverlay
+          state={projectLoadState}
+          onRetry={onRetryProjectLoad}
+          onExit={onExitProjectLoad}
+        />
+      ) : null}
     </>
   );
 }
@@ -233,6 +252,10 @@ function areAssistantPanelPropsEqual(
 
 function areCanvasOverlaysPropsEqual(previous: CanvasOverlaysProps, next: CanvasOverlaysProps) {
   return (
+    previous.projectLoadBlocking === next.projectLoadBlocking &&
+    previous.projectLoadState === next.projectLoadState &&
+    previous.onRetryProjectLoad === next.onRetryProjectLoad &&
+    previous.onExitProjectLoad === next.onExitProjectLoad &&
     previous.imageContextMenu === next.imageContextMenu &&
     previous.imageContextMenuNode === next.imageContextMenuNode &&
     previous.onToggleImageNodeHighlight === next.onToggleImageNodeHighlight &&

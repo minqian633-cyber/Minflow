@@ -26,6 +26,7 @@ type CreateCanvasSnapshot = (
 ) => CanvasSnapshot;
 
 type UseCanvasShortcutsOptions = {
+  disabled?: boolean;
   selectedNodeIds: string[];
   selectedEdgeIds: string[];
   nodesRef: MutableRefObject<WorkflowCanvasNode[]>;
@@ -42,6 +43,7 @@ type UseCanvasShortcutsOptions = {
 };
 
 export function useCanvasShortcuts({
+  disabled = false,
   selectedNodeIds,
   selectedEdgeIds,
   nodesRef,
@@ -61,6 +63,8 @@ export function useCanvasShortcuts({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (disabled) return;
+
       const historyIntent = getCanvasHistoryKeyboardIntent(event);
       if (historyIntent) {
         event.preventDefault();
@@ -135,6 +139,7 @@ export function useCanvasShortcuts({
     clearDeletedSelectionUi,
     clearImageFocusUi,
     createCanvasSnapshotRef,
+    disabled,
     focusImageNodeOnCanvas,
     getCurrentCanvasSnapshot,
     nodesRef,

@@ -159,6 +159,14 @@ body {
   --mf-agent-codex-icon-text: #93c5fd;
   --mf-agent-selected-bg: rgba(59, 130, 246, 0.14);
   --mf-agent-selected-border: rgba(96, 165, 250, 0.66);
+  --mf-blocking-overlay-bg: rgba(7, 9, 13, 0.74);
+  --mf-blocking-card-bg: rgba(28, 29, 33, 0.97);
+  --mf-blocking-card-border: rgba(255, 255, 255, 0.12);
+  --mf-blocking-muted: #9aa3b1;
+  --mf-blocking-icon-bg: rgba(82, 255, 213, 0.1);
+  --mf-blocking-progress-track: rgba(255, 255, 255, 0.09);
+  --mf-blocking-secondary-bg: rgba(255, 255, 255, 0.055);
+  --mf-blocking-secondary-hover: rgba(255, 255, 255, 0.1);
   background: var(--mf-canvas-bg);
   color: var(--mf-text);
 }
@@ -229,6 +237,14 @@ body {
   --mf-agent-codex-icon-text: #2563eb;
   --mf-agent-selected-bg: rgba(37, 99, 235, 0.08);
   --mf-agent-selected-border: rgba(37, 99, 235, 0.42);
+  --mf-blocking-overlay-bg: rgba(226, 232, 240, 0.72);
+  --mf-blocking-card-bg: rgba(255, 255, 255, 0.97);
+  --mf-blocking-card-border: rgba(15, 23, 42, 0.12);
+  --mf-blocking-muted: #64748b;
+  --mf-blocking-icon-bg: rgba(0, 184, 148, 0.1);
+  --mf-blocking-progress-track: rgba(15, 23, 42, 0.09);
+  --mf-blocking-secondary-bg: rgba(15, 23, 42, 0.045);
+  --mf-blocking-secondary-hover: rgba(15, 23, 42, 0.08);
 }
 
 .mf-workflow-canvas {
@@ -239,6 +255,79 @@ body {
 
 .mf-workflow-canvas:has([data-canvas-studio-sidebar="true"][data-expanded="true"]) {
   --mf-canvas-studio-sidebar-width: 220px;
+}
+
+@keyframes mf-canvas-blocking-progress {
+  from {
+    transform: translateX(-130%);
+  }
+  to {
+    transform: translateX(330%);
+  }
+}
+
+.mf-canvas-blocking-overlay {
+  color: var(--mf-text);
+  background: var(--mf-blocking-overlay-bg);
+  -webkit-backdrop-filter: saturate(0.28) brightness(0.7);
+  backdrop-filter: saturate(0.28) brightness(0.7);
+}
+
+.mf-theme-root[data-theme="light"] .mf-canvas-blocking-overlay {
+  -webkit-backdrop-filter: saturate(0.42) brightness(0.98);
+  backdrop-filter: saturate(0.42) brightness(0.98);
+}
+
+.mf-canvas-blocking-card {
+  border-color: var(--mf-blocking-card-border);
+  background: var(--mf-blocking-card-bg);
+  box-shadow: var(--mf-panel-shadow);
+}
+
+.mf-canvas-blocking-icon {
+  color: var(--mf-accent);
+  background: var(--mf-blocking-icon-bg);
+}
+
+.mf-canvas-blocking-progress {
+  background: var(--mf-blocking-progress-track);
+}
+
+.mf-canvas-blocking-progress-value,
+.mf-canvas-blocking-progress-indeterminate {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--mf-accent) 68%, transparent), var(--mf-accent));
+  box-shadow: 0 0 16px color-mix(in srgb, var(--mf-accent) 32%, transparent);
+}
+
+.mf-canvas-blocking-progress-indeterminate {
+  width: 32%;
+  animation: mf-canvas-blocking-progress 1.15s ease-in-out infinite;
+}
+
+.mf-canvas-blocking-primary-button {
+  color: #062019;
+  background: var(--mf-accent);
+}
+
+.mf-canvas-blocking-primary-button:hover {
+  filter: brightness(1.04);
+}
+
+.mf-canvas-blocking-secondary-button {
+  color: var(--mf-text-muted);
+  background: var(--mf-blocking-secondary-bg);
+}
+
+.mf-canvas-blocking-secondary-button:hover {
+  color: var(--mf-text);
+  background: var(--mf-blocking-secondary-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mf-canvas-blocking-progress-indeterminate {
+    width: 46%;
+    animation-duration: 2.4s;
+  }
 }
 
 .workflow-canvas .react-flow__selection,

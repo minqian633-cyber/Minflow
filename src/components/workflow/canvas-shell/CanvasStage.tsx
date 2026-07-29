@@ -29,6 +29,7 @@ type CanvasGroupView = {
 };
 
 type CanvasStageProps = {
+  interactionLocked: boolean;
   nodes: WorkflowCanvasNode[];
   edges: WorkflowCanvasEdge[];
   nodeTypes: NodeTypes;
@@ -83,6 +84,7 @@ const workflowProOptions = { hideAttribution: true };
 const workflowMultiSelectionKeyCode = ["Control", "Meta", "Shift"];
 
 function CanvasStageComponent({
+  interactionLocked,
   nodes,
   edges,
   nodeTypes,
@@ -164,7 +166,13 @@ function CanvasStageComponent({
         maxZoom={CANVAS_MAX_ZOOM}
         onlyRenderVisibleElements
         zoomOnDoubleClick={false}
-        panOnScroll
+        nodesDraggable={!interactionLocked}
+        nodesConnectable={!interactionLocked}
+        elementsSelectable={!interactionLocked}
+        panOnDrag={!interactionLocked}
+        panOnScroll={!interactionLocked}
+        zoomOnScroll={!interactionLocked}
+        zoomOnPinch={!interactionLocked}
         selectionKeyCode="Control"
         multiSelectionKeyCode={workflowMultiSelectionKeyCode}
         selectionMode={SelectionMode.Partial}
@@ -218,8 +226,8 @@ function CanvasStageComponent({
       <CanvasSnapGuides guides={snapGuides} zoom={viewportZoom} />
       {minimapVisible && !minimapDragPaused ? (
         <MiniMap<WorkflowCanvasNode>
-          pannable
-          zoomable
+          pannable={!interactionLocked}
+          zoomable={!interactionLocked}
           nodeColor={minimapNodeColor}
           maskColor={theme === "light" ? "rgba(248,250,252,0.5)" : "rgba(0,0,0,0.35)"}
           className="mf-panel mf-canvas-minimap !bottom-[42px] !left-5 !h-[80px] !w-[142px] !overflow-hidden !rounded-md !border !border-white/15 !bg-[#17181b]/88"

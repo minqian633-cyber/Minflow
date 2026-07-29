@@ -118,7 +118,7 @@ import type {
   WorkflowCanvasNode,
   WorkflowModal,
 } from "./workflow-types";
-import type { WorkflowNavigation } from "./workflow-navigation";
+import { pushWorkflowRoute, type WorkflowNavigation } from "./workflow-navigation";
 
 type WorkflowCanvasProps = {
   projectId?: string;
@@ -564,6 +564,9 @@ function WorkflowCanvasInner({
     setLastSavedAt,
     saveWorkflow,
     persistProjectDocumentToServer,
+    projectLoadState,
+    projectLoadBlocking,
+    retryProjectLoad,
   } = useCanvasPersistence({
     projectId,
     workflowIdRef,
@@ -623,6 +626,10 @@ function WorkflowCanvasInner({
     if (assistantOpen) toggleAssistantOpen();
     setProjectHomeOpen(true);
   }, [assistantOpen, saveWorkflow, setProjectHomeOpen, toggleAssistantOpen]);
+
+  const exitProjectLoad = useCallback(() => {
+    pushWorkflowRoute(navigation, "/canvas/projects");
+  }, [navigation]);
 
   useEdgeReferenceConsistencyWarning({ nodes, edges });
 
@@ -1083,6 +1090,7 @@ function WorkflowCanvasInner({
   });
 
   useCanvasShortcuts({
+    disabled: projectLoadBlocking,
     selectedNodeIds,
     selectedEdgeIds,
     nodesRef,
@@ -1499,6 +1507,7 @@ function WorkflowCanvasInner({
       data-multi-node-selected={selectedNodeIds.length > 1 ? "true" : undefined}
       data-selection-drag-active={selectionDragActive ? "true" : undefined}
       data-canvas-interacting={canvasInteractionActive ? "true" : undefined}
+      data-project-loading={projectLoadBlocking ? projectLoadState.phase : undefined}
       className="mf-theme-root mf-workflow-canvas fixed inset-0 z-[100] overflow-hidden bg-black text-white"
       onDragOver={onCanvasDragOver}
       onDrop={onCanvasDrop}
@@ -1511,6 +1520,7 @@ function WorkflowCanvasInner({
       onContextMenuCapture={handleCanvasContextMenu}
     >
       <CanvasStage
+        interactionLocked={projectLoadBlocking}
         nodes={renderedCanvasNodes}
         edges={renderedCanvasEdges}
         nodeTypes={workflowCanvasNodeTypes}
@@ -1561,6 +1571,10 @@ function WorkflowCanvasInner({
       />
 
       <CanvasOverlays
+        projectLoadBlocking={projectLoadBlocking}
+        projectLoadState={projectLoadState}
+        onRetryProjectLoad={retryProjectLoad}
+        onExitProjectLoad={exitProjectLoad}
         imageContextMenu={imageContextMenu}
         imageContextMenuNode={imageContextMenuNode}
         onToggleImageNodeHighlight={toggleImageNodeHighlight}
