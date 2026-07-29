@@ -39,6 +39,9 @@ const [
 ]);
 
 assertIncludes(nodeSource, 'data-testid="workflow-control-map-node"', "the node should expose a UI test target");
+assertIncludes(nodeSource, 'className="group relative select-none"', "the node shell should position unclipped handles");
+assertIncludes(nodeSource, 'data-testid="control-map-input-handle"', "the node should expose its image input handle");
+assertIncludes(nodeSource, 'data-testid="control-map-output-handle"', "the node should expose its result output handle");
 for (const processor of ["canny", "lineart", "depth", "pose"]) {
   assertIncludes(
     nodeSource,

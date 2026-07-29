@@ -39,7 +39,7 @@ const processorOptions: Array<{
 ];
 
 const handleClassName =
-  "!z-20 !flex !h-6 !w-6 !items-center !justify-center !rounded-full !border !border-white/16 !bg-[#25282c] !text-zinc-300 shadow-[0_0_0_1px_rgba(255,255,255,0.04)] transition hover:!border-[#52ffd5] hover:!text-[#52ffd5]";
+  "mf-node-handle !z-20 !flex !h-6 !w-6 !items-center !justify-center !rounded-full !border !border-white/16 !bg-[#25282c] !text-zinc-300 shadow-[0_0_0_1px_rgba(255,255,255,0.04)] transition hover:!border-[#52ffd5] hover:!text-[#52ffd5]";
 
 function ControlMapNode({ id, data, selected }: NodeProps<ControlMapCanvasNode>) {
   const reference = data.references[0];
@@ -50,7 +50,7 @@ function ControlMapNode({ id, data, selected }: NodeProps<ControlMapCanvasNode>)
   return (
     <div
       aria-label="ControlNet 控制图节点"
-      className="group select-none"
+      className="group relative select-none"
       data-testid="workflow-control-map-node"
       style={CONTROL_MAP_NODE_SIZE}
     >
@@ -135,24 +135,27 @@ function ControlMapNode({ id, data, selected }: NodeProps<ControlMapCanvasNode>)
           </div>
         </div>
 
-        <Handle
-          type="target"
-          position={Position.Left}
-          id="left"
-          className={`!-left-3 !top-1/2 !-translate-y-1/2 ${selected ? "!opacity-100" : "!opacity-0 group-hover:!opacity-100"} ${handleClassName}`}
-        >
-          <Plus className="pointer-events-none h-3.5 w-3.5" />
-        </Handle>
-        <Handle
-          type="source"
-          position={Position.Right}
-          id="right"
-          isConnectable={false}
-          className={`!-right-3 !top-1/2 !-translate-y-1/2 ${selected ? "!opacity-100" : "!opacity-0 group-hover:!opacity-100"} ${handleClassName}`}
-        >
-          <ImageIcon className="pointer-events-none h-3.5 w-3.5" />
-        </Handle>
       </div>
+
+      <Handle
+        type="target"
+        position={Position.Left}
+        id="left"
+        data-testid="control-map-input-handle"
+        className={`!-left-3 !top-1/2 !-translate-y-1/2 ${selected ? "!opacity-100" : "!opacity-0 group-hover:!opacity-100"} ${handleClassName}`}
+      >
+        <Plus className="pointer-events-none h-3.5 w-3.5" />
+      </Handle>
+      <Handle
+        type="source"
+        position={Position.Right}
+        id="right"
+        data-testid="control-map-output-handle"
+        isConnectable={false}
+        className={`!-right-3 !top-1/2 !-translate-y-1/2 ${selected ? "!opacity-100" : "!opacity-0 group-hover:!opacity-100"} ${handleClassName}`}
+      >
+        <ImageIcon className="pointer-events-none h-3.5 w-3.5" />
+      </Handle>
     </div>
   );
 }
