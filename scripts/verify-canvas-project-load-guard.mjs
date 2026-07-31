@@ -95,10 +95,16 @@ for (const prop of [
   assert.ok(canvasStageSource.includes(prop), `React Flow loading lock is missing ${prop}`);
 }
 assert.ok(shortcutsSource.includes("if (disabled) return;"), "canvas keyboard shortcuts must stop while loading");
+assert.match(
+  workflowCanvasSource,
+  /disabled:\s*projectLoadBlocking(?:\s*\|\|[^,\n]+)?/,
+  "WorkflowCanvas must wire the project loading lock to keyboard shortcuts"
+);
 assert.ok(
-  workflowCanvasSource.includes("disabled: projectLoadBlocking") &&
-    workflowCanvasSource.includes("interactionLocked={projectLoadBlocking}"),
-  "WorkflowCanvas must wire the project loading lock to keyboard and React Flow interactions"
+  workflowCanvasSource.includes("interactionLocked={projectLoadBlocking}") ||
+    (workflowCanvasSource.includes("const canvasInteractionLocked = projectLoadBlocking") &&
+      workflowCanvasSource.includes("interactionLocked={canvasInteractionLocked}")),
+  "WorkflowCanvas must wire the project loading lock to React Flow interactions"
 );
 assert.ok(
   overlaysSource.includes("nodesCount === 0 && !projectLoadBlocking"),
