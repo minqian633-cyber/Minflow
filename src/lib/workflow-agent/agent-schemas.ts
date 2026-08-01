@@ -13,6 +13,7 @@ import {
   workflowVisualBriefMetadataSchema,
 } from "./visual-brief-schemas";
 import { visualTaskContextPackSchema } from "./visual-task-context-pack";
+import { agentBrainTurnMemorySchema } from "./agent-brain-turn-memory";
 
 const workflowNodeKindSchema = z.enum(["text", "image"]);
 const workflowRunStatusSchema = z.enum(["idle", "ready", "warning", "running", "success", "error"]);
@@ -260,6 +261,7 @@ const agentMessageSchema = z.object({
   visualBriefTaskRefs: z.array(visualBriefTaskRefSchema).max(4).optional(),
   imageQuestionContext: imageQuestionContextSchema.optional(),
   visualAgentGenerationPlan: visualAgentGenerationPlanSchema.optional(),
+  brainTurn: agentBrainTurnMemorySchema.optional(),
 });
 
 const agentPatchSchema = z.discriminatedUnion("op", [

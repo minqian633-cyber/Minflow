@@ -61,6 +61,23 @@ const semanticNormalChatPlan = {
   needsClarification: false,
 };
 
+const primaryBrainNormalReply = {
+  decision: "reply",
+  assistantReply: "Desktop Agent smoke answer from the Tauri reasoning bridge.",
+  intentSummary: "Answer the ordinary chat message naturally.",
+  contextUsage: {
+    useMessageImages: false,
+    useSelectedImage: false,
+    usePreviousGeneratedImage: false,
+    usePendingPlan: false,
+    orderedReferenceNodeIds: [],
+    lineageMode: "fresh",
+    reason: "No canvas context is needed for this ordinary reply.",
+  },
+  confidence: 0.95,
+  requiresCanvasExecution: false,
+};
+
 const bridgeState = {
   commands: [] as Array<{ command: string; args?: unknown }>,
   reasonInputs: [] as JsonRecord[],
@@ -84,7 +101,9 @@ export async function invoke(command: string, args?: unknown) {
   const input = readInput(args);
   bridgeState.reasonInputs.push(clone(input));
   const messagesText = JSON.stringify(input.messages ?? []);
-  const content = messagesText.includes("semantic agent turn brain")
+  const content = messagesText.includes("single primary Brain for the Minflow canvas Agent")
+    ? JSON.stringify(primaryBrainNormalReply)
+    : messagesText.includes("semantic agent turn brain")
     ? JSON.stringify(semanticNormalChatPlan)
     : "Desktop Agent smoke answer from the Tauri reasoning bridge.";
 
@@ -220,7 +239,7 @@ try {
   assert(result.response?.assistantMessage?.content === "Desktop Agent smoke answer from the Tauri reasoning bridge.", "Desktop Agent should return the mock reasoning answer.");
   assert(Array.isArray(result.response?.patches) && result.response.patches.length === 0, "Ordinary chat smoke should not create canvas patches.");
   assert(Array.isArray(result.response?.toolCalls) && result.response.toolCalls.length === 0, "Ordinary chat smoke should not create tool calls.");
-  assert(result.state?.commands?.length >= 2, "Desktop Agent should call the Tauri reasoning bridge for semantic and chat planning.");
+  assert(result.state?.commands?.length === 1, "Ordinary chat should use one primary Brain call without legacy replanning.");
   assert(
     result.state.commands.every((entry) => entry.command === "run_desktop_ai_reason"),
     "Desktop Agent run smoke should only use the desktop reasoning command."

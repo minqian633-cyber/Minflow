@@ -25,6 +25,12 @@ export type AgentBrainShadowResult = {
   result?: AgentBrainTurnPlannerResult;
 };
 
+export async function runAgentBrainTurnPrimary(
+  plannerInput: AgentBrainTurnPlannerInput
+): Promise<AgentBrainTurnPlannerResult> {
+  return planAgentBrainTurn(plannerInput);
+}
+
 export async function runAgentBrainTurnShadow(input: {
   enabled: boolean;
   plannerInput: AgentBrainTurnPlannerInput;

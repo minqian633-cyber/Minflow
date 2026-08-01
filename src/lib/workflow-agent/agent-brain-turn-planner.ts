@@ -10,6 +10,10 @@ import {
 import type { ReasoningMessageContent } from "./reasoning-runtime";
 import { runWorkflowAgentReasoning } from "./reasoning-runtime";
 import type { VisualTaskContextImage, VisualTaskContextPack } from "./visual-task-context-pack";
+import {
+  collectImageQuestionImages,
+  prepareImageQuestionImagesForReasoning,
+} from "./image-question-planner";
 
 const AGENT_BRAIN_SYSTEM_PROMPT = [
   "You are the single primary Brain for the Minflow canvas Agent.",
@@ -37,7 +41,11 @@ const AGENT_BRAIN_SYSTEM_PROMPT = [
   "JSON shape: { decision, assistantReply, intentSummary, contextUsage, pendingPlan?, action?, clarificationQuestion?, confidence, requiresCanvasExecution }.",
 ].join("\n");
 
-type BrainImageRole = "explicit_message_reference" | "selected_target" | "lineage_candidate";
+type BrainImageRole =
+  | "explicit_message_reference"
+  | "selected_target"
+  | "pending_plan_reference"
+  | "lineage_candidate";
 
 type BrainImageInput = {
   referenceId: string;
@@ -55,6 +63,7 @@ export type AgentBrainTurnPlannerInput = {
   visualTaskContextPack?: VisualTaskContextPack;
   pendingPlan?: AgentBrainPendingPlan;
   model?: string;
+  requestOrigin?: string;
 };
 
 export type AgentBrainTurnPlannerResult = AgentBrainTurnParseResult;
@@ -80,7 +89,7 @@ function getReferenceId(image: VisualTaskContextImage) {
   return image.nodeId?.trim() || image.imageId.trim();
 }
 
-function collectBrainImages(contextPack: VisualTaskContextPack | undefined) {
+function collectBrainImages(input: AgentBrainTurnPlannerInput) {
   const result: BrainImageInput[] = [];
   const seen = new Set<string>();
 
@@ -98,11 +107,69 @@ function collectBrainImages(contextPack: VisualTaskContextPack | undefined) {
     });
   };
 
-  for (const image of contextPack?.messageImages ?? []) append(image, "explicit_message_reference");
-  for (const image of contextPack?.selectedImages ?? []) append(image, "selected_target");
-  for (const image of contextPack?.currentImageCandidates ?? []) append(image, "lineage_candidate");
+  for (const image of input.visualTaskContextPack?.messageImages ?? []) append(image, "explicit_message_reference");
+  for (const image of input.visualTaskContextPack?.selectedImages ?? []) append(image, "selected_target");
+
+  for (const nodeId of input.pendingPlan?.orderedReferenceNodeIds ?? []) {
+    const node = input.canvasContext?.nodes.find((candidate) => candidate.id === nodeId && candidate.kind === "image");
+    if (!node) continue;
+    append(
+      {
+        imageId: `node:${node.id}`,
+        nodeId: node.id,
+        label: node.title,
+        title: node.title,
+        imageUrl: node.imageSummary?.usableImage?.imageUrl,
+        source: "visual_brief_task",
+        isGenerated: false,
+      },
+      "pending_plan_reference"
+    );
+  }
+
+  for (const image of input.visualTaskContextPack?.currentImageCandidates ?? []) append(image, "lineage_candidate");
 
   return result;
+}
+
+async function prepareBrainImagesForReasoning(images: BrainImageInput[], requestOrigin: string | undefined) {
+  const prepared: BrainImageInput[] = [];
+
+  for (const [index, image] of images.entries()) {
+    const imageUrl = image.imageUrl?.trim();
+    if (!imageUrl || imageUrl.toLowerCase().startsWith("blob:")) {
+      prepared.push({ ...image, imageUrl: undefined });
+      continue;
+    }
+    if (imageUrl.toLowerCase().startsWith("data:image/")) {
+      prepared.push(image);
+      continue;
+    }
+
+    try {
+      const collected = collectImageQuestionImages({
+        referenceImages: [
+          {
+            nodeId: image.nodeId ?? image.referenceId,
+            order: index + 1,
+            label: image.label ?? `Image ${index + 1}`,
+            imageUrl,
+          },
+        ],
+        requestOrigin,
+        userMessage: "Inspect this image for the current Agent turn.",
+      });
+      const transport = await prepareImageQuestionImagesForReasoning({
+        images: collected,
+        requestOrigin,
+      });
+      prepared.push({ ...image, imageUrl: transport.images[0]?.providerImageUrl });
+    } catch {
+      prepared.push({ ...image, imageUrl: undefined });
+    }
+  }
+
+  return prepared;
 }
 
 function summarizeCanvasContext(context: AgentCanvasContext | undefined) {
@@ -253,7 +320,7 @@ function buildUserContent(input: AgentBrainTurnPlannerInput, images: BrainImageI
 }
 
 export async function planAgentBrainTurn(input: AgentBrainTurnPlannerInput): Promise<AgentBrainTurnPlannerResult> {
-  const images = collectBrainImages(input.visualTaskContextPack);
+  const images = await prepareBrainImagesForReasoning(collectBrainImages(input), input.requestOrigin);
   const allowedReferenceIds = new Set(images.map((image) => image.referenceId));
 
   try {

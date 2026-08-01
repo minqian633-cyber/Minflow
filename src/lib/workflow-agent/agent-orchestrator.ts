@@ -23,7 +23,13 @@ import {
 } from "./visual-task-gateway";
 import { planSemanticTurn, type AgentSemanticTurnPlannerResult } from "./agent-semantic-turn-planner";
 import type { AgentSemanticExecutionIntent, AgentSemanticTurnPlan } from "./agent-semantic-turn-schemas";
-import { runAgentBrainTurnShadow } from "./agent-brain-shadow";
+import { runAgentBrainTurnPrimary } from "./agent-brain-shadow";
+import type { AgentBrainTurnPlannerResult } from "./agent-brain-turn-planner";
+import {
+  createAgentBrainProposalMemory,
+  resolveLatestAgentBrainPendingPlan,
+  sanitizeAgentBrainTurnMemory,
+} from "./agent-brain-turn-memory";
 import { planTextToImage } from "./visual-text-to-image-planner";
 import { validateTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
 import {
@@ -74,7 +80,6 @@ type RunWorkflowAgentOrchestratorInput = Pick<
   "message" | "canvasContext" | "conversation" | "options"
 > & {
   requestOrigin?: string;
-  brainShadowMode?: boolean;
 };
 
 const TEMPLATE_PLAN_SOURCE = "template" as const;
@@ -329,6 +334,120 @@ function withAssistantMessageContent(response: WorkflowAgentRunResponse, content
       content,
     },
   };
+}
+
+function canApplyAgentBrainPrimaryResponse(
+  input: RunWorkflowAgentOrchestratorInput,
+  result: AgentBrainTurnPlannerResult
+) {
+  if (result.failureReason || result.plan.decision === "execute") return false;
+  if (result.plan.decision === "reply" && input.options?.webSearchEnabled === true) return false;
+  return true;
+}
+
+function buildAgentBrainMessagePlan(result: AgentBrainTurnPlannerResult): WorkflowAgentPlan {
+  const decision = result.plan.decision;
+  const decisionDetail =
+    decision === "propose"
+      ? "大脑已完成图片分析并保存待执行方案，本轮不修改画布。"
+      : decision === "clarify"
+        ? "大脑判断缺少必要目标或上下文，本轮只提出澄清问题。"
+        : "大脑判断本轮只需自然回答，不执行画布操作。";
+
+  return {
+    source: LLM_PLAN_SOURCE,
+    intent: "explain_workflow",
+    summary: clampText(result.plan.intentSummary, 400),
+    steps: [
+      makePlanStep("analysis", "理解用户意图", decisionDetail),
+      makePlanStep("message", "返回自然回答", "只返回 assistant 文本。"),
+    ],
+    actions: [],
+    patches: [],
+    toolCalls: [],
+    requiresConfirmation: false,
+  };
+}
+
+function buildAgentBrainImageQuestionContext(
+  result: AgentBrainTurnPlannerResult,
+  visualTaskContextPack: VisualTaskContextPack | undefined
+): ImageQuestionContext | undefined {
+  if (result.plan.decision !== "reply") return undefined;
+  const orderedReferenceNodeIds = result.plan.contextUsage.orderedReferenceNodeIds;
+  const targetNodeId = result.plan.contextUsage.targetNodeId;
+  if (orderedReferenceNodeIds.length === 0 && !targetNodeId) return undefined;
+
+  const images = [
+    ...(visualTaskContextPack?.messageImages ?? []),
+    ...(visualTaskContextPack?.selectedImages ?? []),
+    ...(visualTaskContextPack?.currentImageCandidates ?? []),
+  ];
+  const primaryReferenceId = targetNodeId ?? orderedReferenceNodeIds[0];
+  const primaryImage = images.find(
+    (image) => image.nodeId === primaryReferenceId || image.imageId === primaryReferenceId
+  );
+  if (!primaryImage) return undefined;
+
+  const imageSource: ImageQuestionContextSource =
+    primaryImage.source === "message_chip"
+      ? "message_image"
+      : primaryImage.source === "selected_node"
+        ? "selected_image"
+        : "current_image";
+
+  return {
+    type: "image_question",
+    status: "success",
+    sourceNodeId: primaryImage.nodeId,
+    sourceImageId: primaryImage.imageId,
+    imageSource,
+    hasReadableImage: Boolean(primaryImage.imageUrl),
+    answerSummary: clampText(result.plan.assistantReply, 1000),
+    createdAt: nowIso(),
+  };
+}
+
+function buildAgentBrainPrimaryResponse(
+  message: string,
+  result: AgentBrainTurnPlannerResult,
+  visualTaskContextPack?: VisualTaskContextPack
+): WorkflowAgentRunResponse {
+  const assistantContent =
+    result.plan.decision === "clarify" &&
+    result.plan.clarificationQuestion &&
+    !result.plan.assistantReply.includes(result.plan.clarificationQuestion)
+      ? `${result.plan.assistantReply}\n\n${result.plan.clarificationQuestion}`
+      : result.plan.assistantReply;
+  const response = withAssistantMessageContent(
+    buildResponse(message, buildAgentBrainMessagePlan(result)),
+    assistantContent
+  );
+  const brainTurn = sanitizeAgentBrainTurnMemory(
+    createAgentBrainProposalMemory({
+      plan: result.plan,
+      planId: `brain_plan_${response.run.id}`,
+      createdAt: response.assistantMessage.createdAt,
+    })
+  );
+  const imageQuestionContext = buildAgentBrainImageQuestionContext(
+    {
+      ...result,
+      plan: { ...result.plan, assistantReply: assistantContent },
+    },
+    visualTaskContextPack
+  );
+
+  return brainTurn || imageQuestionContext
+    ? {
+        ...response,
+        assistantMessage: {
+          ...response.assistantMessage,
+          ...(brainTurn ? { brainTurn } : {}),
+          ...(imageQuestionContext ? { imageQuestionContext } : {}),
+        },
+      }
+    : response;
 }
 
 function withWebSearchDiagnostics(
@@ -4859,21 +4978,28 @@ export async function runWorkflowAgentOrchestrator(
   const visualBriefCorrection = input.options?.visualBriefCorrection;
   const visualTaskContextPack = normalizeCurrentImageDeltaContextPack(input.options?.visualTaskContextPack);
   const recentImageQuestionContext = getRecentSuccessfulImageQuestionContext(input.conversation);
-  const brainShadow = await runAgentBrainTurnShadow({
-    enabled: input.brainShadowMode === true,
-    plannerInput: {
-      userMessage: input.message,
-      conversation: input.conversation,
-      canvasContext: input.canvasContext,
-      visualTaskContextPack,
-      model: input.options?.plannerModel,
-    },
+  const pendingBrainPlan = resolveLatestAgentBrainPendingPlan(input.conversation);
+  const brainTurnResult = await runAgentBrainTurnPrimary({
+    userMessage: input.message,
+    conversation: input.conversation,
+    canvasContext: input.canvasContext,
+    visualTaskContextPack,
+    pendingPlan: pendingBrainPlan?.pendingPlan,
+    model: input.options?.plannerModel,
+    requestOrigin: input.requestOrigin,
   });
-  if (brainShadow.diagnostic.attempted) {
-    logPlannerEvent("agent_brain_shadow_diagnostic", {
-      ...brainShadow.diagnostic,
-      requestOrigin: input.requestOrigin,
-    });
+  logPlannerEvent("agent_brain_primary_diagnostic", {
+    decision: brainTurnResult.plan.decision,
+    confidence: brainTurnResult.plan.confidence,
+    succeeded: !brainTurnResult.failureReason,
+    applied: canApplyAgentBrainPrimaryResponse(input, brainTurnResult),
+    hasPendingPlan: Boolean(pendingBrainPlan),
+    failureReason: brainTurnResult.failureReason,
+    schemaIssueCodes: brainTurnResult.schemaIssueCodes,
+    requestOrigin: input.requestOrigin,
+  });
+  if (canApplyAgentBrainPrimaryResponse(input, brainTurnResult)) {
+    return buildAgentBrainPrimaryResponse(input.message, brainTurnResult, visualTaskContextPack);
   }
   const semanticTurnResult = await planSemanticTurn({
     userMessage: input.message,

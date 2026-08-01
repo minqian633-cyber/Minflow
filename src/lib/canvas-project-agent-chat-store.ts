@@ -16,6 +16,7 @@ import {
   deriveAgentChatSessionTitle,
   type AgentChatSession,
 } from "./workflow-agent/agent-chat-sessions";
+import { sanitizeAgentBrainTurnMemory } from "./workflow-agent/agent-brain-turn-memory";
 
 export type CanvasProjectAgentChatFile = {
   version: 2;
@@ -216,6 +217,7 @@ function sanitizeMessage(value: unknown, index: number): AgentMessage | null {
         .filter((taskRef): taskRef is VisualBriefTaskRef => Boolean(taskRef))
         .slice(-MAX_VISUAL_BRIEF_TASK_REFS_PER_MESSAGE)
     : [];
+  const brainTurn = sanitizeAgentBrainTurnMemory(candidate.brainTurn);
 
   return {
     id,
@@ -225,6 +227,7 @@ function sanitizeMessage(value: unknown, index: number): AgentMessage | null {
     ...(runId ? { runId } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(visualBriefTaskRefs.length > 0 ? { visualBriefTaskRefs } : {}),
+    ...(brainTurn ? { brainTurn } : {}),
   };
 }
 

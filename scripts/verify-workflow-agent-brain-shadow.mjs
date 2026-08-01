@@ -97,6 +97,14 @@ const planner = loadTsRuntime("src/lib/workflow-agent/agent-brain-turn-planner.t
       return { content: reasoningContent };
     },
   },
+  "./image-question-planner": {
+    collectImageQuestionImages: ({ referenceImages }) =>
+      referenceImages.map((image) => ({ ...image, imageId: `node:${image.nodeId}`, source: "message_chip", imageUrlKind: "http" })),
+    prepareImageQuestionImagesForReasoning: async ({ images }) => ({
+      images: images.map((image) => ({ ...image, providerImageUrl: image.imageUrl, transportOutputKind: "remote_url" })),
+      diagnostics: {},
+    }),
+  },
 });
 
 const visualTaskContextPack = {
@@ -200,6 +208,9 @@ const enabledShadow = await shadow.runAgentBrainTurnShadow({
 assert.equal(shadowPlannerCalls, 1, "enabled shadow mode calls the Brain exactly once");
 assert.equal(enabledShadow.diagnostic.applied, false, "enabled shadow mode still cannot affect execution");
 assert.equal(enabledShadow.diagnostic.decision, "execute", "shadow diagnostic records the Brain decision");
+const primaryResult = await shadow.runAgentBrainTurnPrimary({ userMessage: "生成两张。" });
+assert.equal(shadowPlannerCalls, 2, "primary Brain calls the planner exactly once per turn");
+assert.equal(primaryResult.plan.decision, "execute", "primary Brain returns the validated decision");
 
 const orchestrator = read("src/lib/workflow-agent/agent-orchestrator.ts");
 const agentTypes = read("src/lib/workflow-agent/agent-types.ts");
@@ -208,12 +219,10 @@ const workflowCanvas = read("src/components/workflow/WorkflowCanvas.tsx");
 const webRoute = read("src/app/api/workflow-agent/run/route.ts");
 const desktopRunClient = read("src-tauri-ui/src/workflow-agent-run-client.desktop.ts");
 
-assertIncludes(orchestrator, "brainShadowMode?: boolean", "internal shadow gate");
-assertIncludes(orchestrator, "enabled: input.brainShadowMode === true", "default-off shadow gate");
-assertIncludes(orchestrator, 'logPlannerEvent("agent_brain_shadow_diagnostic"', "shadow diagnostic event");
+assertIncludes(orchestrator, 'logPlannerEvent("agent_brain_primary_diagnostic"', "primary Brain diagnostic event");
 assert.ok(
-  orchestrator.indexOf("runAgentBrainTurnShadow({") < orchestrator.indexOf("planSemanticTurn({"),
-  "unified Brain shadow must observe the turn before the legacy semantic planner"
+  orchestrator.indexOf("runAgentBrainTurnPrimary({") < orchestrator.indexOf("planSemanticTurn({"),
+  "unified Brain must decide the turn before the legacy semantic planner"
 );
 assertNotIncludes(agentTypes, "brainShadowMode", "public Agent request contract");
 assertNotIncludes(brainPlannerSource, "AgentImageGenerationSettings", "Brain planner execution settings");

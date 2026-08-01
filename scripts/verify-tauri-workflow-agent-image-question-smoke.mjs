@@ -68,6 +68,24 @@ const semanticImageQuestionPlan = {
   needsClarification: false,
 };
 
+const primaryBrainImageReply = {
+  decision: "reply",
+  assistantReply: "Desktop image question smoke answer.",
+  intentSummary: "Answer the user's question about the selected image.",
+  contextUsage: {
+    useMessageImages: false,
+    useSelectedImage: true,
+    usePreviousGeneratedImage: false,
+    usePendingPlan: false,
+    orderedReferenceNodeIds: ["image-1"],
+    targetNodeId: "image-1",
+    lineageMode: "explicit_references",
+    reason: "Use the selected image to answer the visual question.",
+  },
+  confidence: 0.96,
+  requiresCanvasExecution: false,
+};
+
 const bridgeState = {
   commands: [] as Array<{ command: string; args?: unknown }>,
   mediaReads: [] as JsonRecord[],
@@ -102,7 +120,9 @@ export async function invoke(command: string, args?: unknown) {
   if (command === "run_desktop_ai_reason") {
     bridgeState.reasonInputs.push(clone(input));
     const messagesText = JSON.stringify(input.messages ?? []);
-    const content = messagesText.includes("semantic agent turn brain")
+    const content = messagesText.includes("single primary Brain for the Minflow canvas Agent")
+      ? JSON.stringify(primaryBrainImageReply)
+      : messagesText.includes("semantic agent turn brain")
       ? JSON.stringify(semanticImageQuestionPlan)
       : messagesText.includes("data:image/png;base64")
         ? "Desktop image question smoke answer."

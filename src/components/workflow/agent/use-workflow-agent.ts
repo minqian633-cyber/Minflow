@@ -3566,6 +3566,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         ...(message.visualAgentGenerationPlan
           ? { visualAgentGenerationPlan: message.visualAgentGenerationPlan }
           : {}),
+        ...(message.brainTurn ? { brainTurn: message.brainTurn } : {}),
       }));
 
       if (universalDetailPageSession) {

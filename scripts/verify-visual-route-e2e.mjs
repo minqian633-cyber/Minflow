@@ -718,14 +718,32 @@ function createHarness(scenario) {
       planSemanticTurn: async ({ userMessage }) => createMockSemanticTurnResult(scenario, userMessage),
     },
     "./agent-brain-shadow": {
-      runAgentBrainTurnShadow: async () => ({
-        diagnostic: {
-          attempted: false,
-          applied: false,
-          succeeded: false,
-          skippedReason: "disabled",
+      runAgentBrainTurnPrimary: async () => ({
+        plan: {
+          decision: "reply",
+          assistantReply: "Legacy visual route harness fallback.",
+          intentSummary: "Legacy visual route harness fallback.",
+          contextUsage: {
+            useMessageImages: false,
+            useSelectedImage: false,
+            usePreviousGeneratedImage: false,
+            usePendingPlan: false,
+            orderedReferenceNodeIds: [],
+            lineageMode: "fresh",
+            reason: "Legacy visual route harness fallback.",
+          },
+          confidence: 0,
+          requiresCanvasExecution: false,
         },
+        failureReason: "legacy_visual_route_harness",
+        schemaIssueCodes: ["legacy_visual_route_harness"],
+        rawShape: "text",
+        recoveredByNormalizer: false,
       }),
+    },
+    "./agent-brain-turn-memory": {
+      createAgentBrainProposalMemory: () => undefined,
+      resolveLatestAgentBrainPendingPlan: () => undefined,
     },
     "./agent-templates": {
       buildWorkflowAgentTemplatePlan: () => null,

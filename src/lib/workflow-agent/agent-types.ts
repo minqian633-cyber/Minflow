@@ -7,6 +7,7 @@ import type {
 } from "@/components/workflow/workflow-types";
 import type { VisualTaskContextPack } from "./visual-task-context-pack";
 import type { VisualBriefReferenceImage, WorkflowVisualBriefMetadata } from "./visual-brief-types";
+import type { AgentBrainTurnMemory } from "./agent-brain-turn-memory";
 
 export type AgentMessageRole = "user" | "assistant" | "system";
 export type AgentMessageAttachment = {
@@ -697,6 +698,7 @@ export type AgentMessage = {
   visualBriefTaskRefs?: VisualBriefTaskRef[];
   imageQuestionContext?: ImageQuestionContext;
   visualAgentGenerationPlan?: VisualAgentGenerationPlanRef;
+  brainTurn?: AgentBrainTurnMemory;
   processBlocks?: AgentMessageProcessBlock[];
   processMeta?: AgentMessageProcessMeta;
 };
