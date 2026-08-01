@@ -23,6 +23,7 @@ import {
 } from "./visual-task-gateway";
 import { planSemanticTurn, type AgentSemanticTurnPlannerResult } from "./agent-semantic-turn-planner";
 import type { AgentSemanticExecutionIntent, AgentSemanticTurnPlan } from "./agent-semantic-turn-schemas";
+import { runAgentBrainTurnShadow } from "./agent-brain-shadow";
 import { planTextToImage } from "./visual-text-to-image-planner";
 import { validateTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
 import {
@@ -73,6 +74,7 @@ type RunWorkflowAgentOrchestratorInput = Pick<
   "message" | "canvasContext" | "conversation" | "options"
 > & {
   requestOrigin?: string;
+  brainShadowMode?: boolean;
 };
 
 const TEMPLATE_PLAN_SOURCE = "template" as const;
@@ -4857,6 +4859,22 @@ export async function runWorkflowAgentOrchestrator(
   const visualBriefCorrection = input.options?.visualBriefCorrection;
   const visualTaskContextPack = normalizeCurrentImageDeltaContextPack(input.options?.visualTaskContextPack);
   const recentImageQuestionContext = getRecentSuccessfulImageQuestionContext(input.conversation);
+  const brainShadow = await runAgentBrainTurnShadow({
+    enabled: input.brainShadowMode === true,
+    plannerInput: {
+      userMessage: input.message,
+      conversation: input.conversation,
+      canvasContext: input.canvasContext,
+      visualTaskContextPack,
+      model: input.options?.plannerModel,
+    },
+  });
+  if (brainShadow.diagnostic.attempted) {
+    logPlannerEvent("agent_brain_shadow_diagnostic", {
+      ...brainShadow.diagnostic,
+      requestOrigin: input.requestOrigin,
+    });
+  }
   const semanticTurnResult = await planSemanticTurn({
     userMessage: input.message,
     conversation: input.conversation,

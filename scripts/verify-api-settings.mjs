@@ -81,6 +81,7 @@ const webSearchProviderSource = read("src/lib/workflow-agent/web-search-provider
 const apiSettingsManagedChatSources = {
   "src/app/api/ai/reason/route.ts": reasonRouteSource,
   "src/lib/workflow-agent/agent-planner.ts": read("src/lib/workflow-agent/agent-planner.ts"),
+  "src/lib/workflow-agent/agent-brain-turn-planner.ts": read("src/lib/workflow-agent/agent-brain-turn-planner.ts"),
   "src/lib/workflow-agent/agent-semantic-turn-planner.ts": read("src/lib/workflow-agent/agent-semantic-turn-planner.ts"),
   "src/lib/workflow-agent/normal-chat-planner.ts": read("src/lib/workflow-agent/normal-chat-planner.ts"),
   "src/lib/workflow-agent/visual-agent-turn-planner.ts": read("src/lib/workflow-agent/visual-agent-turn-planner.ts"),

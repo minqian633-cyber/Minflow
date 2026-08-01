@@ -717,6 +717,16 @@ function createHarness(scenario) {
     "./agent-semantic-turn-planner": {
       planSemanticTurn: async ({ userMessage }) => createMockSemanticTurnResult(scenario, userMessage),
     },
+    "./agent-brain-shadow": {
+      runAgentBrainTurnShadow: async () => ({
+        diagnostic: {
+          attempted: false,
+          applied: false,
+          succeeded: false,
+          skippedReason: "disabled",
+        },
+      }),
+    },
     "./agent-templates": {
       buildWorkflowAgentTemplatePlan: () => null,
       getWorkflowAgentTemplate: () => null,
