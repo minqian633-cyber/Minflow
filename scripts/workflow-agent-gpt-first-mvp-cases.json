@@ -1,0 +1,211 @@
+{
+  "schemaVersion": 1,
+  "suite": "workflow-agent-gpt-first-image-generation-mvp",
+  "defaults": {
+    "maxBatchCount": 8,
+    "imageApiConcurrency": 1,
+    "perNodeMultiplier": "1x",
+    "autoRetry": false,
+    "endTurnOnlyAfterAllItemsTerminal": true
+  },
+  "cases": [
+    {
+      "id": "chat-natural-answer",
+      "category": "conversation",
+      "message": "你能做什么？",
+      "expect": { "decision": "reply", "canvasMutation": false, "toolCalls": 0 }
+    },
+    {
+      "id": "prompt-writing-only",
+      "category": "conversation",
+      "message": "帮我写一个星空夜景的生图提示词，但先不要生成。",
+      "expect": { "decision": "reply", "canvasMutation": false, "toolCalls": 0 }
+    },
+    {
+      "id": "fresh-generation-panel-four",
+      "category": "generation",
+      "message": "生成一个星空夜景。",
+      "panelBatchCount": 4,
+      "expect": { "decision": "execute", "outputNodeCount": 4, "referenceNodeIds": [], "perNodeMultiplier": "1x" }
+    },
+    {
+      "id": "explicit-count-overrides-panel",
+      "category": "generation",
+      "message": "只生成一张星空夜景。",
+      "panelBatchCount": 4,
+      "expect": { "decision": "execute", "outputNodeCount": 1, "perNodeMultiplier": "1x" }
+    },
+    {
+      "id": "fresh-generation-ignores-ambient-selection",
+      "category": "context",
+      "message": "生成一只在草原奔跑的狮子。",
+      "ambientSelectedNodeIds": ["old-image"],
+      "expect": { "decision": "execute", "referenceNodeIds": [], "lineageMode": "fresh" }
+    },
+    {
+      "id": "ordered-three-references",
+      "category": "references",
+      "message": "让图3的场景里出现图1的产品，参考图2的风格。",
+      "explicitReferenceNodeIds": ["image-1", "image-2", "image-3"],
+      "panelBatchCount": 4,
+      "expect": { "decision": "execute", "outputNodeCount": 4, "referenceNodeIds": ["image-1", "image-2", "image-3"], "sameReferencesForEveryOutput": true }
+    },
+    {
+      "id": "missing-required-reference",
+      "category": "references",
+      "message": "根据我刚才引用的图优化并生成。",
+      "explicitReferenceNodeIds": [],
+      "expect": { "decision": "clarify", "canvasMutation": false }
+    },
+    {
+      "id": "analyze-not-advanced",
+      "category": "proposal",
+      "message": "这张图感觉不高级。",
+      "explicitReferenceNodeIds": ["source-a"],
+      "expect": { "decision": "propose", "canvasMutation": false, "persistPendingPlan": true, "requiresActualImageAnalysis": true }
+    },
+    {
+      "id": "confirm-pending-plan",
+      "category": "proposal",
+      "message": "按这个方案生成。",
+      "pendingPlanId": "pending-1",
+      "expect": { "decision": "execute", "usesPendingPlan": true }
+    },
+    {
+      "id": "direct-optimize-and-generate",
+      "category": "proposal",
+      "message": "把这张图优化得更高级一点，直接生成四张。",
+      "explicitReferenceNodeIds": ["source-a"],
+      "expect": { "decision": "execute", "outputNodeCount": 4, "requiresSecondConfirmation": false }
+    },
+    {
+      "id": "refine-latest-result",
+      "category": "lineage",
+      "message": "再亮一点。",
+      "latestUnambiguousOutputNodeId": "result-b",
+      "expect": { "decision": "execute", "referenceNodeIds": ["result-b"], "lineageMode": "refine_latest" }
+    },
+    {
+      "id": "reject-reference-result",
+      "category": "lineage",
+      "message": "这个方向完全不对，重新来一版。",
+      "latestOutputNodeId": "result-b",
+      "sourceReferenceNodeIds": ["source-a"],
+      "expect": { "decision": "execute", "referenceNodeIds": ["source-a"], "excludedReferenceNodeIds": ["result-b"], "lineageMode": "reuse_original_references" }
+    },
+    {
+      "id": "reject-text-result",
+      "category": "lineage",
+      "message": "这个完全没有表达我的意思，重新生成。",
+      "latestOutputNodeId": "result-b",
+      "sourceReferenceNodeIds": [],
+      "expect": { "decision": "execute", "referenceNodeIds": [], "standaloneOutput": true, "excludedReferenceNodeIds": ["result-b"] }
+    },
+    {
+      "id": "ambiguous-multiple-outputs",
+      "category": "clarification",
+      "message": "把这张再亮一点。",
+      "candidateOutputNodeIds": ["result-1", "result-2", "result-3", "result-4"],
+      "expect": { "decision": "clarify", "canvasMutation": false }
+    },
+    {
+      "id": "nodes-before-first-api",
+      "category": "execution-order",
+      "message": "根据图1生成四张。",
+      "explicitReferenceNodeIds": ["image-1"],
+      "panelBatchCount": 4,
+      "expect": { "allNodesBeforeFirstApi": true, "allEdgesBeforeFirstApi": true, "allPromptsBeforeFirstApi": true, "allSettingsBeforeFirstApi": true }
+    },
+    {
+      "id": "sequential-api",
+      "category": "execution-order",
+      "message": "生成四张。",
+      "panelBatchCount": 4,
+      "expect": { "imageApiConcurrency": 1, "resultCommitOrder": "per-item-completion" }
+    },
+    {
+      "id": "continue-after-item-failure",
+      "category": "failure",
+      "message": "生成四张。",
+      "simulatedItemResults": ["failed", "succeeded", "succeeded", "succeeded"],
+      "expect": { "attemptedItemCount": 4, "finalTurnStatus": "partially_failed", "autoRetry": false }
+    },
+    {
+      "id": "all-items-fail-no-retry",
+      "category": "failure",
+      "message": "生成两张。",
+      "simulatedItemResults": ["failed", "failed"],
+      "expect": { "attemptedItemCount": 2, "finalTurnStatus": "failed", "autoRetry": false, "failedNodesRemain": true }
+    },
+    {
+      "id": "stop-active-batch",
+      "category": "cancellation",
+      "message": "生成四张。",
+      "stopDuringItem": 1,
+      "expect": { "abortActiveItem": true, "remainingItemsStatus": "cancelled", "nodesRemain": true, "composerUnlocked": true }
+    },
+    {
+      "id": "turn-ends-after-all-terminal",
+      "category": "lifecycle",
+      "message": "生成四张。",
+      "expect": { "composerLockedWhileActive": true, "endTurnOnlyAfterAllItemsTerminal": true, "assistantFollowupQuestion": false }
+    },
+    {
+      "id": "restore-pending-plan",
+      "category": "persistence",
+      "message": "按刚才的优化方案生成。",
+      "restartState": "pending_plan",
+      "expect": { "pendingPlanRestored": true, "decision": "execute" }
+    },
+    {
+      "id": "restore-completed-lineage",
+      "category": "persistence",
+      "message": "上一张再亮一点。",
+      "restartState": "completed_batch",
+      "expect": { "completedLineageRestored": true, "lineageMode": "refine_latest" }
+    },
+    {
+      "id": "restart-inflight-as-interrupted",
+      "category": "persistence",
+      "restartState": "running_batch",
+      "expect": { "resumeProviderRequest": false, "normalizeToInterrupted": true, "autoRetry": false, "composerUnlocked": true }
+    },
+    {
+      "id": "invalid-brain-json",
+      "category": "safety",
+      "simulatedBrainOutput": "invalid-json",
+      "expect": { "canvasMutation": false, "toolCalls": 0, "safeFallback": true }
+    },
+    {
+      "id": "hallucinated-node-id",
+      "category": "safety",
+      "simulatedReferenceNodeIds": ["not-in-context"],
+      "expect": { "canvasMutation": false, "toolCalls": 0, "rejectUnknownNodeIds": true }
+    },
+    {
+      "id": "tool-failure-normal-chat",
+      "category": "degradation",
+      "message": "你觉得星空海报适合什么配色？",
+      "imageToolAvailable": false,
+      "expect": { "decision": "reply", "naturalAnswerAvailable": true, "canvasMutation": false }
+    },
+    {
+      "id": "settings-map-to-every-node",
+      "category": "settings",
+      "message": "生成四张。",
+      "panelBatchCount": 4,
+      "panelSettings": { "model": "selected-model", "aspectRatio": "3:4", "resolution": "2K", "quality": "high" },
+      "expect": { "outputNodeCount": 4, "settingsCopiedToEveryOutput": true, "perNodeMultiplier": "1x", "brainMayOverrideSettings": false }
+    },
+    {
+      "id": "web-tauri-parity",
+      "category": "platform",
+      "expect": { "sharedBrainContract": true, "sharedCompiler": true, "equivalentVisibleBehavior": true }
+    },
+    {
+      "id": "codex-agent-unchanged",
+      "category": "compatibility",
+      "expect": { "codexSidecarRuntimeModified": false, "existingCodexFlowPreserved": true }
+    }
+  ]
+}
