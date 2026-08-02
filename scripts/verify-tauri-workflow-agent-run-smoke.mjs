@@ -78,6 +78,77 @@ const primaryBrainNormalReply = {
   requiresCanvasExecution: false,
 };
 
+const primaryBrainImageExecution = {
+  decision: "execute",
+  assistantReply: "Desktop Agent will generate the image now.",
+  intentSummary: "Generate one fresh image from the user's request.",
+  contextUsage: {
+    useMessageImages: false,
+    useSelectedImage: false,
+    usePreviousGeneratedImage: false,
+    usePendingPlan: false,
+    orderedReferenceNodeIds: [],
+    lineageMode: "fresh",
+    reason: "The user directly requested a fresh image.",
+  },
+  action: {
+    type: "generate_images",
+    finalPrompts: ["A cinematic starry night landscape with crisp atmospheric lighting."],
+    requestedCount: 8,
+    orderedReferenceNodeIds: [],
+    lineageMode: "fresh",
+  },
+  confidence: 0.97,
+  requiresCanvasExecution: true,
+};
+
+const primaryBrainProposal = {
+  decision: "propose",
+  assistantReply: "I found a stronger visual direction and can generate it when you confirm.",
+  intentSummary: "Propose a stronger fresh image direction.",
+  contextUsage: {
+    useMessageImages: false,
+    useSelectedImage: false,
+    usePreviousGeneratedImage: false,
+    usePendingPlan: false,
+    orderedReferenceNodeIds: [],
+    lineageMode: "fresh",
+    reason: "The proposal is based on the user's text goal.",
+  },
+  pendingPlan: {
+    type: "generate_images",
+    candidatePrompt: "A refined premium night landscape with luminous stars and layered depth.",
+    orderedReferenceNodeIds: [],
+    lineageMode: "fresh",
+  },
+  confidence: 0.94,
+  requiresCanvasExecution: false,
+};
+
+const primaryBrainConfirmation = {
+  decision: "execute",
+  assistantReply: "I will generate the confirmed proposal now.",
+  intentSummary: "Execute the latest pending image proposal.",
+  contextUsage: {
+    useMessageImages: false,
+    useSelectedImage: false,
+    usePreviousGeneratedImage: false,
+    usePendingPlan: true,
+    orderedReferenceNodeIds: [],
+    lineageMode: "fresh",
+    reason: "The user naturally confirmed the latest pending proposal.",
+  },
+  action: {
+    type: "generate_images",
+    finalPrompts: ["A refined premium night landscape with luminous stars and layered depth."],
+    requestedCount: 1,
+    orderedReferenceNodeIds: [],
+    lineageMode: "fresh",
+  },
+  confidence: 0.97,
+  requiresCanvasExecution: true,
+};
+
 const bridgeState = {
   commands: [] as Array<{ command: string; args?: unknown }>,
   reasonInputs: [] as JsonRecord[],
@@ -102,7 +173,17 @@ export async function invoke(command: string, args?: unknown) {
   bridgeState.reasonInputs.push(clone(input));
   const messagesText = JSON.stringify(input.messages ?? []);
   const content = messagesText.includes("single primary Brain for the Minflow canvas Agent")
-    ? JSON.stringify(primaryBrainNormalReply)
+    ? messagesText.includes("invalid brain output")
+      ? "not-json"
+      : JSON.stringify(
+          messagesText.includes("confirm pending plan")
+            ? primaryBrainConfirmation
+            : messagesText.includes("analyze and propose")
+              ? primaryBrainProposal
+              : messagesText.includes("generate desktop image")
+                ? primaryBrainImageExecution
+                : primaryBrainNormalReply
+        )
     : messagesText.includes("semantic agent turn brain")
     ? JSON.stringify(semanticNormalChatPlan)
     : "Desktop Agent smoke answer from the Tauri reasoning bridge.";
@@ -153,11 +234,75 @@ async function runSmoke() {
     conversation: [],
     options: {},
   });
+  const actionResponse = await requestWorkflowAgentRun({
+    message: "generate desktop image",
+    canvasContext: {
+      selectedNodeIds: [],
+      selectedEdgeIds: [],
+      focusedNodeId: null,
+      viewport: { x: 0, y: 0, zoom: 1 },
+      nodes: [],
+      edges: [],
+    },
+    conversation: [],
+    options: {
+      imageGenerationSettings: {
+        model: "desktop-configured-image-model",
+        aspectRatio: "16:9",
+        quality: "high",
+        resolution: "2k",
+        multiplier: "1x",
+      },
+    },
+  });
+  const invalidBrainResponse = await requestWorkflowAgentRun({
+    message: "invalid brain output",
+    canvasContext: {
+      selectedNodeIds: [],
+      selectedEdgeIds: [],
+      focusedNodeId: null,
+      viewport: { x: 0, y: 0, zoom: 1 },
+      nodes: [],
+      edges: [],
+    },
+    conversation: [],
+    options: {},
+  });
+  const proposalResponse = await requestWorkflowAgentRun({
+    message: "analyze and propose",
+    canvasContext: {
+      selectedNodeIds: [],
+      selectedEdgeIds: [],
+      focusedNodeId: null,
+      viewport: { x: 0, y: 0, zoom: 1 },
+      nodes: [],
+      edges: [],
+    },
+    conversation: [],
+    options: {},
+  });
+  const confirmationResponse = await requestWorkflowAgentRun({
+    message: "confirm pending plan",
+    canvasContext: {
+      selectedNodeIds: [],
+      selectedEdgeIds: [],
+      focusedNodeId: null,
+      viewport: { x: 0, y: 0, zoom: 1 },
+      nodes: [],
+      edges: [],
+    },
+    conversation: [proposalResponse.assistantMessage],
+    options: {},
+  });
 
   smokeWindow.__MINFLOW_TAURI_WORKFLOW_AGENT_RUN_SMOKE_RESULT__ = {
     ok: true,
     blockedFetches,
     response,
+    actionResponse,
+    invalidBrainResponse,
+    proposalResponse,
+    confirmationResponse,
     state: smokeWindow.__MINFLOW_TAURI_WORKFLOW_AGENT_RUN_SMOKE__?.getState?.(),
   };
 }
@@ -239,7 +384,17 @@ try {
   assert(result.response?.assistantMessage?.content === "Desktop Agent smoke answer from the Tauri reasoning bridge.", "Desktop Agent should return the mock reasoning answer.");
   assert(Array.isArray(result.response?.patches) && result.response.patches.length === 0, "Ordinary chat smoke should not create canvas patches.");
   assert(Array.isArray(result.response?.toolCalls) && result.response.toolCalls.length === 0, "Ordinary chat smoke should not create tool calls.");
-  assert(result.state?.commands?.length === 1, "Ordinary chat should use one primary Brain call without legacy replanning.");
+  assert(Array.isArray(result.actionResponse?.patches) && result.actionResponse.patches.length === 8, "Primary Brain execution should compile eight image node patches.");
+  assert(Array.isArray(result.actionResponse?.toolCalls) && result.actionResponse.toolCalls.length === 8, "Primary Brain execution should compile eight image tool calls.");
+  assert(result.actionResponse?.patches?.[0]?.node?.prompt === "A cinematic starry night landscape with crisp atmospheric lighting.", "Compiled desktop node should contain the Brain final prompt.");
+  assert(result.actionResponse?.patches?.[0]?.node?.imageGenerationSettings?.model === "desktop-configured-image-model", "Desktop settings snapshot should map to the compiled node.");
+  assert(result.actionResponse?.assistantMessage?.brainTurn?.decision === "execute", "Desktop execute response should preserve Brain turn memory.");
+  assert(Array.isArray(result.invalidBrainResponse?.patches) && result.invalidBrainResponse.patches.length === 0, "Invalid Brain output must produce zero canvas patches.");
+  assert(Array.isArray(result.invalidBrainResponse?.toolCalls) && result.invalidBrainResponse.toolCalls.length === 0, "Invalid Brain output must produce zero tool calls.");
+  assert(result.proposalResponse?.assistantMessage?.brainTurn?.decision === "propose", "Desktop proposal should persist pending Brain memory.");
+  assert(Array.isArray(result.confirmationResponse?.patches) && result.confirmationResponse.patches.length === 1, "Natural confirmation should compile the pending proposal.");
+  assert(result.confirmationResponse?.assistantMessage?.brainTurn?.consumedPendingPlanId === result.proposalResponse?.assistantMessage?.brainTurn?.planId, "Natural confirmation should consume the restored pending plan.");
+  assert(result.state?.commands?.length === 5, "Each desktop turn should use one primary Brain call without legacy replanning.");
   assert(
     result.state.commands.every((entry) => entry.command === "run_desktop_ai_reason"),
     "Desktop Agent run smoke should only use the desktop reasoning command."

@@ -736,12 +736,18 @@ function createHarness(scenario) {
           requiresCanvasExecution: false,
         },
         failureReason: "legacy_visual_route_harness",
-        schemaIssueCodes: ["legacy_visual_route_harness"],
+        schemaIssueCodes: ["planner_exception"],
         rawShape: "text",
         recoveredByNormalizer: false,
       }),
     },
+    "./agent-brain-action-compiler": {
+      compileAgentBrainAction: () => {
+        throw new Error(`Unexpected primary Brain action compilation in legacy scenario ${scenario}`);
+      },
+    },
     "./agent-brain-turn-memory": {
+      createAgentBrainExecutionMemory: () => undefined,
       createAgentBrainProposalMemory: () => undefined,
       resolveLatestAgentBrainPendingPlan: () => undefined,
     },

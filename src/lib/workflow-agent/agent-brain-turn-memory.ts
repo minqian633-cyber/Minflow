@@ -127,6 +127,24 @@ export function createAgentBrainProposalMemory(input: {
   });
 }
 
+export function createAgentBrainExecutionMemory(input: {
+  plan: AgentBrainTurnPlan;
+  consumedPendingPlanId?: string;
+  createdAt: string;
+}): AgentBrainTurnMemory | undefined {
+  if (input.plan.decision !== "execute") return undefined;
+
+  return agentBrainTurnMemorySchema.parse({
+    version: 1,
+    decision: "execute",
+    ...(input.consumedPendingPlanId
+      ? { consumedPendingPlanId: input.consumedPendingPlanId }
+      : {}),
+    contextUsage: input.plan.contextUsage,
+    createdAt: input.createdAt,
+  });
+}
+
 export function resolveLatestAgentBrainPendingPlan(
   conversation: AgentMessage[] | undefined
 ): AgentBrainPendingPlanRecord | undefined {

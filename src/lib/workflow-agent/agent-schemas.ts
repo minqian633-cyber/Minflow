@@ -68,7 +68,7 @@ const workflowAgentIntentSchema = z.enum([
   "reject_request",
   "unknown",
 ]);
-const workflowAgentPlanSourceSchema = z.enum(["template", "llm", "fallback"]);
+const workflowAgentPlanSourceSchema = z.enum(["template", "llm", "brain", "fallback"]);
 const workflowAgentTemplateIdSchema = z.enum([
   "personal_website_hero_flow",
   "image_variant_exploration_flow",
@@ -471,7 +471,7 @@ const workflowAgentPlanSchema = z
     estimatedToolCallCount: z.number().int().min(0).max(12).optional(),
     steps: z.array(workflowAgentPlanStepSchema).min(1).max(12),
     actions: z.array(workflowAgentPlanActionSchema).max(16),
-    patches: z.array(agentPatchSchema).max(32),
+    patches: z.array(agentPatchSchema).max(56),
     toolCalls: z.array(agentToolCallSchema).max(8),
     executionSteps: z.lazy(() => z.array(agentRunStepSchema).max(16)).optional(),
     requiresConfirmation: z.boolean(),
@@ -481,8 +481,15 @@ const workflowAgentPlanSchema = z
     const executionToolCalls = (plan.executionSteps ?? []).flatMap((step) => step.toolCalls ?? []);
     const allPatches = [...plan.patches, ...executionPatches];
     const allToolCalls = [...plan.toolCalls, ...executionToolCalls];
+    const maxTopLevelPatchCount = plan.source === "brain" ? 56 : 32;
+    if (plan.patches.length > maxTopLevelPatchCount) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Plan cannot contain more than ${maxTopLevelPatchCount} top-level patches.`,
+      });
+    }
     const createNodeCount = allPatches.filter((patch) => patch.op === "create_node").length;
-    const maxNodeCount = plan.source === "template" ? 8 : 5;
+    const maxNodeCount = plan.source === "template" || plan.source === "brain" ? 8 : 5;
     if (createNodeCount > maxNodeCount) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

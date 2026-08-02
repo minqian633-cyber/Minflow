@@ -105,7 +105,7 @@ export type AgentRunStatus =
   | "undone";
 export type AgentRunStepStatus = "pending" | "running" | "completed" | "failed" | "skipped";
 export type AgentRunStepKind = "analysis" | "planning" | "patch" | "tool_call" | "message" | "error";
-export type WorkflowAgentPlanSource = "template" | "llm" | "fallback";
+export type WorkflowAgentPlanSource = "template" | "llm" | "brain" | "fallback";
 export type WorkflowAgentToolName = "run_image_generation" | "run_visual_reverse";
 export type WorkflowAgentTemplateCategory = "website" | "image" | "commerce" | "prompt" | "marketing";
 export type WorkflowAgentTemplateLayoutDirection = "horizontal" | "vertical";

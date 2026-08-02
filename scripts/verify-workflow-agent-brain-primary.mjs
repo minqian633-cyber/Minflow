@@ -252,6 +252,17 @@ assert.equal(
   pendingPlan.candidatePrompt,
   "natural confirmation preserves the pending candidate prompt"
 );
+const executionMemory = brainMemory.createAgentBrainExecutionMemory({
+  plan: confirmationResult.plan,
+  consumedPendingPlanId: "brain-plan-1",
+  createdAt: "2026-08-01T00:02:00.000Z",
+});
+assert.equal(executionMemory.decision, "execute", "successful Brain execution creates turn memory");
+assert.equal(
+  executionMemory.consumedPendingPlanId,
+  "brain-plan-1",
+  "successful Brain execution consumes the restored pending plan"
+);
 
 const store = loadTsRuntime("src/lib/canvas-project-agent-chat-store.ts", {
   "./canvas-project-store": {
@@ -287,8 +298,13 @@ assert.ok(
   orchestrator.indexOf("runAgentBrainTurnPrimary({") < orchestrator.indexOf("planSemanticTurn({"),
   "primary Brain must run before legacy semantic routing"
 );
-assertIncludes(orchestrator, 'result.plan.decision === "execute"', "execute compatibility fallback");
+assertIncludes(orchestrator, "compileAgentBrainAction", "execute Action Compiler takeover");
+assert.ok(
+  orchestrator.indexOf("buildAgentBrainExecuteResponse({") < orchestrator.indexOf("planSemanticTurn({"),
+  "validated Brain execution must return before legacy semantic routing"
+);
 assertIncludes(orchestrator, "buildAgentBrainPrimaryResponse", "non-execution Brain takeover");
+assertIncludes(orchestrator, "createAgentBrainExecutionMemory", "successful execution memory");
 assertIncludes(orchestrator, "createAgentBrainProposalMemory", "proposal persistence envelope");
 assertIncludes(orchestrator, "sanitizeAgentBrainTurnMemory", "shared Web/Tauri proposal memory sanitization");
 assertIncludes(agentTypes, "brainTurn?: AgentBrainTurnMemory", "Agent message Brain memory type");

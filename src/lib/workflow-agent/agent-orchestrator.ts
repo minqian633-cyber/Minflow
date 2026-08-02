@@ -25,10 +25,13 @@ import { planSemanticTurn, type AgentSemanticTurnPlannerResult } from "./agent-s
 import type { AgentSemanticExecutionIntent, AgentSemanticTurnPlan } from "./agent-semantic-turn-schemas";
 import { runAgentBrainTurnPrimary } from "./agent-brain-shadow";
 import type { AgentBrainTurnPlannerResult } from "./agent-brain-turn-planner";
+import { compileAgentBrainAction } from "./agent-brain-action-compiler";
 import {
+  createAgentBrainExecutionMemory,
   createAgentBrainProposalMemory,
   resolveLatestAgentBrainPendingPlan,
   sanitizeAgentBrainTurnMemory,
+  type AgentBrainPendingPlanRecord,
 } from "./agent-brain-turn-memory";
 import { planTextToImage } from "./visual-text-to-image-planner";
 import { validateTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
@@ -340,9 +343,15 @@ function canApplyAgentBrainPrimaryResponse(
   input: RunWorkflowAgentOrchestratorInput,
   result: AgentBrainTurnPlannerResult
 ) {
-  if (result.failureReason || result.plan.decision === "execute") return false;
+  if (result.failureReason) return false;
   if (result.plan.decision === "reply" && input.options?.webSearchEnabled === true) return false;
   return true;
+}
+
+function shouldBlockOnInvalidAgentBrainOutput(result: AgentBrainTurnPlannerResult) {
+  if (!result.failureReason) return false;
+  if (result.schemaIssueCodes.length === 0) return true;
+  return result.schemaIssueCodes.some((code) => code !== "planner_exception");
 }
 
 function buildAgentBrainMessagePlan(result: AgentBrainTurnPlannerResult): WorkflowAgentPlan {
@@ -355,7 +364,7 @@ function buildAgentBrainMessagePlan(result: AgentBrainTurnPlannerResult): Workfl
         : "大脑判断本轮只需自然回答，不执行画布操作。";
 
   return {
-    source: LLM_PLAN_SOURCE,
+    source: "brain",
     intent: "explain_workflow",
     summary: clampText(result.plan.intentSummary, 400),
     steps: [
@@ -445,6 +454,99 @@ function buildAgentBrainPrimaryResponse(
           ...response.assistantMessage,
           ...(brainTurn ? { brainTurn } : {}),
           ...(imageQuestionContext ? { imageQuestionContext } : {}),
+        },
+      }
+    : response;
+}
+
+function buildAgentBrainCompilerGuardPlan(
+  result: AgentBrainTurnPlannerResult
+): WorkflowAgentPlan {
+  return {
+    source: "brain",
+    intent: "explain_workflow",
+    summary: clampText(result.plan.intentSummary, 400),
+    steps: [
+      makePlanStep("analysis", "校验图片生成上下文", "Brain 已完成语义判断，但执行前置条件不完整。"),
+      makePlanStep("message", "请求补充必要上下文", "执行前校验未通过，画布保持不变。"),
+    ],
+    actions: [],
+    patches: [],
+    toolCalls: [],
+    requiresConfirmation: false,
+  };
+}
+
+function buildAgentBrainCompilerGuardResponse(
+  message: string,
+  result: AgentBrainTurnPlannerResult,
+  failureCode: string
+) {
+  const response = buildResponse(message, buildAgentBrainCompilerGuardPlan(result));
+  const assistantContent =
+    failureCode === "missing_reference" || failureCode === "unreadable_reference"
+      ? "我没能确认这次生成所需的参考图仍然可用。请重新引用需要使用的图片，我会按新的引用顺序继续。"
+      : "这次生成方案没有通过执行前校验，所以我没有修改画布。你可以重新描述目标或重新引用图片后再试。";
+  return withAssistantMessageContent(response, assistantContent);
+}
+
+function buildAgentBrainExecuteResponse(input: {
+  message: string;
+  result: AgentBrainTurnPlannerResult;
+  canvasContext: AgentCanvasContext;
+  imageGenerationSettings?: AgentImageGenerationSettings;
+  pendingPlan?: AgentBrainPendingPlanRecord;
+}): WorkflowAgentRunResponse {
+  if (input.result.plan.contextUsage.usePendingPlan && !input.pendingPlan) {
+    logPlannerEvent("agent_brain_action_compile_rejected", {
+      code: "missing_pending_plan",
+    });
+    return buildAgentBrainCompilerGuardResponse(
+      input.message,
+      input.result,
+      "missing_pending_plan"
+    );
+  }
+  const compilation = compileAgentBrainAction({
+    userMessage: input.message,
+    brainPlan: input.result.plan,
+    canvasContext: input.canvasContext,
+    imageGenerationSettings: input.imageGenerationSettings,
+  });
+  if (!compilation.ok) {
+    logPlannerEvent("agent_brain_action_compile_rejected", {
+      code: compilation.code,
+      detail: clampText(compilation.detail, 240),
+    });
+    return buildAgentBrainCompilerGuardResponse(input.message, input.result, compilation.code);
+  }
+
+  const response = withAssistantMessageContent(
+    buildResponse(input.message, compilation.plan),
+    input.result.plan.assistantReply
+  );
+  const brainTurn = sanitizeAgentBrainTurnMemory(
+    createAgentBrainExecutionMemory({
+      plan: input.result.plan,
+      consumedPendingPlanId: input.result.plan.contextUsage.usePendingPlan
+        ? input.pendingPlan?.planId
+        : undefined,
+      createdAt: response.assistantMessage.createdAt,
+    })
+  );
+
+  logPlannerEvent("agent_brain_action_compiled", {
+    generatedNodeCount: compilation.generatedNodeIds.length,
+    referenceCount: compilation.orderedReferenceNodeIds.length,
+    consumedPendingPlan: Boolean(input.pendingPlan && input.result.plan.contextUsage.usePendingPlan),
+  });
+
+  return brainTurn
+    ? {
+        ...response,
+        assistantMessage: {
+          ...response.assistantMessage,
+          brainTurn,
         },
       }
     : response;
@@ -4998,6 +5100,24 @@ export async function runWorkflowAgentOrchestrator(
     schemaIssueCodes: brainTurnResult.schemaIssueCodes,
     requestOrigin: input.requestOrigin,
   });
+  if (shouldBlockOnInvalidAgentBrainOutput(brainTurnResult)) {
+    return buildAgentBrainCompilerGuardResponse(
+      input.message,
+      brainTurnResult,
+      brainTurnResult.schemaIssueCodes.includes("unknown_reference_id")
+        ? "missing_reference"
+        : "invalid_brain_output"
+    );
+  }
+  if (!brainTurnResult.failureReason && brainTurnResult.plan.decision === "execute") {
+    return buildAgentBrainExecuteResponse({
+      message: input.message,
+      result: brainTurnResult,
+      canvasContext: input.canvasContext,
+      imageGenerationSettings: input.options?.imageGenerationSettings,
+      pendingPlan: pendingBrainPlan,
+    });
+  }
   if (canApplyAgentBrainPrimaryResponse(input, brainTurnResult)) {
     return buildAgentBrainPrimaryResponse(input.message, brainTurnResult, visualTaskContextPack);
   }
