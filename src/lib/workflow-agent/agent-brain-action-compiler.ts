@@ -6,6 +6,7 @@ import type {
   WorkflowAgentPlan,
 } from "./agent-types";
 import type { AgentBrainTurnPlan } from "./agent-brain-turn-schemas";
+import { resolveAgentImageBatchSpec } from "./agent-image-batch";
 
 export type AgentBrainActionCompilerFailureCode =
   | "invalid_decision"
@@ -22,6 +23,8 @@ export type AgentBrainActionCompilationResult =
   | {
       ok: true;
       plan: WorkflowAgentPlan;
+      runId: string;
+      batchId: string;
       generatedNodeIds: string[];
       orderedReferenceNodeIds: string[];
     }
@@ -36,6 +39,7 @@ type AgentBrainActionCompilerInput = {
   brainPlan: AgentBrainTurnPlan;
   canvasContext: AgentCanvasContext;
   imageGenerationSettings?: AgentImageGenerationSettings;
+  runId?: string;
   createId?: (prefix: string) => string;
   createdAt?: string;
 };
@@ -72,30 +76,26 @@ function isSafeFinalPrompt(prompt: string) {
   return Boolean(normalized) && !unsafePromptPatterns.some((pattern) => pattern.test(normalized));
 }
 
-function resolvePromptCount(plan: AgentBrainTurnPlan) {
-  const action = plan.action;
-  if (!action) return 0;
-  return action.requestedCount ?? action.finalPrompts.length;
-}
-
 function resolveNodePosition(
   context: AgentCanvasContext,
   orderedReferenceNodeIds: string[],
   index: number
 ) {
+  const column = index % 4;
+  const row = Math.floor(index / 4);
   const anchor = orderedReferenceNodeIds.length
     ? context.nodes.find((node) => node.id === orderedReferenceNodeIds[0])
     : undefined;
   if (anchor) {
     return {
-      x: anchor.position.x + 420 + index * 280,
-      y: anchor.position.y + index * 40,
+      x: anchor.position.x + 420 + column * 280,
+      y: anchor.position.y + row * 360,
     };
   }
 
   return {
-    x: context.viewport.x + 120 + index * 280,
-    y: context.viewport.y + 120 + index * 40,
+    x: context.viewport.x + 120 + column * 280,
+    y: context.viewport.y + 120 + row * 360,
   };
 }
 
@@ -161,7 +161,11 @@ export function compileAgentBrainAction(
   const referenceFailure = validateReferences(input);
   if (referenceFailure) return referenceFailure;
 
-  const count = resolvePromptCount(input.brainPlan);
+  const batchSpec = resolveAgentImageBatchSpec({
+    requestedCount: action.requestedCount,
+    imageGenerationSettings: input.imageGenerationSettings,
+  });
+  const count = batchSpec.batchCount;
   if (count < 1 || count > 8 || (action.finalPrompts.length !== 1 && action.finalPrompts.length !== count)) {
     return {
       ok: false,
@@ -182,9 +186,9 @@ export function compileAgentBrainAction(
 
   const createId = input.createId ?? defaultCreateId;
   const createdAt = input.createdAt ?? new Date().toISOString();
-  const imageGenerationSettings = input.imageGenerationSettings
-    ? { ...input.imageGenerationSettings }
-    : undefined;
+  const runId = input.runId ?? createId("agent_brain_run");
+  const batchId = createId("agent_brain_batch");
+  const imageGenerationSettings = batchSpec.nodeImageGenerationSettings;
   const prompts = Array.from({ length: count }, (_, index) => action.finalPrompts[index] ?? action.finalPrompts[0]);
   const createNodePatches: AgentPatch[] = [];
   const referencePatches: AgentPatch[] = [];
@@ -193,6 +197,7 @@ export function compileAgentBrainAction(
 
   prompts.forEach((prompt, index) => {
     const nodeId = createId("agent_brain_image");
+    const batchItemId = createId("agent_brain_batch_item");
     const finalImagePrompt = prompt.trim();
     generatedNodeIds.push(nodeId);
     createNodePatches.push({
@@ -206,10 +211,11 @@ export function compileAgentBrainAction(
         prompt: finalImagePrompt,
         model: imageGenerationSettings?.model ?? "gpt-image-2",
         mode: "generate",
-        status: "ready",
+        status: "running",
         imageGenerationSettings,
         visualBrief: {
           ...(action.orderedReferenceNodeIds.length === 0 ? { route: "text_to_image" as const } : {}),
+          taskId: batchId,
           originalUserMessage: input.userMessage,
           finalImagePrompt,
           referenceRoles: action.orderedReferenceNodeIds.map((sourceNodeId, referenceIndex) => ({
@@ -240,14 +246,23 @@ export function compileAgentBrainAction(
       );
     }
     toolCalls.push({
-      id: createId("agent_brain_tool"),
+      id: batchItemId,
       name: "run_image_generation",
-      arguments: { nodeId },
+      arguments: {
+        nodeId,
+        runId,
+        batchId,
+        batchItemId,
+        batchIndex: index + 1,
+        batchCount: count,
+      },
     });
   });
 
   return {
     ok: true,
+    runId,
+    batchId,
     generatedNodeIds,
     orderedReferenceNodeIds: [...action.orderedReferenceNodeIds],
     plan: {

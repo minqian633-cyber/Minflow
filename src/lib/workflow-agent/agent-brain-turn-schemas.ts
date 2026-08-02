@@ -216,6 +216,14 @@ export const agentBrainTurnPlanSchema = z
       });
     }
 
+    if (plan.action && plan.action.finalPrompts.length > 1 && !plan.action.requestedCount) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["action", "requestedCount"],
+        message: "Multiple final prompts require an explicit requested output count.",
+      });
+    }
+
     if (plan.action?.requestedCount) {
       const promptCount = plan.action.finalPrompts.length;
       if (promptCount !== 1 && promptCount !== plan.action.requestedCount) {

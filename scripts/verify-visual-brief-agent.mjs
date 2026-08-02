@@ -587,7 +587,8 @@ assertIncludes(
 assertIncludes(hook, "hasRecentSuccessfulImageQuestionContext", "frontend detects image question continuation context");
 assertIncludes(hook, "imageQuestionContext", "frontend carries image question continuation metadata in conversation");
 assertIncludes(hook, "visualAgentGenerationPlan", "frontend carries visual agent generation metadata in conversation");
-assertIncludes(hook, "runParallelImageGenerationToolCalls", "frontend runs multiple image generation tool calls in parallel");
+assertIncludes(hook, "runAgentToolCallsSequentially", "frontend runs multiple image generation tool calls serially");
+assertNotIncludes(hook, "runParallelImageGenerationToolCalls", "frontend image generation batch runner");
 assertIncludes(hook, "image_question_to_generation", "frontend keeps analysis-to-generation path separate from normal image questions");
 assertIncludes(hook, "isCurrentImageDeltaRequest", "frontend detects current image delta requests before source reference fallback");
 assertIncludes(hook, "currentImageDeltaReferenceNodes", "current image delta keeps current image references");

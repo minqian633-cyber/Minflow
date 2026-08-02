@@ -437,7 +437,14 @@ export type AgentToolCall =
   | {
       id: string;
       name: "run_image_generation";
-      arguments: { nodeId: string };
+      arguments: {
+        nodeId: string;
+        runId?: string;
+        batchId?: string;
+        batchItemId?: string;
+        batchIndex?: number;
+        batchCount?: number;
+      };
     }
   | {
       id: string;

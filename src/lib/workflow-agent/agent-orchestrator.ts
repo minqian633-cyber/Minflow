@@ -154,7 +154,7 @@ function makeExecutionStep(input: {
   });
 }
 
-function createRun(userMessage: string, plan: WorkflowAgentPlan): AgentRun {
+function createRun(userMessage: string, plan: WorkflowAgentPlan, runId?: string): AgentRun {
   const createdAt = nowIso();
   const steps: AgentRunStep[] =
     plan.executionSteps?.length
@@ -194,7 +194,7 @@ function createRun(userMessage: string, plan: WorkflowAgentPlan): AgentRun {
   }
 
   return {
-    id: createId("agent_run"),
+    id: runId ?? createId("agent_run"),
     status,
     userMessage,
     createdAt,
@@ -298,7 +298,7 @@ function explainWorkflow(context: AgentCanvasContext) {
     .join("\n");
 }
 
-function buildResponse(message: string, plan: WorkflowAgentPlan): WorkflowAgentRunResponse {
+function buildResponse(message: string, plan: WorkflowAgentPlan, runId?: string): WorkflowAgentRunResponse {
   const validatedPlan = parseWorkflowAgentPlan(plan);
   logPlannerEvent("plan_ready", {
     planSource: validatedPlan.source,
@@ -310,7 +310,7 @@ function buildResponse(message: string, plan: WorkflowAgentPlan): WorkflowAgentR
     requiresConfirmation: validatedPlan.requiresConfirmation,
   });
 
-  const run = createRun(message, validatedPlan);
+  const run = createRun(message, validatedPlan, runId);
   const baseAssistantText =
     validatedPlan.actions.find((action) => action.type === "refuse")?.message ??
     (validatedPlan.requiresConfirmation ? validatedPlan.previewSummary ?? validatedPlan.summary : validatedPlan.summary);
@@ -507,11 +507,13 @@ function buildAgentBrainExecuteResponse(input: {
       "missing_pending_plan"
     );
   }
+  const runId = createId("agent_run");
   const compilation = compileAgentBrainAction({
     userMessage: input.message,
     brainPlan: input.result.plan,
     canvasContext: input.canvasContext,
     imageGenerationSettings: input.imageGenerationSettings,
+    runId,
   });
   if (!compilation.ok) {
     logPlannerEvent("agent_brain_action_compile_rejected", {
@@ -522,7 +524,7 @@ function buildAgentBrainExecuteResponse(input: {
   }
 
   const response = withAssistantMessageContent(
-    buildResponse(input.message, compilation.plan),
+    buildResponse(input.message, compilation.plan, compilation.runId),
     input.result.plan.assistantReply
   );
   const brainTurn = sanitizeAgentBrainTurnMemory(

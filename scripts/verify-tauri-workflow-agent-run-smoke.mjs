@@ -251,7 +251,7 @@ async function runSmoke() {
         aspectRatio: "16:9",
         quality: "high",
         resolution: "2k",
-        multiplier: "1x",
+        multiplier: "4x",
       },
     },
   });
@@ -388,6 +388,11 @@ try {
   assert(Array.isArray(result.actionResponse?.toolCalls) && result.actionResponse.toolCalls.length === 8, "Primary Brain execution should compile eight image tool calls.");
   assert(result.actionResponse?.patches?.[0]?.node?.prompt === "A cinematic starry night landscape with crisp atmospheric lighting.", "Compiled desktop node should contain the Brain final prompt.");
   assert(result.actionResponse?.patches?.[0]?.node?.imageGenerationSettings?.model === "desktop-configured-image-model", "Desktop settings snapshot should map to the compiled node.");
+  assert(result.actionResponse?.patches?.[0]?.node?.imageGenerationSettings?.multiplier === "1x", "Every desktop batch node must request exactly one image.");
+  assert(result.actionResponse?.patches?.every((patch) => patch.node?.status === "running"), "All desktop batch nodes should be visible as generating before API execution.");
+  assert(result.actionResponse?.toolCalls?.every((toolCall, index) => toolCall.arguments?.batchIndex === index + 1 && toolCall.arguments?.batchCount === 8), "Desktop batch tool calls should preserve stable serial order.");
+  assert(new Set(result.actionResponse?.toolCalls?.map((toolCall) => toolCall.arguments?.batchId)).size === 1, "Desktop batch tool calls should share one batch id.");
+  assert(result.actionResponse?.toolCalls?.every((toolCall) => toolCall.arguments?.runId === result.actionResponse?.run?.id), "Compiled batch run ids must match the returned Agent run.");
   assert(result.actionResponse?.assistantMessage?.brainTurn?.decision === "execute", "Desktop execute response should preserve Brain turn memory.");
   assert(Array.isArray(result.invalidBrainResponse?.patches) && result.invalidBrainResponse.patches.length === 0, "Invalid Brain output must produce zero canvas patches.");
   assert(Array.isArray(result.invalidBrainResponse?.toolCalls) && result.invalidBrainResponse.toolCalls.length === 0, "Invalid Brain output must produce zero tool calls.");

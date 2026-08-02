@@ -338,6 +338,11 @@ const agentToolCallSchema = z.discriminatedUnion("name", [
     name: z.literal("run_image_generation"),
     arguments: z.object({
       nodeId: z.string().min(1),
+      runId: z.string().trim().min(1).max(240).optional(),
+      batchId: z.string().trim().min(1).max(240).optional(),
+      batchItemId: z.string().trim().min(1).max(240).optional(),
+      batchIndex: z.number().int().min(1).max(8).optional(),
+      batchCount: z.number().int().min(1).max(8).optional(),
     }),
   }),
   z.object({
@@ -481,6 +486,7 @@ const workflowAgentPlanSchema = z
     const executionToolCalls = (plan.executionSteps ?? []).flatMap((step) => step.toolCalls ?? []);
     const allPatches = [...plan.patches, ...executionPatches];
     const allToolCalls = [...plan.toolCalls, ...executionToolCalls];
+    const brainImageToolCalls = allToolCalls.filter((toolCall) => toolCall.name === "run_image_generation");
     const maxTopLevelPatchCount = plan.source === "brain" ? 56 : 32;
     if (plan.patches.length > maxTopLevelPatchCount) {
       ctx.addIssue({
@@ -495,6 +501,29 @@ const workflowAgentPlanSchema = z
         code: z.ZodIssueCode.custom,
         message: `Plan cannot create more than ${maxNodeCount} nodes in one run.`,
       });
+    }
+    if (plan.source === "brain" && brainImageToolCalls.length > 0) {
+      const expectedCount = brainImageToolCalls.length;
+      const firstRunId = brainImageToolCalls[0]?.arguments.runId;
+      const firstBatchId = brainImageToolCalls[0]?.arguments.batchId;
+      const hasValidBatchProtocol = brainImageToolCalls.every(
+        (toolCall, index) =>
+          Boolean(toolCall.arguments.runId) &&
+          toolCall.arguments.runId === firstRunId &&
+          Boolean(toolCall.arguments.batchId) &&
+          toolCall.arguments.batchId === firstBatchId &&
+          Boolean(toolCall.arguments.batchItemId) &&
+          toolCall.arguments.batchItemId === toolCall.id &&
+          toolCall.arguments.batchIndex === index + 1 &&
+          toolCall.arguments.batchCount === expectedCount
+      );
+      if (!hasValidBatchProtocol) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["toolCalls"],
+          message: "Brain image tool calls must contain one complete ordered batch protocol.",
+        });
+      }
     }
 
     const deleteEdgeCount = allPatches.filter((patch) => patch.op === "delete_edge").length;

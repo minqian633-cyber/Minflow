@@ -134,6 +134,7 @@ for (const category of requiredCategories) {
 
 const orchestrator = read("src/lib/workflow-agent/agent-orchestrator.ts");
 const workflowAgentHook = read("src/components/workflow/agent/use-workflow-agent.ts");
+const agentToolCallBatchRunner = read("src/components/workflow/agent/agent-tool-call-batch-runner.ts");
 const patchApplier = read("src/components/workflow/agent/apply-agent-patches.ts");
 const imageExecutor = read("src/components/workflow/generation/image-generation-command-executor.ts");
 const runHistory = read("src/lib/workflow-agent/agent-run-history-storage.ts");
@@ -149,7 +150,12 @@ const workflowCanvas = read("src/components/workflow/WorkflowCanvas.tsx");
 assertIncludes(orchestrator, "planSemanticTurn", "legacy semantic planning baseline");
 assertIncludes(orchestrator, "planVisualAgentTurn", "legacy visual planning baseline");
 assertIncludes(orchestrator, "decideVisualTaskRoute", "legacy gateway baseline");
-assertIncludes(workflowAgentHook, "runParallelImageGenerationToolCalls", "legacy parallel batch baseline");
+assertIncludes(workflowAgentHook, "runAgentToolCallsSequentially", "serial Agent image batch execution");
+assertIncludes(agentToolCallBatchRunner, "for (const [index, toolCall]", "serial batch runner loop");
+assert.ok(
+  !workflowAgentHook.includes("runParallelImageGenerationToolCalls"),
+  "Agent image batches must not retain the legacy parallel branch"
+);
 assertIncludes(patchApplier, "ensureReferenceForEdge", "reference synchronization capability");
 assertIncludes(imageExecutor, "getImageGenerationCommandCountForRequest", "legacy multiplier count baseline");
 assertIncludes(runHistory, "wasInterrupted", "interrupted run recovery baseline");

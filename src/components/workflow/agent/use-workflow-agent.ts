@@ -5,6 +5,7 @@ import type { Dispatch, SetStateAction } from "react";
 import type { Viewport } from "@xyflow/react";
 import { collectAgentCanvasContext } from "./collect-agent-canvas-context";
 import { applyAgentPatches } from "./apply-agent-patches";
+import { runAgentToolCallsSequentially } from "./agent-tool-call-batch-runner";
 import {
   analyzeWorkflowAgentCanvas,
   type WorkflowAgentCanvasAnalysis,
@@ -2761,9 +2762,10 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       const initialNodes = snapshot?.nodes ?? latestNodesRef.current;
       const initialEdges = snapshot?.edges ?? latestEdgesRef.current;
 
-      const runParallelImageGenerationToolCalls = async () => {
-        const settledResults = await Promise.all(
-          toolCalls.map(async (toolCall) => {
+      const runSequentialImageGenerationToolCalls = async () => {
+        const settledResults = await runAgentToolCallsSequentially(
+          toolCalls,
+          async (toolCall) => {
             const startedAt = new Date().toISOString();
 
             if (runId) {
@@ -2820,7 +2822,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
               }
               return { toolCall, toolResult: null, error: formattedError };
             }
-          })
+          }
         );
 
         for (const item of settledResults) {
@@ -2853,7 +2855,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       };
 
       if (toolCalls.length > 1 && toolCalls.every((toolCall) => toolCall.name === "run_image_generation")) {
-        return runParallelImageGenerationToolCalls();
+        return runSequentialImageGenerationToolCalls();
       }
 
       for (const [index, toolCall] of toolCalls.entries()) {

@@ -38,6 +38,7 @@ const AGENT_BRAIN_SYSTEM_PROMPT = [
   "assistantReply is user-visible. Give conclusions, not private chain-of-thought.",
   "requiresCanvasExecution is true only when decision=execute.",
   "For execute, finalPrompts contains either one shared final prompt or one prompt per explicitly requested output, up to 8.",
+  "When the user expresses an output count, set action.requestedCount to that count. If finalPrompts has multiple entries, requestedCount is required and must equal finalPrompts.length.",
   "JSON shape: { decision, assistantReply, intentSummary, contextUsage, pendingPlan?, action?, clarificationQuestion?, confidence, requiresCanvasExecution }.",
 ].join("\n");
 
