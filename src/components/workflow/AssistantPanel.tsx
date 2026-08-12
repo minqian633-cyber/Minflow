@@ -1398,7 +1398,7 @@ function AssistantPanel({
           onRemoveImageReference={onRemoveImageReference}
           imageGenerationSettings={composerImageGenerationSettings}
           onImageGenerationSettingsChange={setComposerImageGenerationSettings}
-          onStop={isCodexEngine ? codexAgent.interrupt : undefined}
+          onStop={isCodexEngine ? codexAgent.interrupt : agent.interrupt}
           onSubmit={handleSubmitMessage}
         />
       </AgentErrorBoundary>

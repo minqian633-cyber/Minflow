@@ -1069,6 +1069,11 @@ function WorkflowCanvasInner({
     showNotice,
   });
 
+  const cancelAgentImageGeneration = useCallback(
+    (nodeId: string) => imageGenerationControllersRef.current.get(nodeId)?.abort(),
+    [imageGenerationControllersRef]
+  );
+
   const agent = useWorkflowAgent({
     projectId,
     workflowName,
@@ -1085,6 +1090,7 @@ function WorkflowCanvasInner({
     setFocusedNodeId: setSelectedNodeId,
     restoreViewport: restoreCanvasViewport,
     runImageGeneration,
+    cancelImageGeneration: cancelAgentImageGeneration,
     runVisualReverse,
     runLongImageStitch,
     resolveModelImageUrl,

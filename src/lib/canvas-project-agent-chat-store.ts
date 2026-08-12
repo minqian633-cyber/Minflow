@@ -88,7 +88,10 @@ function sanitizeAttachment(value: unknown): AgentMessageAttachment | null {
   const artifactId = sanitizeText(candidate.artifactId, 240);
   const placeholderId = sanitizeText(candidate.placeholderId, 240);
   const status =
-    candidate.status === "generating" || candidate.status === "completed" || candidate.status === "failed"
+    candidate.status === "generating" ||
+    candidate.status === "completed" ||
+    candidate.status === "failed" ||
+    candidate.status === "cancelled"
       ? candidate.status
       : undefined;
   const imageUrl =

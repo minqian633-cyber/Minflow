@@ -20,7 +20,7 @@ export type AgentMessageAttachment = {
   nodeId?: string;
   width?: number;
   height?: number;
-  status?: "generating" | "completed" | "failed";
+  status?: "generating" | "completed" | "failed" | "cancelled";
   referenceStatus?: "ready" | "unreadable";
   referenceError?: string;
   placeholderId?: string;

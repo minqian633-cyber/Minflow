@@ -5,7 +5,10 @@ import type { Dispatch, SetStateAction } from "react";
 import type { Viewport } from "@xyflow/react";
 import { collectAgentCanvasContext } from "./collect-agent-canvas-context";
 import { applyAgentPatches } from "./apply-agent-patches";
-import { runAgentToolCallsSequentially } from "./agent-tool-call-batch-runner";
+import {
+  resolveAgentToolBatchTerminalStatus,
+  runAgentToolCallsSequentially,
+} from "./agent-tool-call-batch-runner";
 import {
   analyzeWorkflowAgentCanvas,
   type WorkflowAgentCanvasAnalysis,
@@ -128,8 +131,23 @@ type UniversalDetailPageSession = {
 
 type AgentFrontendToolRunOutcome = {
   hasFailure: boolean;
+  status: "completed" | "failed" | "partially_failed";
+  wasCancelled: boolean;
   toolResults: AgentToolExecutionResult[];
   failedNodeIds: string[];
+};
+
+type ActiveNativeAgentTurn = {
+  id: string;
+  cancelled: boolean;
+  runId?: string;
+};
+
+type ActiveNativeImageBatch = {
+  runId?: string;
+  cancelled: boolean;
+  activeNodeId: string | null;
+  pendingNodeIds: Set<string>;
 };
 
 function resolveRunHistoryScopeKey(workflowName?: string) {
@@ -155,6 +173,7 @@ type WorkflowAgentConfig = {
     node: WorkflowCanvasNode,
     options?: { nodes?: WorkflowCanvasNode[] }
   ) => Promise<AgentToolExecutionResult | void> | AgentToolExecutionResult | void;
+  cancelImageGeneration?: (nodeId: string) => void;
   runVisualReverse: (
     node: WorkflowCanvasNode,
     options?: { nodes?: WorkflowCanvasNode[]; edges?: WorkflowCanvasEdge[] }
@@ -199,6 +218,7 @@ export type WorkflowAgentController = {
       webSearchEnabled?: boolean;
     }
   ) => Promise<void>;
+  interrupt: () => Promise<void>;
   retryRun: (runId: string) => Promise<void>;
   clearRunHistory: () => void;
   confirmPendingPatches: () => Promise<void>;
@@ -356,6 +376,35 @@ function markNativeImageGenerationFailed(messages: AgentMessage[], runId: string
           nodeId,
         }
   );
+}
+
+function markNativeImageGenerationCancelled(messages: AgentMessage[], runId: string, nodeId: string) {
+  return updateNativeImageGenerationAttachment(messages, runId, nodeId, (attachment, placeholderId) =>
+    attachment.status === "completed"
+      ? attachment
+      : {
+          ...attachment,
+          id: attachment.id || nativeImagePlaceholderAttachmentId(placeholderId),
+          label: attachment.label || "Native generated image",
+          status: "cancelled",
+          placeholderId,
+          nodeId,
+        }
+  );
+}
+
+function buildNativeAgentTurnCancelledError() {
+  const error = new Error("NATIVE_AGENT_TURN_CANCELLED");
+  error.name = "AbortError";
+  return error;
+}
+
+function isNativeAgentTurnCancelledError(error: unknown) {
+  return error instanceof Error && error.name === "AbortError" && error.message === "NATIVE_AGENT_TURN_CANCELLED";
+}
+
+function throwIfNativeAgentTurnCancelled(turn: ActiveNativeAgentTurn) {
+  if (turn.cancelled) throw buildNativeAgentTurnCancelledError();
 }
 
 function createAssistantErrorMessage(content: string): AgentMessage {
@@ -2284,6 +2333,8 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
   const runHistoryRef = useRef<AgentRunSnapshot[]>([]);
   const undoneRunIdsRef = useRef<string[]>([]);
   const agentChatSaveNoticeShownRef = useRef(false);
+  const activeNativeAgentTurnRef = useRef<ActiveNativeAgentTurn | null>(null);
+  const activeNativeImageBatchRef = useRef<ActiveNativeImageBatch | null>(null);
   const agentChatLastSavedSignatureRef = useRef("");
 
   useEffect(() => {
@@ -2695,8 +2746,10 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     async (
       toolCall: AgentToolCall,
       availableNodes = latestNodesRef.current,
-      availableEdges = latestEdgesRef.current
+      availableEdges = latestEdgesRef.current,
+      shouldCancel?: () => boolean
     ): Promise<AgentToolExecutionResult> => {
+      if (shouldCancel?.()) throw buildNativeAgentTurnCancelledError();
       const node = availableNodes.find((item) => item.id === toolCall.arguments.nodeId);
       if (!node) {
         throw new Error(`找不到节点 ${toolCall.arguments.nodeId}`);
@@ -2708,6 +2761,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           : await config.runVisualReverse(node, { nodes: availableNodes, edges: availableEdges });
 
       if (result) {
+        if (shouldCancel?.()) throw buildNativeAgentTurnCancelledError();
         return result;
       }
 
@@ -2715,6 +2769,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       let lastError: Error | null = null;
 
       while (Date.now() < deadline) {
+        if (shouldCancel?.()) throw buildNativeAgentTurnCancelledError();
         const resolvedNode = latestNodesRef.current.find((item) => item.id === toolCall.arguments.nodeId);
         try {
           return deriveToolResult(toolCall, resolvedNode);
@@ -2737,7 +2792,13 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       runId?: string
     ) => {
       if (toolCalls.length === 0) {
-        return { hasFailure: false, toolResults: [], failedNodeIds: [] } satisfies AgentFrontendToolRunOutcome;
+        return {
+          hasFailure: false,
+          status: "completed",
+          wasCancelled: false,
+          toolResults: [],
+          failedNodeIds: [],
+        } satisfies AgentFrontendToolRunOutcome;
       }
 
       if (runId) {
@@ -2763,95 +2824,197 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       const initialEdges = snapshot?.edges ?? latestEdgesRef.current;
 
       const runSequentialImageGenerationToolCalls = async () => {
-        const settledResults = await runAgentToolCallsSequentially(
-          toolCalls,
-          async (toolCall) => {
-            const startedAt = new Date().toISOString();
+        const matchingTurn =
+          runId && activeNativeAgentTurnRef.current?.runId === runId
+            ? activeNativeAgentTurnRef.current
+            : undefined;
+        const batchState: ActiveNativeImageBatch = {
+          runId,
+          cancelled: matchingTurn?.cancelled === true,
+          activeNodeId: null,
+          pendingNodeIds: new Set(toolCalls.map((toolCall) => toolCall.arguments.nodeId)),
+        };
+        activeNativeImageBatchRef.current = batchState;
 
-            if (runId) {
-              updateRunState(runId, (run) => ({
-                ...run,
-                steps: upsertToolCallStep(run.steps, toolCall, "running", {
-                  detail: `Running ${formatToolCallDisplayName(toolCall)}.`,
-                  startedAt,
-                  availableNodes: initialNodes,
-                }),
-              }));
-            }
+        try {
+          const settledResults = await runAgentToolCallsSequentially(
+            toolCalls,
+            async (toolCall) => {
+              const startedAt = new Date().toISOString();
+              const nodeId = toolCall.arguments.nodeId;
 
-            try {
-              const toolResult = await executeSingleToolCall(toolCall, initialNodes, initialEdges);
-              if (runId) {
-                const completedAt = new Date().toISOString();
-                updateRunState(runId, (run) => ({
-                  ...run,
-                  steps: upsertToolCallStep(run.steps, toolCall, "completed", {
-                    detail: toolResult.prompt ? "Image prompt result was written." : "Tool result was written back to the target node.",
-                    startedAt,
-                    completedAt,
-                    availableNodes: latestNodesRef.current,
-                  }),
-                }));
-              }
-              return { toolCall, toolResult, error: null };
-            } catch (toolError) {
-              const failedNode = latestNodesRef.current.find((item) => item.id === toolCall.arguments.nodeId);
-              const formattedError = formatAgentToolError(toolError, failedNode?.data.error);
-              const message = formattedError.message;
-              config.addNotice(`${formatToolCallDisplayName(toolCall)} failed: ${message}`);
-              if (runId) {
-                const completedAt = new Date().toISOString();
-                updateRunState(runId, (run) => {
-                  const failedSteps = upsertToolCallStep(run.steps, toolCall, "failed", {
-                    detail: message,
-                    error: formattedError,
-                    startedAt,
-                    completedAt,
-                    availableNodes: latestNodesRef.current,
-                  });
-                  return {
-                    ...run,
-                    steps: failedSteps,
-                    summary: buildAgentRunFailureSummary({
+              try {
+                if (batchState.cancelled) {
+                  if (runId) {
+                    updateRunState(runId, (run) => ({
                       ...run,
-                      status: "failed",
-                      steps: failedSteps,
+                      steps: upsertToolCallStep(run.steps, toolCall, "skipped", {
+                        detail: "用户已停止当前生成任务。",
+                        completedAt: new Date().toISOString(),
+                        availableNodes: latestNodesRef.current,
+                      }),
+                    }));
+                  }
+                  return { toolCall, toolResult: null, error: null, cancelled: true };
+                }
+
+                batchState.activeNodeId = nodeId;
+                if (runId) {
+                  updateRunState(runId, (run) => ({
+                    ...run,
+                    steps: upsertToolCallStep(run.steps, toolCall, "running", {
+                      detail: `Running ${formatToolCallDisplayName(toolCall)}.`,
+                      startedAt,
+                      availableNodes: initialNodes,
                     }),
-                  };
-                });
+                  }));
+                }
+
+                const toolResult = await executeSingleToolCall(
+                  toolCall,
+                  initialNodes,
+                  initialEdges,
+                  () => batchState.cancelled
+                );
+                if (runId) {
+                  const completedAt = new Date().toISOString();
+                  updateRunState(runId, (run) => ({
+                    ...run,
+                    steps: upsertToolCallStep(run.steps, toolCall, "completed", {
+                      detail: toolResult.prompt ? "Image prompt result was written." : "Tool result was written back to the target node.",
+                      startedAt,
+                      completedAt,
+                      availableNodes: latestNodesRef.current,
+                    }),
+                  }));
+                }
+                return { toolCall, toolResult, error: null, cancelled: false };
+              } catch (toolError) {
+                if (batchState.cancelled || isNativeAgentTurnCancelledError(toolError)) {
+                  if (runId) {
+                    updateRunState(runId, (run) => ({
+                      ...run,
+                      steps: upsertToolCallStep(run.steps, toolCall, "skipped", {
+                        detail: "用户已停止当前生成任务。",
+                        startedAt,
+                        completedAt: new Date().toISOString(),
+                        availableNodes: latestNodesRef.current,
+                      }),
+                    }));
+                  }
+                  return { toolCall, toolResult: null, error: null, cancelled: true };
+                }
+
+                const failedNode = latestNodesRef.current.find((item) => item.id === nodeId);
+                const formattedError = formatAgentToolError(toolError, failedNode?.data.error);
+                const message = formattedError.message;
+                config.addNotice(`${formatToolCallDisplayName(toolCall)} failed: ${message}`);
+                if (runId) {
+                  const completedAt = new Date().toISOString();
+                  updateRunState(runId, (run) => {
+                    const failedSteps = upsertToolCallStep(run.steps, toolCall, "failed", {
+                      detail: message,
+                      error: formattedError,
+                      startedAt,
+                      completedAt,
+                      availableNodes: latestNodesRef.current,
+                    });
+                    return {
+                      ...run,
+                      steps: failedSteps,
+                      summary: buildAgentRunFailureSummary({
+                        ...run,
+                        status: "failed",
+                        steps: failedSteps,
+                      }),
+                    };
+                  });
+                }
+                return { toolCall, toolResult: null, error: formattedError, cancelled: false };
+              } finally {
+                batchState.pendingNodeIds.delete(nodeId);
+                if (batchState.activeNodeId === nodeId) batchState.activeNodeId = null;
               }
-              return { toolCall, toolResult: null, error: formattedError };
             }
-          }
-        );
+          );
 
-        for (const item of settledResults) {
-          if (item.toolResult) {
-            toolResults.push(item.toolResult);
-            if (runId && item.toolCall.name === "run_image_generation") {
-              setMessages((current) => markNativeImageGenerationCompleted(current, runId, item.toolResult));
+          let cancelledCount = 0;
+          for (const item of settledResults) {
+            if (item.toolResult) {
+              toolResults.push(item.toolResult);
+              if (runId && item.toolCall.name === "run_image_generation") {
+                setMessages((current) => markNativeImageGenerationCompleted(current, runId, item.toolResult));
+              }
+            }
+            if (item.error) {
+              failedNodeIds.push(item.toolCall.arguments.nodeId);
+              if (runId && item.toolCall.name === "run_image_generation") {
+                setMessages((current) => markNativeImageGenerationFailed(current, runId, item.toolCall.arguments.nodeId));
+              }
+            }
+            if (item.cancelled) {
+              cancelledCount += 1;
+              failedNodeIds.push(item.toolCall.arguments.nodeId);
+              if (runId && item.toolCall.name === "run_image_generation") {
+                setMessages((current) => markNativeImageGenerationCancelled(current, runId, item.toolCall.arguments.nodeId));
+              }
             }
           }
-          if (item.error) {
-            hasFailure = true;
-            failedNodeIds.push(item.toolCall.arguments.nodeId);
-            if (runId && item.toolCall.name === "run_image_generation") {
-              setMessages((current) => markNativeImageGenerationFailed(current, runId, item.toolCall.arguments.nodeId));
-            }
+
+          const failedCount = settledResults.filter((item) => Boolean(item.error)).length;
+          if (cancelledCount > 0) {
+            const cancelledNodeIds = new Set(
+              settledResults.filter((item) => item.cancelled).map((item) => item.toolCall.arguments.nodeId)
+            );
+            const cancelledAt = new Date().toISOString();
+            config.setNodes((current) =>
+              current.map((node) =>
+                cancelledNodeIds.has(node.id) && node.data.status !== "success"
+                  ? {
+                      ...node,
+                      data: {
+                        ...node.data,
+                        status: "cancelled",
+                        runningStartedAt: undefined,
+                        canCancelGeneration: false,
+                        error: {
+                          message: "用户已停止当前图片生成任务。",
+                          code: "image_generation_cancelled",
+                          at: cancelledAt,
+                        },
+                      },
+                    }
+                  : node
+              )
+            );
           }
+          const status = resolveAgentToolBatchTerminalStatus({
+            succeededCount: toolResults.length,
+            failedCount,
+            cancelledCount,
+          });
+          hasFailure = status !== "completed";
+          if (runId) {
+            updateRunState(runId, (run) => ({
+              ...run,
+              status,
+              completedAt: new Date().toISOString(),
+              ...(cancelledCount > 0 ? { summary: "用户已停止当前图片生成任务，已保留完成的结果和画布节点。" } : {}),
+            }));
+          }
+
+          const outcome = {
+            hasFailure,
+            status,
+            wasCancelled: cancelledCount > 0,
+            toolResults,
+            failedNodeIds,
+          } satisfies AgentFrontendToolRunOutcome;
+          updateVisualBriefTaskRefsForToolOutcome(runId, outcome);
+          return outcome;
+        } finally {
+          if (activeNativeImageBatchRef.current === batchState) activeNativeImageBatchRef.current = null;
         }
-
-        if (runId) {
-          updateRunState(runId, (run) => ({
-            ...run,
-            status: hasFailure ? "failed" : "completed",
-            completedAt: new Date().toISOString(),
-          }));
-        }
-
-        const outcome = { hasFailure, toolResults, failedNodeIds } satisfies AgentFrontendToolRunOutcome;
-        updateVisualBriefTaskRefsForToolOutcome(runId, outcome);
-        return outcome;
       };
 
       if (toolCalls.length > 1 && toolCalls.every((toolCall) => toolCall.name === "run_image_generation")) {
@@ -2936,15 +3099,27 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         }
       }
 
-      if (!hasFailure && runId) {
+      const status = resolveAgentToolBatchTerminalStatus({
+        succeededCount: toolResults.length,
+        failedCount: failedNodeIds.length,
+        cancelledCount: 0,
+      });
+      hasFailure = status !== "completed";
+      if (runId) {
         updateRunState(runId, (run) => ({
           ...run,
-          status: "completed",
+          status,
           completedAt: new Date().toISOString(),
         }));
       }
 
-      const outcome = { hasFailure, toolResults, failedNodeIds } satisfies AgentFrontendToolRunOutcome;
+      const outcome = {
+        hasFailure,
+        status,
+        wasCancelled: false,
+        toolResults,
+        failedNodeIds,
+      } satisfies AgentFrontendToolRunOutcome;
       updateVisualBriefTaskRefsForToolOutcome(runId, outcome);
       return outcome;
     },
@@ -3243,7 +3418,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       if (patches.length === 0) {
         const toolOutcome = await runFrontendToolCalls(toolCalls, undefined, runId);
         if (runId) {
-          finalizeRunSnapshot(runId, { status: toolOutcome.hasFailure ? "failed" : "completed" });
+          finalizeRunSnapshot(runId, { status: toolOutcome.status });
         }
         return;
       }
@@ -3277,7 +3452,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
               completedAt: new Date().toISOString(),
             }));
           }
-          finalizeRunSnapshot(runId, { status: toolOutcome.hasFailure ? "failed" : "completed" });
+          finalizeRunSnapshot(runId, { status: toolOutcome.status });
         }
       } catch (applyError) {
         await commitCanvasState(snapshot.nodes, snapshot.edges);
@@ -3546,6 +3721,16 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       const displayMessage = args.displayMessage.trim();
       const requestMessage = (args.requestMessage ?? args.displayMessage).trim();
       if (!displayMessage || !requestMessage || isSending) return;
+      const activeTurn: ActiveNativeAgentTurn = {
+        id: `native_agent_turn_${Date.now()}_${crypto.randomUUID()}`,
+        cancelled: false,
+      };
+      activeNativeAgentTurnRef.current = activeTurn;
+      const finishActiveTurn = () => {
+        if (activeNativeAgentTurnRef.current !== activeTurn) return;
+        activeNativeAgentTurnRef.current = null;
+        setIsSending(false);
+      };
       const selectedNodeIdsForRun = args.selectionOverride?.selectedNodeIds ?? config.selectedNodeIds;
       const selectedEdgeIdsForRun = args.selectionOverride?.selectedEdgeIds ?? config.selectedEdgeIds;
       const focusedNodeIdForRun =
@@ -3583,7 +3768,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           setError(messageText);
           setMessages((current) => [...current, createAssistantErrorMessage(`通用一键详情页流程出错：${messageText}`)]);
         } finally {
-          setIsSending(false);
+          finishActiveTurn();
         }
         return;
       }
@@ -3601,7 +3786,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           setError(messageText);
           setMessages((current) => [...current, createAssistantErrorMessage(`通用一键详情页启动失败：${messageText}`)]);
         } finally {
-          setIsSending(false);
+          finishActiveTurn();
         }
         return;
       }
@@ -3676,7 +3861,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
             createAssistantErrorMessage("暂时无法分析当前画布。请稍后再试，或先检查节点数据是否完整。"),
           ]);
         } finally {
-          setIsSending(false);
+          finishActiveTurn();
         }
         return;
       }
@@ -3704,6 +3889,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           nodes: nodesForRequest,
           nodeIds: visualStableSourceNodeIds,
         });
+        throwIfNativeAgentTurnCancelled(activeTurn);
         if (visualStableSourcePreflight.nodes !== nodesForRequest) {
           nodesForRequest = visualStableSourcePreflight.nodes;
           config.setNodes(visualStableSourcePreflight.nodes);
@@ -3717,6 +3903,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           messages,
           resolveModelImageUrl: config.resolveModelImageUrl,
         });
+        throwIfNativeAgentTurnCancelled(activeTurn);
         const hasImageQuestionContext = hasRecentSuccessfulImageQuestionContext(messages);
         let taskSwitchingDecision = decideTaskContextPolicy({
           userMessage: requestMessage,
@@ -3758,6 +3945,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
             messages,
             resolveModelImageUrl: config.resolveModelImageUrl,
           });
+          throwIfNativeAgentTurnCancelled(activeTurn);
           taskSwitchingDecision = decideTaskContextPolicy({
             userMessage: requestMessage,
             messageImageCount: rawVisualTaskContextPack.messageImages.length,
@@ -3800,6 +3988,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
                 messages,
                 resolveModelImageUrl: config.resolveModelImageUrl,
               });
+        throwIfNativeAgentTurnCancelled(activeTurn);
         if (visualBriefInput.clarifyingQuestion) {
           setMessages([...nextConversation, createAssistantMessage(visualBriefInput.clarifyingQuestion)]);
           return;
@@ -3846,14 +4035,16 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
             : {}),
         };
 
-        const parsed = parseResponse(
-          await requestWorkflowAgentRun({
-            message: requestMessage,
-            canvasContext,
-            conversation: conversationForRequest,
-            options: requestOptions,
-          })
-        );
+        throwIfNativeAgentTurnCancelled(activeTurn);
+        const response = await requestWorkflowAgentRun({
+          message: requestMessage,
+          canvasContext,
+          conversation: conversationForRequest,
+          options: requestOptions,
+        });
+        throwIfNativeAgentTurnCancelled(activeTurn);
+        const parsed = parseResponse(response);
+        activeTurn.runId = parsed.run.id;
         const visualBriefTaskRefs = buildAssistantVisualBriefTaskRefs({
           assistantMessageId: parsed.assistantMessage.id,
           runId: parsed.run.id,
@@ -3922,6 +4113,10 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           await applyPatchesToCanvas(parsed.patches, parsed.toolCalls, parsed.run.id);
         }
       } catch (nextError) {
+        if (isNativeAgentTurnCancelledError(nextError)) {
+          setError(null);
+          return;
+        }
         const messageText = sanitizeAgentUiErrorMessage(nextError);
         setError(messageText);
         const failedNativeImageGenerationForRun = nativeImageGenerationForRun;
@@ -3937,7 +4132,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         }
         setMessages((current) => [...current, createAssistantErrorMessage(`出错了：${messageText}`)]);
       } finally {
-        setIsSending(false);
+        finishActiveTurn();
       }
     },
     [
@@ -3975,6 +4170,54 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     },
     [submitAgentMessage]
   );
+
+  const interrupt = useCallback(async () => {
+    const activeTurn = activeNativeAgentTurnRef.current;
+    const activeBatch = activeNativeImageBatchRef.current;
+    if (!activeTurn && !activeBatch) return;
+
+    if (activeTurn) activeTurn.cancelled = true;
+    if (activeBatch) {
+      activeBatch.cancelled = true;
+      const pendingNodeIds = new Set(activeBatch.pendingNodeIds);
+      const cancelledAt = new Date().toISOString();
+      config.setNodes((current) =>
+        current.map((node) =>
+          pendingNodeIds.has(node.id) && node.data.status !== "success"
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  status: "cancelled",
+                  runningStartedAt: undefined,
+                  canCancelGeneration: false,
+                  error: {
+                    message: "用户已停止当前图片生成任务。",
+                    code: "image_generation_cancelled",
+                    at: cancelledAt,
+                  },
+                },
+              }
+            : node
+        )
+      );
+      const batchRunId = activeBatch.runId;
+      if (batchRunId) {
+        setMessages((current) =>
+          Array.from(pendingNodeIds).reduce(
+            (messages, nodeId) => markNativeImageGenerationCancelled(messages, batchRunId, nodeId),
+            current
+          )
+        );
+      }
+      if (activeBatch.activeNodeId) config.cancelImageGeneration?.(activeBatch.activeNodeId);
+    }
+
+    setIsSending(false);
+    setError(null);
+    setMessages((current) => [...current, createAssistantMessage("已停止当前任务，已完成的图片和画布节点会保留。")]);
+    config.addNotice("已停止当前 Agent 任务。");
+  }, [config]);
 
   const chooseSkillSessionOption = useCallback(
     async (value: string) => {
@@ -4336,6 +4579,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     deleteChatSession,
     refreshChatSessions,
     sendMessage,
+    interrupt,
     retryRun,
     clearRunHistory,
     confirmPendingPatches,

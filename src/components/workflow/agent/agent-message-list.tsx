@@ -127,7 +127,14 @@ function AgentImageAttachmentCards({
         const thumbnailUrl = getThumbnailUrl(messageId, attachment);
         const isGenerating = attachment.status === "generating" && !thumbnailUrl;
         const isFailed = attachment.status === "failed";
-        const statusText = isGenerating ? "正在生成图片..." : isFailed ? "生成失败" : "已生成 -> 在画布查看";
+        const isCancelled = attachment.status === "cancelled";
+        const statusText = isGenerating
+          ? "正在生成图片..."
+          : isFailed
+            ? "生成失败"
+            : isCancelled
+              ? "已停止生成"
+              : "已生成 -> 在画布查看";
         const canFocus = Boolean(onImageAttachmentClick && (attachment.nodeId || attachment.placeholderId || attachment.artifactId || attachment.imageUrl));
         if (thumbnailUrl && !isFailed) {
           return (
@@ -158,6 +165,8 @@ function AgentImageAttachmentCards({
           ? "border-zinc-200 border-dashed bg-zinc-50 text-zinc-500 enabled:hover:bg-zinc-50 dark:border-white/10 dark:bg-white/[0.035] dark:text-zinc-400"
           : isFailed
             ? "border-rose-200 bg-rose-50 text-rose-700 enabled:hover:bg-rose-100 dark:border-rose-300/20 dark:bg-rose-500/10 dark:text-rose-200"
+            : isCancelled
+              ? "border-amber-200 bg-amber-50 text-amber-700 enabled:hover:bg-amber-100 dark:border-amber-300/20 dark:bg-amber-500/10 dark:text-amber-200"
             : "border-rose-200 bg-rose-50 text-rose-950 enabled:hover:border-rose-300 enabled:hover:bg-rose-100 dark:border-rose-300/20 dark:bg-rose-500/10 dark:text-rose-100 dark:enabled:hover:border-rose-200/40 dark:enabled:hover:bg-rose-500/15";
 
         return (

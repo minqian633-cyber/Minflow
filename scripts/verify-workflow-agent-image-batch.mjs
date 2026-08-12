@@ -85,6 +85,22 @@ assert.equal(maxActiveCount, 1, "a batch must never overlap image requests");
 assert.deepEqual(started, ["node-1", "node-2", "node-3", "node-4"]);
 assert.deepEqual(completed, ["node-1:succeeded", "node-2:failed", "node-3:succeeded", "node-4:succeeded"]);
 assert.equal(sequentialResults.length, 4, "a failed item result must not prevent later items from running");
+assert.equal(
+  batchRunner.resolveAgentToolBatchTerminalStatus({ succeededCount: 4, failedCount: 0, cancelledCount: 0 }),
+  "completed"
+);
+assert.equal(
+  batchRunner.resolveAgentToolBatchTerminalStatus({ succeededCount: 3, failedCount: 1, cancelledCount: 0 }),
+  "partially_failed"
+);
+assert.equal(
+  batchRunner.resolveAgentToolBatchTerminalStatus({ succeededCount: 1, failedCount: 0, cancelledCount: 3 }),
+  "partially_failed"
+);
+assert.equal(
+  batchRunner.resolveAgentToolBatchTerminalStatus({ succeededCount: 0, failedCount: 0, cancelledCount: 4 }),
+  "failed"
+);
 
 const agentHook = read("src/components/workflow/agent/use-workflow-agent.ts");
 const applyPatchesStart = agentHook.indexOf("const applyPatchesToCanvas");

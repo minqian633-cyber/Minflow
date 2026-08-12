@@ -197,7 +197,10 @@ function sanitizeMessage(value: unknown, index: number): AgentMessage | null {
           const width = sanitizePositiveNumber(item.width);
           const height = sanitizePositiveNumber(item.height);
           const status =
-            item.status === "generating" || item.status === "completed" || item.status === "failed"
+            item.status === "generating" ||
+            item.status === "completed" ||
+            item.status === "failed" ||
+            item.status === "cancelled"
               ? item.status
               : undefined;
           const referenceStatus = item.referenceStatus === "ready" || item.referenceStatus === "unreadable" ? item.referenceStatus : undefined;
