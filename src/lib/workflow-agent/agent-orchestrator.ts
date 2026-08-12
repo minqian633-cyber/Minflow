@@ -350,8 +350,11 @@ function canApplyAgentBrainPrimaryResponse(
 
 function shouldBlockOnInvalidAgentBrainOutput(result: AgentBrainTurnPlannerResult) {
   if (!result.failureReason) return false;
-  if (result.schemaIssueCodes.length === 0) return true;
-  return result.schemaIssueCodes.some((code) => code !== "planner_exception");
+  // Brain output is an accelerator, not the only conversational path. Let the
+  // existing semantic/gateway planners handle malformed or unavailable Brain
+  // responses; only block when the Brain referenced an id outside the supplied
+  // context, because that could attach a generated node to the wrong source.
+  return result.schemaIssueCodes.includes("unknown_reference_id");
 }
 
 function buildAgentBrainMessagePlan(result: AgentBrainTurnPlannerResult): WorkflowAgentPlan {

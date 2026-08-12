@@ -399,7 +399,14 @@ try {
   assert(result.proposalResponse?.assistantMessage?.brainTurn?.decision === "propose", "Desktop proposal should persist pending Brain memory.");
   assert(Array.isArray(result.confirmationResponse?.patches) && result.confirmationResponse.patches.length === 1, "Natural confirmation should compile the pending proposal.");
   assert(result.confirmationResponse?.assistantMessage?.brainTurn?.consumedPendingPlanId === result.proposalResponse?.assistantMessage?.brainTurn?.planId, "Natural confirmation should consume the restored pending plan.");
-  assert(result.state?.commands?.length === 5, "Each desktop turn should use one primary Brain call without legacy replanning.");
+  const primaryBrainCallCount = (result.state?.reasonInputs ?? []).filter((input) =>
+    JSON.stringify(input.messages ?? []).includes("single primary Brain for the Minflow canvas Agent")
+  ).length;
+  assert(primaryBrainCallCount === 5, "Each desktop turn should use one primary Brain call.");
+  assert(
+    result.state?.commands?.length >= primaryBrainCallCount,
+    "Brain degradation may use the existing semantic/normal-chat fallback without leaving the desktop bridge."
+  );
   assert(
     result.state.commands.every((entry) => entry.command === "run_desktop_ai_reason"),
     "Desktop Agent run smoke should only use the desktop reasoning command."
