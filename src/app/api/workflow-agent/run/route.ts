@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ZodError } from "zod";
 import { runReasoning } from "@/lib/comfly";
-import { parseWorkflowAgentRunRequest, serializeWorkflowAgentRunResponse, summarizeWorkflowAgentSchemaError } from "@/lib/workflow-agent/agent-schemas";
+import {
+  getWorkflowAgentRequestValidationMessage,
+  parseWorkflowAgentRunRequest,
+  serializeWorkflowAgentRunResponse,
+  summarizeWorkflowAgentSchemaError,
+} from "@/lib/workflow-agent/agent-schemas";
 import { runWorkflowAgentOrchestrator } from "@/lib/workflow-agent/agent-orchestrator";
 import { withWorkflowAgentReasoningRunner } from "@/lib/workflow-agent/reasoning-runtime";
 
@@ -34,11 +38,8 @@ export async function POST(request: NextRequest) {
       });
     }
     const userVisibleError =
-      error instanceof ZodError
-        ? "Agent 请求参数校验失败，请重新选择图片或减少图片数量后再试。"
-        : error instanceof Error
-          ? error.message
-          : "Workflow agent request failed";
+      getWorkflowAgentRequestValidationMessage(error) ??
+      (error instanceof Error ? error.message : "Workflow agent request failed");
     return NextResponse.json(
       {
         error: userVisibleError,

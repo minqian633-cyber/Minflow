@@ -208,6 +208,41 @@ type SmokeWindow = typeof window & {
 const smokeWindow = window as SmokeWindow;
 smokeWindow.__TAURI_INTERNALS__ = {};
 
+const canvasWithTerminalStates = {
+  selectedNodeIds: [],
+  selectedEdgeIds: [],
+  focusedNodeId: null,
+  viewport: { x: 0, y: 0, zoom: 1 },
+  nodes: [
+    {
+      id: "cancelled-image",
+      kind: "image",
+      title: "Cancelled image",
+      eyebrow: "Image",
+      status: "cancelled",
+      position: { x: 0, y: 0 },
+      prompt: "A cancelled image generation job.",
+      model: "test-image-model",
+      imageSummary: { hasImage: false },
+      referenceCount: 0,
+      references: [],
+    },
+    {
+      id: "annotation-note",
+      kind: "annotation",
+      title: "Canvas note",
+      eyebrow: "Annotation",
+      status: "ready",
+      position: { x: 240, y: 0 },
+      prompt: "A note attached to the canvas.",
+      model: "",
+      referenceCount: 0,
+      references: [],
+    },
+  ],
+  edges: [],
+};
+
 const originalFetch = window.fetch.bind(window);
 const blockedFetches: string[] = [];
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -221,16 +256,24 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 };
 
 async function runSmoke() {
+  let invalidCanvasError = "";
+  try {
+    await requestWorkflowAgentRun({
+      message: "invalid canvas context",
+      canvasContext: {
+        ...canvasWithTerminalStates,
+        nodes: [{ ...canvasWithTerminalStates.nodes[0], status: "unknown-status" }],
+      },
+      conversation: [],
+      options: {},
+    });
+  } catch (error) {
+    invalidCanvasError = error instanceof Error ? error.message : String(error);
+  }
+
   const response = await requestWorkflowAgentRun({
     message: "hello desktop agent",
-    canvasContext: {
-      selectedNodeIds: [],
-      selectedEdgeIds: [],
-      focusedNodeId: null,
-      viewport: { x: 0, y: 0, zoom: 1 },
-      nodes: [],
-      edges: [],
-    },
+    canvasContext: canvasWithTerminalStates,
     conversation: [],
     options: {},
   });
@@ -298,6 +341,7 @@ async function runSmoke() {
   smokeWindow.__MINFLOW_TAURI_WORKFLOW_AGENT_RUN_SMOKE_RESULT__ = {
     ok: true,
     blockedFetches,
+    invalidCanvasError,
     response,
     actionResponse,
     invalidBrainResponse,
@@ -381,6 +425,7 @@ try {
 
   assert(result?.ok === true, `Workflow Agent run smoke failed: ${result?.error ?? "unknown error"}`);
   assert(Array.isArray(result.blockedFetches) && result.blockedFetches.length === 0, "Desktop Agent must not fetch the Next route.");
+  assert(result.invalidCanvasError === "Agent 无法读取当前画布状态，请刷新画布后再试。", "Invalid canvas context should use the shared safe validation message.");
   assert(result.response?.assistantMessage?.content === "Desktop Agent smoke answer from the Tauri reasoning bridge.", "Desktop Agent should return the mock reasoning answer.");
   assert(Array.isArray(result.response?.patches) && result.response.patches.length === 0, "Ordinary chat smoke should not create canvas patches.");
   assert(Array.isArray(result.response?.toolCalls) && result.response.toolCalls.length === 0, "Ordinary chat smoke should not create tool calls.");

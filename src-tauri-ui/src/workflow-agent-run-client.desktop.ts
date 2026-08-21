@@ -68,7 +68,11 @@ export async function requestWorkflowAgentRun(
   input: WorkflowAgentRunClientInput
 ): Promise<WorkflowAgentRunResponse> {
   const [
-    { parseWorkflowAgentRunRequest, serializeWorkflowAgentRunResponse },
+    {
+      getWorkflowAgentRequestValidationMessage,
+      parseWorkflowAgentRunRequest,
+      serializeWorkflowAgentRunResponse,
+    },
     { runWorkflowAgentOrchestrator },
     { withWorkflowAgentReasoningRunner },
     { withWorkflowAgentWebSearchRunner },
@@ -79,7 +83,14 @@ export async function requestWorkflowAgentRun(
     import("../../src/lib/workflow-agent/web-search-runtime"),
   ]);
 
-  const request = parseWorkflowAgentRunRequest(input);
+  let request: WorkflowAgentRunRequest;
+  try {
+    request = parseWorkflowAgentRunRequest(input);
+  } catch (error) {
+    const userVisibleMessage = getWorkflowAgentRequestValidationMessage(error);
+    if (userVisibleMessage) throw new Error(userVisibleMessage);
+    throw error;
+  }
   const response = await withWorkflowAgentWebSearchRunner(runDesktopWorkflowAgentWebSearch, () =>
     withWorkflowAgentReasoningRunner(runDesktopWorkflowAgentReasoning, () =>
       runWorkflowAgentOrchestrator({

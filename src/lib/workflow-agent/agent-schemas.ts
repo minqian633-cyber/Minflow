@@ -15,8 +15,9 @@ import {
 import { visualTaskContextPackSchema } from "./visual-task-context-pack";
 import { agentBrainTurnMemorySchema } from "./agent-brain-turn-memory";
 
-const workflowNodeKindSchema = z.enum(["text", "image"]);
-const workflowRunStatusSchema = z.enum(["idle", "ready", "warning", "running", "success", "error"]);
+const workflowCanvasNodeKindSchema = z.enum(["text", "image", "annotation"]);
+const workflowExecutableNodeKindSchema = z.enum(["text", "image"]);
+const workflowRunStatusSchema = z.enum(["idle", "ready", "warning", "running", "success", "error", "cancelled"]);
 const agentMessageRoleSchema = z.enum(["user", "assistant", "system"]);
 const agentRunStatusSchema = z.enum(["queued", "running", "completed", "failed", "partially_failed", "requires_confirmation", "undone"]);
 const agentRunStepStatusSchema = z.enum(["pending", "running", "completed", "failed", "skipped"]);
@@ -129,7 +130,7 @@ const optionalPlanStringSchema = z.preprocess(
 
 const nodeReferenceSummarySchema = z.object({
   sourceNodeId: z.string().min(1),
-  sourceNodeKind: workflowNodeKindSchema,
+  sourceNodeKind: workflowCanvasNodeKindSchema,
   label: z.string().min(1),
   title: z.string().min(1),
   hasImage: z.boolean(),
@@ -138,7 +139,7 @@ const nodeReferenceSummarySchema = z.object({
 
 const canvasNodeSummarySchema = z.object({
   id: z.string().min(1),
-  kind: workflowNodeKindSchema,
+  kind: workflowCanvasNodeKindSchema,
   title: z.string().min(1),
   eyebrow: z.string().default(""),
   status: workflowRunStatusSchema,
@@ -268,7 +269,7 @@ const agentPatchSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("create_node"),
     nodeId: z.string().min(1),
-    nodeKind: workflowNodeKindSchema,
+    nodeKind: workflowExecutableNodeKindSchema,
     position: z
       .object({
         x: z.number().finite(),
@@ -365,7 +366,7 @@ const workflowAgentPlanActionSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("create_node"),
     nodeId: z.string().trim().min(1).max(60),
-    nodeKind: workflowNodeKindSchema,
+    nodeKind: workflowExecutableNodeKindSchema,
     title: z.string().trim().min(1).max(120).optional(),
     eyebrow: z.string().trim().min(1).max(120).optional(),
     prompt: z.string().max(8000).optional(),
@@ -726,4 +727,25 @@ export function summarizeWorkflowAgentSchemaError(error: unknown) {
     .slice(0, 4)
     .map((issue) => `${issue.path.length > 0 ? issue.path.join(".") : "root"}: ${issue.message}`)
     .join("; ");
+}
+
+export function getWorkflowAgentRequestValidationMessage(error: unknown): string | undefined {
+  if (!(error instanceof ZodError)) return undefined;
+
+  const paths = error.issues.map((issue) => issue.path.join("."));
+  if (
+    paths.some(
+      (path) =>
+        path.startsWith("options.visualBriefReferenceImages") ||
+        path.startsWith("options.visualTaskContextPack")
+    )
+  ) {
+    return "Agent 无法读取引用图片信息，请重新引用图片后再试。";
+  }
+
+  if (paths.some((path) => path === "canvasContext" || path.startsWith("canvasContext."))) {
+    return "Agent 无法读取当前画布状态，请刷新画布后再试。";
+  }
+
+  return "Agent 请求内容不完整，请检查输入后再试。";
 }
