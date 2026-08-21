@@ -33,6 +33,7 @@ import {
   loadAgentRunHistory,
   saveAgentRunHistory,
 } from "@/lib/workflow-agent/agent-run-history-storage";
+import { syncAgentTurnLifecycle } from "@/lib/workflow-agent/agent-turn-lifecycle";
 import {
   DETAIL_PAGE_MAX_SCREEN_COUNT,
   createUniversalDetailPageWorkflowTemplate,
@@ -2556,8 +2557,21 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
   }, [config.workflowName, loadedRunHistoryScopeKey, runHistoryEntries, runHistoryScopeKey]);
 
   const updateRunState = useCallback((runId: string, updater: (run: AgentRun) => AgentRun) => {
-    setActiveRun((current) => (current?.id === runId ? updater(current) : current));
-    setRuns((current) => current.map((run) => (run.id === runId ? updater(run) : run)));
+    const changedAt = new Date().toISOString();
+    const updateRun = (run: AgentRun) => {
+      const nextRun = updater(run);
+      return {
+        ...nextRun,
+        turnLifecycle: syncAgentTurnLifecycle(
+          run.turnLifecycle,
+          nextRun.status,
+          nextRun.completedAt ?? changedAt
+        ),
+      };
+    };
+
+    setActiveRun((current) => (current?.id === runId ? updateRun(current) : current));
+    setRuns((current) => current.map((run) => (run.id === runId ? updateRun(run) : run)));
   }, []);
 
   const updateRunStep = useCallback(
@@ -4106,6 +4120,10 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           setPendingToolCalls(parsed.toolCalls);
           setPendingRunId(parsed.run.id);
           config.addNotice("Agent 生成了待确认的修改。");
+        } else if (parsed.run.turnLifecycle?.phase === "proposed") {
+          setPendingPatches([]);
+          setPendingToolCalls([]);
+          setPendingRunId(null);
         } else {
           setPendingPatches([]);
           setPendingToolCalls([]);

@@ -43,6 +43,8 @@ export type {
   AgentRunStep,
   AgentRunStepKind,
   AgentRunStepStatus,
+  AgentTurnLifecycle,
+  AgentTurnPhase,
   AgentToolCall,
   AgentToolExecutionResult,
   WorkflowAgentRunRequest,

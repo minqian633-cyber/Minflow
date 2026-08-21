@@ -1,4 +1,8 @@
 import { createAgentRunStep, parseWorkflowAgentPlan, summarizeWorkflowAgentSchemaError } from "./agent-schemas";
+import {
+  createAgentTurnLifecycleForStatus,
+  transitionAgentTurnLifecycle,
+} from "./agent-turn-lifecycle";
 import { planWorkflowAgentWithLlm } from "./agent-planner";
 import {
   buildWorkflowAgentTemplatePlan,
@@ -181,7 +185,10 @@ function createRun(userMessage: string, plan: WorkflowAgentPlan, runId?: string)
         );
 
   const hasRefusal = plan.actions.some((action) => action.type === "refuse");
-  let status: AgentRunStatus = plan.executionSteps?.length ? "queued" : "completed";
+  const hasPendingExecution = Boolean(
+    plan.executionSteps?.length || plan.patches.length || plan.toolCalls.length
+  );
+  let status: AgentRunStatus = hasPendingExecution ? "queued" : "completed";
   if (plan.requiresConfirmation) {
     status = "requires_confirmation";
   } else if (
@@ -196,6 +203,7 @@ function createRun(userMessage: string, plan: WorkflowAgentPlan, runId?: string)
   return {
     id: runId ?? createId("agent_run"),
     status,
+    turnLifecycle: createAgentTurnLifecycleForStatus(status, createdAt),
     userMessage,
     createdAt,
     completedAt: status === "completed" || status === "failed" ? createdAt : undefined,
@@ -449,17 +457,32 @@ function buildAgentBrainPrimaryResponse(
     },
     visualTaskContextPack
   );
+  const turnLifecycle =
+    result.plan.decision === "propose"
+      ? transitionAgentTurnLifecycle(
+          response.run.turnLifecycle,
+          "proposed",
+          response.assistantMessage.createdAt
+        )
+      : response.run.turnLifecycle;
+  const responseWithLifecycle = {
+    ...response,
+    run: {
+      ...response.run,
+      turnLifecycle,
+    },
+  };
 
   return brainTurn || imageQuestionContext
     ? {
-        ...response,
+        ...responseWithLifecycle,
         assistantMessage: {
-          ...response.assistantMessage,
+          ...responseWithLifecycle.assistantMessage,
           ...(brainTurn ? { brainTurn } : {}),
           ...(imageQuestionContext ? { imageQuestionContext } : {}),
         },
       }
-    : response;
+    : responseWithLifecycle;
 }
 
 function buildAgentBrainCompilerGuardPlan(

@@ -199,6 +199,11 @@ export async function invoke(command: string, args?: unknown) {
 
 const entrySource = `
 import { requestWorkflowAgentRun } from "../../src-tauri-ui/src/workflow-agent-run-client.desktop";
+import {
+  createAgentTurnLifecycleForStatus,
+  syncAgentTurnLifecycle,
+  transitionAgentTurnLifecycle,
+} from "../../src/lib/workflow-agent/agent-turn-lifecycle";
 
 type SmokeWindow = typeof window & {
   __TAURI_INTERNALS__?: unknown;
@@ -337,6 +342,32 @@ async function runSmoke() {
     conversation: [proposalResponse.assistantMessage],
     options: {},
   });
+  const queuedLifecycle = createAgentTurnLifecycleForStatus("queued", "2026-01-01T00:00:00.000Z");
+  const executingLifecycle = syncAgentTurnLifecycle(
+    queuedLifecycle,
+    "running",
+    "2026-01-01T00:00:01.000Z"
+  );
+  const waitingLifecycle = transitionAgentTurnLifecycle(
+    executingLifecycle,
+    "waiting_for_generation",
+    "2026-01-01T00:00:02.000Z"
+  );
+  const completedLifecycle = syncAgentTurnLifecycle(
+    waitingLifecycle,
+    "completed",
+    "2026-01-01T00:00:03.000Z"
+  );
+  const undoneLifecycle = syncAgentTurnLifecycle(
+    completedLifecycle,
+    "undone",
+    "2026-01-01T00:00:04.000Z"
+  );
+  const cancelledLifecycle = transitionAgentTurnLifecycle(
+    executingLifecycle,
+    "cancelled",
+    "2026-01-01T00:00:05.000Z"
+  );
 
   smokeWindow.__MINFLOW_TAURI_WORKFLOW_AGENT_RUN_SMOKE_RESULT__ = {
     ok: true,
@@ -347,6 +378,14 @@ async function runSmoke() {
     invalidBrainResponse,
     proposalResponse,
     confirmationResponse,
+    lifecycle: {
+      queuedLifecycle,
+      executingLifecycle,
+      waitingLifecycle,
+      completedLifecycle,
+      undoneLifecycle,
+      cancelledLifecycle,
+    },
     state: smokeWindow.__MINFLOW_TAURI_WORKFLOW_AGENT_RUN_SMOKE__?.getState?.(),
   };
 }
@@ -427,9 +466,11 @@ try {
   assert(Array.isArray(result.blockedFetches) && result.blockedFetches.length === 0, "Desktop Agent must not fetch the Next route.");
   assert(result.invalidCanvasError === "Agent 无法读取当前画布状态，请刷新画布后再试。", "Invalid canvas context should use the shared safe validation message.");
   assert(result.response?.assistantMessage?.content === "Desktop Agent smoke answer from the Tauri reasoning bridge.", "Desktop Agent should return the mock reasoning answer.");
+  assert(result.response?.run?.turnLifecycle?.phase === "completed", "Ordinary chat should return a completed turn lifecycle.");
   assert(Array.isArray(result.response?.patches) && result.response.patches.length === 0, "Ordinary chat smoke should not create canvas patches.");
   assert(Array.isArray(result.response?.toolCalls) && result.response.toolCalls.length === 0, "Ordinary chat smoke should not create tool calls.");
   assert(Array.isArray(result.actionResponse?.patches) && result.actionResponse.patches.length === 8, "Primary Brain execution should compile eight image node patches.");
+  assert(result.actionResponse?.run?.turnLifecycle?.phase === "queued", "Canvas execution should return a queued turn lifecycle before frontend execution.");
   assert(Array.isArray(result.actionResponse?.toolCalls) && result.actionResponse.toolCalls.length === 8, "Primary Brain execution should compile eight image tool calls.");
   assert(result.actionResponse?.patches?.[0]?.node?.prompt === "A cinematic starry night landscape with crisp atmospheric lighting.", "Compiled desktop node should contain the Brain final prompt.");
   assert(result.actionResponse?.patches?.[0]?.node?.imageGenerationSettings?.model === "desktop-configured-image-model", "Desktop settings snapshot should map to the compiled node.");
@@ -442,8 +483,16 @@ try {
   assert(Array.isArray(result.invalidBrainResponse?.patches) && result.invalidBrainResponse.patches.length === 0, "Invalid Brain output must produce zero canvas patches.");
   assert(Array.isArray(result.invalidBrainResponse?.toolCalls) && result.invalidBrainResponse.toolCalls.length === 0, "Invalid Brain output must produce zero tool calls.");
   assert(result.proposalResponse?.assistantMessage?.brainTurn?.decision === "propose", "Desktop proposal should persist pending Brain memory.");
+  assert(result.proposalResponse?.run?.turnLifecycle?.phase === "proposed", "Brain proposal should return a proposed turn lifecycle.");
   assert(Array.isArray(result.confirmationResponse?.patches) && result.confirmationResponse.patches.length === 1, "Natural confirmation should compile the pending proposal.");
   assert(result.confirmationResponse?.assistantMessage?.brainTurn?.consumedPendingPlanId === result.proposalResponse?.assistantMessage?.brainTurn?.planId, "Natural confirmation should consume the restored pending plan.");
+  assert(result.confirmationResponse?.run?.turnLifecycle?.phase === "queued", "Confirmed execution should start a new queued lifecycle.");
+  assert(result.lifecycle?.queuedLifecycle?.phase === "queued", "Queued Agent run status should map to queued lifecycle phase.");
+  assert(result.lifecycle?.executingLifecycle?.phase === "executing", "Running Agent run status should map to executing lifecycle phase.");
+  assert(result.lifecycle?.waitingLifecycle?.phase === "waiting_for_generation", "Lifecycle should support waiting for generation independently from legacy run status.");
+  assert(result.lifecycle?.completedLifecycle?.phase === "completed" && result.lifecycle.completedLifecycle.completedAt === "2026-01-01T00:00:03.000Z", "Completed lifecycle should record its terminal timestamp.");
+  assert(JSON.stringify(result.lifecycle?.undoneLifecycle) === JSON.stringify(result.lifecycle?.completedLifecycle), "Canvas undo should preserve the completed Agent turn lifecycle.");
+  assert(result.lifecycle?.cancelledLifecycle?.phase === "cancelled", "Lifecycle should represent cancellation without overloading failure.");
   const primaryBrainCallCount = (result.state?.reasonInputs ?? []).filter((input) =>
     JSON.stringify(input.messages ?? []).includes("single primary Brain for the Minflow canvas Agent")
   ).length;

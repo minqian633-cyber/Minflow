@@ -20,6 +20,24 @@ const workflowExecutableNodeKindSchema = z.enum(["text", "image"]);
 const workflowRunStatusSchema = z.enum(["idle", "ready", "warning", "running", "success", "error", "cancelled"]);
 const agentMessageRoleSchema = z.enum(["user", "assistant", "system"]);
 const agentRunStatusSchema = z.enum(["queued", "running", "completed", "failed", "partially_failed", "requires_confirmation", "undone"]);
+const agentTurnPhaseSchema = z.enum([
+  "queued",
+  "thinking",
+  "proposed",
+  "executing",
+  "waiting_for_generation",
+  "completed",
+  "partially_failed",
+  "failed",
+  "cancelled",
+]);
+const agentTurnLifecycleSchema = z.object({
+  version: z.literal(1),
+  phase: agentTurnPhaseSchema,
+  startedAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+  completedAt: z.string().min(1).optional(),
+});
 const agentRunStepStatusSchema = z.enum(["pending", "running", "completed", "failed", "skipped"]);
 const agentRunStepKindSchema = z.enum(["analysis", "planning", "patch", "tool_call", "message", "error"]);
 const visualBriefTaskIntentSchema = z.enum([
@@ -628,6 +646,7 @@ const agentRunStepSchema = z.object({
 const agentRunSchema = z.object({
   id: z.string().min(1),
   status: agentRunStatusSchema,
+  turnLifecycle: agentTurnLifecycleSchema.optional(),
   userMessage: z.string().min(1),
   createdAt: z.string().min(1),
   completedAt: z.string().min(1).optional(),

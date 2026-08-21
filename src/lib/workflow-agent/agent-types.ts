@@ -103,6 +103,23 @@ export type AgentRunStatus =
   | "partially_failed"
   | "requires_confirmation"
   | "undone";
+export type AgentTurnPhase =
+  | "queued"
+  | "thinking"
+  | "proposed"
+  | "executing"
+  | "waiting_for_generation"
+  | "completed"
+  | "partially_failed"
+  | "failed"
+  | "cancelled";
+export type AgentTurnLifecycle = {
+  version: 1;
+  phase: AgentTurnPhase;
+  startedAt: string;
+  updatedAt: string;
+  completedAt?: string;
+};
 export type AgentRunStepStatus = "pending" | "running" | "completed" | "failed" | "skipped";
 export type AgentRunStepKind = "analysis" | "planning" | "patch" | "tool_call" | "message" | "error";
 export type WorkflowAgentPlanSource = "template" | "llm" | "brain" | "fallback";
@@ -579,6 +596,7 @@ export type AgentRunStep = {
 export type AgentRun = {
   id: string;
   status: AgentRunStatus;
+  turnLifecycle?: AgentTurnLifecycle;
   userMessage: string;
   createdAt: string;
   completedAt?: string;
