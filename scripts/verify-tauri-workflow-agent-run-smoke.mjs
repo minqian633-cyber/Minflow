@@ -358,6 +358,11 @@ async function runSmoke() {
     "completed",
     "2026-01-01T00:00:03.000Z"
   );
+  const waitingStatusLifecycle = syncAgentTurnLifecycle(
+    waitingLifecycle,
+    "running",
+    "2026-01-01T00:00:02.500Z"
+  );
   const undoneLifecycle = syncAgentTurnLifecycle(
     completedLifecycle,
     "undone",
@@ -382,6 +387,7 @@ async function runSmoke() {
       queuedLifecycle,
       executingLifecycle,
       waitingLifecycle,
+      waitingStatusLifecycle,
       completedLifecycle,
       undoneLifecycle,
       cancelledLifecycle,
@@ -490,6 +496,7 @@ try {
   assert(result.lifecycle?.queuedLifecycle?.phase === "queued", "Queued Agent run status should map to queued lifecycle phase.");
   assert(result.lifecycle?.executingLifecycle?.phase === "executing", "Running Agent run status should map to executing lifecycle phase.");
   assert(result.lifecycle?.waitingLifecycle?.phase === "waiting_for_generation", "Lifecycle should support waiting for generation independently from legacy run status.");
+  assert(result.lifecycle?.waitingStatusLifecycle?.phase === "waiting_for_generation", "Running step updates must preserve waiting-for-generation lifecycle.");
   assert(result.lifecycle?.completedLifecycle?.phase === "completed" && result.lifecycle.completedLifecycle.completedAt === "2026-01-01T00:00:03.000Z", "Completed lifecycle should record its terminal timestamp.");
   assert(JSON.stringify(result.lifecycle?.undoneLifecycle) === JSON.stringify(result.lifecycle?.completedLifecycle), "Canvas undo should preserve the completed Agent turn lifecycle.");
   assert(result.lifecycle?.cancelledLifecycle?.phase === "cancelled", "Lifecycle should represent cancellation without overloading failure.");

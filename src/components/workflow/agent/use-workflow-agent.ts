@@ -33,7 +33,10 @@ import {
   loadAgentRunHistory,
   saveAgentRunHistory,
 } from "@/lib/workflow-agent/agent-run-history-storage";
-import { syncAgentTurnLifecycle } from "@/lib/workflow-agent/agent-turn-lifecycle";
+import {
+  syncAgentTurnLifecycle,
+  transitionAgentTurnLifecycle,
+} from "@/lib/workflow-agent/agent-turn-lifecycle";
 import {
   DETAIL_PAGE_MAX_SCREEN_COUNT,
   createUniversalDetailPageWorkflowTemplate,
@@ -2563,7 +2566,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       return {
         ...nextRun,
         turnLifecycle: syncAgentTurnLifecycle(
-          run.turnLifecycle,
+          nextRun.turnLifecycle ?? run.turnLifecycle,
           nextRun.status,
           nextRun.completedAt ?? changedAt
         ),
@@ -2876,6 +2879,11 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
                 if (runId) {
                   updateRunState(runId, (run) => ({
                     ...run,
+                    turnLifecycle: transitionAgentTurnLifecycle(
+                      run.turnLifecycle,
+                      "waiting_for_generation",
+                      startedAt
+                    ),
                     steps: upsertToolCallStep(run.steps, toolCall, "running", {
                       detail: `Running ${formatToolCallDisplayName(toolCall)}.`,
                       startedAt,
@@ -3043,6 +3051,15 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         if (runId) {
           updateRunState(runId, (run) => ({
             ...run,
+            ...(toolCall.name === "run_image_generation"
+              ? {
+                  turnLifecycle: transitionAgentTurnLifecycle(
+                    run.turnLifecycle,
+                    "waiting_for_generation",
+                    startedAt
+                  ),
+                }
+              : {}),
             steps: upsertToolCallStep(run.steps, toolCall, "running", {
               detail: `正在调用${formatToolCallDisplayName(toolCall)}。`,
               startedAt,
@@ -3568,6 +3585,16 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
             const toolResults: AgentToolExecutionResult[] = [];
             for (const toolCall of step.toolCalls) {
               activeStepToolCall = toolCall;
+              if (toolCall.name === "run_image_generation") {
+                updateRunState(runId, (run) => ({
+                  ...run,
+                  turnLifecycle: transitionAgentTurnLifecycle(
+                    run.turnLifecycle,
+                    "waiting_for_generation",
+                    new Date().toISOString()
+                  ),
+                }));
+              }
               const toolResult = await executeSingleToolCall(toolCall, latestNodesRef.current, latestEdgesRef.current);
               toolResults.push(toolResult);
               if (toolCall.name === "run_image_generation") {

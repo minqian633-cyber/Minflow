@@ -19,7 +19,7 @@ export function resolveAgentTurnPhaseForRunStatus(
     case "queued":
       return "queued";
     case "running":
-      return "executing";
+      return currentPhase === "waiting_for_generation" ? "waiting_for_generation" : "executing";
     case "requires_confirmation":
       return "proposed";
     case "completed":
