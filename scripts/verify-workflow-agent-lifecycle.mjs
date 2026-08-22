@@ -64,6 +64,14 @@ const interruptedHistory = historyStorage.sanitizeAgentRunHistoryItem({
 });
 assert.equal(interruptedHistory.status, "failed");
 assert.match(interruptedHistory.failedReasonSummary, /中断/);
+const pendingConfirmationHistory = historyStorage.sanitizeAgentRunHistoryItem({
+  runId: "run-pending-confirmation",
+  userMessage: "按优化方案生成",
+  status: "requires_confirmation",
+  createdAt: "2026-08-02T00:00:01.000Z",
+});
+assert.equal(pendingConfirmationHistory.status, "requires_confirmation");
+assert.equal(pendingConfirmationHistory.failedReasonSummary, undefined);
 
 const hook = read("src/components/workflow/agent/use-workflow-agent.ts");
 const assistantPanel = read("src/components/workflow/AssistantPanel.tsx");

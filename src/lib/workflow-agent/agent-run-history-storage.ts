@@ -118,7 +118,7 @@ function sanitizeToolSummaries(value: unknown): AgentRunHistoryEntry["toolSummar
 export function sanitizeAgentRunHistoryItem(item: Partial<AgentRunHistoryEntry> | unknown): AgentRunHistoryEntry {
   const candidate = item && typeof item === "object" ? (item as Partial<AgentRunHistoryEntry>) : {};
   const rawStatus = sanitizeStatus(candidate.status);
-  const wasInterrupted = rawStatus === "queued" || rawStatus === "running" || rawStatus === "requires_confirmation";
+  const wasInterrupted = rawStatus === "queued" || rawStatus === "running";
   const status: AgentRunHistoryEntry["status"] = wasInterrupted ? "failed" : rawStatus;
   const isUndone = candidate.isUndone === true || status === "undone";
   const historyKind = candidate.historyKind === "explain" ? "explain" : "run";
