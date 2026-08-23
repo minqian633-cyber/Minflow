@@ -44,6 +44,7 @@
     "verify:workflow-agent-task-ledger": "node scripts/verify-workflow-agent-task-ledger.mjs",
     "verify:workflow-agent-context-candidates": "node scripts/verify-workflow-agent-context-candidates.mjs",
     "verify:workflow-agent-generation-preflight": "node scripts/verify-workflow-agent-generation-preflight.mjs",
+    "verify:workflow-agent-natural-language-context": "node scripts/verify-workflow-agent-natural-language-context.mjs",
     "verify:workflow-agent-lifecycle": "node scripts/verify-workflow-agent-lifecycle.mjs",
     "verify:workflow-agent-image-batch": "node scripts/verify-workflow-agent-image-batch.mjs",
     "verify:workflow-agent-brain-action-compiler": "node scripts/verify-workflow-agent-brain-action-compiler.mjs",
