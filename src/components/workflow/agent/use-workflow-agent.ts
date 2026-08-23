@@ -86,6 +86,13 @@ import type {
   WorkflowVisualBriefMetadata,
 } from "@/lib/workflow-agent/visual-brief-types";
 import {
+  applyAgentContextDecision,
+  createAgentContextDecisionFromBrainTurn,
+  markAgentTaskOutputCompleted,
+  markAgentTaskOutputFailed,
+} from "@/lib/workflow-agent/agent-task-ledger";
+import { createAgentTurnEnvelope, type AgentTaskCheckpoint } from "@/lib/workflow-agent/agent-task-context";
+import {
   createVisualTaskImageId,
   summarizeVisualBriefTaskRef,
   truncateVisualTaskContextText,
@@ -281,6 +288,50 @@ function createAssistantMessage(content: string, runId?: string): AgentMessage {
     createdAt: new Date().toISOString(),
     runId,
   };
+}
+
+function resolveSessionTaskCheckpoint(session: AgentChatSession | undefined): AgentTaskCheckpoint | undefined {
+  if (!session) return undefined;
+  if (session.taskCheckpoint) return session.taskCheckpoint;
+  if (!session.activeTaskContext) return undefined;
+  return {
+    version: 1,
+    lastTurnId: session.activeTaskContext.sourceTurnId,
+    activeTask: session.activeTaskContext,
+    updatedAt: session.activeTaskContext.updatedAt,
+  };
+}
+
+function buildTaskCheckpointFromResponse(input: {
+  response: WorkflowAgentRunResponse;
+  envelope: ReturnType<typeof createAgentTurnEnvelope>;
+  previous?: AgentTaskCheckpoint;
+  generatedNodeIds: string[];
+}) {
+  const brainTurn = input.response.assistantMessage.brainTurn;
+  if (!brainTurn) return input.previous;
+
+  const decision = createAgentContextDecisionFromBrainTurn({
+    turnId: input.envelope.turnId,
+    brainTurn,
+    ...(input.previous?.activeTask &&
+    (brainTurn.contextUsage.usePendingPlan ||
+      brainTurn.contextUsage.lineageMode === "refine_latest" ||
+      brainTurn.contextUsage.lineageMode === "reuse_original_references")
+      ? { activeTaskId: input.previous.activeTask.taskId }
+      : {}),
+    createdAt: input.response.assistantMessage.createdAt,
+  });
+  const checkpoint = applyAgentContextDecision({
+    previous: input.previous?.activeTask,
+    envelope: input.envelope,
+    decision,
+    originalReferenceNodeIds: brainTurn.contextUsage.orderedReferenceNodeIds,
+    latestGeneratedNodeIds: input.generatedNodeIds,
+    pendingPlanId: brainTurn.planId,
+    now: input.response.assistantMessage.createdAt,
+  });
+  return checkpoint;
 }
 
 function nativeImagePlaceholderId(runId: string, nodeId: string) {
@@ -2333,6 +2384,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [chatSessions, setChatSessions] = useState<AgentChatSession[]>([]);
   const [activeChatSessionId, setActiveChatSessionId] = useState<string | null>(null);
+  const [taskCheckpoint, setTaskCheckpoint] = useState<AgentTaskCheckpoint | undefined>(undefined);
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [activeRun, setActiveRun] = useState<AgentRun | null>(null);
   const [pendingPatches, setPendingPatches] = useState<AgentPatch[]>([]);
@@ -2364,6 +2416,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         setMessages([]);
         setChatSessions([]);
         setActiveChatSessionId(null);
+        setTaskCheckpoint(undefined);
         setLoadedAgentChatProjectId(null);
         agentChatLastSavedSignatureRef.current = "";
       }, 0);
@@ -2376,6 +2429,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       setMessages([]);
       setChatSessions([]);
       setActiveChatSessionId(null);
+      setTaskCheckpoint(undefined);
       setLoadedAgentChatProjectId(null);
       agentChatLastSavedSignatureRef.current = "";
     }, 0);
@@ -2386,6 +2440,11 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         window.clearTimeout(resetTimer);
         setChatSessions(projectAgentChat.sessions);
         setActiveChatSessionId(projectAgentChat.activeSessionId);
+        setTaskCheckpoint(
+          resolveSessionTaskCheckpoint(
+            projectAgentChat.sessions.find((session) => session.id === projectAgentChat.activeSessionId)
+          )
+        );
         setMessages(projectAgentChat.messages);
         setLoadedAgentChatProjectId(projectId);
         agentChatLastSavedSignatureRef.current = createAgentChatSignature(
@@ -2401,6 +2460,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         const fallbackSession = createEmptyAgentChatSession();
         setChatSessions([fallbackSession]);
         setActiveChatSessionId(fallbackSession.id);
+        setTaskCheckpoint(undefined);
         setMessages([]);
         setLoadedAgentChatProjectId(projectId);
         agentChatLastSavedSignatureRef.current = createAgentChatSignature(fallbackSession.id, [fallbackSession]);
@@ -2425,7 +2485,8 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         const currentSession = currentSessions[sessionIndex];
         const nextTitle = deriveAgentChatSessionTitle(messages, currentSession.title || "新会话");
         const messagesUnchanged = JSON.stringify(currentSession.messages) === JSON.stringify(messages);
-        if (messagesUnchanged && currentSession.title === nextTitle) return currentSessions;
+        const checkpointUnchanged = JSON.stringify(currentSession.taskCheckpoint) === JSON.stringify(taskCheckpoint);
+        if (messagesUnchanged && checkpointUnchanged && currentSession.title === nextTitle) return currentSessions;
 
         const nextSessions = [...currentSessions];
         nextSessions[sessionIndex] = {
@@ -2433,13 +2494,16 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           title: nextTitle,
           updatedAt: new Date().toISOString(),
           messages,
+          ...(taskCheckpoint
+            ? { taskCheckpoint, activeTaskContext: taskCheckpoint.activeTask }
+            : { taskCheckpoint: undefined, activeTaskContext: undefined }),
         };
         return nextSessions;
       });
     }, 0);
 
     return () => window.clearTimeout(timeoutId);
-  }, [activeChatSessionId, loadedAgentChatProjectId, messages, projectId]);
+  }, [activeChatSessionId, loadedAgentChatProjectId, messages, projectId, taskCheckpoint]);
 
   useEffect(() => {
     if (!projectId || loadedAgentChatProjectId !== projectId || !activeChatSessionId || chatSessions.length === 0) return;
@@ -2724,9 +2788,38 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     [config]
   );
 
+  const settleAgentTaskFromGeneration = useCallback(
+    (
+      status: AgentFrontendToolRunOutcome["status"],
+      generatedNodeIds: string[],
+      failedNodeIds: string[] = []
+    ) => {
+      if (generatedNodeIds.length === 0 && failedNodeIds.length === 0) return;
+      setTaskCheckpoint((current) => {
+        if (!current?.activeTask) return current;
+        const activeTask =
+          status === "completed"
+            ? markAgentTaskOutputCompleted({ task: current.activeTask, generatedNodeIds })
+            : markAgentTaskOutputFailed({
+                task: current.activeTask,
+                generatedNodeIds: [...generatedNodeIds, ...failedNodeIds],
+              });
+        return {
+          ...current,
+          activeTask,
+          updatedAt: new Date().toISOString(),
+        };
+      });
+    },
+    []
+  );
+
   const updateVisualBriefTaskRefsForToolOutcome = useCallback(
     (runId: string | undefined, outcome: AgentFrontendToolRunOutcome) => {
       if (!runId || (outcome.toolResults.length === 0 && outcome.failedNodeIds.length === 0)) return;
+
+      const generatedNodeIds = outcome.toolResults.flatMap((result) => result.generatedNodeIds ?? [result.nodeId]);
+      settleAgentTaskFromGeneration(outcome.status, generatedNodeIds, outcome.failedNodeIds);
 
       setMessages((current) =>
         current.map((message) => {
@@ -2773,7 +2866,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         })
       );
     },
-    []
+    [settleAgentTaskFromGeneration]
   );
 
   const executeSingleToolCall = useCallback(
@@ -3616,6 +3709,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
               toolResults.push(toolResult);
               if (toolCall.name === "run_image_generation") {
                 setMessages((current) => markNativeImageGenerationCompleted(current, runId, toolResult));
+                settleAgentTaskFromGeneration("completed", toolResult.generatedNodeIds ?? [toolResult.nodeId]);
               }
               activeStepToolCall = undefined;
             }
@@ -3639,6 +3733,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           const primaryToolCall = activeStepToolCall ?? step.toolCalls?.[0];
           if (primaryToolCall?.name === "run_image_generation") {
             setMessages((current) => markNativeImageGenerationFailed(current, runId, primaryToolCall.arguments.nodeId));
+            settleAgentTaskFromGeneration("failed", [], [primaryToolCall.arguments.nodeId]);
           }
           const failedNode = primaryToolCall
             ? latestNodesRef.current.find((item) => item.id === primaryToolCall.arguments.nodeId)
@@ -3671,7 +3766,16 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       }));
       finalizeRunSnapshot(runId, { status: hasFailure ? "failed" : "completed" });
     },
-    [commitCanvasState, config, executeSingleToolCall, finalizeRunSnapshot, updateRunState, updateRunStep, viewportCenter]
+    [
+      commitCanvasState,
+      config,
+      executeSingleToolCall,
+      finalizeRunSnapshot,
+      settleAgentTaskFromGeneration,
+      updateRunState,
+      updateRunStep,
+      viewportCenter,
+    ]
   );
 
   const hasCanvasChangedSinceRun = useCallback((runId: string) => {
@@ -3812,7 +3916,19 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           ? { visualAgentGenerationPlan: message.visualAgentGenerationPlan }
           : {}),
         ...(message.brainTurn ? { brainTurn: message.brainTurn } : {}),
+        ...(message.contextDecision ? { contextDecision: message.contextDecision } : {}),
+        ...(message.taskCheckpoint ? { taskCheckpoint: message.taskCheckpoint } : {}),
       }));
+      const turnEnvelope = createAgentTurnEnvelope({
+        turnId: activeTurn.id,
+        userMessage: requestMessage,
+        ...(taskCheckpoint?.activeTask?.taskId ? { activeTaskId: taskCheckpoint.activeTask.taskId } : {}),
+        explicitAttachmentIds: (args.attachments ?? []).map((attachment) => attachment.id),
+        explicitNodeReferenceIds: (args.attachments ?? [])
+          .map((attachment) => attachment.nodeId)
+          .filter((nodeId): nodeId is string => Boolean(nodeId)),
+        selectedNodeIds: selectedNodeIdsForRun,
+      });
 
       if (universalDetailPageSession) {
         setMessages(nextConversation);
@@ -4098,7 +4214,11 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           message: requestMessage,
           canvasContext,
           conversation: conversationForRequest,
-          options: requestOptions,
+          options: {
+            ...requestOptions,
+            turnEnvelope,
+            ...(taskCheckpoint?.activeTask ? { activeTaskContext: taskCheckpoint.activeTask } : {}),
+          },
         });
         throwIfNativeAgentTurnCancelled(activeTurn);
         const parsed = parseResponse(response);
@@ -4127,9 +4247,19 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           parsed.run.id,
           nativeImageGenerationNodeIds
         );
+        const nextCheckpoint = buildTaskCheckpointFromResponse({
+          response: parsed,
+          envelope: turnEnvelope,
+          previous: taskCheckpoint,
+          generatedNodeIds: nativeImageGenerationNodeIds,
+        });
+        const assistantMessageWithTaskContext = nextCheckpoint
+          ? { ...assistantMessage, taskCheckpoint: nextCheckpoint, contextDecision: nextCheckpoint.lastContextDecision }
+          : assistantMessage;
+        if (nextCheckpoint) setTaskCheckpoint(nextCheckpoint);
         setRuns((current) => [...current, parsed.run]);
         setActiveRun(parsed.run);
-        setMessages((current) => [...current, assistantMessage]);
+        setMessages((current) => [...current, assistantMessageWithTaskContext]);
 
         if (beforeSnapshot) {
           try {
@@ -4208,6 +4338,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       processUniversalDetailPageSessionMessage,
       recordInitialRunSnapshot,
       startUniversalDetailPageSession,
+      taskCheckpoint,
       universalDetailPageSession,
     ]
   );
@@ -4464,6 +4595,9 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
               title: deriveAgentChatSessionTitle(messages, session.title || "新会话"),
               updatedAt: new Date().toISOString(),
               messages,
+              ...(taskCheckpoint
+                ? { taskCheckpoint, activeTaskContext: taskCheckpoint.activeTask }
+                : { taskCheckpoint: undefined, activeTaskContext: undefined }),
             }
           : session
       );
@@ -4471,6 +4605,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     });
     setActiveChatSessionId(nextSession.id);
     setMessages([]);
+    setTaskCheckpoint(undefined);
     clearCurrentAgentRuntimeState();
   }, [
     activeChatSessionId,
@@ -4481,6 +4616,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     messages,
     pendingPatches.length,
     projectId,
+    taskCheckpoint,
   ]);
 
   const switchChatSession = useCallback(
@@ -4509,12 +4645,16 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
                 title: deriveAgentChatSessionTitle(messages, session.title || "新会话"),
                 updatedAt: new Date().toISOString(),
                 messages,
+                ...(taskCheckpoint
+                  ? { taskCheckpoint, activeTaskContext: taskCheckpoint.activeTask }
+                  : { taskCheckpoint: undefined, activeTaskContext: undefined }),
               }
             : session
         )
       );
       setActiveChatSessionId(targetSession.id);
       setMessages(targetSession.messages);
+      setTaskCheckpoint(resolveSessionTaskCheckpoint(targetSession));
       clearCurrentAgentRuntimeState();
     },
     [
@@ -4527,6 +4667,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       messages,
       pendingPatches.length,
       projectId,
+      taskCheckpoint,
     ]
   );
 
@@ -4555,6 +4696,9 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
               title: deriveAgentChatSessionTitle(messages, session.title || "新会话"),
               updatedAt: new Date().toISOString(),
               messages,
+              ...(taskCheckpoint
+                ? { taskCheckpoint, activeTaskContext: taskCheckpoint.activeTask }
+                : { taskCheckpoint: undefined, activeTaskContext: undefined }),
             }
           : session
       );
@@ -4569,6 +4713,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       setActiveChatSessionId(nextActiveSession.id);
       if (nextActiveSession.id !== activeChatSessionId) {
         setMessages(nextActiveSession.messages);
+        setTaskCheckpoint(resolveSessionTaskCheckpoint(nextActiveSession));
         clearCurrentAgentRuntimeState();
       }
       addNotice("Agent 历史会话已删除。");
@@ -4583,6 +4728,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       messages,
       pendingPatches.length,
       projectId,
+      taskCheckpoint,
     ]
   );
 
@@ -4604,6 +4750,11 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       const projectAgentChat = await readProjectAgentChatFromServer(projectId);
       setChatSessions(projectAgentChat.sessions);
       setActiveChatSessionId(projectAgentChat.activeSessionId);
+      setTaskCheckpoint(
+        resolveSessionTaskCheckpoint(
+          projectAgentChat.sessions.find((session) => session.id === projectAgentChat.activeSessionId)
+        )
+      );
       setMessages(projectAgentChat.messages);
       setLoadedAgentChatProjectId(projectId);
       agentChatLastSavedSignatureRef.current = createAgentChatSignature(

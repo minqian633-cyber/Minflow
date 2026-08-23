@@ -126,6 +126,8 @@ export const agentContextDecisionSchema = z
       "unclear",
     ]),
     activeTaskId: idSchema.optional(),
+    taskKind: agentTaskKindSchema.optional(),
+    nextStage: agentTaskStageSchema.optional(),
     primaryCandidateId: idSchema.optional(),
     orderedReferenceCandidateIds: z.array(idSchema).max(16).default([]),
     useActiveTask: z.boolean().default(false),
