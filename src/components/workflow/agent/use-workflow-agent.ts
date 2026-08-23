@@ -52,6 +52,10 @@ import {
   type AgentChatSession,
 } from "@/lib/workflow-agent/agent-chat-sessions";
 import { requestWorkflowAgentRun } from "@/components/workflow/agent/workflow-agent-run-client";
+import {
+  getAgentAttachmentNodeId,
+  resolveAgentVisualContextImageSource,
+} from "./agent-visual-context-image-source";
 import { syncNodeReferencesWithEdges } from "../workflow-reference-sync";
 import type {
   AgentMessage,
@@ -631,10 +635,14 @@ function summarizeVisualBriefForTaskContext(input: {
 
 async function resolveNodeModelReadableImageUrl(input: {
   node: WorkflowCanvasNode;
+  attachment?: AgentMessageAttachment;
   resolveModelImageUrl?: (url: string) => Promise<string> | string;
 }) {
   const usableImage = resolveAgentUsableImage(input.node);
-  const rawImageUrl = usableImage?.imageUrl;
+  const rawImageUrl = resolveAgentVisualContextImageSource({
+    nodeImageUrl: usableImage?.imageUrl,
+    attachment: input.attachment,
+  });
   if (!rawImageUrl) return undefined;
 
   try {
@@ -668,10 +676,12 @@ async function buildVisualTaskContextImage(input: {
   priority?: number;
   reason?: string;
   taskRef?: VisualBriefTaskRef;
+  attachment?: AgentMessageAttachment;
 }): Promise<VisualTaskContextImage> {
   const metadata = getVisualBriefMetadata(input.node);
   const imageUrl = await resolveNodeModelReadableImageUrl({
     node: input.node,
+    attachment: input.attachment,
     resolveModelImageUrl: input.resolveModelImageUrl,
   });
 
@@ -702,9 +712,12 @@ async function buildVisualTaskContextPack(input: {
 }): Promise<VisualTaskContextPack> {
   const recentTaskRefs = collectVisualBriefTaskRefs(input.messages);
   const imageAttachments = getImageAttachments(input.attachments);
+  const imageAttachmentByNodeId = new Map(
+    imageAttachments.map((attachment) => [getAgentAttachmentNodeId(attachment), attachment])
+  );
   const attachmentNodes = getUniqueImageNodesById(
     input.nodes,
-    imageAttachments.map((attachment) => attachment.id)
+    imageAttachments.map(getAgentAttachmentNodeId)
   );
   const selectedNodes = getUniqueImageNodesById(input.nodes, [
     ...(input.selectedNodeIds ?? []),
@@ -732,6 +745,7 @@ async function buildVisualTaskContextPack(input: {
         node,
         label: `Image ${index + 1}`,
         source: "message_chip",
+        attachment: imageAttachmentByNodeId.get(node.id),
         resolveModelImageUrl: input.resolveModelImageUrl,
         isUserAttached: true,
         priority: 90 - index,
@@ -745,6 +759,7 @@ async function buildVisualTaskContextPack(input: {
         node,
         label: `Selected ${index + 1}`,
         source: "selected_node",
+        attachment: imageAttachmentByNodeId.get(node.id),
         resolveModelImageUrl: input.resolveModelImageUrl,
         isGenerated: Boolean(getVisualBriefMetadata(node)),
         priority: 110 - index,
@@ -818,7 +833,9 @@ function isStableImageQuestionContextUrl(value: unknown) {
   const normalized = value.trim();
   if (!normalized) return false;
   if (normalized.toLowerCase().startsWith("blob:")) return false;
-  if (/^data:image\//i.test(normalized)) return false;
+  if (/^data:image\//i.test(normalized)) {
+    return normalized.length <= 8 * 1024 * 1024 && /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=_-]+$/i.test(normalized);
+  }
   return /^https?:\/\//i.test(normalized) || normalized.startsWith("/");
 }
 
@@ -1080,7 +1097,7 @@ async function resolveVisualBriefReferenceImages(input: {
     }
 
     const usableImage = resolveAgentUsableImage(node);
-    const rawImageUrl = usableImage?.imageUrl || reference.imageUrl;
+    const rawImageUrl = reference.imageUrl || usableImage?.imageUrl;
     if (!rawImageUrl) {
       throw new Error(`参考图 ${index + 1} 没有可读取的图片结果。`);
     }
@@ -1129,7 +1146,7 @@ async function buildVisualBriefReferenceImages(input: {
   const imageAttachments = getImageAttachments(input.attachments);
   const requestedMultiplier = getRequestedVisualBriefMultiplier(input.userMessage);
   const attachmentNodes = imageAttachments
-    .map((attachment) => input.nodes.find((node) => node.id === attachment.id))
+    .map((attachment) => input.nodes.find((node) => node.id === getAgentAttachmentNodeId(attachment)))
     .filter((node): node is WorkflowCanvasNode => Boolean(node));
   const hasNewReferenceImages =
     imageAttachments.length > 0 && attachmentNodes.some((node) => !hasUsableVisualBriefMetadata(node));
@@ -1341,7 +1358,7 @@ async function buildVisualBriefReferenceImages(input: {
   return {
     referenceImages: await resolveVisualBriefReferenceImages({
       references: imageAttachments.map((attachment, index) => ({
-        nodeId: attachment.id,
+        nodeId: getAgentAttachmentNodeId(attachment),
         label: `图${index + 1}`,
         imageUrl: attachment.imageUrl,
       })),

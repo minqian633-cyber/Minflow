@@ -118,6 +118,7 @@ const INTERNAL_USER_VISIBLE_TERMS = [
 ];
 
 const MAX_IMAGE_QUESTION_TRANSPORT_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGE_QUESTION_DATA_URL_CHARS = 8 * 1024 * 1024;
 const MINFLOW_ASSETS_PREFIX = "/minflow-assets/";
 const MAX_IMAGE_QUESTION_IMAGES = 8;
 const SAFE_IMAGE_CONTENT_TYPES: Record<string, string> = {
@@ -202,6 +203,11 @@ function classifyImageQuestionLocalPathKind(pathname: string): ImageQuestionImag
   return "invalid";
 }
 
+function isUsableImageDataUrl(value: string) {
+  if (value.length > MAX_IMAGE_QUESTION_DATA_URL_CHARS) return false;
+  return /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=_-]+$/i.test(value);
+}
+
 function normalizeImageQuestionImageUrl(value: unknown, requestOrigin?: string) {
   const normalized = readImageQuestionImageUrl(value);
   const kind = classifyImageQuestionImageUrlKind(normalized);
@@ -225,6 +231,9 @@ function normalizeImageQuestionImageUrl(value: unknown, requestOrigin?: string) 
       return null;
     }
   }
+  if (kind === "data") {
+    return isUsableImageDataUrl(normalized) ? { url: normalized, kind } : null;
+  }
   return null;
 }
 
@@ -232,7 +241,7 @@ export function isReadableReasoningImageUrl(value: string | undefined, requestOr
   const normalized = value?.trim();
   if (!normalized) return false;
   const lower = normalized.toLowerCase();
-  if (lower.startsWith("blob:") || lower.startsWith("data:image/")) return false;
+  if (lower.startsWith("blob:")) return false;
   return Boolean(normalizeImageQuestionImageUrl(normalized, requestOrigin));
 }
 
@@ -608,6 +617,22 @@ export async function prepareImageQuestionImagesForReasoning(input: {
       diagnostics.imageQuestionTransportOutputKinds = uniqueImageQuestionKinds([
         ...diagnostics.imageQuestionTransportOutputKinds,
         "remote_url",
+      ]);
+      continue;
+    }
+
+    if (image.imageUrlKind === "data") {
+      if (!isUsableImageDataUrl(image.imageUrl)) {
+        throw new ImageQuestionTransportError("unsupported_kind", diagnostics);
+      }
+      preparedImages.push({
+        ...image,
+        providerImageUrl: image.imageUrl,
+        transportOutputKind: "provider_image_payload",
+      });
+      diagnostics.imageQuestionTransportOutputKinds = uniqueImageQuestionKinds([
+        ...diagnostics.imageQuestionTransportOutputKinds,
+        "provider_image_payload",
       ]);
       continue;
     }

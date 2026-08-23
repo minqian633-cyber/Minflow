@@ -94,9 +94,39 @@ function readNestedString(root: unknown, path: string[]) {
   return typeof current === "string" && current.trim().length > 0 ? current.trim() : undefined;
 }
 
+function pickPreferredAgentImageUrl(values: unknown[]) {
+  const usableUrls = values.filter((value): value is string => isAgentUsableImageUrl(value));
+  return usableUrls.find((url) => !url.trim().toLowerCase().startsWith("blob:") && !/^data:/i.test(url)) ?? usableUrls[0];
+}
+
+function mediaRefToAgentImageUrl(mediaRef: unknown) {
+  if (typeof mediaRef !== "string" || !mediaRef.trim()) return undefined;
+  const normalized = mediaRef.trim().replace(/^\/+/, "");
+  if (!/^(assets|history)\/(originals|thumbnails|previews)\//i.test(normalized)) return undefined;
+  const prefix = normalized.startsWith("history/") ? "/api/history-media/" : "/api/asset-media/";
+  return `${prefix}${normalized
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/")}`;
+}
+
+function getImageArtifactUrl(artifact: NonNullable<WorkflowCanvasNode["data"]["artifacts"]>[number]) {
+  return pickPreferredAgentImageUrl([
+    mediaRefToAgentImageUrl(readNestedString(artifact.metadata, ["mediaRef"])),
+    mediaRefToAgentImageUrl(readNestedString(artifact.metadata, ["previewRef"])),
+    mediaRefToAgentImageUrl(readNestedString(artifact.metadata, ["thumbnailRef"])),
+    readNestedString(artifact.metadata, ["thumbnailUrl"]),
+    readNestedString(artifact.metadata, ["previewUrl"]),
+    artifact.url,
+  ]);
+}
+
 function getImageUrlFromNodeData(node: WorkflowCanvasNode) {
   const data = node.data as Record<string, unknown>;
   const candidates = [
+    mediaRefToAgentImageUrl(readNestedString(data, ["mediaRef"])),
+    mediaRefToAgentImageUrl(readNestedString(data, ["previewRef"])),
+    mediaRefToAgentImageUrl(readNestedString(data, ["thumbnailRef"])),
     readNestedString(data, ["imageUrl"]),
     readNestedString(data, ["resultUrl"]),
     readNestedString(data, ["outputUrl"]),
@@ -104,13 +134,19 @@ function getImageUrlFromNodeData(node: WorkflowCanvasNode) {
     readNestedString(data, ["mediaUrl"]),
     readNestedString(data, ["artifactUrl"]),
     readNestedString(data, ["historyUrl"]),
+    readNestedString(data, ["thumbnailUrl"]),
+    readNestedString(data, ["previewUrl"]),
     readNestedString(data, ["url"]),
     readNestedString(data, ["src"]),
     readNestedString(data, ["image", "url"]),
     readNestedString(data, ["image", "src"]),
     readNestedString(data, ["image", "resultUrl"]),
     readNestedString(data, ["asset", "url"]),
+    readNestedString(data, ["asset", "thumbnailUrl"]),
+    readNestedString(data, ["asset", "previewUrl"]),
     readNestedString(data, ["artifact", "url"]),
+    readNestedString(data, ["artifact", "metadata", "thumbnailUrl"]),
+    readNestedString(data, ["artifact", "metadata", "previewUrl"]),
     readNestedString(data, ["output", "imageUrl"]),
     readNestedString(data, ["output", "url"]),
     readNestedString(data, ["outputs", "imageUrl"]),
@@ -131,13 +167,19 @@ export function resolveAgentUsableImage(node: WorkflowCanvasNode): AgentUsableIm
   const params = (node.data.params ?? {}) as Partial<WorkflowImageParams>;
   const imageArtifacts = (node.data.artifacts ?? []).filter((artifact) => artifact.kind === "image");
   const artifactById = new Map(imageArtifacts.map((artifact) => [artifact.id, artifact]));
+  const parameterMediaUrl = pickPreferredAgentImageUrl([
+    mediaRefToAgentImageUrl(readNestedString(params, ["mediaRef"])),
+    mediaRefToAgentImageUrl(readNestedString(params, ["previewRef"])),
+    mediaRefToAgentImageUrl(readNestedString(params, ["thumbnailRef"])),
+  ]);
 
   if (params.sourceImageArtifactId) {
     const artifact = artifactById.get(params.sourceImageArtifactId);
-    if (artifact?.url && isAgentUsableImageUrl(artifact.url)) {
+    const artifactUrl = artifact ? getImageArtifactUrl(artifact) : undefined;
+    if (artifact && artifactUrl) {
       return {
         source: "param_artifact",
-        imageUrl: artifact.url,
+        imageUrl: artifactUrl,
         artifactId: artifact.id,
         width: artifact.width ?? params.sourceImageWidth,
         height: artifact.height ?? params.sourceImageHeight,
@@ -145,10 +187,13 @@ export function resolveAgentUsableImage(node: WorkflowCanvasNode): AgentUsableIm
     }
   }
 
-  if (isAgentUsableImageUrl(params.sourceImageUrl)) {
+  const nodeImageUrl = parameterMediaUrl ?? getImageUrlFromNodeData(node);
+  const paramImageUrl = params.sourceImageUrl;
+  const paramIsTransient = typeof paramImageUrl === "string" && /^(blob:|data:)/i.test(paramImageUrl.trim());
+  if (isAgentUsableImageUrl(paramImageUrl) && (!paramIsTransient || !nodeImageUrl)) {
     return {
       source: "param_url",
-      imageUrl: params.sourceImageUrl,
+      imageUrl: paramImageUrl,
       artifactId: params.sourceImageArtifactId || undefined,
       width: params.sourceImageWidth,
       height: params.sourceImageHeight,
@@ -159,10 +204,11 @@ export function resolveAgentUsableImage(node: WorkflowCanvasNode): AgentUsableIm
     if (historyEntry.status !== "success") continue;
     for (const artifactId of [...historyEntry.outputArtifactIds].reverse()) {
       const artifact = artifactById.get(artifactId);
-      if (!artifact?.url || !isAgentUsableImageUrl(artifact.url)) continue;
+      const artifactUrl = artifact ? getImageArtifactUrl(artifact) : undefined;
+      if (!artifact || !artifactUrl) continue;
       return {
         source: "history",
-        imageUrl: artifact.url,
+        imageUrl: artifactUrl,
         artifactId: artifact.id,
         width: artifact.width ?? params.sourceImageWidth,
         height: artifact.height ?? params.sourceImageHeight,
@@ -171,10 +217,11 @@ export function resolveAgentUsableImage(node: WorkflowCanvasNode): AgentUsableIm
   }
 
   for (const artifact of imageArtifacts) {
-    if (!artifact.url || !isAgentUsableImageUrl(artifact.url)) continue;
+    const artifactUrl = getImageArtifactUrl(artifact);
+    if (!artifactUrl) continue;
     return {
       source: "artifact",
-      imageUrl: artifact.url,
+      imageUrl: artifactUrl,
       artifactId: artifact.id,
       width: artifact.width ?? params.sourceImageWidth,
       height: artifact.height ?? params.sourceImageHeight,
@@ -185,10 +232,11 @@ export function resolveAgentUsableImage(node: WorkflowCanvasNode): AgentUsableIm
     if (output.kind !== "image") continue;
     for (const artifactId of output.artifactIds) {
       const artifact = artifactById.get(artifactId);
-      if (!artifact?.url || !isAgentUsableImageUrl(artifact.url)) continue;
+      const artifactUrl = artifact ? getImageArtifactUrl(artifact) : undefined;
+      if (!artifact || !artifactUrl) continue;
       return {
         source: "output",
-        imageUrl: artifact.url,
+        imageUrl: artifactUrl,
         artifactId: artifact.id,
         width: artifact.width ?? params.sourceImageWidth,
         height: artifact.height ?? params.sourceImageHeight,
@@ -196,7 +244,6 @@ export function resolveAgentUsableImage(node: WorkflowCanvasNode): AgentUsableIm
     }
   }
 
-  const nodeImageUrl = getImageUrlFromNodeData(node);
   if (nodeImageUrl) {
     return {
       source: "node",

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 
 const checks = [
+  "verify-workflow-agent-canvas-image-reference.mjs",
   "verify-workflow-agent-gpt-first-mvp.mjs",
   "verify-workflow-agent-phase4.mjs",
   "verify-workflow-agent-lifecycle.mjs",

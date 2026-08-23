@@ -3066,7 +3066,10 @@ function getImageQuestionFailureCategory(input: {
   if (images.length === 0 && input.referenceImages.length === 0) return "missing_base_image";
   if (rawKinds.length === 0) return "empty_image_url";
   if (rawKinds.every((kind) => kind === "empty")) return "empty_image_url";
-  if (rawKinds.some((kind) => kind === "blob" || kind === "data" || kind === "invalid")) return "unsupported_image_url";
+  // Browser-generated data:image URLs are already provider-readable payloads.
+  // They are valid visual inputs; only transient blob URLs and invalid kinds
+  // should be reported as unsupported here.
+  if (rawKinds.some((kind) => kind === "blob" || kind === "invalid")) return "unsupported_image_url";
   if (readableCount === 0) return "unsupported_image_url";
   return "image_question_planner_failed";
 }

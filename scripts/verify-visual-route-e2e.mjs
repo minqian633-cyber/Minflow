@@ -2848,7 +2848,6 @@ assert(countCapturedImageQuestionPayloads() === 2, "explicit compare question sh
 
 for (const rejectedCase of [
   { label: "blob", url: "blob:http://127.0.0.1/local" },
-  { label: "data", url: "data:image/png;base64,AAAA" },
   { label: "invalid", url: "/api/not-image/current.txt" },
   { label: "non_image_content_type", url: "/api/asset-media/assets/originals/non-image.txt" },
   { label: "too_large", url: "/api/asset-media/assets/originals/too-large.png" },
@@ -2884,32 +2883,34 @@ for (const rejectedCase of [
   assert(capturedImageQuestionReasoningInput === null, `${rejectedCase.label} image question URL should not reach reasoning`);
 }
 
-let dataUrlImageQuestionRejected = false;
-try {
-  await directImageQuestionPlanner.planImageQuestion({
-    userMessage: "鍒嗘瀽涓嬭繖寮犲浘",
-    visualTaskContextPack: {
-      ...currentContextPack,
-      userMessage: "鍒嗘瀽涓嬭繖寮犲浘",
-      messageImages: [
-        {
-          imageId: "node:chip",
-          nodeId: "chip",
-          label: "Image 1",
-          imageUrl: "data:image/png;base64,AAAA",
-          title: "Current message image",
-          source: "message_chip",
-          isUserAttached: true,
-        },
-      ],
-      selectedImages: [],
-      currentImageCandidates: [],
-    },
-  });
-} catch {
-  dataUrlImageQuestionRejected = true;
-}
-assert(dataUrlImageQuestionRejected, "image question planner should reject raw data URLs before reasoning");
+capturedImageQuestionReasoningInput = null;
+await directImageQuestionPlanner.planImageQuestion({
+  userMessage: "分析下这张图",
+  visualTaskContextPack: {
+    ...currentContextPack,
+    userMessage: "分析下这张图",
+    messageImages: [
+      {
+        imageId: "node:chip",
+        nodeId: "chip",
+        label: "Image 1",
+        imageUrl: "data:image/png;base64,AAAA",
+        title: "Current message image",
+        source: "message_chip",
+        isUserAttached: true,
+      },
+    ],
+    selectedImages: [],
+    currentImageCandidates: [],
+  },
+});
+assert(capturedImageQuestionReasoningInput, "image question planner should forward validated data URLs to reasoning");
+assert(
+  capturedImageQuestionReasoningInput.messages.some((message) =>
+    Array.isArray(message.content) && message.content.some((part) => part.type === "image_url" && part.image_url?.url === "data:image/png;base64,AAAA")
+  ),
+  "validated data URLs should reach reasoning as image_url payloads"
+);
 
 const multilineImageQuestionPlanner = loadTsModule("src/lib/workflow-agent/image-question-planner.ts", {
   ...imageQuestionTransportRequireMap,

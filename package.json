@@ -39,6 +39,7 @@
     "verify:workflow-performance:live": "node scripts/verify-workflow-performance.mjs",
     "verify:canvas-history": "node scripts/verify-canvas-history.mjs",
     "verify:workflow-agent-run-client": "node scripts/verify-workflow-agent-run-client.mjs",
+    "verify:workflow-agent-canvas-image-reference": "node scripts/verify-workflow-agent-canvas-image-reference.mjs",
     "verify:workflow-agent-lifecycle": "node scripts/verify-workflow-agent-lifecycle.mjs",
     "verify:workflow-agent-image-batch": "node scripts/verify-workflow-agent-image-batch.mjs",
     "verify:workflow-agent-brain-action-compiler": "node scripts/verify-workflow-agent-brain-action-compiler.mjs",
