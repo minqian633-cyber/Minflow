@@ -1,4 +1,5 @@
 import type { AgentMessage } from "./agent-types";
+import type { AgentActiveTaskContext, AgentTaskCheckpoint } from "./agent-task-context";
 
 export type AgentChatSession = {
   id: string;
@@ -6,6 +7,8 @@ export type AgentChatSession = {
   createdAt: string;
   updatedAt: string;
   messages: AgentMessage[];
+  activeTaskContext?: AgentActiveTaskContext;
+  taskCheckpoint?: AgentTaskCheckpoint;
 };
 
 export type ProjectAgentChatState = {

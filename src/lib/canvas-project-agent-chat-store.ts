@@ -17,6 +17,11 @@ import {
   type AgentChatSession,
 } from "./workflow-agent/agent-chat-sessions";
 import { sanitizeAgentBrainTurnMemory } from "./workflow-agent/agent-brain-turn-memory";
+import {
+  parseAgentActiveTaskContext,
+  parseAgentContextDecision,
+  parseAgentTaskCheckpoint,
+} from "./workflow-agent/agent-task-context";
 
 export type CanvasProjectAgentChatFile = {
   version: 2;
@@ -221,6 +226,8 @@ function sanitizeMessage(value: unknown, index: number): AgentMessage | null {
         .slice(-MAX_VISUAL_BRIEF_TASK_REFS_PER_MESSAGE)
     : [];
   const brainTurn = sanitizeAgentBrainTurnMemory(candidate.brainTurn);
+  const contextDecision = parseAgentContextDecision(candidate.contextDecision);
+  const taskCheckpoint = parseAgentTaskCheckpoint(candidate.taskCheckpoint);
 
   return {
     id,
@@ -231,6 +238,8 @@ function sanitizeMessage(value: unknown, index: number): AgentMessage | null {
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(visualBriefTaskRefs.length > 0 ? { visualBriefTaskRefs } : {}),
     ...(brainTurn ? { brainTurn } : {}),
+    ...(contextDecision ? { contextDecision } : {}),
+    ...(taskCheckpoint ? { taskCheckpoint } : {}),
   };
 }
 
@@ -259,6 +268,8 @@ function sanitizeAgentChatSession(value: unknown, index: number): AgentChatSessi
     deriveAgentChatSessionTitle(messages, index === 0 ? "新会话" : `会话 ${index + 1}`);
   const createdAt = sanitizeDate(candidate.createdAt, now);
   const updatedAt = sanitizeDate(candidate.updatedAt, createdAt);
+  const activeTaskContext = parseAgentActiveTaskContext(candidate.activeTaskContext);
+  const taskCheckpoint = parseAgentTaskCheckpoint(candidate.taskCheckpoint);
 
   return {
     id,
@@ -266,6 +277,8 @@ function sanitizeAgentChatSession(value: unknown, index: number): AgentChatSessi
     createdAt,
     updatedAt,
     messages,
+    ...(activeTaskContext ? { activeTaskContext } : {}),
+    ...(taskCheckpoint ? { taskCheckpoint } : {}),
   };
 }
 

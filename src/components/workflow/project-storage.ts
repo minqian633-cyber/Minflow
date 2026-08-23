@@ -14,6 +14,10 @@ import {
   type ProjectAgentChatState,
 } from "@/lib/workflow-agent/agent-chat-sessions";
 import {
+  parseAgentActiveTaskContext,
+  parseAgentTaskCheckpoint,
+} from "@/lib/workflow-agent/agent-task-context";
+import {
   canUseDesktopProjectStorage,
   deleteDesktopCanvasProject,
   readDesktopCanvasProject,
@@ -430,6 +434,8 @@ function normalizeProjectAgentChatFromPayload(projectId: string, value: unknown)
           const item = session as Partial<AgentChatSession>;
           const messages = Array.isArray(item.messages) ? item.messages : [];
           const createdAt = typeof item.createdAt === "string" ? item.createdAt : now;
+          const activeTaskContext = parseAgentActiveTaskContext(item.activeTaskContext);
+          const taskCheckpoint = parseAgentTaskCheckpoint(item.taskCheckpoint);
           return {
             id: typeof item.id === "string" && item.id ? item.id : `agent_session_${Date.now()}_${index}`,
             title:
@@ -439,6 +445,8 @@ function normalizeProjectAgentChatFromPayload(projectId: string, value: unknown)
             createdAt,
             updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : createdAt,
             messages,
+            ...(activeTaskContext ? { activeTaskContext } : {}),
+            ...(taskCheckpoint ? { taskCheckpoint } : {}),
           };
         })
         .filter((session): session is AgentChatSession => Boolean(session))

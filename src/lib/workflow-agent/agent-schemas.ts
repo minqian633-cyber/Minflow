@@ -14,6 +14,13 @@ import {
 } from "./visual-brief-schemas";
 import { visualTaskContextPackSchema } from "./visual-task-context-pack";
 import { agentBrainTurnMemorySchema } from "./agent-brain-turn-memory";
+import {
+  agentActiveTaskContextSchema,
+  agentContextCandidateSchema,
+  agentContextDecisionSchema,
+  agentTaskCheckpointSchema,
+  agentTurnEnvelopeSchema,
+} from "./agent-task-context";
 
 const workflowCanvasNodeKindSchema = z.enum(["text", "image", "annotation"]);
 const workflowExecutableNodeKindSchema = z.enum(["text", "image"]);
@@ -281,6 +288,8 @@ const agentMessageSchema = z.object({
   imageQuestionContext: imageQuestionContextSchema.optional(),
   visualAgentGenerationPlan: visualAgentGenerationPlanSchema.optional(),
   brainTurn: agentBrainTurnMemorySchema.optional(),
+  contextDecision: agentContextDecisionSchema.optional(),
+  taskCheckpoint: agentTaskCheckpointSchema.optional(),
 });
 
 const agentPatchSchema = z.discriminatedUnion("op", [
@@ -697,6 +706,9 @@ export function parseWorkflowAgentRunRequest(body: unknown): WorkflowAgentRunReq
             visualBriefTask: workflowAgentVisualBriefTaskInputSchema.optional(),
             imageGenerationSettings: agentImageGenerationSettingsSchema.optional(),
             visualTaskContextPack: visualTaskContextPackSchema.optional(),
+            activeTaskContext: agentActiveTaskContextSchema.optional(),
+            turnEnvelope: agentTurnEnvelopeSchema.optional(),
+            contextCandidates: z.array(agentContextCandidateSchema).max(32).optional(),
             webSearchEnabled: z.boolean().optional(),
           })
           .optional(),

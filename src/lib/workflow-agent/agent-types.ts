@@ -8,6 +8,13 @@ import type {
 import type { VisualTaskContextPack } from "./visual-task-context-pack";
 import type { VisualBriefReferenceImage, WorkflowVisualBriefMetadata } from "./visual-brief-types";
 import type { AgentBrainTurnMemory } from "./agent-brain-turn-memory";
+import type {
+  AgentActiveTaskContext,
+  AgentContextDecision,
+  AgentTaskCheckpoint,
+  AgentTurnEnvelope,
+  AgentContextCandidate,
+} from "./agent-task-context";
 
 export type AgentMessageRole = "user" | "assistant" | "system";
 export type AgentMessageAttachment = {
@@ -724,6 +731,8 @@ export type AgentMessage = {
   imageQuestionContext?: ImageQuestionContext;
   visualAgentGenerationPlan?: VisualAgentGenerationPlanRef;
   brainTurn?: AgentBrainTurnMemory;
+  contextDecision?: AgentContextDecision;
+  taskCheckpoint?: AgentTaskCheckpoint;
   processBlocks?: AgentMessageProcessBlock[];
   processMeta?: AgentMessageProcessMeta;
 };
@@ -744,6 +753,9 @@ export type WorkflowAgentRunRequest = {
     visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
     imageGenerationSettings?: AgentImageGenerationSettings;
     visualTaskContextPack?: VisualTaskContextPack;
+    activeTaskContext?: AgentActiveTaskContext;
+    turnEnvelope?: AgentTurnEnvelope;
+    contextCandidates?: AgentContextCandidate[];
     webSearchEnabled?: boolean;
   };
 };

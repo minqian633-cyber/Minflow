@@ -7,6 +7,11 @@ import {
   deriveAgentChatSessionTitle,
   type AgentChatSession,
 } from "@/lib/workflow-agent/agent-chat-sessions";
+import {
+  parseAgentActiveTaskContext,
+  parseAgentContextDecision,
+  parseAgentTaskCheckpoint,
+} from "@/lib/workflow-agent/agent-task-context";
 import type { CodexSidecarConnectionMode } from "./codex-settings-types";
 
 export type CodexSidecarChatSession = AgentChatSession & {
@@ -231,6 +236,8 @@ function sanitizeMessage(value: unknown, index: number): AgentMessage | null {
         .slice(-MAX_PROCESS_BLOCKS)
     : [];
   const processMeta = sanitizeProcessMeta(candidate.processMeta);
+  const contextDecision = parseAgentContextDecision(candidate.contextDecision);
+  const taskCheckpoint = parseAgentTaskCheckpoint(candidate.taskCheckpoint);
 
   return {
     id,
@@ -240,6 +247,8 @@ function sanitizeMessage(value: unknown, index: number): AgentMessage | null {
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(processBlocks.length > 0 ? { processBlocks } : {}),
     ...(processMeta ? { processMeta } : {}),
+    ...(contextDecision ? { contextDecision } : {}),
+    ...(taskCheckpoint ? { taskCheckpoint } : {}),
   };
 }
 
@@ -265,6 +274,8 @@ function sanitizeSession(value: unknown, index: number): CodexSidecarChatSession
     ...(sanitizeText(threadIdsSource.independent, "") ? { independent: sanitizeText(threadIdsSource.independent, "") } : {}),
   };
   const createdAt = sanitizeDate(candidate.createdAt, fallback.createdAt);
+  const activeTaskContext = parseAgentActiveTaskContext(candidate.activeTaskContext);
+  const taskCheckpoint = parseAgentTaskCheckpoint(candidate.taskCheckpoint);
 
   return {
     id: sanitizeText(candidate.id, fallback.id),
@@ -274,6 +285,8 @@ function sanitizeSession(value: unknown, index: number): CodexSidecarChatSession
     messages,
     ...(threadId ? { threadId } : {}),
     ...(Object.keys(threadIds).length > 0 ? { threadIds } : {}),
+    ...(activeTaskContext ? { activeTaskContext } : {}),
+    ...(taskCheckpoint ? { taskCheckpoint } : {}),
   };
 }
 
