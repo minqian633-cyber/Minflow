@@ -95,7 +95,9 @@ export function createAgentContextDecisionFromBrainTurn(input: BrainTaskLedgerIn
     version: 1,
     turnId: input.turnId,
     taskRelation,
-    ...(input.activeTaskId ? { activeTaskId: input.activeTaskId } : {}),
+    ...(input.activeTaskId && taskRelation !== "new_task"
+      ? { activeTaskId: input.activeTaskId }
+      : {}),
     taskKind,
     nextStage,
     ...(primaryCandidateId ? { primaryCandidateId } : {}),

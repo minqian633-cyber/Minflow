@@ -9,6 +9,11 @@ import {
 } from "./agent-brain-turn-schemas";
 import type { ReasoningMessageContent } from "./reasoning-runtime";
 import { runWorkflowAgentReasoning } from "./reasoning-runtime";
+import type {
+  AgentActiveTaskContext,
+  AgentContextCandidate,
+  AgentTurnEnvelope,
+} from "./agent-task-context";
 import type { VisualTaskContextImage, VisualTaskContextPack } from "./visual-task-context-pack";
 import {
   collectImageQuestionImages,
@@ -28,6 +33,9 @@ const AGENT_BRAIN_SYSTEM_PROMPT = [
   "A direct request such as 优化并生成 or 直接生成四张 is already authorized and must not be confirmed again.",
   "The user never needs to mention canvas, nodes, routes, tools, or generation APIs.",
   "Use explicit message images in their provided order. A selected image is ambient unless the wording refers to it.",
+  "Treat the active task baseline as the current user's ongoing goal, not as an automatic image reference.",
+  "Choose references from the candidate list by semantic meaning. Explicit message/node references outrank selected or ambient candidates.",
+  "Do not let an unrelated selected canvas image override the active task or the current message.",
   "For a fresh text-to-image request, ignore ambient selected images and use lineageMode=fresh with no references.",
   "For 更亮/更高级 after one unambiguous result, use lineageMode=refine_latest and target that result.",
   "For a completely rejected reference-based result, use lineageMode=reuse_original_references and exclude the rejected output.",
@@ -65,6 +73,9 @@ export type AgentBrainTurnPlannerInput = {
   pendingPlan?: AgentBrainPendingPlan;
   model?: string;
   requestOrigin?: string;
+  activeTaskContext?: AgentActiveTaskContext;
+  turnEnvelope?: AgentTurnEnvelope;
+  contextCandidates?: AgentContextCandidate[];
 };
 
 export type AgentBrainTurnPlannerResult = AgentBrainTurnParseResult;
@@ -290,6 +301,33 @@ function buildUserContent(input: AgentBrainTurnPlannerInput, images: BrainImageI
     pendingPlan: input.pendingPlan,
     recentConversation: summarizeConversation(input.conversation),
     recentLineage: summarizeLineage(input.visualTaskContextPack),
+    activeTaskContext: input.activeTaskContext
+      ? {
+          taskId: input.activeTaskContext.taskId,
+          kind: input.activeTaskContext.kind,
+          status: input.activeTaskContext.status,
+          stage: input.activeTaskContext.stage,
+          originalUserGoal: sanitizeContextText(input.activeTaskContext.originalUserGoal, 1200),
+          goalSummary: sanitizeContextText(input.activeTaskContext.goalSummary, 700),
+          semanticTarget: sanitizeContextText(input.activeTaskContext.semanticTarget, 700),
+          originalReferenceNodeIds: input.activeTaskContext.originalReferenceNodeIds.slice(0, 16),
+          latestGeneratedNodeIds: input.activeTaskContext.latestGeneratedNodeIds.slice(0, 16),
+          rejectedGeneratedNodeIds: input.activeTaskContext.rejectedGeneratedNodeIds.slice(0, 16),
+        }
+      : undefined,
+    contextCandidates: (input.contextCandidates ?? []).map((candidate) => ({
+      candidateId: candidate.candidateId,
+      source: candidate.source,
+      authority: candidate.authority,
+      taskId: candidate.taskId,
+      nodeId: candidate.nodeId,
+      label: sanitizeContextText(candidate.label, 160),
+      summary: sanitizeContextText(candidate.summary, 700),
+      order: candidate.order,
+      readable: candidate.readable,
+      status: candidate.status,
+      reason: sanitizeContextText(candidate.reason, 400),
+    })),
   };
 
   const content: ReasoningPart[] = [
@@ -322,7 +360,15 @@ function buildUserContent(input: AgentBrainTurnPlannerInput, images: BrainImageI
 
 export async function planAgentBrainTurn(input: AgentBrainTurnPlannerInput): Promise<AgentBrainTurnPlannerResult> {
   const images = await prepareBrainImagesForReasoning(collectBrainImages(input), input.requestOrigin);
-  const allowedReferenceIds = new Set(images.map((image) => image.referenceId));
+  const allowedReferenceIds = new Set([
+    ...images.map((image) => image.referenceId),
+    ...(input.contextCandidates ?? [])
+      .filter(
+        (candidate): candidate is AgentContextCandidate & { nodeId: string } =>
+          candidate.source !== "active_task_baseline" && Boolean(candidate.nodeId)
+      )
+      .map((candidate) => candidate.nodeId),
+  ]);
 
   try {
     const result = await runWorkflowAgentReasoning({

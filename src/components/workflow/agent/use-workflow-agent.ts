@@ -92,6 +92,7 @@ import {
   markAgentTaskOutputFailed,
 } from "@/lib/workflow-agent/agent-task-ledger";
 import { createAgentTurnEnvelope, type AgentTaskCheckpoint } from "@/lib/workflow-agent/agent-task-context";
+import { buildAgentContextCandidates } from "@/lib/workflow-agent/agent-context-candidates";
 import {
   createVisualTaskImageId,
   summarizeVisualBriefTaskRef,
@@ -311,17 +312,19 @@ function buildTaskCheckpointFromResponse(input: {
   const brainTurn = input.response.assistantMessage.brainTurn;
   if (!brainTurn) return input.previous;
 
-  const decision = createAgentContextDecisionFromBrainTurn({
-    turnId: input.envelope.turnId,
-    brainTurn,
-    ...(input.previous?.activeTask &&
-    (brainTurn.contextUsage.usePendingPlan ||
-      brainTurn.contextUsage.lineageMode === "refine_latest" ||
-      brainTurn.contextUsage.lineageMode === "reuse_original_references")
-      ? { activeTaskId: input.previous.activeTask.taskId }
-      : {}),
-    createdAt: input.response.assistantMessage.createdAt,
-  });
+  const decision =
+    input.response.assistantMessage.contextDecision ??
+    createAgentContextDecisionFromBrainTurn({
+      turnId: input.envelope.turnId,
+      brainTurn,
+      ...(input.previous?.activeTask &&
+      (brainTurn.contextUsage.usePendingPlan ||
+        brainTurn.contextUsage.lineageMode === "refine_latest" ||
+        brainTurn.contextUsage.lineageMode === "reuse_original_references")
+        ? { activeTaskId: input.previous.activeTask.taskId }
+        : {}),
+      createdAt: input.response.assistantMessage.createdAt,
+    });
   const checkpoint = applyAgentContextDecision({
     previous: input.previous?.activeTask,
     envelope: input.envelope,
@@ -4149,6 +4152,12 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           focusedNodeId: focusedNodeIdForRun,
           viewport: config.viewport,
         });
+        const contextCandidates = buildAgentContextCandidates({
+          activeTaskContext: taskCheckpoint?.activeTask,
+          turnEnvelope,
+          // Keep ambient candidates available to Brain even when the legacy gateway prunes them.
+          visualTaskContextPack: rawVisualTaskContextPack,
+        });
         const visualBriefInput: VisualBriefReferenceImageBuildResult =
           shouldSkipVisualBriefReferenceResolutionForRoute(visualTaskGatewayPreview, taskSwitchingDecision)
             ? { referenceImages: [] }
@@ -4218,6 +4227,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
             ...requestOptions,
             turnEnvelope,
             ...(taskCheckpoint?.activeTask ? { activeTaskContext: taskCheckpoint.activeTask } : {}),
+            ...(contextCandidates.length > 0 ? { contextCandidates } : {}),
           },
         });
         throwIfNativeAgentTurnCancelled(activeTurn);

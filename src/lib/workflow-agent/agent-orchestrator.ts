@@ -29,6 +29,8 @@ import { planSemanticTurn, type AgentSemanticTurnPlannerResult } from "./agent-s
 import type { AgentSemanticExecutionIntent, AgentSemanticTurnPlan } from "./agent-semantic-turn-schemas";
 import { runAgentBrainTurnPrimary } from "./agent-brain-shadow";
 import type { AgentBrainTurnPlannerResult } from "./agent-brain-turn-planner";
+import { createAgentContextDecisionFromBrainTurn } from "./agent-task-ledger";
+import { validateAgentContextDecision, type AgentContextCandidate, type AgentTurnEnvelope, type AgentActiveTaskContext } from "./agent-task-context";
 import { compileAgentBrainAction } from "./agent-brain-action-compiler";
 import {
   createAgentBrainExecutionMemory,
@@ -431,7 +433,12 @@ function buildAgentBrainImageQuestionContext(
 function buildAgentBrainPrimaryResponse(
   message: string,
   result: AgentBrainTurnPlannerResult,
-  visualTaskContextPack?: VisualTaskContextPack
+  visualTaskContextPack?: VisualTaskContextPack,
+  context?: {
+    activeTaskContext?: AgentActiveTaskContext;
+    turnEnvelope?: AgentTurnEnvelope;
+    contextCandidates?: AgentContextCandidate[];
+  }
 ): WorkflowAgentRunResponse {
   const assistantContent =
     result.plan.decision === "clarify" &&
@@ -457,6 +464,18 @@ function buildAgentBrainPrimaryResponse(
     },
     visualTaskContextPack
   );
+  const contextDecision =
+    context?.turnEnvelope && brainTurn
+      ? createAgentContextDecisionFromBrainTurn({
+          turnId: context.turnEnvelope.turnId,
+          brainTurn,
+          activeTaskId: context.activeTaskContext?.taskId,
+          createdAt: response.assistantMessage.createdAt,
+        })
+      : undefined;
+  const contextDecisionValidation = contextDecision && context?.contextCandidates
+    ? validateAgentContextDecision(contextDecision, context.contextCandidates)
+    : undefined;
   const turnLifecycle =
     result.plan.decision === "propose"
       ? transitionAgentTurnLifecycle(
@@ -473,12 +492,13 @@ function buildAgentBrainPrimaryResponse(
     },
   };
 
-  return brainTurn || imageQuestionContext
+  return brainTurn || imageQuestionContext || contextDecision
     ? {
         ...responseWithLifecycle,
         assistantMessage: {
           ...responseWithLifecycle.assistantMessage,
           ...(brainTurn ? { brainTurn } : {}),
+          ...(contextDecision && contextDecisionValidation?.ok ? { contextDecision } : {}),
           ...(imageQuestionContext ? { imageQuestionContext } : {}),
         },
       }
@@ -522,6 +542,9 @@ function buildAgentBrainExecuteResponse(input: {
   canvasContext: AgentCanvasContext;
   imageGenerationSettings?: AgentImageGenerationSettings;
   pendingPlan?: AgentBrainPendingPlanRecord;
+  activeTaskContext?: AgentActiveTaskContext;
+  turnEnvelope?: AgentTurnEnvelope;
+  contextCandidates?: AgentContextCandidate[];
 }): WorkflowAgentRunResponse {
   if (input.result.plan.contextUsage.usePendingPlan && !input.pendingPlan) {
     logPlannerEvent("agent_brain_action_compile_rejected", {
@@ -562,6 +585,17 @@ function buildAgentBrainExecuteResponse(input: {
       createdAt: response.assistantMessage.createdAt,
     })
   );
+  const contextDecision = input.turnEnvelope && brainTurn
+    ? createAgentContextDecisionFromBrainTurn({
+        turnId: input.turnEnvelope.turnId,
+        brainTurn,
+        activeTaskId: input.activeTaskContext?.taskId,
+        createdAt: response.assistantMessage.createdAt,
+      })
+    : undefined;
+  const contextDecisionValidation = contextDecision && input.contextCandidates
+    ? validateAgentContextDecision(contextDecision, input.contextCandidates)
+    : undefined;
 
   logPlannerEvent("agent_brain_action_compiled", {
     generatedNodeCount: compilation.generatedNodeIds.length,
@@ -569,12 +603,13 @@ function buildAgentBrainExecuteResponse(input: {
     consumedPendingPlan: Boolean(input.pendingPlan && input.result.plan.contextUsage.usePendingPlan),
   });
 
-  return brainTurn
+  return brainTurn || contextDecision
     ? {
         ...response,
         assistantMessage: {
           ...response.assistantMessage,
-          brainTurn,
+          ...(brainTurn ? { brainTurn } : {}),
+          ...(contextDecision && contextDecisionValidation?.ok ? { contextDecision } : {}),
         },
       }
     : response;
@@ -5120,6 +5155,9 @@ export async function runWorkflowAgentOrchestrator(
     pendingPlan: pendingBrainPlan?.pendingPlan,
     model: input.options?.plannerModel,
     requestOrigin: input.requestOrigin,
+    activeTaskContext: input.options?.activeTaskContext,
+    turnEnvelope: input.options?.turnEnvelope,
+    contextCandidates: input.options?.contextCandidates,
   });
   logPlannerEvent("agent_brain_primary_diagnostic", {
     decision: brainTurnResult.plan.decision,
@@ -5147,10 +5185,17 @@ export async function runWorkflowAgentOrchestrator(
       canvasContext: input.canvasContext,
       imageGenerationSettings: input.options?.imageGenerationSettings,
       pendingPlan: pendingBrainPlan,
+      activeTaskContext: input.options?.activeTaskContext,
+      turnEnvelope: input.options?.turnEnvelope,
+      contextCandidates: input.options?.contextCandidates,
     });
   }
   if (canApplyAgentBrainPrimaryResponse(input, brainTurnResult)) {
-    return buildAgentBrainPrimaryResponse(input.message, brainTurnResult, visualTaskContextPack);
+    return buildAgentBrainPrimaryResponse(input.message, brainTurnResult, visualTaskContextPack, {
+      activeTaskContext: input.options?.activeTaskContext,
+      turnEnvelope: input.options?.turnEnvelope,
+      contextCandidates: input.options?.contextCandidates,
+    });
   }
   const semanticTurnResult = await planSemanticTurn({
     userMessage: input.message,
