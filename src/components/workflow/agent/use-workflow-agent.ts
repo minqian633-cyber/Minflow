@@ -5,6 +5,7 @@ import type { Dispatch, SetStateAction } from "react";
 import type { Viewport } from "@xyflow/react";
 import { collectAgentCanvasContext } from "./collect-agent-canvas-context";
 import { applyAgentPatches } from "./apply-agent-patches";
+import { assertAgentGenerationPreflight } from "./agent-generation-preflight";
 import {
   resolveAgentToolBatchTerminalStatus,
   runAgentToolCallsSequentially,
@@ -3538,7 +3539,12 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
   );
 
   const applyPatchesToCanvas = useCallback(
-    async (patches: AgentPatch[], toolCalls: AgentToolCall[], runId?: string) => {
+    async (
+      patches: AgentPatch[],
+      toolCalls: AgentToolCall[],
+      runId?: string,
+      executionGuard?: "brain"
+    ) => {
       if (runId) {
         updateRunState(runId, (run) => ({
           ...run,
@@ -3585,6 +3591,13 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           selectedEdgeIds: [],
           focusedNodeId: result.focusedNodeId,
         });
+        if (executionGuard === "brain") {
+          assertAgentGenerationPreflight({
+            nodes: result.nodes,
+            edges: result.edges,
+            toolCalls,
+          });
+        }
         result.notices.forEach(config.addNotice);
         const toolOutcome = await runFrontendToolCalls(toolCalls, { nodes: result.nodes, edges: result.edges }, runId);
 
@@ -4312,7 +4325,12 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
           setPendingPatches([]);
           setPendingToolCalls([]);
           setPendingRunId(null);
-          await applyPatchesToCanvas(parsed.patches, parsed.toolCalls, parsed.run.id);
+          await applyPatchesToCanvas(
+            parsed.patches,
+            parsed.toolCalls,
+            parsed.run.id,
+            parsed.plan.source === "brain" ? "brain" : undefined
+          );
         }
       } catch (nextError) {
         if (isNativeAgentTurnCancelledError(nextError)) {
