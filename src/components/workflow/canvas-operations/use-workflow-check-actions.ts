@@ -10,6 +10,7 @@ type UseWorkflowCheckActionsOptions = {
   setNodes: Dispatch<SetStateAction<WorkflowCanvasNode[]>>;
   runImageGeneration: (node: WorkflowCanvasNode) => Promise<unknown>;
   runVisualReverse: (node: WorkflowCanvasNode) => Promise<unknown>;
+  runAgentNode: (nodeId: string) => Promise<void>;
   showNotice: (message: string) => void;
 };
 
@@ -20,6 +21,7 @@ export function useWorkflowCheckActions({
   setNodes,
   runImageGeneration,
   runVisualReverse,
+  runAgentNode,
   showNotice,
 }: UseWorkflowCheckActionsOptions) {
   const runWorkflowCheck = useCallback(() => {
@@ -39,6 +41,13 @@ export function useWorkflowCheckActions({
       return;
     }
 
+    if (runTarget.kind === "agent-generation") {
+      void runAgentNode(runTarget.node.id).catch((error) => {
+        console.warn("[workflow-canvas] Agent generation failed", error);
+      });
+      return;
+    }
+
     const issues = validateWorkflow(nodes, edges);
 
     setNodes((current) => applyWorkflowValidationIssuesToNodes(current, issues));
@@ -49,7 +58,7 @@ export function useWorkflowCheckActions({
     }
 
     showNotice(issues[0].message);
-  }, [edges, nodes, runImageGeneration, runVisualReverse, selectedNodeId, setNodes, showNotice]);
+  }, [edges, nodes, runAgentNode, runImageGeneration, runVisualReverse, selectedNodeId, setNodes, showNotice]);
 
   return { runWorkflowCheck };
 }

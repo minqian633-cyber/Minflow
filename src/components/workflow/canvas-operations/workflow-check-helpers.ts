@@ -3,6 +3,7 @@ import type { WorkflowCanvasNode, WorkflowValidationIssue } from "../workflow-ty
 export type WorkflowCheckRunTarget =
   | { kind: "image-generation"; node: WorkflowCanvasNode }
   | { kind: "visual-reverse"; node: WorkflowCanvasNode }
+  | { kind: "agent-generation"; node: WorkflowCanvasNode }
   | { kind: "workflow-check" };
 
 export function getWorkflowCheckRunTarget(
@@ -10,6 +11,7 @@ export function getWorkflowCheckRunTarget(
   selectedNodeId: string | null
 ): WorkflowCheckRunTarget {
   const selectedNode = selectedNodeId ? nodes.find((node) => node.id === selectedNodeId) : null;
+  if (selectedNode?.data.kind === "agent") return { kind: "agent-generation", node: selectedNode };
   if (selectedNode?.data.kind === "image") return { kind: "image-generation", node: selectedNode };
 
   const hasImageReference =

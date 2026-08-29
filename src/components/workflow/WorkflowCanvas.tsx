@@ -66,6 +66,7 @@ import { useGeneratedImageResultCommit } from "./canvas-operations/use-generated
 import { useControlMapResultCommit } from "./canvas-operations/use-control-map-result-commit";
 import { useControlMapRunner } from "./canvas-operations/use-control-map-runner";
 import { useWorkflowCheckActions } from "./canvas-operations/use-workflow-check-actions";
+import { useWorkflowAgentNodeRunner } from "./canvas-operations/use-workflow-agent-node-runner";
 import { useCanvasAgentImageReferences } from "./canvas-operations/use-canvas-agent-image-references";
 import { useWorkflowImageSourceStabilizer } from "./canvas-operations/use-workflow-image-source-stabilizer";
 import { REDRAW_RESULT_NODE_GAP } from "./canvas-operations/redraw-result-position-helpers";
@@ -1043,6 +1044,14 @@ function WorkflowCanvasInner({
     logWorkflowImageGenerationDiagnostics,
   });
 
+  const { runAgentNode, cancelAgentNode } = useWorkflowAgentNodeRunner({
+    nodesRef,
+    edgesRef,
+    setNodes,
+    normalizeWorkflowRunErrorMessage,
+    showNotice,
+  });
+
   useWorkflowNodeEventListeners({
     imageGenerationControllersRef,
     createCanvasSnapshotRef,
@@ -1057,6 +1066,8 @@ function WorkflowCanvasInner({
     runImageRedraw,
     runImageExpand,
     runImageCrop,
+    runAgentNode,
+    cancelAgentNode,
   });
 
   const { runWorkflowCheck } = useWorkflowCheckActions({
@@ -1066,6 +1077,7 @@ function WorkflowCanvasInner({
     setNodes,
     runImageGeneration,
     runVisualReverse,
+    runAgentNode,
     showNotice,
   });
 

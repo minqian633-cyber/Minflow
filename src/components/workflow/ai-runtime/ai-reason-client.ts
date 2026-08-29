@@ -10,6 +10,7 @@ export type AiReasonRequestInput = {
   modelConfigId?: string;
   agentToolCall?: boolean;
   mock?: boolean;
+  signal?: AbortSignal;
 };
 
 export type AiReasonPayload = {
@@ -51,9 +52,11 @@ async function readWebPayload(response: Response): Promise<AiReasonClientResult>
 }
 
 export async function runAiReasonForWorkflow(input: AiReasonRequestInput): Promise<AiReasonClientResult> {
+  const { signal, ...requestInput } = input;
+
   if (canUseDesktopAiReasonBridge()) {
     const invoke = await getTauriInvoke();
-    const payload = await invoke<AiReasonPayload>("run_desktop_ai_reason", { input });
+    const payload = await invoke<AiReasonPayload>("run_desktop_ai_reason", { input: requestInput });
     return normalizeDesktopResult(payload);
   }
 
@@ -62,7 +65,8 @@ export async function runAiReasonForWorkflow(input: AiReasonRequestInput): Promi
     headers: {
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(input),
+    body: JSON.stringify(requestInput),
+    signal,
   });
 
   return readWebPayload(response);

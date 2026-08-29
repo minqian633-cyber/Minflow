@@ -65,12 +65,17 @@ export function useEdgeConnections({
   const successfulConnectionPairRef = useRef<string | null>(null);
 
   const connectExistingNodes = useCallback(
-    (sourceNodeId: string, targetNodeId: string) => {
+    (sourceNodeId: string, targetNodeId: string, targetHandle?: string | null) => {
       const before = getCurrentCanvasSnapshot();
       if (sourceNodeId === targetNodeId) return false;
       const sourceNode = before.nodes.find((node) => node.id === sourceNodeId);
       const targetNode = before.nodes.find((node) => node.id === targetNodeId);
       if (!sourceNode || !targetNode) return false;
+
+      if (targetNode.data.kind === "agent" && sourceNode.data.kind !== "text" && sourceNode.data.kind !== "agent") {
+        showNotice("Agent 节点输入只能连接文本节点或其他 Agent 节点。");
+        return false;
+      }
 
       const connectionDecision = validateControlMapConnection({
         sourceNode,
@@ -87,7 +92,7 @@ export function useEdgeConnections({
         source: sourceNodeId,
         sourceHandle: "right",
         target: targetNodeId,
-        targetHandle: "left",
+        targetHandle: targetHandle || (targetNode.data.kind === "agent" ? "user-request" : "left"),
         type: "workflow",
         animated: false,
       };
@@ -111,7 +116,7 @@ export function useEdgeConnections({
       clearReferenceMenu();
       if (connection.source && connection.target) {
         successfulConnectionPairRef.current = `${connection.source}->${connection.target}`;
-        connectExistingNodes(connection.source, connection.target);
+        connectExistingNodes(connection.source, connection.target, connection.targetHandle);
       }
     },
     [clearReferenceMenu, connectExistingNodes]
@@ -137,7 +142,8 @@ export function useEdgeConnections({
       if (targetNodeId && targetNodeId !== sourceNodeId) {
         skipNextPaneClickRef.current = true;
         const connectionPair = `${sourceNodeId}->${targetNodeId}`;
-        if (successfulConnectionPairRef.current !== connectionPair && connectExistingNodes(sourceNodeId, targetNodeId)) {
+        const targetHandle = connectionState.toHandle?.id;
+        if (successfulConnectionPairRef.current !== connectionPair && connectExistingNodes(sourceNodeId, targetNodeId, targetHandle)) {
           showNotice("已接入上游引用。");
         }
         successfulConnectionPairRef.current = null;

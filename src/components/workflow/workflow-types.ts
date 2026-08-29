@@ -1,9 +1,9 @@
 import type { Edge, Node, Viewport } from "@xyflow/react";
 import type { WorkflowVisualBriefMetadata } from "@/lib/workflow-agent/visual-brief-types";
 
-export type WorkflowNodeKind = "text" | "image" | "annotation";
+export type WorkflowNodeKind = "text" | "image" | "annotation" | "agent";
 export type WorkflowCanvasNodeKind = WorkflowNodeKind | "model3d" | "control-map";
-export type WorkflowExecutableNodeKind = "text" | "image";
+export type WorkflowExecutableNodeKind = "text" | "image" | "agent";
 export type WorkflowControlMapProcessor = "canny" | "lineart" | "depth" | "pose";
 export type WorkflowRunStatus = "idle" | "ready" | "warning" | "running" | "success" | "error" | "cancelled";
 export type WorkflowArtifactKind = "text" | "image" | "video" | "asset" | "json";
@@ -20,6 +20,7 @@ export type WorkflowNodeReference = {
   sourceNodeKind: WorkflowNodeKind;
   title: string;
   label: string;
+  targetInputId?: string;
   imageUrl?: string;
   imageName?: string;
   imageArtifactId?: string;
@@ -82,6 +83,14 @@ export type WorkflowTextParams = {
   textBoxHeight?: number;
 };
 
+export type WorkflowAgentParams = {
+  systemPrompt: string;
+  userRequest: string;
+  outputText: string;
+  model: string;
+  providerId?: string;
+};
+
 export type WorkflowAnnotationParams = {
   text: string;
   width?: number;
@@ -123,6 +132,7 @@ export type WorkflowImageParams = {
 
 export type WorkflowNodeParams =
   | WorkflowTextParams
+  | WorkflowAgentParams
   | WorkflowImageParams
   | WorkflowAnnotationParams
   | WorkflowModel3DParams
@@ -148,7 +158,7 @@ export type WorkflowNodeData = Record<string, unknown> & {
   visualBrief?: WorkflowVisualBriefMetadata;
 };
 
-export type WorkflowCanvasNode = Node<WorkflowNodeData, "workflowNode" | "model3dNode" | "controlMapNode">;
+export type WorkflowCanvasNode = Node<WorkflowNodeData, "workflowNode" | "agentNode" | "model3dNode" | "controlMapNode">;
 export type WorkflowCanvasEdge = Edge;
 
 export type WorkflowModal = "assets" | "workflows" | "history" | "director" | "edit" | null;

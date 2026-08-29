@@ -10,11 +10,15 @@ import {
   NODE_IMAGE_REDRAW_EXIT_EVENT,
   NODE_IMAGE_REDRAW_SUBMIT_EVENT,
   NODE_RESIZE_HISTORY_EVENT,
+  AGENT_CANCEL_EVENT,
+  AGENT_RUN_EVENT,
   type CropSubmitEventDetail,
   type ExpandSubmitEventDetail,
   type ImageGenerationCancelEventDetail,
   type NodeResizeHistoryEventDetail,
   type RedrawSubmitEventDetail,
+  type AgentCancelEventDetail,
+  type AgentRunEventDetail,
 } from "./workflow-node-event-contracts";
 import type { ImageRedrawProcessMode } from "./use-image-redraw-runner";
 
@@ -70,6 +74,8 @@ type UseWorkflowNodeEventListenersOptions = {
   runImageRedraw: RunImageRedraw;
   runImageExpand: RunImageExpand;
   runImageCrop: RunImageCrop;
+  runAgentNode: (nodeId: string) => Promise<void>;
+  cancelAgentNode: (nodeId: string) => boolean;
 };
 
 export function useWorkflowNodeEventListeners({
@@ -86,7 +92,28 @@ export function useWorkflowNodeEventListeners({
   runImageRedraw,
   runImageExpand,
   runImageCrop,
+  runAgentNode,
+  cancelAgentNode,
 }: UseWorkflowNodeEventListenersOptions) {
+  useEffect(() => {
+    const handleAgentRun = (event: Event) => {
+      const detail = (event as CustomEvent<AgentRunEventDetail>).detail;
+      if (!detail?.nodeId) return;
+      void runAgentNode(detail.nodeId).catch((error) => console.warn("[workflow-canvas] Agent run failed", error));
+    };
+    const handleAgentCancel = (event: Event) => {
+      const detail = (event as CustomEvent<AgentCancelEventDetail>).detail;
+      if (!detail?.nodeId) return;
+      if (!cancelAgentNode(detail.nodeId)) showNotice("这个 Agent 当前没有正在运行的任务。");
+    };
+
+    window.addEventListener(AGENT_RUN_EVENT, handleAgentRun as EventListener);
+    window.addEventListener(AGENT_CANCEL_EVENT, handleAgentCancel as EventListener);
+    return () => {
+      window.removeEventListener(AGENT_RUN_EVENT, handleAgentRun as EventListener);
+      window.removeEventListener(AGENT_CANCEL_EVENT, handleAgentCancel as EventListener);
+    };
+  }, [cancelAgentNode, runAgentNode, showNotice]);
   useEffect(() => {
     const handleCancelImageGeneration = (event: Event) => {
       const detail = (event as CustomEvent<ImageGenerationCancelEventDetail>).detail;

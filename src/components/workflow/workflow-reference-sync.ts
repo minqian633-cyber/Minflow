@@ -5,14 +5,19 @@ import type {
   WorkflowImageParams,
   WorkflowNodeInput,
   WorkflowNodeReference,
+  WorkflowAgentParams,
   WorkflowTextParams,
 } from "./workflow-types";
 
 function isExecutableWorkflowNodeKind(kind: WorkflowCanvasNode["data"]["kind"]): kind is WorkflowExecutableNodeKind {
-  return kind === "text" || kind === "image";
+  return kind === "text" || kind === "image" || kind === "agent";
 }
 
 function canCreateWorkflowNodeReference(sourceNode: WorkflowCanvasNode, targetNode: WorkflowCanvasNode) {
+  if (targetNode.data.kind === "agent" && sourceNode.data.kind !== "text" && sourceNode.data.kind !== "agent") {
+    return false;
+  }
+
   return (
     isExecutableWorkflowNodeKind(sourceNode.data.kind) &&
     (isExecutableWorkflowNodeKind(targetNode.data.kind) || targetNode.data.kind === "control-map")
@@ -38,6 +43,12 @@ function getNodeReferenceLabel(node: WorkflowCanvasNode) {
     return prompt ? prompt.slice(0, 36) : node.data.title;
   }
 
+  if (node.data.kind === "agent") {
+    const params = node.data.params as WorkflowAgentParams;
+    const output = String(params.outputText ?? "").trim();
+    return output ? output.slice(0, 36) : node.data.title;
+  }
+
   return node.data.title;
 }
 
@@ -59,20 +70,35 @@ function areSourceNodeIdsEqual(left: string[], right: string[]) {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
+function getReferenceInputId(targetNode: WorkflowCanvasNode, targetHandle?: string | null) {
+  if (targetNode.data.kind !== "agent") return undefined;
+  return targetHandle === "system-prompt" || targetHandle === "user-request" ? targetHandle : "user-request";
+}
+
+function getEdgeReferenceKey(edge: Pick<WorkflowCanvasEdge, "source" | "target" | "targetHandle">, targetNode: WorkflowCanvasNode) {
+  return `${edge.source}->${edge.target}->${getReferenceInputId(targetNode, edge.targetHandle) ?? "default"}`;
+}
+
 export function syncNodeInputSourceNodeIdsWithReferences(
   inputs: WorkflowNodeInput[],
   references: WorkflowNodeReference[]
 ) {
-  const sourceNodeIds = getReferenceSourceNodeIds(references);
+  return inputs.map((input) => {
+    const inputReferences = references.filter((reference) => {
+      if (input.id === "system-prompt" || input.id === "user-request") {
+        return (reference.targetInputId ?? "user-request") === input.id;
+      }
+      return true;
+    });
+    const sourceNodeIds = getReferenceSourceNodeIds(inputReferences);
 
-  return inputs.map((input) =>
-    areSourceNodeIdsEqual(input.sourceNodeIds ?? [], sourceNodeIds)
+    return areSourceNodeIdsEqual(input.sourceNodeIds ?? [], sourceNodeIds)
       ? input
       : {
           ...input,
           sourceNodeIds: [...sourceNodeIds],
-        }
-  );
+        };
+  });
 }
 
 export function syncNodeInputsSourceNodeIdsWithReferences(node: WorkflowCanvasNode, references: WorkflowNodeReference[]) {
@@ -146,10 +172,13 @@ export function upsertWorkflowNodeReference(
 ): WorkflowCanvasNode {
   const existingReferences = node.data.references ?? [];
   const nextReferences = existingReferences.some(
-    (currentReference) => currentReference.sourceNodeId === reference.sourceNodeId
+    (currentReference) =>
+      currentReference.sourceNodeId === reference.sourceNodeId &&
+      currentReference.targetInputId === reference.targetInputId
   )
     ? existingReferences.map((currentReference) =>
-        currentReference.sourceNodeId === reference.sourceNodeId
+        currentReference.sourceNodeId === reference.sourceNodeId &&
+        currentReference.targetInputId === reference.targetInputId
           ? {
               ...currentReference,
               ...reference,
@@ -166,34 +195,43 @@ export function upsertWorkflowNodeReference(
 
 export function ensureReferenceForEdge(
   nodes: WorkflowCanvasNode[],
-  edge: Pick<WorkflowCanvasEdge, "source" | "target">
+  edge: Pick<WorkflowCanvasEdge, "source" | "target" | "targetHandle">
 ) {
   const sourceNode = nodes.find((node) => node.id === edge.source);
   const targetNode = nodes.find((node) => node.id === edge.target);
 
   if (!sourceNode || !targetNode || !canCreateWorkflowNodeReference(sourceNode, targetNode)) return nodes;
 
-  const reference = createWorkflowNodeReference(sourceNode);
+  const targetInputId = targetNode.data.kind === "agent"
+    ? edge.targetHandle === "system-prompt" || edge.targetHandle === "user-request"
+      ? edge.targetHandle
+      : "user-request"
+    : undefined;
+  const reference = {
+    ...createWorkflowNodeReference(sourceNode),
+    ...(targetInputId ? { targetInputId } : {}),
+  };
   return nodes.map((node) => (node.id === targetNode.id ? upsertWorkflowNodeReference(node, reference) : node));
 }
 
 export function syncNodeReferencesWithEdges(
   nodes: WorkflowCanvasNode[],
-  edges: Array<Pick<WorkflowCanvasEdge, "source" | "target">>
+  edges: Array<Pick<WorkflowCanvasEdge, "source" | "target" | "targetHandle">>
 ) {
   return edges.reduce((currentNodes, edge) => ensureReferenceForEdge(currentNodes, edge), nodes);
 }
 
 export function removeReferenceForEdge(
   nodes: WorkflowCanvasNode[],
-  edge: Pick<WorkflowCanvasEdge, "id" | "source" | "target">,
+  edge: Pick<WorkflowCanvasEdge, "id" | "source" | "target" | "targetHandle">,
   remainingEdges: WorkflowCanvasEdge[]
 ) {
   const hasSiblingEdge = remainingEdges.some(
     (currentEdge) =>
       currentEdge.id !== edge.id &&
       currentEdge.source === edge.source &&
-      currentEdge.target === edge.target
+      currentEdge.target === edge.target &&
+      (currentEdge.targetHandle ?? "left") === (edge.targetHandle ?? "left")
   );
 
   if (hasSiblingEdge) return nodes;
@@ -202,7 +240,14 @@ export function removeReferenceForEdge(
     if (node.id !== edge.target) return node;
 
     const references = node.data.references ?? [];
-    const nextReferences = references.filter((reference) => reference.sourceNodeId !== edge.source);
+    const targetInputId = node.data.kind === "agent"
+      ? edge.targetHandle === "system-prompt" || edge.targetHandle === "user-request"
+        ? edge.targetHandle
+        : "user-request"
+      : undefined;
+    const nextReferences = references.filter((reference) =>
+      !(reference.sourceNodeId === edge.source && reference.targetInputId === targetInputId)
+    );
     return nextReferences.length === references.length ? node : syncTextModeWithReferences(node, nextReferences);
   });
 }
@@ -212,7 +257,12 @@ export function validateEdgeReferenceConsistency(
   edges: WorkflowCanvasEdge[]
 ) {
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
-  const edgePairs = new Set(edges.map((edge) => `${edge.source}->${edge.target}`));
+  const edgeReferenceKeys = new Set(
+    edges.map((edge) => {
+      const targetNode = nodeById.get(edge.target);
+      return targetNode ? getEdgeReferenceKey(edge, targetNode) : `${edge.source}->${edge.target}->default`;
+    })
+  );
   const samples: string[] = [];
   let missingReferenceCount = 0;
   let danglingReferenceCount = 0;
@@ -226,8 +276,9 @@ export function validateEdgeReferenceConsistency(
     const targetNode = nodeById.get(edge.target);
     if (!sourceNode || !targetNode || !canCreateWorkflowNodeReference(sourceNode, targetNode)) continue;
 
-    const hasReference = (targetNode.data.references ?? []).some(
-      (reference) => reference.sourceNodeId === edge.source
+    const targetInputId = getReferenceInputId(targetNode, edge.targetHandle);
+    const hasReference = (targetNode.data.references ?? []).some((reference) =>
+      reference.sourceNodeId === edge.source && reference.targetInputId === targetInputId
     );
     if (!hasReference) {
       missingReferenceCount += 1;
@@ -263,7 +314,7 @@ export function validateEdgeReferenceConsistency(
         continue;
       }
 
-      if (!edgePairs.has(`${reference.sourceNodeId}->${node.id}`)) {
+      if (!edgeReferenceKeys.has(`${reference.sourceNodeId}->${node.id}->${reference.targetInputId ?? "default"}`)) {
         referenceWithoutEdgeCount += 1;
         if (samples.length < 5) {
           samples.push(`reference_without_edge:${reference.sourceNodeId}->${node.id}`);

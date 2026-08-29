@@ -204,13 +204,13 @@ const edgeConnectionsSource = await readFile(
 );
 assert.match(
   workflowTypesSource,
-  /export type WorkflowNodeKind = "text" \| "image" \| "annotation";/,
-  "Agent-facing node kinds must stay unchanged"
+  /export type WorkflowNodeKind = "text" \| "image" \| "annotation" \| "agent";/,
+  "workflow node kinds should include Agent"
 );
 assert.match(
   workflowTypesSource,
-  /export type WorkflowExecutableNodeKind = "text" \| "image";/,
-  "provider-backed executable node kinds must stay unchanged"
+  /export type WorkflowExecutableNodeKind = "text" \| "image" \| "agent";/,
+  "executable workflow node kinds should include Agent"
 );
 assert.match(
   edgeConnectionsSource,

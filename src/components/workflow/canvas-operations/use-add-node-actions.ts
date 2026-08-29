@@ -58,10 +58,10 @@ export function useAddNodeActions({
         kind === "detail-page-stitch"
           ? createLongImageStitchCanvasNode(position, currentNodes.length)
           : createWorkflowNode(kind, position, currentNodes.length);
-      const canAttachReference = (kind === "text" || kind === "image") && Boolean(referenceSourceId);
+      const canAttachReference = (kind === "text" || kind === "image" || kind === "agent") && Boolean(referenceSourceId);
       const sourceNode = canAttachReference ? currentNodes.find((node) => node.id === referenceSourceId) : null;
       const sourceReference =
-        sourceNode && (sourceNode.data.kind === "text" || sourceNode.data.kind === "image")
+        sourceNode && (sourceNode.data.kind === "text" || sourceNode.data.kind === "image" || sourceNode.data.kind === "agent")
           ? createWorkflowNodeReference(sourceNode)
           : null;
       const nodeWithReference = sourceReference ? upsertWorkflowNodeReference(baseNode, sourceReference) : baseNode;
@@ -74,7 +74,7 @@ export function useAddNodeActions({
           source: referenceSourceId,
           sourceHandle: "right",
           target: nextNode.id,
-          targetHandle: "left",
+          targetHandle: nextNode.data.kind === "agent" ? "user-request" : "left",
           type: "workflow",
           animated: false,
         };

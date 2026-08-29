@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Grid3X3, History, ImageIcon, Layers3, MessageSquareText, Music2, ScanLine, Type, Upload, Video } from "lucide-react";
+import { Bot, Box, Grid3X3, History, ImageIcon, Layers3, MessageSquareText, Music2, ScanLine, Type, Upload, Video } from "lucide-react";
 import type { WorkflowCanvasNodeKind } from "./workflow-types";
 
 export type AddNodeMenuAction = WorkflowCanvasNodeKind | "detail-page-stitch";
@@ -13,6 +13,7 @@ type AddNodeMenuProps = {
 
 const primaryItems = [
   { kind: "text" as const, title: "文本", subtitle: "脚本、广告词、品牌文案", icon: Type },
+  { kind: "agent" as const, title: "Agent", subtitle: "使用 LLM 生成文本结果", icon: Bot },
   { kind: "image" as const, title: "图片", subtitle: "图生图、换背景、参考图", icon: ImageIcon },
   { kind: "model3d" as const, title: "3D 模型", subtitle: "FBX、OBJ、GLB、GLTF", icon: Box },
   { kind: "annotation" as const, title: "标注", subtitle: "画布说明、备注、分区标题", icon: MessageSquareText },
@@ -60,7 +61,7 @@ export default function AddNodeMenu({ position, onAddNode, variant = "add" }: Ad
     >
       <p className="mb-2 px-2 text-xs text-zinc-500">{isReference ? "引用该节点生成" : "添加节点"}</p>
       <div className="space-y-2">
-        {primaryItems.filter((item) => !isReference || item.kind === "text" || item.kind === "image").map((item) => {
+        {primaryItems.filter((item) => !isReference || item.kind === "text" || item.kind === "image" || item.kind === "agent").map((item) => {
           const Icon = item.icon;
           return (
             <button

@@ -13,6 +13,8 @@ export const NODE_IMAGE_EXPAND_SUBMIT_EVENT = "minflow:workflow-node-image-expan
 export const NODE_IMAGE_EXPAND_EXIT_EVENT = "minflow:workflow-node-expand-exit";
 export const NODE_IMAGE_CROP_SUBMIT_EVENT = "minflow:workflow-node-image-crop-submit";
 export const NODE_IMAGE_CROP_EXIT_EVENT = "minflow:workflow-node-crop-exit";
+export const AGENT_RUN_EVENT = "minflow:workflow-agent-run";
+export const AGENT_CANCEL_EVENT = "minflow:workflow-agent-cancel";
 
 export type ImageGenerationCancelEventDetail = {
   nodeId?: string;
@@ -71,4 +73,12 @@ export type CropSubmitEventDetail = {
   cropPixelRect?: CropPixelRect;
   aspectRatioPreset?: CropAspectPreset;
   onComplete?: (result: { ok: boolean; error?: string }) => void;
+};
+
+export type AgentRunEventDetail = {
+  nodeId?: string;
+};
+
+export type AgentCancelEventDetail = {
+  nodeId?: string;
 };

@@ -12,6 +12,7 @@ import type {
   WorkflowDocumentSnapshot,
   WorkflowDocument,
   WorkflowAnnotationParams,
+  WorkflowAgentParams,
   WorkflowImageParams,
   WorkflowModel3DParams,
   WorkflowNodeData,
@@ -47,6 +48,13 @@ export const defaultTextParams: WorkflowTextParams = {
   mode: "script",
   textBoxWidth: 620,
   textBoxHeight: 300,
+};
+
+export const defaultAgentParams: WorkflowAgentParams = {
+  systemPrompt: "",
+  userRequest: "",
+  outputText: "",
+  model: "全能语言模型G3",
 };
 
 export const defaultImageParams: WorkflowImageParams = {
@@ -89,6 +97,31 @@ const emptyWorkflowDocumentHistory: WorkflowDocumentHistory = {
 
 function createNodeInputs(kind: WorkflowCanvasNodeKind, references: WorkflowNodeReference[]): WorkflowNodeInput[] {
   if (kind === "annotation" || kind === "model3d") return [];
+
+  if (kind === "agent") {
+    return [
+      {
+        id: "system-prompt",
+        label: "元提示词",
+        kind: "text",
+        multiple: true,
+        required: false,
+        sourceNodeIds: references
+          .filter((reference) => reference.targetInputId === "system-prompt")
+          .map((reference) => reference.sourceNodeId),
+      },
+      {
+        id: "user-request",
+        label: "用户需求",
+        kind: "text",
+        multiple: true,
+        required: false,
+        sourceNodeIds: references
+          .filter((reference) => reference.targetInputId === "user-request" || !reference.targetInputId)
+          .map((reference) => reference.sourceNodeId),
+      },
+    ];
+  }
 
   if (kind === "control-map") {
     return [
@@ -227,6 +260,22 @@ function createArtifactFromNode(node: WorkflowCanvasNode, params: WorkflowNodePa
         ...(imageParams.sourcePrompt ? { sourcePrompt: imageParams.sourcePrompt } : {}),
         ...(imageParams.sourceModelName ? { sourceModelName: imageParams.sourceModelName } : {}),
       },
+    };
+  }
+
+  if (node.data.kind === "agent") {
+    const agentParams = params as WorkflowAgentParams;
+    const text = agentParams.outputText.trim();
+    if (!text) return null;
+
+    return {
+      id: `artifact-${node.id}-text-current`,
+      kind: "text",
+      label: node.data.title,
+      createdAt,
+      sourceNodeId: node.id,
+      sourceOutputId: "text",
+      text,
     };
   }
 
@@ -388,6 +437,22 @@ export function createWorkflowNode(kind: WorkflowCanvasNodeKind, position: { x: 
     };
   }
 
+  if (kind === "agent") {
+    return {
+      id: `agent-${Date.now()}-${index}`,
+      type: "agentNode",
+      position,
+      data: createNodeData({
+        kind,
+        title: "Agent",
+        eyebrow: "LLM Agent",
+        status: "idle",
+        params: { ...defaultAgentParams },
+        suggestions: [],
+      }),
+    };
+  }
+
   return {
     id: `image-${Date.now()}-${index}`,
     type: "workflowNode",
@@ -524,6 +589,39 @@ function normalizeNode(node: WorkflowCanvasNode): WorkflowCanvasNode {
           params,
           references,
           suggestions: node.data.suggestions,
+          artifacts,
+          history,
+          error,
+        }),
+        references,
+      },
+    };
+  }
+
+  if (node.data.kind === "agent") {
+    const rawParams = node.data.params as Partial<WorkflowAgentParams>;
+    const params = {
+      ...defaultAgentParams,
+      ...rawParams,
+      systemPrompt: typeof rawParams.systemPrompt === "string" ? rawParams.systemPrompt : "",
+      userRequest: typeof rawParams.userRequest === "string" ? rawParams.userRequest : "",
+      outputText: typeof rawParams.outputText === "string" ? rawParams.outputText : "",
+      model: typeof rawParams.model === "string" && rawParams.model.trim() ? rawParams.model : defaultAgentParams.model,
+    } satisfies WorkflowAgentParams;
+    const artifacts = mergeCurrentArtifact(normalizeWorkflowArtifacts(node.data.artifacts), createArtifactFromNode(node, params));
+
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        ...createNodeData({
+          kind: node.data.kind,
+          title: node.data.title || "Agent",
+          eyebrow: node.data.eyebrow || "LLM Agent",
+          status: node.data.status,
+          params,
+          references,
+          suggestions: [],
           artifacts,
           history,
           error,
@@ -1034,7 +1132,7 @@ export function normalizeWorkflowDocument(value: unknown): WorkflowDocument | nu
 
 export function validateWorkflow(nodes: WorkflowCanvasNode[], edges: WorkflowCanvasEdge[]): WorkflowValidationIssue[] {
   const issues: WorkflowValidationIssue[] = [];
-  const executableNodes = nodes.filter((node) => node.data.kind === "text" || node.data.kind === "image");
+  const executableNodes = nodes.filter((node) => node.data.kind === "text" || node.data.kind === "image" || node.data.kind === "agent");
 
   if (executableNodes.length === 0) {
     issues.push({ level: "error", message: "画布里还没有节点，请先添加 Text 或 Image 节点。" });
@@ -1055,6 +1153,13 @@ export function validateWorkflow(nodes: WorkflowCanvasNode[], edges: WorkflowCan
       const params = node.data.params as WorkflowImageParams;
       if (!String(params.prompt ?? "").trim()) {
         issues.push({ nodeId: node.id, level: "warning", message: "Image 节点还没有填写生成描述。" });
+      }
+    }
+
+    if (node.data.kind === "agent") {
+      const params = node.data.params as WorkflowAgentParams;
+      if (!String(params.systemPrompt ?? "").trim() && !String(params.userRequest ?? "").trim() && (node.data.references?.length ?? 0) === 0) {
+        issues.push({ nodeId: node.id, level: "warning", message: "Agent 节点还没有填写元提示词或用户需求。" });
       }
     }
   }
