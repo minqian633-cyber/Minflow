@@ -103,7 +103,7 @@ assertIncludes(
   "numbered image references remain context-dependent image references"
 );
 assertIncludes(agentSource, "function formatCodexApiImageToolDetail", "direct API image tool detail formatter");
-assertIncludes(agentSource, "const requestedCount = normalizeCodexApiImageRequestCount(input.request.count, normalizedSettings.count);", "direct API image resolves selected output count");
+assertIncludes(agentSource, "const requestedCount = normalizeCodexApiImageRequestCount(input.request.count, 1);", "direct API image resolves marker output count without settings fallback");
 assertIncludes(agentSource, "const placeholderIds = Array.from({ length: requestedCount }, () => createCodexImagePlaceholderId());", "direct API image creates one placeholder per requested output");
 assertIncludes(agentSource, "const toolUseId = codexApiImageToolUseId(primaryPlaceholderId);", "direct API image process tool id is tied to the batch");
 assertIncludes(agentSource, "const activeApiImageRunIdRef = useRef<string | null>(null);", "direct API image tracks active run id");
@@ -328,11 +328,6 @@ assertBefore(
 
 assertIncludes(
   runnerSource,
-  "function getCodexApiImageMultiplier(count: number | undefined, fallback: string)",
-  "Codex API runner normalizes marker count into multiplier"
-);
-assertIncludes(
-  runnerSource,
   "async function readCodexReferenceImageSizeFromUrl",
   "Codex API runner can recover reference dimensions from image URL"
 );
@@ -343,8 +338,8 @@ assertIncludes(
 );
 assertIncludes(
   runnerSource,
-  'const multiplier = getCodexApiImageMultiplier(request.count, settings.multiplier ?? "1x");',
-  "Codex API runner lets marker count override composer multiplier"
+  'const multiplier = getCodexApiImageMultiplier(request.count, "1x");',
+  "Codex API runner uses marker count and a fixed single-image fallback"
 );
 assertIncludes(runnerSource, "loadWorkflowAssetObjectUrl", "Codex API runner can restore artifact-backed reference images");
 assertIncludes(
@@ -367,7 +362,7 @@ assertBefore(
 );
 assertIncludes(
   assistantPanelSource,
-  "onStop={isCodexEngine ? codexAgent.interrupt : undefined}",
+  "onStop={isCodexEngine ? codexAgent.interrupt : agent.interrupt}",
   "Codex composer stop button should interrupt the active turn, including API image requests"
 );
 assertIncludes(

@@ -43,7 +43,6 @@ function summarizeImageGenerationSettings(settings?: AgentImageGenerationSetting
     aspectRatio: settings.aspectRatio === "auto" ? undefined : settings.aspectRatio,
     quality: settings.quality,
     resolution: settings.resolution,
-    multiplier: settings.multiplier,
   };
 }
 

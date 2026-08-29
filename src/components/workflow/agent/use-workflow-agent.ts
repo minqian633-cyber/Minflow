@@ -657,9 +657,6 @@ function getImageGenerationSettingsFromNode(node: WorkflowCanvasNode): AgentImag
     aspectRatio: params.aspectRatio,
     quality: params.quality,
     resolution: params.resolution,
-    ...(params.multiplier === "1x" || params.multiplier === "2x" || params.multiplier === "4x" || params.multiplier === "8x"
-      ? { multiplier: params.multiplier }
-      : {}),
   };
 }
 
@@ -1105,7 +1102,7 @@ function buildVisualBriefContinuationPlannerMessage(input: {
     `上一轮用户原始需求：${input.metadata.originalUserMessage}`,
     `上一轮 finalImagePrompt：${input.metadata.finalImagePrompt}`,
     `本轮用户要求：${input.userMessage}`,
-    "本轮参考图顺序仍然使用上一轮原始参考图的顺序：图1、图2、图3依次对应 sourceReferenceNodeIds。不要安排多次独立出图工具调用，图片数量由 imageGenerationSettings.multiplier 控制。",
+    "本轮参考图顺序仍然使用上一轮原始参考图的顺序：图1、图2、图3依次对应 sourceReferenceNodeIds。用户在本轮自然语言中要求的每一张图都应作为独立出图任务，不要合并成拼图或联系表。",
   ].join("\n\n");
 }
 
@@ -1199,7 +1196,6 @@ async function buildVisualBriefReferenceImages(input: {
   clarifyingQuestion?: string;
 }> {
   const imageAttachments = getImageAttachments(input.attachments);
-  const requestedMultiplier = getRequestedVisualBriefMultiplier(input.userMessage);
   const attachmentNodes = imageAttachments
     .map((attachment) => input.nodes.find((node) => node.id === getAgentAttachmentNodeId(attachment)))
     .filter((node): node is WorkflowCanvasNode => Boolean(node));
@@ -1298,10 +1294,7 @@ async function buildVisualBriefReferenceImages(input: {
         };
         const inheritedSettings =
           targetTask?.imageGenerationSettings || (targetNode ? getImageGenerationSettingsFromNode(targetNode) : undefined);
-        const imageGenerationSettings = {
-          ...inheritedSettings,
-          ...(requestedMultiplier ? { multiplier: requestedMultiplier } : {}),
-        };
+        const imageGenerationSettings = inheritedSettings;
 
         if (targetResolution.mode === "task_correction" && targetNode && metadata?.sourceReferenceNodeIds.length) {
           return {
@@ -1314,7 +1307,7 @@ async function buildVisualBriefReferenceImages(input: {
             visualBriefTaskMode: targetResolution.mode,
             visualBriefTaskBaseId: baseTaskId,
             visualBriefTaskCorrectionOfNodeId: targetNode.id,
-            ...(Object.keys(imageGenerationSettings).length > 0 ? { imageGenerationSettings } : {}),
+            ...(imageGenerationSettings && Object.keys(imageGenerationSettings).length > 0 ? { imageGenerationSettings } : {}),
           };
         }
 
@@ -1332,7 +1325,7 @@ async function buildVisualBriefReferenceImages(input: {
           visualBriefTask,
           visualBriefTaskMode: targetResolution.mode,
           visualBriefTaskBaseId: baseTaskId,
-          ...(Object.keys(imageGenerationSettings).length > 0 ? { imageGenerationSettings } : {}),
+          ...(imageGenerationSettings && Object.keys(imageGenerationSettings).length > 0 ? { imageGenerationSettings } : {}),
         };
       }
     }
@@ -1392,9 +1385,7 @@ async function buildVisualBriefReferenceImages(input: {
           visualBriefTask,
           visualBriefTaskMode: "task_continuation",
           visualBriefTaskBaseId: baseTaskId,
-          imageGenerationSettings: requestedMultiplier
-            ? { ...getImageGenerationSettingsFromNode(targetNode), multiplier: requestedMultiplier }
-            : getImageGenerationSettingsFromNode(targetNode),
+          imageGenerationSettings: getImageGenerationSettingsFromNode(targetNode),
         };
       }
     }
@@ -1555,6 +1546,10 @@ function mergeAgentImageGenerationSettings(input: {
     ...(input.composerSettings ?? {}),
     ...(input.contextSettings ?? {}),
   };
+  // Legacy multiplier values may still exist in persisted nodes or older
+  // conversations. They are image-node compatibility data, never Agent batch
+  // cardinality, so do not forward them into Brain/planner context.
+  delete merged.multiplier;
   const composerModel = input.composerSettings?.model?.trim();
   if (composerModel) {
     merged.model = composerModel;

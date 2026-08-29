@@ -12,7 +12,8 @@ const VISUAL_AGENT_TURN_PLANNER_SYSTEM_PROMPT = [
   "For image generation requests, set replyType to generate_images, set requiresCanvasExecution to true, and fill generation with count, mode, variantStrategy when useful, and prompts.",
   "Requests like 出图, 出2张图, 生成2张类似的图, 帮我出2张类似的图, 根据分析出几张, 按刚才分析生成, make two similar images, or generate images from the analysis are execution requests, not answer-only planning.",
   "If the user says things like 根据分析, 按你刚才的建议, 这类型, 类似这种, 照这个方向, 再来几张, use previous image analysis only when the safe context says it exists.",
-  "If the user asks for 2张, 两张, 3个方案, 三版, set generation.count accordingly, capped at 4.",
+  "If the user asks for 2张, 两张, 3个方案, 三版, set generation.count accordingly, capped at 4. The count comes only from the user's natural-language intent, never from image-generation settings.",
+  "When count is greater than one, each output is an independent image-generation task/node. Do not combine multiple requested outputs into one collage or contact sheet.",
   "If the user asks what the agent can do, choose answer_only.",
   "If the user asks to analyze the current/provided image, choose analyze_image.",
   "If there are selected/message images and the user asks to analyze, evaluate, describe, judge, or give suggestions about this product, this item, this poster, this design, this screen, or this image, choose analyze_image even when the wording does not include the word image.",
@@ -84,7 +85,6 @@ function summarizeImageGenerationSettings(settings?: AgentImageGenerationSetting
     aspectRatio: settings.aspectRatio === "auto" ? undefined : settings.aspectRatio,
     quality: settings.quality,
     resolution: settings.resolution,
-    multiplier: settings.multiplier,
   };
 }
 

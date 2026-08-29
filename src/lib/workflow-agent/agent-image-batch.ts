@@ -1,18 +1,11 @@
 import type { AgentImageGenerationSettings } from "./agent-types";
 
-export type AgentImageBatchCountSource = "brain" | "panel" | "default";
+export type AgentImageBatchCountSource = "brain" | "default";
 
 export type AgentImageBatchSpec = {
   batchCount: number;
   countSource: AgentImageBatchCountSource;
   nodeImageGenerationSettings: AgentImageGenerationSettings;
-};
-
-const panelBatchCounts: Record<NonNullable<AgentImageGenerationSettings["multiplier"]>, number> = {
-  "1x": 1,
-  "2x": 2,
-  "4x": 4,
-  "8x": 8,
 };
 
 function normalizeRequestedCount(value: number | undefined) {
@@ -25,14 +18,14 @@ export function resolveAgentImageBatchSpec(input: {
   imageGenerationSettings?: AgentImageGenerationSettings;
 }): AgentImageBatchSpec {
   const requestedCount = normalizeRequestedCount(input.requestedCount);
-  const panelCount = input.imageGenerationSettings?.multiplier
-    ? panelBatchCounts[input.imageGenerationSettings.multiplier]
-    : undefined;
-  const batchCount = requestedCount ?? panelCount ?? 1;
+  // `multiplier` is retained only as a legacy image-node field. Agent batch
+  // cardinality comes from the Brain action (natural-language interpretation)
+  // and must never be inferred from panel/node settings.
+  const batchCount = requestedCount ?? 1;
 
   return {
     batchCount,
-    countSource: requestedCount ? "brain" : panelCount ? "panel" : "default",
+    countSource: requestedCount ? "brain" : "default",
     nodeImageGenerationSettings: {
       ...(input.imageGenerationSettings ?? {}),
       multiplier: "1x",

@@ -51,13 +51,13 @@ assert.equal(brainPriority.nodeImageGenerationSettings.model, "configured-model"
 assert.equal(brainPriority.nodeImageGenerationSettings.aspectRatio, "16:9");
 assert.equal(brainPriority.nodeImageGenerationSettings.resolution, "2k");
 
-const panelFallback = imageBatch.resolveAgentImageBatchSpec({
+const legacySettingsMustNotControlCount = imageBatch.resolveAgentImageBatchSpec({
   imageGenerationSettings: { multiplier: "4x", quality: "high" },
 });
-assert.equal(panelFallback.batchCount, 4);
-assert.equal(panelFallback.countSource, "panel");
-assert.equal(panelFallback.nodeImageGenerationSettings.multiplier, "1x");
-assert.equal(panelFallback.nodeImageGenerationSettings.quality, "high");
+assert.equal(legacySettingsMustNotControlCount.batchCount, 1);
+assert.equal(legacySettingsMustNotControlCount.countSource, "default");
+assert.equal(legacySettingsMustNotControlCount.nodeImageGenerationSettings.multiplier, "1x");
+assert.equal(legacySettingsMustNotControlCount.nodeImageGenerationSettings.quality, "high");
 
 const defaultFallback = imageBatch.resolveAgentImageBatchSpec({});
 assert.equal(defaultFallback.batchCount, 1);
@@ -111,5 +111,13 @@ const runIndex = applyPatchesBlock.indexOf("await runFrontendToolCalls(toolCalls
 assert.ok(applyIndex !== -1 && runIndex !== -1 && applyIndex < runIndex, "the complete node/reference patch batch must commit before the first tool request");
 assert.ok(agentHook.includes("runAgentToolCallsSequentially("), "native image batches must use the serial runner");
 assert.ok(!agentHook.includes("runParallelImageGenerationToolCalls"), "the former parallel image branch must stay removed");
+
+const batchSource = read("src/lib/workflow-agent/agent-image-batch.ts");
+assert.ok(!batchSource.includes('"panel"'), "Agent batch count source must not include a panel setting");
+assert.ok(batchSource.includes("const batchCount = requestedCount ?? 1;"), "Agent batch count must come from Brain request or default");
+
+const brainPlanner = read("src/lib/workflow-agent/agent-brain-turn-planner.ts");
+assert.ok(brainPlanner.includes("count comes only from the user's natural-language intent"), "Brain count source is natural language");
+assert.ok(brainPlanner.includes("independent image-generation task and independent canvas image node"), "Brain must plan independent output nodes");
 
 console.log("Workflow Agent image batch and serial refill verification passed.");

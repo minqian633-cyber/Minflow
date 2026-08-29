@@ -154,7 +154,10 @@ export function useCodexApiImageGenerationRunner({
         const aspectRatio = getCodexApiImageAspectRatio(settings.aspectRatio);
         const resolution = settings.resolution ?? "1k";
         const quality = settings.quality ?? "high";
-        const multiplier = getCodexApiImageMultiplier(request.count, settings.multiplier ?? "1x");
+        // Agent output count is encoded by the Brain/Codex marker. A legacy
+        // panel multiplier may still be present on persisted nodes, but it
+        // must never become the fallback count for this Agent request.
+        const multiplier = getCodexApiImageMultiplier(request.count, "1x");
         const imageAttachments = (request.attachments ?? []).filter((attachment) => attachment.type === "image");
         const selectedAttachments =
           request.referenceImageIndexes && request.referenceImageIndexes.length > 0

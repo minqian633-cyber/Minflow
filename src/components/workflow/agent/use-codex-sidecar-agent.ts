@@ -122,7 +122,6 @@ const CODEX_IMAGE_SETTING_RATIOS = ["auto", ...CODEX_IMAGE_FIXED_RATIOS] as cons
 const CODEX_IMAGE_SETTING_RESOLUTIONS = ["1k", "2k", "4k"] as const;
 const CODEX_FALLBACK_RESOLUTION: (typeof CODEX_IMAGE_SETTING_RESOLUTIONS)[number] = "1k";
 const CODEX_IMAGE_SETTING_QUALITIES = ["low", "medium", "high"] as const;
-const CODEX_IMAGE_SETTING_MULTIPLIERS = ["1x", "2x", "4x", "8x"] as const;
 const CODEX_TARGET_SIZE_BY_RESOLUTION_AND_RATIO: Record<
   (typeof CODEX_IMAGE_SETTING_RESOLUTIONS)[number],
   Record<(typeof CODEX_IMAGE_FIXED_RATIOS)[number], string>
@@ -999,17 +998,14 @@ function normalizeCodexImageGenerationSettings(settings?: AgentImageGenerationSe
     ? settings.resolution
     : CODEX_FALLBACK_RESOLUTION;
   const quality = includesOption(CODEX_IMAGE_SETTING_QUALITIES, settings?.quality) ? settings.quality : "high";
-  const multiplier = includesOption(CODEX_IMAGE_SETTING_MULTIPLIERS, settings?.multiplier) ? settings.multiplier : "1x";
   const model = typeof settings?.model === "string" && settings.model.trim() ? settings.model.trim() : "";
-  const count = Math.min(Math.max(Number.parseInt(multiplier, 10) || 1, 1), 8);
 
   return {
     model,
     aspectRatio,
     resolution,
     quality,
-    multiplier,
-    count,
+    count: 1,
     targetSize: isCodexFixedAspectRatio(aspectRatio) ? CODEX_TARGET_SIZE_BY_RESOLUTION_AND_RATIO[resolution][aspectRatio] : null,
   };
 }
@@ -1055,7 +1051,7 @@ function formatCodexApiImageToolDetail(
   referenceCount: number
 ) {
   const normalized = normalizeCodexImageGenerationSettings(settings);
-  const resolvedCount = normalizeCodexApiImageRequestCount(count, normalized.count);
+  const resolvedCount = normalizeCodexApiImageRequestCount(count, 1);
   const parts = [
     normalized.model || "default model",
     normalized.aspectRatio === "auto" ? "auto ratio" : normalized.aspectRatio,
@@ -1133,7 +1129,6 @@ function buildCodexImageSettingsInstruction(
       "Do not inspect repository files, run shell commands, check dimensions, upscale locally, or use MINFLOW_FINAL_IMAGE just to prepare the image request.",
       `- Preferred aspect ratio: ${aspectRatioDescription}.`,
       `- Preferred output tier: ${finalDeliveryTier}.`,
-      `- Preferred output count: ${normalized.count} image${normalized.count === 1 ? "" : "s"}.`,
       "If the request needs image creation or editing, emit exactly one MINFLOW_API_IMAGE_REQUEST marker with a compact JSON object and nothing else inside the marker.",
       "Use referenceImageIndexes only when the request depends on attached canvas images.",
       "If the user is only chatting, analyzing, or asking for a prompt/text answer, answer naturally and do not emit the marker.",
@@ -1150,7 +1145,6 @@ function buildCodexImageSettingsInstruction(
       "Only apply these preferences if you independently decide this turn needs image generation or image editing. Ignore them for normal chat, image analysis, or prompt-writing requests.",
       `- Preferred aspect ratio: ${aspectRatioDescription}.`,
       `- Preferred output tier: ${finalDeliveryTier}.`,
-      `- Preferred output count: ${normalized.count} image${normalized.count === 1 ? "" : "s"}.`,
       "Use the normal Codex image-generation path for this 1K turn. Do not check dimensions, run local upscaling, or use MINFLOW_FINAL_IMAGE. Minflow will import the imageGeneration result directly.",
       "Do not call an image-generation tool only because these preferences are present.",
     ];
@@ -1185,7 +1179,6 @@ function buildCodexImageSettingsInstruction(
     "- Do not narrate repeated progress steps in the final answer. Keep the visible final answer short.",
     `- Final delivery tier: ${finalDeliveryTier}.`,
     finalTargetLine,
-    `- Preferred output count: ${normalized.count} image${normalized.count === 1 ? "" : "s"}.`,
     "Do not call an image-generation tool only because these preferences are present. If you do use an image tool, the image returned to Minflow should match the selected final delivery tier.",
   ];
   if (normalized.model) lines.splice(2, 0, `- Preferred image model if the tool supports choosing one: ${normalized.model}.`);
@@ -2482,7 +2475,7 @@ export function useCodexSidecarAgent({
   }) => {
     const targetMessageId = input.targetMessageId ?? activeAssistantMessageIdRef.current;
     const normalizedSettings = normalizeCodexImageGenerationSettings(input.imageGenerationSettings);
-    const requestedCount = normalizeCodexApiImageRequestCount(input.request.count, normalizedSettings.count);
+    const requestedCount = normalizeCodexApiImageRequestCount(input.request.count, 1);
     const launchedAt = Date.now();
     const diagnosticTraceId = input.diagnosticTraceId ?? null;
     if (diagnosticTraceId && cancelledTurnTraceIdsRef.current.has(diagnosticTraceId)) {
@@ -2811,7 +2804,7 @@ export function useCodexSidecarAgent({
       messages: chatRef.current.messages,
     });
     turn.handled = true;
-    const requestedCount = normalizeCodexApiImageRequestCount(request.count, normalizeCodexImageGenerationSettings(turn.imageGenerationSettings).count);
+    const requestedCount = normalizeCodexApiImageRequestCount(request.count, 1);
     const promptReferenceCount = (markerAttachments ?? []).filter((attachment) => attachment.type === "image").length;
     setChat((current) => {
       const next = syncActiveSession(
@@ -3437,7 +3430,6 @@ export function useCodexSidecarAgent({
         imageDeliveryMode,
         settingsRatio: options?.imageGenerationSettings?.aspectRatio,
         settingsResolution: options?.imageGenerationSettings?.resolution,
-        settingsCount: options?.imageGenerationSettings?.multiplier,
       });
       turnSubmittedRef.current = false;
       setIsSending(true);

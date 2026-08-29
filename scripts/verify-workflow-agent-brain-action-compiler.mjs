@@ -211,17 +211,17 @@ assert.deepEqual(
   "four outputs are arranged as one aligned row"
 );
 
-const panelBatchResult = compiler.compileAgentBrainAction({
+const legacySettingsResult = compiler.compileAgentBrainAction({
   userMessage: "生成一些方案",
   brainPlan: executePlan(),
   canvasContext,
   imageGenerationSettings: { multiplier: "4x", aspectRatio: "3:4" },
   createId: createIdFactory(),
 });
-assert.equal(panelBatchResult.ok, true, "panel count is used when Brain does not specify a count");
-assert.equal(panelBatchResult.generatedNodeIds.length, 4);
+assert.equal(legacySettingsResult.ok, true, "legacy image settings do not block Brain execution");
+assert.equal(legacySettingsResult.generatedNodeIds.length, 1, "legacy multiplier must not control Agent output count");
 assert.ok(
-  panelBatchResult.plan.patches
+  legacySettingsResult.plan.patches
     .filter((patch) => patch.op === "create_node")
     .every((patch) => patch.node.imageGenerationSettings.multiplier === "1x")
 );

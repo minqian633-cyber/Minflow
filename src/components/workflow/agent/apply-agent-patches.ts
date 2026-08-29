@@ -23,7 +23,6 @@ type ApplyAgentPatchesInput = {
 const supportedImageQualities: WorkflowImageParams["quality"][] = ["low", "medium", "high"];
 const supportedImageResolutions: WorkflowImageParams["resolution"][] = ["1k", "2k", "4k"];
 const supportedImageAspectRatios = new Set(["auto", "1:1", "9:16", "16:9", "3:4", "4:3", "3:2", "2:3", "4:5", "5:4", "21:9", "9:21"]);
-const supportedImageMultipliers = new Set(["1x", "2x", "4x", "8x"]);
 
 export type ApplyAgentPatchesResult = {
   nodes: WorkflowCanvasNode[];
@@ -46,7 +45,10 @@ function applyImageGenerationSettings(
     ...(typeof settings.aspectRatio === "string" && supportedImageAspectRatios.has(settings.aspectRatio) ? { aspectRatio: settings.aspectRatio } : {}),
     ...(settings.quality && supportedImageQualities.includes(settings.quality) ? { quality: settings.quality } : {}),
     ...(settings.resolution && supportedImageResolutions.includes(settings.resolution) ? { resolution: settings.resolution } : {}),
-    ...(settings.multiplier && supportedImageMultipliers.has(settings.multiplier) ? { multiplier: settings.multiplier } : {}),
+    // Agent patches represent one independent canvas output. Batch cardinality
+    // is already expanded into separate patches/tool calls by the Brain
+    // compiler; never let a legacy multiplier re-expand this node.
+    multiplier: "1x",
   } satisfies WorkflowImageParams;
 }
 

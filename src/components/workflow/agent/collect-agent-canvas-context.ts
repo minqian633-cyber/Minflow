@@ -99,32 +99,17 @@ function sanitizeAgentImageResolution(value: unknown): AgentImageGenerationSetti
   }
 }
 
-function sanitizeAgentImageMultiplier(value: unknown): AgentImageGenerationSettings["multiplier"] | undefined {
-  switch (value) {
-    case "1x":
-    case "2x":
-    case "4x":
-    case "8x":
-      return value;
-    default:
-      return undefined;
-  }
-}
-
 function summarizeImageGenerationSettings(params: WorkflowImageParams): AgentImageGenerationSettings | undefined {
   const settings: AgentImageGenerationSettings = {};
   const model = sanitizeAgentImageModel(params.model);
   const aspectRatio = sanitizeAgentImageAspectRatio(params.aspectRatio);
   const quality = sanitizeAgentImageQuality(params.quality);
   const resolution = sanitizeAgentImageResolution(params.resolution);
-  const multiplier = sanitizeAgentImageMultiplier(params.multiplier);
 
   if (model) settings.model = model;
   if (aspectRatio) settings.aspectRatio = aspectRatio;
   if (quality) settings.quality = quality;
   if (resolution) settings.resolution = resolution;
-  if (multiplier) settings.multiplier = multiplier;
-
   return Object.keys(settings).length > 0 ? settings : undefined;
 }
 
