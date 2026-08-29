@@ -9,7 +9,7 @@ function read(relativePath) {
     throw new Error(`Missing required file: ${relativePath}`);
   }
 
-  return readFileSync(filePath, "utf8");
+  return readFileSync(filePath, "utf8").replace(/\r\n/g, "\n");
 }
 
 function assertIncludes(source, needle, label) {
@@ -38,6 +38,7 @@ const sidecarAgentSource = read("src/components/workflow/agent/use-codex-sidecar
 const eventSource = read("src/lib/codex-sidecar/codex-events.ts");
 const agentTypesSource = read("src/lib/workflow-agent/agent-types.ts");
 const chatStoreSource = read("src/lib/codex-sidecar/codex-chat-store.ts");
+const recoverySource = read("src/lib/codex-sidecar/codex-chat-recovery.ts");
 
 assertIncludes(messageListSource, "function extractReferencePaths", "reference path list extractor");
 assertIncludes(messageListSource, "if (!value) return [];", "reference path extractor always returns an array");
@@ -123,6 +124,11 @@ assertIncludes(
   'record.status === "cancelled"',
   "chat store preserves cancelled tool status"
 );
+assertIncludes(recoverySource, "recoverInterruptedCodexMessages", "persisted orphaned Codex messages have a recovery path");
+assertIncludes(recoverySource, 'status: "cancelled" as const', "recovery closes unfinished image/tool activity as cancelled");
+assertIncludes(recoverySource, "completedAt: recoveredAt", "recovery freezes the process completion timestamp");
+assertIncludes(sidecarAgentSource, "readCodexSidecarEvents(effectiveProjectId, -1)", "chat recovery checks the live sidecar before closing persisted activity");
+assertIncludes(sidecarAgentSource, 'runtimeSnapshot.session?.status === "running"', "active sidecar turns survive a page reload");
 assertIncludes(
   eventSource,
   '{ kind: "toolStop"; toolUseId: string; status?: "done" | "error" }',
@@ -171,7 +177,7 @@ assertIncludes(sidecarAgentSource, '"codex_turn_terminal_note"', "terminal turn 
 assertIncludes(sidecarAgentSource, 'const terminalToolStatus = envelope.event.status === "completed" ? "done" : "error";', "failed turn completion marks running tools failed");
 assertIncludes(sidecarAgentSource, 'settleAssistantTerminalProcess(next.messages, targetMessageId, "error", envelope.event.message)', "runtime error events mark running tools failed");
 assertIncludes(sidecarAgentSource, 'const terminalToolStatus = envelope.event.ok ? "done" : "error";', "failed session completion marks running tools failed");
-assertIncludes(sidecarAgentSource, 'const toolStatus: CodexTerminalToolStatus = cancelled ? "cancelled" : "error";', "cancelled API image requests mark process tools cancelled");
+assertIncludes(sidecarAgentSource, 'markAssistantToolDone(messagesWithFailedPlaceholders, toolUseId, message, targetMessageId, "cancelled")', "cancelled API image requests mark process tools cancelled");
 assertIncludes(sidecarAgentSource, 'settleAssistantTerminalProcess(current.messages, targetMessageId, "cancelled", "Codex 已停止当前轮次。")', "manual interrupt marks running tools cancelled");
 assertIncludes(messageListSource, 'row.status === "cancelled" ? "warn"', "cancelled tool rows render with warning tone");
 assertIncludes(messageListSource, '已取消 ${cancelledCount} 个工具', "process summary counts cancelled tools");

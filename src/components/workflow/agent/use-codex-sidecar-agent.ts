@@ -40,6 +40,7 @@ import {
   type CodexSidecarSettingsWriteInput,
 } from "./codex-sidecar-settings-client";
 import { getWorkflowAsset } from "../workflow-storage";
+import { recoverInterruptedCodexMessages } from "@/lib/codex-sidecar/codex-chat-recovery";
 
 type SendOptions = {
   requestMessage?: string;
@@ -2312,8 +2313,25 @@ export function useCodexSidecarAgent({
   );
 
   const loadChat = useCallback(async () => {
-    const codexChat = await readCodexSidecarChat(effectiveProjectId);
-    setChat(normalizeState(codexChat));
+    const [codexChat, runtimeSnapshot] = await Promise.all([
+      readCodexSidecarChat(effectiveProjectId),
+      readCodexSidecarEvents(effectiveProjectId, -1).catch(() => ({ session: null })),
+    ]);
+    const normalizedState = normalizeState(codexChat);
+    const runtimeIsRunning = runtimeSnapshot.session?.status === "running";
+    const recoveredSessions = runtimeIsRunning
+      ? normalizedState.sessions
+      : normalizedState.sessions.map((session) => {
+          const recovered = recoverInterruptedCodexMessages(session.messages);
+          return recovered.changed ? { ...session, messages: recovered.messages } : session;
+        });
+    const activeSession = recoveredSessions.find((session) => session.id === normalizedState.activeSessionId);
+    const recoveredState = {
+      ...normalizedState,
+      sessions: recoveredSessions,
+      messages: activeSession?.messages ?? normalizedState.messages,
+    };
+    setChat(recoveredState);
     setLoadedProjectId(effectiveProjectId);
     setCodexModels([]);
     cursorRef.current = -1;
