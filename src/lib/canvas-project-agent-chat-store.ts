@@ -134,10 +134,6 @@ function sanitizeImageGenerationSettings(value: unknown): AgentImageGenerationSe
   if (candidate.resolution === "1k" || candidate.resolution === "2k" || candidate.resolution === "4k") {
     settings.resolution = candidate.resolution;
   }
-  if (candidate.multiplier === "1x" || candidate.multiplier === "2x" || candidate.multiplier === "4x" || candidate.multiplier === "8x") {
-    settings.multiplier = candidate.multiplier;
-  }
-
   return Object.keys(settings).length > 0 ? settings : undefined;
 }
 
