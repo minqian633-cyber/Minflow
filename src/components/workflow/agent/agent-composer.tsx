@@ -369,10 +369,12 @@ export default function AgentComposer({
     setSkillsOpen(false);
     setImageModelOpen(false);
     setSelectedSkill(null);
+    const executionImageGenerationSettings = { ...effectiveImageGenerationSettings };
+    delete executionImageGenerationSettings.multiplier;
     const submitPromise = onSubmit(displayMessage, {
       requestMessage,
       attachments,
-      imageGenerationSettings: effectiveImageGenerationSettings,
+      imageGenerationSettings: executionImageGenerationSettings,
       ...(isCodexEngine ? { apiImageModeEnabled: codexApiImageModeEnabled } : { webSearchEnabled }),
     });
     onClearImageReferences?.();
