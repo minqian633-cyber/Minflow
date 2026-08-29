@@ -28,6 +28,8 @@ function loadTsRuntime(relativePath) {
 }
 
 const candidatesModule = loadTsRuntime("src/lib/workflow-agent/agent-context-candidates.ts");
+const taskContextModule = loadTsRuntime("src/lib/workflow-agent/agent-task-context.ts");
+const schemasModule = loadTsRuntime("src/lib/workflow-agent/agent-schemas.ts");
 const candidates = candidatesModule.buildAgentContextCandidates({
   activeTaskContext: {
     version: 1,
@@ -55,7 +57,15 @@ const candidates = candidatesModule.buildAgentContextCandidates({
   },
   visualTaskContextPack: {
     userMessage: "使用这张图作为参考生成一张更亮的版本。",
-    messageImages: [],
+    messageImages: [{
+      imageId: "node:message-1",
+      nodeId: "message-1",
+      label: "本轮引用图",
+      imageUrl: "https://example.com/message.png",
+      source: "message_chip",
+      isUserAttached: true,
+      priority: 90,
+    }],
     selectedImages: [
       {
         imageId: "node:ambient-1",
@@ -63,6 +73,7 @@ const candidates = candidatesModule.buildAgentContextCandidates({
         label: "无关选中图",
         imageUrl: "https://example.com/ambient.png",
         source: "selected_node",
+        priority: 110,
       },
     ],
     currentImageCandidates: [
@@ -73,7 +84,7 @@ const candidates = candidatesModule.buildAgentContextCandidates({
         imageUrl: "https://example.com/ref.png",
         source: "recent_generated",
         isGenerated: false,
-        priority: 1,
+        priority: 80,
         reason: "活动任务原始参考图",
       },
     ],
@@ -93,5 +104,52 @@ assert.equal(byId.get("ref-1")?.authority, "explicit");
 assert.equal(byId.get("ref-1")?.readable, true);
 assert.equal(byId.get("ambient-1")?.authority, "selected");
 assert.equal(byId.get("ambient-1")?.source, "selected_canvas_image");
-assert.equal(candidates.length, 4);
+assert.equal(byId.get("message-1")?.explicitReferenceOrder, 1);
+assert.equal(byId.get("message-1")?.priority, 90);
+assert.equal(byId.get("ambient-1")?.explicitReferenceOrder, undefined);
+assert.equal(byId.get("ambient-1")?.priority, 110);
+assert.equal(byId.get("ref-1")?.lineageOrder, 1);
+assert.equal(byId.get("ref-1")?.priority, 80);
+assert.equal(candidates.length, 5);
+
+for (const candidate of candidates) {
+  const parsed = taskContextModule.agentContextCandidateSchema.parse(candidate);
+  assert.equal(parsed.candidateId, candidate.candidateId);
+  assert.equal("order" in candidate, false, "candidate protocol must not use the ambiguous order field");
+}
+
+const request = schemasModule.parseWorkflowAgentRunRequest({
+  message: "分析这张图",
+  canvasContext: {
+    selectedNodeIds: [],
+    selectedEdgeIds: [],
+    focusedNodeId: null,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    nodes: [],
+    edges: [],
+  },
+  options: { contextCandidates: candidates },
+});
+assert.equal(request.options?.contextCandidates?.find((candidate) => candidate.candidateId === "ambient-1")?.priority, 110);
+let legacyOrderError;
+try {
+  schemasModule.parseWorkflowAgentRunRequest({
+      message: "分析这张图",
+      canvasContext: { viewport: { x: 0, y: 0, zoom: 1 } },
+      options: {
+        contextCandidates: [{
+          ...candidates[0],
+          order: 110,
+        }],
+      },
+    });
+} catch (error) {
+  legacyOrderError = error;
+}
+assert.ok(legacyOrderError, "the old ambiguous order field must not be accepted");
+assert.equal(
+  schemasModule.getWorkflowAgentRequestValidationMessage(legacyOrderError),
+  "Agent 当前任务上下文无效，请重新发送这条消息。"
+);
+
 console.log("Workflow Agent context candidate verification passed.");

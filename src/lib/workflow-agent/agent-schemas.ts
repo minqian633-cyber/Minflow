@@ -764,6 +764,10 @@ export function getWorkflowAgentRequestValidationMessage(error: unknown): string
   if (!(error instanceof ZodError)) return undefined;
 
   const paths = error.issues.map((issue) => issue.path.join("."));
+  if (paths.some((path) => path.startsWith("options.contextCandidates"))) {
+    return "Agent 当前任务上下文无效，请重新发送这条消息。";
+  }
+
   if (
     paths.some(
       (path) =>

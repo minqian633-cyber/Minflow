@@ -4,6 +4,7 @@ const idSchema = z.string().trim().min(1).max(240);
 const summarySchema = z.string().trim().min(1).max(2_000);
 const userGoalSchema = z.string().trim().min(1).max(12_000);
 const timestampSchema = z.string().trim().min(1).max(80);
+const referenceOrderSchema = z.number().int().min(1).max(16);
 
 export const agentTaskKindSchema = z.enum([
   "normal_chat",
@@ -72,7 +73,11 @@ export const agentContextCandidateSchema = z
     nodeId: idSchema.optional(),
     label: z.string().trim().min(1).max(240).optional(),
     summary: z.string().trim().min(1).max(2_000).optional(),
-    order: z.number().int().min(0).max(32).optional(),
+    // These values describe different evidence and must never be substituted
+    // for one another when Brain chooses the final ordered references.
+    explicitReferenceOrder: referenceOrderSchema.optional(),
+    lineageOrder: referenceOrderSchema.optional(),
+    priority: z.number().finite().optional(),
     readable: z.boolean().default(false),
     status: agentContextCandidateStatusSchema.default("available"),
     reason: z.string().trim().min(1).max(500).optional(),
