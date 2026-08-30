@@ -32,6 +32,7 @@ import type { AgentBrainTurnPlannerResult } from "./agent-brain-turn-planner";
 import { createAgentContextDecisionFromBrainTurn } from "./agent-task-ledger";
 import { validateAgentContextDecision, type AgentContextCandidate, type AgentTurnEnvelope, type AgentActiveTaskContext } from "./agent-task-context";
 import { compileAgentBrainAction } from "./agent-brain-action-compiler";
+import { ensureIndependentImagePrompt } from "./image-prompt-constraints";
 import {
   createAgentBrainExecutionMemory,
   createAgentBrainProposalMemory,
@@ -2086,6 +2087,7 @@ async function buildGatedVisualTaskPlannerPlanWithDiagnostics(input: {
       imageGenerationSettings: input.imageGenerationSettings,
       visualBriefTask: input.visualBriefTask,
       finalImagePromptOverride: plan.finalImagePrompt,
+      requestedCount: parseRequestedImageCount(input.message),
     }),
   };
 }
@@ -2168,6 +2170,7 @@ async function buildVisualIntentRoutedPlan(input: {
         imageGenerationSettings: input.imageGenerationSettings,
         visualBriefTask: input.visualBriefTask,
         finalImagePromptOverride: compileFinalImagePromptFromVisualTaskIR(visualTaskIR),
+        requestedCount: parseRequestedImageCount(input.message),
       });
     }
 
@@ -2217,6 +2220,7 @@ async function buildVisualIntentRoutedPlan(input: {
     imageGenerationSettings: input.imageGenerationSettings,
     visualBriefTask: input.visualBriefTask,
     finalImagePromptOverride: compileFinalImagePromptFromVisualTaskIR(visualTaskIR),
+    requestedCount: parseRequestedImageCount(input.message),
   });
 }
 
@@ -2751,14 +2755,14 @@ function stripAmbientVisualContextForSemanticChat(
   };
 }
 
-function parseRequestedImageCount(message: string) {
+function parseRequestedImageCount(message: string): number | undefined {
   const normalized = message.replace(/\s+/g, "");
-  const digitMatch = normalized.match(/([1-4])(?:张|个|版|款|幅)?/);
+  const digitMatch = normalized.match(/([1-4])(?:张|个|版|款|幅)/);
   if (digitMatch?.[1]) return Number(digitMatch[1]);
   if (normalized.includes("四张") || normalized.includes("四个") || normalized.includes("四版")) return 4;
   if (normalized.includes("三张") || normalized.includes("三个") || normalized.includes("三版")) return 3;
   if (normalized.includes("两张") || normalized.includes("二张") || normalized.includes("两个") || normalized.includes("两版")) return 2;
-  return 1;
+  return undefined;
 }
 
 function hasExplicitImageGenerationExecutionIntent(message: string) {
@@ -2790,7 +2794,18 @@ function coerceExplicitGenerationTurnPlan(input: {
 }): VisualAgentTurnPlan | null {
   const existingPlan = input.plan;
   if (!hasExplicitImageGenerationExecutionIntent(input.userMessage)) return existingPlan;
-  if (existingPlan?.replyType === "generate_images" && existingPlan.generation) return existingPlan;
+  const explicitCount = parseRequestedImageCount(input.userMessage);
+  if (existingPlan?.replyType === "generate_images" && existingPlan.generation) {
+    if (!explicitCount || existingPlan.generation.count === explicitCount) return existingPlan;
+    return {
+      ...existingPlan,
+      generation: {
+        ...existingPlan.generation,
+        count: explicitCount,
+        variantStrategy: explicitCount > 1 ? "same_direction_variants" : existingPlan.generation.variantStrategy,
+      },
+    };
+  }
   if (
     existingPlan &&
     !["answer_only", "clarification", "generate_images"].includes(existingPlan.replyType)
@@ -2798,7 +2813,7 @@ function coerceExplicitGenerationTurnPlan(input: {
     return existingPlan;
   }
 
-  const count = parseRequestedImageCount(input.userMessage);
+  const count = explicitCount ?? 1;
   const usePreviousImageAnalysis = shouldAllowPreviousImageAnalysisForTurnGeneration({
     userMessage: input.userMessage,
     recentImageQuestionContext: input.recentImageQuestionContext,
@@ -3575,6 +3590,7 @@ async function buildGatewayReferenceImageGenerationPlan(input: {
       imageGenerationSettings: input.imageGenerationSettings,
       visualBriefTask: input.visualBriefTask,
       finalImagePromptOverride: compileFinalImagePromptFromVisualTaskIR(visualTaskIR),
+      requestedCount: parseRequestedImageCount(input.message),
     });
     logPlannerEvent("visual_reference_image_generation_planner_succeeded", {
       route: input.gatewayDecision.route,
@@ -3649,75 +3665,78 @@ function buildVisualBriefGeneratePlan(input: {
   imageGenerationSettings?: AgentImageGenerationSettings;
   visualBriefTask?: WorkflowAgentVisualBriefTaskInput;
   finalImagePromptOverride?: string;
+  requestedCount?: number;
 }): WorkflowAgentPlan {
-  const imageNodeId = createId("agent_image");
   const sourceReferenceNodeIds = input.referenceImages.map((image) => image.nodeId);
   const anchorNodeId = sourceReferenceNodeIds[0];
-  const nodePosition = buildNodePosition(input.context, 420, 40, anchorNodeId);
+  const count = Math.min(4, Math.max(1, input.requestedCount ?? 1));
   const metadataCreatedAt = nowIso();
-  const finalImagePrompt = input.finalImagePromptOverride ?? input.brief.finalImagePrompt;
-  const createNodePatch: AgentPatch = {
-    op: "create_node",
-    nodeId: imageNodeId,
-    nodeKind: "image",
-    position: nodePosition,
+  const finalImagePrompt = ensureIndependentImagePrompt(
+    input.finalImagePromptOverride ?? input.brief.finalImagePrompt
+  );
+  const createNodePatches: AgentPatch[] = [];
+  const referencePatches: AgentPatch[] = [];
+  const toolCalls: AgentToolCall[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const imageNodeId = createId("agent_image");
+    createNodePatches.push({
+      op: "create_node",
+      nodeId: imageNodeId,
+      nodeKind: "image",
+      position: buildNodePosition(input.context, 420 + index * 280, 40, anchorNodeId),
       node: {
-        title: "Visual Brief 出图",
+        title: count === 1 ? "Visual Brief 出图" : `Visual Brief 出图 ${index + 1}`,
         eyebrow: "图片",
         prompt: finalImagePrompt,
         model: input.imageGenerationSettings?.model ?? "gpt-image-2",
-      mode: "generate",
-      status: "ready",
-      imageGenerationSettings: input.imageGenerationSettings,
-      visualBrief: {
-        ...(input.visualBriefTask?.taskId ? { taskId: input.visualBriefTask.taskId } : {}),
-        ...(input.visualBriefTask?.parentTaskId ? { parentTaskId: input.visualBriefTask.parentTaskId } : {}),
-        originalUserMessage: input.message,
-        finalImagePrompt,
-        referenceRoles: input.brief.referenceRoles,
-        mustPreserve: input.brief.mustPreserve,
-        mustChange: input.brief.mustChange,
-        negativeConstraints: input.brief.negativeConstraints,
-        sourceReferenceNodeIds,
-        createdAt: metadataCreatedAt,
+        mode: "generate",
+        status: "ready",
+        imageGenerationSettings: input.imageGenerationSettings,
+        visualBrief: {
+          ...(input.visualBriefTask?.taskId ? { taskId: input.visualBriefTask.taskId } : {}),
+          ...(input.visualBriefTask?.parentTaskId ? { parentTaskId: input.visualBriefTask.parentTaskId } : {}),
+          originalUserMessage: input.message,
+          finalImagePrompt,
+          referenceRoles: input.brief.referenceRoles,
+          mustPreserve: input.brief.mustPreserve,
+          mustChange: input.brief.mustChange,
+          negativeConstraints: input.brief.negativeConstraints,
+          sourceReferenceNodeIds,
+          createdAt: metadataCreatedAt,
+        },
       },
-    },
-  };
-  const referencePatches: AgentPatch[] = input.referenceImages.flatMap((image) => [
-    {
-      op: "create_edge" as const,
-      sourceNodeId: image.nodeId,
-      targetNodeId: imageNodeId,
-    },
-    {
-      op: "add_node_reference" as const,
-      nodeId: imageNodeId,
-      sourceNodeId: image.nodeId,
-    },
-  ]);
+    });
+    for (const image of input.referenceImages) {
+      referencePatches.push(
+        { op: "create_edge", sourceNodeId: image.nodeId, targetNodeId: imageNodeId },
+        { op: "add_node_reference", nodeId: imageNodeId, sourceNodeId: image.nodeId }
+      );
+    }
+    toolCalls.push({
+      id: createId("agent_tool"),
+      name: "run_image_generation",
+      arguments: { nodeId: imageNodeId },
+    });
+  }
 
   return {
     source: LLM_PLAN_SOURCE,
     intent: "visual_brief_generate",
-    summary: buildVisualBriefSummary(input.brief),
+    summary: count === 1 ? buildVisualBriefSummary(input.brief) : `已根据参考图规划 ${count} 张独立图片，开始逐张生成。`,
     steps: [
       makePlanStep("analysis", "理解参考图需求", "识别参考图角色、产品保护规则和出图约束。"),
-      makePlanStep("patch", "创建 Visual Brief 图片节点", "写入编译后的 finalImagePrompt，并按图1/图2/图3顺序绑定 reference。"),
-      makePlanStep("tool_call", "执行图片生成", "调用现有 run_image_generation，把结果回写到新 image 节点。"),
+      makePlanStep("patch", "创建 Visual Brief 图片节点", `写入编译后的 finalImagePrompt，创建 ${count} 个节点并按图1/图2/图3顺序绑定 reference。`),
+      makePlanStep("tool_call", "执行图片生成", "逐张调用现有 run_image_generation，把结果回写到对应 image 节点。"),
     ],
     actions: [],
     patches: [
-      createNodePatch,
+      ...createNodePatches,
       ...referencePatches,
-      { op: "show_notice", message: "已根据参考图 brief 创建出图节点，开始生成图片。" },
+      { op: "show_notice", message: count === 1 ? "已根据参考图 brief 创建出图节点，开始生成图片。" : `已创建 ${count} 个图片节点，开始逐张生成。` },
     ],
-    toolCalls: [
-      {
-        id: createId("agent_tool"),
-        name: "run_image_generation",
-        arguments: { nodeId: imageNodeId },
-      },
-    ],
+    toolCalls,
+    estimatedNodeCount: count,
+    estimatedToolCallCount: count,
     requiresConfirmation: false,
   };
 }
@@ -3727,60 +3746,66 @@ function buildTextToImageGeneratePlan(input: {
   context: AgentCanvasContext;
   textToImagePlan: TextToImagePlan;
   imageGenerationSettings?: AgentImageGenerationSettings;
+  requestedCount?: number;
 }): WorkflowAgentPlan {
-  const imageNodeId = createId("agent_image");
-  const nodePosition = buildNodePosition(input.context, 420, 40);
+  const count = Math.min(4, Math.max(1, input.requestedCount ?? 1));
   const metadataCreatedAt = nowIso();
-  const finalImagePrompt = input.textToImagePlan.finalImagePrompt;
-  const createNodePatch: AgentPatch = {
-    op: "create_node",
-    nodeId: imageNodeId,
-    nodeKind: "image",
-    position: nodePosition,
-    node: {
-      title: "Text to Image",
-      eyebrow: "Image",
-      prompt: finalImagePrompt,
-      model: input.imageGenerationSettings?.model ?? "gpt-image-2",
-      mode: "generate",
-      status: "ready",
-      imageGenerationSettings: input.imageGenerationSettings,
-      visualBrief: {
-        route: "text_to_image",
-        originalUserMessage: input.message,
-        finalImagePrompt,
-        referenceRoles: [],
-        mustPreserve: [],
-        mustChange: [input.textToImagePlan.userIntentSummary],
-        negativeConstraints: input.textToImagePlan.negativeConstraints,
-        sourceReferenceNodeIds: [],
-        createdAt: metadataCreatedAt,
+  const createNodePatches: AgentPatch[] = [];
+  const toolCalls: AgentToolCall[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const imageNodeId = createId("agent_image");
+    const finalImagePrompt = ensureIndependentImagePrompt(input.textToImagePlan.finalImagePrompt);
+    createNodePatches.push({
+      op: "create_node",
+      nodeId: imageNodeId,
+      nodeKind: "image",
+      position: buildNodePosition(input.context, 420 + index * 280, 40),
+      node: {
+        title: count === 1 ? "Text to Image" : `Text to Image ${index + 1}`,
+        eyebrow: "Image",
+        prompt: finalImagePrompt,
+        model: input.imageGenerationSettings?.model ?? "gpt-image-2",
+        mode: "generate",
+        status: "ready",
+        imageGenerationSettings: input.imageGenerationSettings,
+        visualBrief: {
+          route: "text_to_image",
+          originalUserMessage: input.message,
+          finalImagePrompt,
+          referenceRoles: [],
+          mustPreserve: [],
+          mustChange: [input.textToImagePlan.userIntentSummary],
+          negativeConstraints: input.textToImagePlan.negativeConstraints,
+          sourceReferenceNodeIds: [],
+          createdAt: metadataCreatedAt,
+        },
       },
-    },
-  };
+    });
+    toolCalls.push({
+      id: createId("agent_tool"),
+      name: "run_image_generation",
+      arguments: { nodeId: imageNodeId },
+    });
+  }
 
   return {
     source: LLM_PLAN_SOURCE,
     intent: "create_image_node",
-    summary: input.textToImagePlan.userVisibleSummary,
+    summary: count === 1 ? input.textToImagePlan.userVisibleSummary : `已根据你的要求规划 ${count} 张独立图片，开始逐张生成。`,
     steps: [
       makePlanStep("analysis", "理解文生图需求", "将用户自然语言整理为纯文生图任务，不读取任何参考图。"),
       makePlanStep("planning", "生成文生图提示词", "调用独立 Text-to-Image Planner，并校验提示词不包含图片引用或后台话术。"),
-      makePlanStep("patch", "创建图片节点", "写入文生图 finalImagePrompt，不绑定 reference。"),
-      makePlanStep("tool_call", "执行图片生成", "调用现有 run_image_generation，把结果回写到新 image 节点。"),
+      makePlanStep("patch", "创建图片节点", `写入文生图 finalImagePrompt，创建 ${count} 个独立节点。`),
+      makePlanStep("tool_call", "执行图片生成", "逐张调用现有 run_image_generation，把结果回写到对应 image 节点。"),
     ],
     actions: [],
     patches: [
-      createNodePatch,
-      { op: "show_notice", message: "已根据文字需求创建生图节点，开始生成图片。" },
+      ...createNodePatches,
+      { op: "show_notice", message: count === 1 ? "已根据文字需求创建生图节点，开始生成图片。" : `已创建 ${count} 个图片节点，开始逐张生成。` },
     ],
-    toolCalls: [
-      {
-        id: createId("agent_tool"),
-        name: "run_image_generation",
-        arguments: { nodeId: imageNodeId },
-      },
-    ],
+    toolCalls,
+    estimatedNodeCount: count,
+    estimatedToolCallCount: count,
     requiresConfirmation: false,
   };
 }
@@ -3899,12 +3924,12 @@ function buildVisualAgentTurnGenerateImagesPlan(input: {
       prompt,
       recentImageQuestionContext: input.recentImageQuestionContext,
     });
-    const finalImagePrompt = buildTurnPlannerPrompt({
+    const finalImagePrompt = ensureIndependentImagePrompt(buildTurnPlannerPrompt({
       message: input.message,
       plan: input.turnPlan,
       prompt,
       recentImageQuestionContext: input.recentImageQuestionContext,
-    });
+    }));
     referenceNodeIds.forEach((nodeId) => allReferenceNodeIds.add(nodeId));
     generatedNodeIds.push(imageNodeId);
     promptTitles.push(title);
@@ -4889,6 +4914,7 @@ async function buildGatewayTextToImageResponse(
       context: input.canvasContext,
       textToImagePlan,
       imageGenerationSettings: input.options?.imageGenerationSettings,
+      requestedCount: parseRequestedImageCount(input.message),
     });
     logVisualTaskRuntimeDiagnostic({
       gatewayRoute: gatewayDecision.route,
@@ -5835,6 +5861,7 @@ export async function runWorkflowAgentOrchestrator(
           imageGenerationSettings: input.options?.imageGenerationSettings,
           visualBriefTask: input.options?.visualBriefTask,
           finalImagePromptOverride: compileFinalImagePromptFromVisualTaskIR(visualTaskIR),
+          requestedCount: parseRequestedImageCount(input.message),
         });
       } catch (fallbackError) {
         logPlannerEvent("plan_rejected", {
@@ -5884,6 +5911,7 @@ export async function runWorkflowAgentOrchestrator(
           referenceImages: visualBriefReferenceImages,
           imageGenerationSettings: input.options?.imageGenerationSettings,
           visualBriefTask: input.options?.visualBriefTask,
+          requestedCount: parseRequestedImageCount(input.message),
         })
       );
     } catch (error) {

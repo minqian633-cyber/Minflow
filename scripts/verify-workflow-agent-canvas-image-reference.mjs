@@ -33,6 +33,9 @@ function loadTsRuntime(relativePath, requireMap = {}) {
 
 const imageSource = loadTsRuntime("src/components/workflow/agent/agent-visual-context-image-source.ts");
 const nodeAdapters = loadTsRuntime("src/lib/workflow-agent/agent-node-adapters.ts");
+const canvasContextCollector = loadTsRuntime("src/components/workflow/agent/collect-agent-canvas-context.ts", {
+  "@/lib/workflow-agent/agent-node-adapters": nodeAdapters,
+});
 let capturedImageQuestionInput;
 const imageQuestionPlanner = loadTsRuntime("src/lib/workflow-agent/image-question-planner.ts", {
   "./reasoning-runtime": {
@@ -142,6 +145,47 @@ assert.equal(
   pastedDesktopImage?.imageUrl,
   "/api/asset-media/assets/originals/pasted-desktop-image.png",
   "a desktop-pasted image should derive a stable asset-media URL from its media reference"
+);
+const collectedDesktopCanvasContext = canvasContextCollector.collectAgentCanvasContext({
+  nodes: [pastedDesktopImageNode],
+  edges: [],
+  selectedNodeIds: [pastedDesktopImageNode.id],
+  selectedEdgeIds: [],
+  focusedNodeId: pastedDesktopImageNode.id,
+  viewport: { x: 0, y: 0, zoom: 1 },
+});
+assert.equal(
+  collectedDesktopCanvasContext.nodes[0]?.imageSummary?.usableImage?.imageUrl,
+  "/api/asset-media/assets/originals/pasted-desktop-image.png",
+  "canvas context must preserve a stable media-ref URL when the visible image URL is a transient blob"
+);
+const canvasNodeWithExternalAgentReference = {
+  ...pastedDesktopImageNode,
+  id: "image-with-external-agent-reference",
+  data: {
+    ...pastedDesktopImageNode.data,
+    references: [{
+      sourceNodeId: "llm-agent-node",
+      sourceNodeKind: "agent",
+      title: "LLM Agent",
+      label: "LLM Agent",
+      hasImage: false,
+      createdAt: new Date().toISOString(),
+    }],
+  },
+};
+const filteredExternalAgentReferenceContext = canvasContextCollector.collectAgentCanvasContext({
+  nodes: [canvasNodeWithExternalAgentReference],
+  edges: [],
+  selectedNodeIds: [],
+  selectedEdgeIds: [],
+  focusedNodeId: null,
+  viewport: { x: 0, y: 0, zoom: 1 },
+});
+assert.deepEqual(
+  filteredExternalAgentReferenceContext.nodes[0]?.references,
+  [],
+  "Minflow Agent context must ignore references owned by the separate LLM Agent node"
 );
 const persistedMultiAngleArtifactNode = {
   id: "multi-angle-artifact-node",

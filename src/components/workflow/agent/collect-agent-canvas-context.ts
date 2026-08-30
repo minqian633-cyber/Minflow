@@ -1,6 +1,7 @@
 import type { Viewport } from "@xyflow/react";
 import type { AgentCanvasContext, AgentCanvasNodeSummary, AgentImageGenerationSettings, AgentNodeReferenceSummary } from "./agent-types";
 import type { WorkflowCanvasEdge, WorkflowCanvasNode, WorkflowImageParams, WorkflowNodeKind, WorkflowTextParams } from "../workflow-types";
+import { resolveAgentUsableImage } from "@/lib/workflow-agent/agent-node-adapters";
 
 const MAX_CONTEXT_NODES = 80;
 const MAX_SUMMARY_IMAGE_URL_LENGTH = 8_192;
@@ -39,14 +40,21 @@ function getMode(node: WorkflowCanvasNode) {
 }
 
 function summarizeReferences(node: WorkflowCanvasNode): AgentNodeReferenceSummary[] {
-  return (node.data.references ?? []).map((reference) => ({
+  return (node.data.references ?? [])
+    .filter(
+      (reference) =>
+        reference.sourceNodeKind === "text" ||
+        reference.sourceNodeKind === "image" ||
+        reference.sourceNodeKind === "annotation"
+    )
+    .map((reference) => ({
     sourceNodeId: reference.sourceNodeId,
     sourceNodeKind: reference.sourceNodeKind,
     label: reference.label,
     title: reference.title,
     hasImage: Boolean(reference.imageUrl),
     imageName: reference.imageName,
-  }));
+    }));
 }
 
 function sanitizeAgentImageModel(value: unknown) {
@@ -113,17 +121,6 @@ function summarizeImageGenerationSettings(params: WorkflowImageParams): AgentIma
   return Object.keys(settings).length > 0 ? settings : undefined;
 }
 
-function isUsableImageUrl(value: unknown) {
-  if (typeof value !== "string") return false;
-  const normalized = value.trim();
-  if (!normalized) return false;
-  if (normalized.startsWith("blob:")) return true;
-  if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(normalized)) return true;
-  if (/^https?:\/\//i.test(normalized)) return true;
-  if (normalized.startsWith("/")) return true;
-  return false;
-}
-
 function summarizeImageUrl(value: string | undefined) {
   if (!value) return undefined;
   if (value.startsWith("data:image/") && value.length > MAX_SUMMARY_IMAGE_URL_LENGTH) {
@@ -133,70 +130,17 @@ function summarizeImageUrl(value: string | undefined) {
 }
 
 function resolveUsableImage(node: WorkflowCanvasNode) {
-  if (node.data.kind !== "image") return undefined;
+  const resolved = resolveAgentUsableImage(node);
+  if (!resolved) return undefined;
 
-  const params = node.data.params as WorkflowImageParams;
-  const imageArtifacts = (node.data.artifacts ?? []).filter((artifact) => artifact.kind === "image");
-  const artifactById = new Map(imageArtifacts.map((artifact) => [artifact.id, artifact]));
-
-  for (const historyEntry of [...(node.data.history ?? [])].reverse()) {
-    if (historyEntry.status !== "success") continue;
-    for (const artifactId of [...historyEntry.outputArtifactIds].reverse()) {
-      const artifact = artifactById.get(artifactId);
-      if (!artifact?.url || !isUsableImageUrl(artifact.url)) continue;
-      return {
-        source: "history" as const,
-        imageUrl: summarizeImageUrl(artifact.url),
-        artifactId: artifact.id,
-      };
-    }
-  }
-
-  for (const artifact of imageArtifacts) {
-    if (!artifact.url || !isUsableImageUrl(artifact.url)) continue;
-    return {
-      source: "artifact" as const,
-      imageUrl: summarizeImageUrl(artifact.url),
-      artifactId: artifact.id,
-    };
-  }
-
-  for (const output of node.data.outputs ?? []) {
-    if (output.kind !== "image") continue;
-    for (const artifactId of output.artifactIds) {
-      const artifact = artifactById.get(artifactId);
-      if (!artifact?.url || !isUsableImageUrl(artifact.url)) continue;
-      return {
-        source: "output" as const,
-        imageUrl: summarizeImageUrl(artifact.url),
-        artifactId: artifact.id,
-      };
-    }
-  }
-
-  if (isUsableImageUrl(params.sourceImageUrl)) {
-    return {
-      source: "param_url" as const,
-      imageUrl: summarizeImageUrl(params.sourceImageUrl),
-      artifactId: params.sourceImageArtifactId || undefined,
-    };
-  }
-
-  if (params.sourceImageArtifactId) {
-    const artifact = artifactById.get(params.sourceImageArtifactId);
-    if (artifact?.url && isUsableImageUrl(artifact.url)) {
-      return {
-        source: "param_artifact" as const,
-        imageUrl: summarizeImageUrl(artifact.url),
-        artifactId: artifact.id,
-      };
-    }
-  }
-
-  return undefined;
+  return {
+    ...resolved,
+    imageUrl: summarizeImageUrl(resolved.imageUrl),
+  };
 }
 
 function summarizeNode(node: AgentCanvasSourceNode): AgentCanvasNodeSummary {
+  const references = summarizeReferences(node);
   const baseSummary: AgentCanvasNodeSummary = {
     id: node.id,
     kind: node.data.kind,
@@ -211,8 +155,8 @@ function summarizeNode(node: AgentCanvasSourceNode): AgentCanvasNodeSummary {
     prompt: getPrompt(node),
     model: getModel(node),
     mode: getMode(node),
-    referenceCount: node.data.references?.length ?? 0,
-    references: summarizeReferences(node),
+    referenceCount: references.length,
+    references,
   };
 
   if (node.data.kind !== "image") {

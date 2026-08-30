@@ -7,6 +7,7 @@ import type {
 } from "./agent-types";
 import type { AgentBrainTurnPlan } from "./agent-brain-turn-schemas";
 import { resolveAgentImageBatchSpec } from "./agent-image-batch";
+import { ensureIndependentImagePrompt } from "./image-prompt-constraints";
 
 export type AgentBrainActionCompilerFailureCode =
   | "invalid_decision"
@@ -198,7 +199,7 @@ export function compileAgentBrainAction(
   prompts.forEach((prompt, index) => {
     const nodeId = createId("agent_brain_image");
     const batchItemId = createId("agent_brain_batch_item");
-    const finalImagePrompt = prompt.trim();
+    const finalImagePrompt = ensureIndependentImagePrompt(prompt);
     generatedNodeIds.push(nodeId);
     createNodePatches.push({
       op: "create_node",

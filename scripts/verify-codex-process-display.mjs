@@ -57,6 +57,16 @@ assertIncludes(messageListSource, "referencePaths.forEach((referencePath) =>", "
 assertIncludes(messageListSource, "id: `reference-images-${sequence}`", "reference rows use stable unique ids");
 assertIncludes(messageListSource, "type MessageActionNotice", "message actions have visible feedback state");
 assertIncludes(messageListSource, "function AgentMessageList", "message list component is present");
+assertIncludes(
+  messageListSource,
+  "const activeProcessMessage =",
+  "ambient waiting status resolves the current active process message"
+);
+assertIncludes(
+  messageListSource,
+  "latestMessage?.role !== \"user\" && messageHasActiveProcess(latestMessage)",
+  "ambient waiting status never reuses an older process timestamp after a new native user message"
+);
 assertIncludes(messageListSource, "const showMessageActionNotice =", "message action buttons share a feedback handler");
 assertIncludes(messageListSource, "已本地标记为有帮助", "thumbs-up feedback is clearly local-only");
 assertIncludes(messageListSource, "已本地标记为需要改进", "thumbs-down feedback is clearly local-only");

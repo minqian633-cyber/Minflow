@@ -100,8 +100,10 @@ function executePlan(overrides = {}) {
 }
 
 const imageBatch = loadTsRuntime("src/lib/workflow-agent/agent-image-batch.ts");
+const imagePromptConstraints = loadTsRuntime("src/lib/workflow-agent/image-prompt-constraints.ts");
 const compiler = loadTsRuntime("src/lib/workflow-agent/agent-brain-action-compiler.ts", {
   "./agent-image-batch": imageBatch,
+  "./image-prompt-constraints": imagePromptConstraints,
 });
 
 const freshResult = compiler.compileAgentBrainAction({
@@ -125,7 +127,8 @@ assert.equal(freshResult.plan.patches.filter((patch) => patch.op === "create_nod
 assert.equal(freshResult.plan.patches.filter((patch) => patch.op === "create_edge").length, 0);
 assert.equal(freshResult.plan.toolCalls.length, 1);
 const freshNodePatch = freshResult.plan.patches.find((patch) => patch.op === "create_node");
-assert.equal(freshNodePatch.node.prompt, "A premium cinematic night landscape with precise lighting.");
+assert.ok(freshNodePatch.node.prompt.startsWith("A premium cinematic night landscape with precise lighting."));
+assert.match(freshNodePatch.node.prompt, /Output exactly one standalone image/);
 assert.equal(freshNodePatch.node.status, "running", "all batch nodes are visible as generating before the first request");
 assert.equal(freshNodePatch.node.imageGenerationSettings.model, "configured-image-model");
 assert.equal(freshNodePatch.node.imageGenerationSettings.aspectRatio, "16:9");
@@ -252,7 +255,7 @@ assert.equal(perOutputResult.ok, true);
 assert.deepEqual(
   Array.from(
     perOutputResult.plan.patches.filter((patch) => patch.op === "create_node"),
-    (patch) => patch.node.prompt
+    (patch) => patch.node.prompt.split("\n\n")[0]
   ),
   ["Warm daylight product scene.", "Cool moonlit product scene."],
   "one prompt per output remains aligned with node order"

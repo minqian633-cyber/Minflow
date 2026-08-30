@@ -1292,10 +1292,10 @@ function AgentMessageList({
         !message.processBlocks?.length
       )
   );
-  const latestCodexActivityMessage =
-    [...safeMessages].reverse().find((message) => message.role !== "user" && hasCodexProcessActivity(message)) ?? null;
-  const hasActiveProcessBlock = safeMessages.some(messageHasActiveProcess);
-  const shouldTickProcessNow = hasActiveProcessBlock || Boolean(isSending && latestCodexActivityMessage?.processMeta?.startedAt);
+  const latestMessage = safeMessages[safeMessages.length - 1] ?? null;
+  const activeProcessMessage =
+    latestMessage?.role !== "user" && messageHasActiveProcess(latestMessage) ? latestMessage : null;
+  const shouldTickProcessNow = Boolean(isSending && activeProcessMessage);
   const [processNow, setProcessNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -1456,9 +1456,9 @@ function AgentMessageList({
             </div>
           );
         })}
-        {isSending && latestCodexActivityMessage ? (
-          <CodexAmbientStatus message={latestCodexActivityMessage} now={processNow} />
-        ) : isSending && !hasActiveProcessBlock ? (
+        {isSending && activeProcessMessage ? (
+          <CodexAmbientStatus message={activeProcessMessage} now={processNow} />
+        ) : isSending ? (
           <div className="grid grid-cols-[34px_minmax(0,1fr)] gap-2 text-xs text-zinc-500">
             <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#d4ff89] text-zinc-950 shadow-[0_0_14px_rgba(154,255,117,0.68)]">
               <Bot className="h-3.5 w-3.5" />
