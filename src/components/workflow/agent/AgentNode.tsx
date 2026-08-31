@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bot, ChevronDown, Image as ImageIcon, LoaderCircle, Maximize2, Minimize2, Play, Plus, Square } from "lucide-react";
-import { Handle, NodeResizer, Position, useNodeConnections, useReactFlow, type NodeProps, type OnResizeEnd, type OnResizeStart } from "@xyflow/react";
+import { Handle, NodeResizeControl, Position, ResizeControlVariant, useNodeConnections, useReactFlow, type NodeProps, type OnResizeEnd, type OnResizeStart } from "@xyflow/react";
 import { useApiSettingsModelOptions } from "../api-settings/use-api-settings-model-options";
 import { AGENT_CANCEL_EVENT, AGENT_RUN_EVENT, NODE_RESIZE_HISTORY_EVENT } from "../canvas-operations/workflow-node-event-contracts";
 import { AGENT_MEDIA_INPUT_ID, AGENT_SYSTEM_INPUT_ID, AGENT_USER_INPUT_ID } from "../workflow-data";
@@ -155,7 +155,39 @@ function AgentNode({ id, data, selected, width, height }: NodeProps<WorkflowCanv
   }, [id, updateParams]);
 
   return <div className="group relative min-w-0 select-none" style={{ width: nodeWidth, height: isCollapsed ? 116 : nodeHeight }}>
-    <NodeResizer isVisible={selected && !isCollapsed && !isRunning} minWidth={AGENT_WIDTH_MIN} minHeight={AGENT_HEIGHT_MIN} maxWidth={AGENT_WIDTH_MAX} maxHeight={AGENT_HEIGHT_MAX} handleClassName="mf-agent-resize-handle" lineClassName="mf-agent-resize-line" color="var(--mf-accent)" onResizeStart={handleResizeStart} onResizeEnd={handleResizeEnd} />
+    {selected && !isCollapsed && !isRunning ? <>
+      <NodeResizeControl
+        position="bottom"
+        variant={ResizeControlVariant.Handle}
+        resizeDirection="vertical"
+        minWidth={AGENT_WIDTH_MIN}
+        minHeight={AGENT_HEIGHT_MIN}
+        maxWidth={AGENT_WIDTH_MAX}
+        maxHeight={AGENT_HEIGHT_MAX}
+        autoScale={false}
+        className="mf-agent-resize-control mf-node-selection-control nodrag nopan z-20 flex cursor-ns-resize items-center justify-center"
+        style={{ width: 64, height: 20, top: "auto", right: "auto", bottom: -8, left: "50%", transform: "translateX(-50%)", borderRadius: 9999 }}
+        onResizeStart={handleResizeStart}
+        onResizeEnd={handleResizeEnd}
+      >
+        <span className="h-0.5 w-8 rounded-full bg-[var(--mf-image-control-muted)]" />
+      </NodeResizeControl>
+      <NodeResizeControl
+        position="bottom-right"
+        variant={ResizeControlVariant.Handle}
+        minWidth={AGENT_WIDTH_MIN}
+        minHeight={AGENT_HEIGHT_MIN}
+        maxWidth={AGENT_WIDTH_MAX}
+        maxHeight={AGENT_HEIGHT_MAX}
+        autoScale={false}
+        className="mf-agent-resize-control mf-node-selection-control nodrag nopan z-20 flex cursor-nwse-resize items-center justify-center"
+        style={{ width: 28, height: 28, top: "auto", right: -8, bottom: -8, left: "auto", borderRadius: 9999 }}
+        onResizeStart={handleResizeStart}
+        onResizeEnd={handleResizeEnd}
+      >
+        <Maximize2 className="h-3.5 w-3.5 rotate-90" />
+      </NodeResizeControl>
+    </> : null}
     <div className={["relative flex h-full min-w-0 flex-col overflow-visible rounded-[18px] border bg-[var(--mf-agent-surface)] text-[var(--mf-agent-text)] shadow-[var(--mf-agent-shadow)]", selected ? "border-[var(--mf-accent)] shadow-[0_0_0_1px_var(--mf-accent),var(--mf-agent-shadow)]" : "border-[var(--mf-agent-border)] hover:border-[var(--mf-agent-border-hover)]"].join(" ")}>
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--mf-agent-divider)] px-4 text-[14px] font-semibold"><Bot className="h-4 w-4 text-[var(--mf-accent)]" /><span>Agent</span><div className="ml-auto flex min-w-0 items-center gap-2"><span className="text-[11px] text-[var(--mf-agent-muted)]">LLM</span><label className="nodrag nopan flex min-w-0 items-center gap-1 rounded-lg border border-[var(--mf-agent-control-border)] bg-[var(--mf-agent-control-bg)] px-2 py-1 text-[11px]" onPointerDown={stopCanvasEvent}><select aria-label="选择 Agent 模型" value={selectedModelKey} onChange={handleModelChange} disabled={isRunning || textModels.length === 0} className="nodrag nopan max-w-[240px] min-w-0 bg-transparent text-[var(--mf-agent-text)] outline-none disabled:cursor-not-allowed disabled:opacity-60" onPointerDown={stopCanvasEvent}>{textModels.map((option) => <option key={`${option.providerId ?? ""}:${option.model}`} value={`${option.providerId ?? ""}:${option.model}`}>{option.label}</option>)}</select><ChevronDown className="h-3 w-3 shrink-0 text-[var(--mf-agent-muted)]" /></label></div><button type="button" aria-label={isCollapsed ? "展开 Agent 节点" : "收缩 Agent 节点"} title={isCollapsed ? "展开 Agent 节点" : "收缩 Agent 节点"} onClick={toggleCollapsed} onPointerDown={stopCanvasEvent} className="nodrag nopan flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--mf-agent-muted)] transition hover:bg-[var(--mf-agent-button-hover)] hover:text-[var(--mf-agent-text)]">{isCollapsed ? <Maximize2 className="h-3.5 w-3.5" /> : <Minimize2 className="h-3.5 w-3.5" />}</button></div>
        {isCollapsed ? <><CollapsedInputHandle id={AGENT_SYSTEM_INPUT_ID} /><CollapsedInputHandle id={AGENT_MEDIA_INPUT_ID} /><CollapsedInputHandle id={AGENT_USER_INPUT_ID} /></> : <div ref={inputContentRef} className="flex min-h-0 flex-1 flex-col overflow-auto">

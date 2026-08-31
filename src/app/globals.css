@@ -830,17 +830,20 @@ body {
   cursor: default;
 }
 
-.mf-agent-resize-handle {
-  width: 12px !important;
-  height: 12px !important;
-  border: 1px solid var(--mf-accent) !important;
+.mf-agent-resize-control {
+  translate: none !important;
+  border: 1px solid var(--mf-image-control-border) !important;
   border-radius: 999px !important;
-  background: var(--mf-agent-surface) !important;
-  box-shadow: 0 0 0 2px var(--mf-agent-surface), 0 0 12px rgba(82, 255, 213, 0.24) !important;
+  background: var(--mf-image-control-bg) !important;
+  color: var(--mf-image-control-text) !important;
+  box-shadow: var(--mf-image-control-shadow) !important;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 
-.mf-agent-resize-line {
-  border-color: color-mix(in srgb, var(--mf-accent) 45%, transparent) !important;
+.mf-agent-resize-control:hover {
+  border-color: var(--mf-accent) !important;
+  background: var(--mf-image-control-hover) !important;
+  color: var(--mf-accent) !important;
 }
 
 .mf-button {
