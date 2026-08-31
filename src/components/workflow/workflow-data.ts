@@ -34,6 +34,10 @@ import {
   normalizeWorkflowControlMapParams,
 } from "./control-map/control-map-contract";
 
+export const AGENT_SYSTEM_INPUT_ID = "system-prompt";
+export const AGENT_USER_INPUT_ID = "user-request";
+export const AGENT_MEDIA_INPUT_ID = "reference-media";
+
 export const WORKFLOW_STORAGE_KEY = "minflow.workflow.local.v1";
 const MAX_NODE_HISTORY = 20;
 export const SERVER_WORKFLOW_DOCUMENT_HISTORY_UNDO_LIMIT = 10;
@@ -55,6 +59,13 @@ export const defaultAgentParams: WorkflowAgentParams = {
   userRequest: "",
   outputText: "",
   model: "全能语言模型G3",
+  width: 760,
+  height: 720,
+  collapsed: false,
+  systemPromptHeight: 112,
+  referenceMediaHeight: 72,
+  userRequestHeight: 112,
+  outputHeight: 180,
 };
 
 export const defaultImageParams: WorkflowImageParams = {
@@ -95,29 +106,89 @@ const emptyWorkflowDocumentHistory: WorkflowDocumentHistory = {
   redoStack: [],
 };
 
+function normalizeAgentDimension(value: unknown, fallback: number, min: number, max: number) {
+  const candidate = typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  return Math.min(Math.max(Math.round(candidate), min), max);
+}
+
+function normalizeWorkflowEdges(nodes: WorkflowCanvasNode[], edges: WorkflowCanvasEdge[]) {
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  return edges.map((edge) => {
+    const sourceNode = nodeById.get(edge.source);
+    const targetNode = nodeById.get(edge.target);
+    let nextEdge = edge;
+
+    if (sourceNode?.data.kind === "agent" && (edge.sourceHandle === "text" || edge.sourceHandle === null || edge.sourceHandle === undefined)) {
+      nextEdge = { ...nextEdge, sourceHandle: "right" };
+    }
+
+    // Migrate older generic Agent target handles to their typed input slot.
+    if (targetNode?.data.kind === "agent" && (edge.targetHandle === "left" || edge.targetHandle === null || edge.targetHandle === undefined)) {
+      nextEdge = {
+        ...nextEdge,
+        targetHandle: sourceNode?.data.kind === "image" ? AGENT_MEDIA_INPUT_ID : AGENT_USER_INPUT_ID,
+      };
+    }
+
+    return nextEdge;
+  });
+}
+
+function normalizeWorkflowAgentInputReferences(nodes: WorkflowCanvasNode[], edges: WorkflowCanvasEdge[]) {
+  const edgeInputBySource = new Map<string, string>();
+  for (const edge of edges) {
+    const targetNode = nodes.find((node) => node.id === edge.target);
+    if (targetNode?.data.kind !== "agent") continue;
+    const targetInputId = edge.targetHandle === AGENT_MEDIA_INPUT_ID ? AGENT_MEDIA_INPUT_ID : AGENT_USER_INPUT_ID;
+    edgeInputBySource.set(`${edge.source}->${edge.target}`, targetInputId);
+  }
+
+  return nodes.map((node) => {
+    if (node.data.kind !== "agent") return node;
+    const references = (node.data.references ?? []).map((reference) => {
+      const migratedInputId = edgeInputBySource.get(`${reference.sourceNodeId}->${node.id}`);
+      if (!migratedInputId || reference.targetInputId === migratedInputId) return reference;
+      return { ...reference, targetInputId: migratedInputId };
+    });
+    return references.every((reference, index) => reference === node.data.references?.[index])
+      ? node
+      : { ...node, data: { ...node.data, references, inputs: createNodeInputs("agent", references) } };
+  });
+}
+
 function createNodeInputs(kind: WorkflowCanvasNodeKind, references: WorkflowNodeReference[]): WorkflowNodeInput[] {
   if (kind === "annotation" || kind === "model3d") return [];
 
   if (kind === "agent") {
     return [
       {
-        id: "system-prompt",
+        id: AGENT_SYSTEM_INPUT_ID,
         label: "元提示词",
         kind: "text",
         multiple: true,
         required: false,
         sourceNodeIds: references
-          .filter((reference) => reference.targetInputId === "system-prompt")
+          .filter((reference) => (reference.targetInputId ?? AGENT_USER_INPUT_ID) === AGENT_SYSTEM_INPUT_ID)
           .map((reference) => reference.sourceNodeId),
       },
       {
-        id: "user-request",
+        id: AGENT_USER_INPUT_ID,
         label: "用户需求",
         kind: "text",
         multiple: true,
         required: false,
         sourceNodeIds: references
-          .filter((reference) => reference.targetInputId === "user-request" || !reference.targetInputId)
+          .filter((reference) => (reference.targetInputId ?? AGENT_USER_INPUT_ID) === AGENT_USER_INPUT_ID)
+          .map((reference) => reference.sourceNodeId),
+      },
+      {
+        id: AGENT_MEDIA_INPUT_ID,
+        label: "引用媒体",
+        kind: "image",
+        multiple: true,
+        required: false,
+        sourceNodeIds: references
+          .filter((reference) => reference.targetInputId === AGENT_MEDIA_INPUT_ID)
           .map((reference) => reference.sourceNodeId),
       },
     ];
@@ -607,6 +678,13 @@ function normalizeNode(node: WorkflowCanvasNode): WorkflowCanvasNode {
       userRequest: typeof rawParams.userRequest === "string" ? rawParams.userRequest : "",
       outputText: typeof rawParams.outputText === "string" ? rawParams.outputText : "",
       model: typeof rawParams.model === "string" && rawParams.model.trim() ? rawParams.model : defaultAgentParams.model,
+      width: normalizeAgentDimension(rawParams.width, defaultAgentParams.width ?? 760, 460, 1600),
+      height: normalizeAgentDimension(rawParams.height, defaultAgentParams.height ?? 720, 520, 1800),
+      collapsed: typeof rawParams.collapsed === "boolean" ? rawParams.collapsed : false,
+      systemPromptHeight: normalizeAgentDimension(rawParams.systemPromptHeight, defaultAgentParams.systemPromptHeight ?? 112, 72, 520),
+      referenceMediaHeight: normalizeAgentDimension(rawParams.referenceMediaHeight, defaultAgentParams.referenceMediaHeight ?? 72, 72, 520),
+      userRequestHeight: normalizeAgentDimension(rawParams.userRequestHeight, defaultAgentParams.userRequestHeight ?? 112, 72, 520),
+      outputHeight: normalizeAgentDimension(rawParams.outputHeight, defaultAgentParams.outputHeight ?? 180, 100, 900),
     } satisfies WorkflowAgentParams;
     const artifacts = mergeCurrentArtifact(normalizeWorkflowArtifacts(node.data.artifacts), createArtifactFromNode(node, params));
 
@@ -1013,9 +1091,13 @@ function normalizeWorkflowDocumentSnapshot(value: unknown): WorkflowDocumentSnap
   const candidate = value as Partial<WorkflowDocumentSnapshot>;
   if (!Array.isArray(candidate.nodes) || !Array.isArray(candidate.edges)) return null;
 
+  const normalizedNodes = (candidate.nodes as WorkflowCanvasNode[]).map(normalizeNode);
+  const edges = normalizeWorkflowEdges(normalizedNodes, candidate.edges as WorkflowCanvasEdge[]);
+  const nodes = normalizeWorkflowAgentInputReferences(normalizedNodes, edges);
+
   return {
-    nodes: (candidate.nodes as WorkflowCanvasNode[]).map(normalizeNode),
-    edges: candidate.edges as WorkflowCanvasEdge[],
+    nodes,
+    edges,
     canvasGroups: normalizeWorkflowCanvasGroups(candidate.canvasGroups),
     canvasAssetRefs: normalizeCanvasAssetRefs(candidate.canvasAssetRefs),
     selection: normalizeWorkflowDocumentSelection(candidate.selection),
@@ -1113,7 +1195,9 @@ export function normalizeWorkflowDocument(value: unknown): WorkflowDocument | nu
 
   const candidate = value as Partial<WorkflowDocument>;
   if (!Array.isArray(candidate.nodes) || !Array.isArray(candidate.edges)) return null;
-  const nodes = (candidate.nodes as WorkflowCanvasNode[]).map(normalizeNode);
+  const normalizedNodes = (candidate.nodes as WorkflowCanvasNode[]).map(normalizeNode);
+  const edges = normalizeWorkflowEdges(normalizedNodes, candidate.edges as WorkflowCanvasEdge[]);
+  const nodes = normalizeWorkflowAgentInputReferences(normalizedNodes, edges);
 
   return {
     version: 1,
@@ -1121,7 +1205,7 @@ export function normalizeWorkflowDocument(value: unknown): WorkflowDocument | nu
     name: typeof candidate.name === "string" ? candidate.name : "Untitled",
     updatedAt: typeof candidate.updatedAt === "string" ? candidate.updatedAt : new Date().toISOString(),
     nodes,
-    edges: candidate.edges as WorkflowCanvasEdge[],
+    edges,
     canvasGroups: cleanupWorkflowCanvasGroups(normalizeWorkflowCanvasGroups(candidate.canvasGroups), nodes.map((node) => node.id)),
     canvasAssetRefs: cleanupCanvasAssetRefsAfterNodeDelete(normalizeCanvasAssetRefs(candidate.canvasAssetRefs), nodes),
     assets: normalizeWorkflowDocumentAssets(candidate.assets),

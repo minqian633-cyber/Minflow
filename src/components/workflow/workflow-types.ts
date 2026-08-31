@@ -89,6 +89,13 @@ export type WorkflowAgentParams = {
   outputText: string;
   model: string;
   providerId?: string;
+  width?: number;
+  height?: number;
+  collapsed?: boolean;
+  systemPromptHeight?: number;
+  referenceMediaHeight?: number;
+  userRequestHeight?: number;
+  outputHeight?: number;
 };
 
 export type WorkflowAnnotationParams = {

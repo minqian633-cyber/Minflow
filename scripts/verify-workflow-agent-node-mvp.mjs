@@ -77,41 +77,65 @@ const targetAgent = {
     inputs: [
       { id: "system-prompt", sourceNodeIds: [] },
       { id: "user-request", sourceNodeIds: [] },
+      { id: "reference-media", sourceNodeIds: [] },
     ],
+  },
+};
+const imageNode = {
+  ...textNode,
+  id: "image-source",
+  type: "workflowNode",
+  data: {
+    ...textNode.data,
+    kind: "image",
+    params: {
+      sourceImageUrl: "/api/asset-media/assets/originals/reference.png",
+      sourceImageName: "reference.png",
+      sourceImageArtifactId: "artifact-image-source",
+    },
+    artifacts: [{ id: "artifact-image-source", kind: "image", url: "/api/asset-media/assets/originals/reference.png" }],
   },
 };
 const systemEdge = { id: "edge-system", source: systemTextNode.id, target: targetAgent.id, targetHandle: "system-prompt" };
 const userTextEdge = { id: "edge-user-text", source: textNode.id, target: targetAgent.id, targetHandle: "user-request" };
 const userAgentEdge = { id: "edge-user-agent", source: upstreamAgent.id, target: targetAgent.id, targetHandle: "user-request" };
+const mediaEdge = { id: "edge-media", source: imageNode.id, target: targetAgent.id, targetHandle: "reference-media" };
 
 const syncedNodes = referenceSync.syncNodeReferencesWithEdges(
-  [systemTextNode, textNode, upstreamAgent, targetAgent],
-  [systemEdge, userTextEdge, userAgentEdge]
+  [systemTextNode, textNode, upstreamAgent, imageNode, targetAgent],
+  [systemEdge, userTextEdge, userAgentEdge, mediaEdge]
 );
 const syncedTarget = syncedNodes.find((node) => node.id === targetAgent.id);
 assert.deepEqual(
   syncedTarget.data.references.map((reference) => [reference.sourceNodeId, reference.targetInputId]),
-  [[systemTextNode.id, "system-prompt"], [textNode.id, "user-request"], [upstreamAgent.id, "user-request"]],
+  [[systemTextNode.id, "system-prompt"], [textNode.id, "user-request"], [upstreamAgent.id, "user-request"], [imageNode.id, "reference-media"]],
   "Agent references should preserve the two independent input slots"
 );
 assert.deepEqual(
   syncedTarget.data.inputs.map((input) => input.sourceNodeIds),
-  [[systemTextNode.id], [textNode.id, upstreamAgent.id]],
+  [[systemTextNode.id], [textNode.id, upstreamAgent.id], [imageNode.id]],
   "Agent input metadata should stay synchronized with slot-specific references"
 );
 assert.equal(
-  referenceSync.validateEdgeReferenceConsistency(syncedNodes, [systemEdge, userTextEdge, userAgentEdge]).issueCount,
+  referenceSync.validateEdgeReferenceConsistency(syncedNodes, [systemEdge, userTextEdge, userAgentEdge, mediaEdge]).issueCount,
   0,
   "slot-specific Agent edges and references should remain consistent"
 );
 
-const resolvedInputs = runtime.resolveAgentNodeInputs(targetAgent, [systemTextNode, textNode, upstreamAgent, targetAgent], [systemEdge, userTextEdge, userAgentEdge]);
+const resolvedInputs = runtime.resolveAgentNodeInputs(syncedTarget, [systemTextNode, textNode, upstreamAgent, imageNode, syncedTarget], [systemEdge, userTextEdge, userAgentEdge, mediaEdge]);
 assert.equal(resolvedInputs.systemPrompt, "你是一名资深编辑");
 assert.equal(resolvedInputs.userRequest, "请输出中文内容\n\n写一份产品介绍\n\n补充三条卖点");
-assert.deepEqual(resolvedInputs.inputArtifactIds, ["artifact-agent-source-text-current"]);
+assert.deepEqual(resolvedInputs.inputArtifactIds, ["artifact-agent-source-text-current", "artifact-image-source"]);
+assert.deepEqual(resolvedInputs.imageUrls, ["/api/asset-media/assets/originals/reference.png"]);
 assert.deepEqual(runtime.buildAgentMessages(resolvedInputs), [
   { role: "system", content: "你是一名资深编辑" },
-  { role: "user", content: "请输出中文内容\n\n写一份产品介绍\n\n补充三条卖点" },
+  {
+    role: "user",
+    content: [
+      { type: "text", text: "请输出中文内容\n\n写一份产品介绍\n\n补充三条卖点" },
+      { type: "image_url", image_url: { url: "/api/asset-media/assets/originals/reference.png" } },
+    ],
+  },
 ]);
 
 const outputArtifact = runtime.buildAgentOutputArtifact(targetAgent, "新结果", "2026-08-29T00:00:00.000Z");
@@ -122,10 +146,16 @@ const agentNodeSource = readSource("src/components/workflow/agent/AgentNode.tsx"
 const runnerSource = readSource("src/components/workflow/canvas-operations/use-workflow-agent-node-runner.ts");
 const clientSource = readSource("src/components/workflow/ai-runtime/ai-reason-client.ts");
 const dataSource = readSource("src/components/workflow/workflow-data.ts");
+const generationContextSource = readSource("src/lib/workflow-agent/generation-context-collector.ts");
 assert.match(agentNodeSource, /useApiSettingsModelOptions/);
-assert.match(agentNodeSource, /id="system-prompt"/);
-assert.match(agentNodeSource, /id="user-request"/);
+assert.match(agentNodeSource, /AGENT_SYSTEM_INPUT_ID/);
+assert.match(agentNodeSource, /AGENT_USER_INPUT_ID/);
+assert.match(agentNodeSource, /AGENT_MEDIA_INPUT_ID/);
+assert.match(agentNodeSource, /id=\{id\}/);
 assert.match(agentNodeSource, /outputText/);
+assert.match(agentNodeSource, /id=\{AGENT_OUTPUT_HANDLE_ID\}/);
+assert.match(agentNodeSource, /NodeResizer/);
+assert.match(agentNodeSource, /collapsed/);
 assert.match(runnerSource, /outputText: responseText/);
 assert.match(runnerSource, /controllersRef/);
 assert.match(runnerSource, /controller\.signal\.aborted/);
@@ -134,5 +164,9 @@ assert.match(clientSource, /run_desktop_ai_reason/);
 assert.match(clientSource, /fetch\("\/api\/ai\/reason"/);
 assert.match(dataSource, /kind === "agent"/);
 assert.match(dataSource, /targetInputId/);
+assert.match(dataSource, /sourceNode\?\.data\.kind === "image" \? AGENT_MEDIA_INPUT_ID : AGENT_USER_INPUT_ID/);
+assert.match(dataSource, /targetNode\?\.data\.kind === "agent"/);
+assert.match(generationContextSource, /node\.data\.kind === "agent"/);
+assert.match(generationContextSource, /WorkflowAgentParams/);
 
 console.log("workflow Agent node MVP verification passed");

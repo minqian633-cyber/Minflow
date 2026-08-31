@@ -3,7 +3,7 @@ import { addEdge } from "@xyflow/react";
 import type { AddNodeMenuAction } from "../AddNodeMenu";
 import type { CanvasSnapshot } from "../canvas-history";
 import { createLongImageStitchCanvasNode } from "./detail-page-generation-helpers";
-import { createWorkflowNode } from "../workflow-data";
+import { AGENT_MEDIA_INPUT_ID, AGENT_USER_INPUT_ID, createWorkflowNode } from "../workflow-data";
 import {
   createWorkflowNodeReference,
   ensureReferenceForEdge,
@@ -62,7 +62,12 @@ export function useAddNodeActions({
       const sourceNode = canAttachReference ? currentNodes.find((node) => node.id === referenceSourceId) : null;
       const sourceReference =
         sourceNode && (sourceNode.data.kind === "text" || sourceNode.data.kind === "image" || sourceNode.data.kind === "agent")
-          ? createWorkflowNodeReference(sourceNode)
+          ? {
+              ...createWorkflowNodeReference(sourceNode),
+              ...(kind === "agent"
+                ? { targetInputId: sourceNode.data.kind === "image" ? AGENT_MEDIA_INPUT_ID : AGENT_USER_INPUT_ID }
+                : {}),
+            }
           : null;
       const nodeWithReference = sourceReference ? upsertWorkflowNodeReference(baseNode, sourceReference) : baseNode;
       const nextNode: WorkflowCanvasNode = { ...nodeWithReference, selected: true };
@@ -74,7 +79,12 @@ export function useAddNodeActions({
           source: referenceSourceId,
           sourceHandle: "right",
           target: nextNode.id,
-          targetHandle: nextNode.data.kind === "agent" ? "user-request" : "left",
+          targetHandle:
+            nextNode.data.kind === "agent"
+              ? sourceNode?.data.kind === "image"
+                ? AGENT_MEDIA_INPUT_ID
+                : AGENT_USER_INPUT_ID
+              : "left",
           type: "workflow",
           animated: false,
         };

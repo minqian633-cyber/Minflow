@@ -2,6 +2,7 @@ import type {
   WorkflowCanvasEdge,
   WorkflowCanvasNode,
   WorkflowImageParams,
+  WorkflowAgentParams,
   WorkflowNodeKind,
   WorkflowNodeReference,
   WorkflowTextParams,
@@ -96,6 +97,10 @@ function getNodePrompt(node: WorkflowCanvasNode) {
 
   if (node.data.kind === "image") {
     return ((node.data.params as WorkflowImageParams).prompt ?? "").trim();
+  }
+
+  if (node.data.kind === "agent") {
+    return ((node.data.params as WorkflowAgentParams).outputText ?? "").trim();
   }
 
   return "";
@@ -254,7 +259,7 @@ function createReferenceId(sourceNodeId: string, targetNodeId: string) {
 }
 
 function isWorkflowReferenceSourceNode(node: WorkflowCanvasNode): node is WorkflowReferenceSourceNode {
-  return node.data.kind === "text" || node.data.kind === "image" || node.data.kind === "annotation";
+  return node.data.kind === "text" || node.data.kind === "image" || node.data.kind === "agent" || node.data.kind === "annotation";
 }
 
 function createEdgeReference(edge: WorkflowCanvasEdge, sourceNode: WorkflowReferenceSourceNode): WorkflowNodeReference {
@@ -524,7 +529,7 @@ export function collectGenerationContext(input: CollectGenerationContextInput): 
       continue;
     }
 
-    if (sourceNode.data.kind === "text") {
+    if (sourceNode.data.kind === "text" || sourceNode.data.kind === "agent") {
       const prompt = getNodePrompt(sourceNode);
       if (prompt) {
         textNodeIds.add(sourceNode.id);
@@ -561,6 +566,12 @@ export function collectGenerationContext(input: CollectGenerationContextInput): 
 
           if (nestedSourceNode.data.kind === "image") {
             addImageReference(nestedSourceNode, 1, nestedReference);
+          } else if (nestedSourceNode.data.kind === "text" || nestedSourceNode.data.kind === "agent") {
+            const nestedPrompt = getNodePrompt(nestedSourceNode);
+            if (nestedPrompt) {
+              textNodeIds.add(nestedSourceNode.id);
+              referencedTextPrompts.push({ nodeId: nestedSourceNode.id, prompt: nestedPrompt, depth: 1 });
+            }
           }
         }
       }

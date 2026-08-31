@@ -143,7 +143,7 @@ export function useWorkflowNodeEventListeners({
   useEffect(() => {
     const handleNodeResizeHistory = (event: Event) => {
       const detail = (event as CustomEvent<NodeResizeHistoryEventDetail>).detail;
-      if (!detail?.nodeId || !detail.beforeParams) return;
+      if (!detail?.nodeId || (!detail.beforeParams && !detail.beforeNodeDimensions)) return;
 
       window.setTimeout(() => {
         const after = getCurrentCanvasSnapshot();
@@ -151,16 +151,21 @@ export function useWorkflowNodeEventListeners({
 
         const beforeNodes = after.nodes.map((node) => {
           if (node.id !== detail.nodeId) return node;
-          return {
+          const beforeNode = {
             ...node,
             data: {
               ...node.data,
               params: {
                 ...node.data.params,
-                ...detail.beforeParams,
+                ...(detail.beforeParams ?? {}),
               },
             },
           };
+          if (detail.beforeNodeDimensions) {
+            if (detail.beforeNodeDimensions.width !== undefined) beforeNode.width = detail.beforeNodeDimensions.width;
+            if (detail.beforeNodeDimensions.height !== undefined) beforeNode.height = detail.beforeNodeDimensions.height;
+          }
+          return beforeNode;
         });
 
         commitCanvasHistory(detail.label || "调整节点大小", createCanvasSnapshotRef.current(beforeNodes, after.edges, after.selection), after);

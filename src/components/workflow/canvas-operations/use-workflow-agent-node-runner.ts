@@ -7,6 +7,7 @@ import {
   buildAgentRunHistoryEntry,
   resolveAgentNodeInputs,
 } from "./agent-node-runtime";
+import { resolveModelImageUrl } from "./model-reference-image-helpers";
 import { upsertNodeArtifact, updateNodeOutputArtifacts } from "./workflow-node-result-helpers";
 import type { WorkflowAgentParams, WorkflowCanvasEdge, WorkflowCanvasNode } from "../workflow-types";
 
@@ -93,8 +94,10 @@ export function useWorkflowAgentNodeRunner({
       );
 
       try {
+        const resolvedImageUrls = await Promise.all(inputs.imageUrls.map((url) => resolveModelImageUrl(url)));
+        const resolvedMessages = buildAgentMessages({ ...inputs, imageUrls: resolvedImageUrls });
         const result = await runAiReasonForWorkflow({
-          messages,
+          messages: resolvedMessages,
           model: params.model,
           providerId: params.providerId,
           signal: controller.signal,

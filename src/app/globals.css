@@ -159,6 +159,29 @@ body {
   --mf-agent-codex-icon-text: #93c5fd;
   --mf-agent-selected-bg: rgba(59, 130, 246, 0.14);
   --mf-agent-selected-border: rgba(96, 165, 250, 0.66);
+  --mf-agent-surface: rgba(31, 31, 33, 0.98);
+  --mf-agent-border: rgba(255, 255, 255, 0.1);
+  --mf-agent-border-hover: rgba(255, 255, 255, 0.22);
+  --mf-agent-divider: rgba(255, 255, 255, 0.08);
+  --mf-agent-text: #f4f7fb;
+  --mf-agent-label: #a3aab5;
+  --mf-agent-muted: #7d8592;
+  --mf-agent-placeholder: #5d6571;
+  --mf-agent-dot: #686e79;
+  --mf-agent-connected: #22c55e;
+  --mf-agent-connected-text: #60a5fa;
+  --mf-agent-control-bg: rgba(255, 255, 255, 0.04);
+  --mf-agent-control-border: rgba(255, 255, 255, 0.1);
+  --mf-agent-input-bg: rgba(12, 14, 17, 0.74);
+  --mf-agent-output-bg: rgba(12, 14, 17, 0.88);
+  --mf-agent-thumb-bg: rgba(255, 255, 255, 0.05);
+  --mf-agent-badge-bg: rgba(7, 9, 13, 0.82);
+  --mf-agent-badge-text: #f4f7fb;
+  --mf-agent-button-bg: rgba(255, 255, 255, 0.04);
+  --mf-agent-button-border: rgba(255, 255, 255, 0.12);
+  --mf-agent-button-hover: rgba(82, 255, 213, 0.08);
+  --mf-agent-button-text-hover: #ffffff;
+  --mf-agent-shadow: 0 20px 60px rgba(0, 0, 0, 0.34);
   --mf-blocking-overlay-bg: rgba(7, 9, 13, 0.74);
   --mf-blocking-card-bg: rgba(28, 29, 33, 0.97);
   --mf-blocking-card-border: rgba(255, 255, 255, 0.12);
@@ -237,6 +260,29 @@ body {
   --mf-agent-codex-icon-text: #2563eb;
   --mf-agent-selected-bg: rgba(37, 99, 235, 0.08);
   --mf-agent-selected-border: rgba(37, 99, 235, 0.42);
+  --mf-agent-surface: rgba(255, 255, 255, 0.98);
+  --mf-agent-border: rgba(15, 23, 42, 0.14);
+  --mf-agent-border-hover: rgba(15, 23, 42, 0.3);
+  --mf-agent-divider: rgba(15, 23, 42, 0.1);
+  --mf-agent-text: #1f2937;
+  --mf-agent-label: #475569;
+  --mf-agent-muted: #64748b;
+  --mf-agent-placeholder: #94a3b8;
+  --mf-agent-dot: #94a3b8;
+  --mf-agent-connected: #16a34a;
+  --mf-agent-connected-text: #2563eb;
+  --mf-agent-control-bg: rgba(248, 250, 252, 0.94);
+  --mf-agent-control-border: rgba(15, 23, 42, 0.14);
+  --mf-agent-input-bg: rgba(241, 245, 249, 0.82);
+  --mf-agent-output-bg: rgba(241, 245, 249, 0.92);
+  --mf-agent-thumb-bg: rgba(226, 232, 240, 0.72);
+  --mf-agent-badge-bg: rgba(15, 23, 42, 0.78);
+  --mf-agent-badge-text: #ffffff;
+  --mf-agent-button-bg: rgba(248, 250, 252, 0.96);
+  --mf-agent-button-border: rgba(15, 23, 42, 0.14);
+  --mf-agent-button-hover: rgba(0, 184, 148, 0.1);
+  --mf-agent-button-text-hover: #0f172a;
+  --mf-agent-shadow: 0 18px 60px rgba(15, 23, 42, 0.14);
   --mf-blocking-overlay-bg: rgba(226, 232, 240, 0.72);
   --mf-blocking-card-bg: rgba(255, 255, 255, 0.97);
   --mf-blocking-card-border: rgba(15, 23, 42, 0.12);
@@ -782,6 +828,19 @@ body {
 
 .mf-agent-panel {
   cursor: default;
+}
+
+.mf-agent-resize-handle {
+  width: 12px !important;
+  height: 12px !important;
+  border: 1px solid var(--mf-accent) !important;
+  border-radius: 999px !important;
+  background: var(--mf-agent-surface) !important;
+  box-shadow: 0 0 0 2px var(--mf-agent-surface), 0 0 12px rgba(82, 255, 213, 0.24) !important;
+}
+
+.mf-agent-resize-line {
+  border-color: color-mix(in srgb, var(--mf-accent) 45%, transparent) !important;
 }
 
 .mf-button {
@@ -1457,7 +1516,6 @@ body {
 }
 
 .mf-workflow-canvas[data-canvas-interacting="true"] .mf-node-toolbar,
-.mf-workflow-canvas[data-canvas-interacting="true"] .mf-node-handle,
 .mf-workflow-canvas[data-canvas-interacting="true"] .mf-node-selection-control,
 .mf-workflow-canvas[data-canvas-interacting="true"] .mf-canvas-floating-toolbar {
   display: none !important;

@@ -3,6 +3,8 @@ import { addEdge, type Connection, type FinalConnectionState, type OnConnectStar
 import type { CanvasSelectionSnapshot, CanvasSnapshot } from "../canvas-history";
 import { validateControlMapConnection } from "../control-map/control-map-connection-rules";
 import { ensureReferenceForEdge } from "../workflow-reference-sync";
+import { AGENT_MEDIA_INPUT_ID, AGENT_SYSTEM_INPUT_ID, AGENT_USER_INPUT_ID } from "../workflow-data";
+import { canCreateWorkflowNodeReference } from "../workflow-reference-sync";
 import type {
   WorkflowCanvasAssetRef,
   WorkflowCanvasEdge,
@@ -51,6 +53,39 @@ function getNodeIdAtClientPoint(point: { x: number; y: number }): string | null 
   return null;
 }
 
+function getHandleAtClientPoint(point: { x: number; y: number }) {
+  const elements = document.elementsFromPoint(point.x, point.y);
+  for (const element of elements) {
+    if (!(element instanceof HTMLElement)) continue;
+    const handle = element.closest(".react-flow__handle");
+    if (!(handle instanceof HTMLElement)) continue;
+    const node = handle.closest(".react-flow__node");
+    const nodeId = node?.getAttribute("data-id");
+    const handleId = handle.getAttribute("data-handleid");
+    if (nodeId && handleId) return { nodeId, handleId };
+  }
+
+  // The input handle is intentionally outside the node border. React Flow may
+  // report no hit when the pointer lands on the edge of its visible circle.
+  const nearbyHandles = Array.from(document.querySelectorAll<HTMLElement>(".react-flow__handle"));
+  let nearest: { nodeId: string; handleId: string; distance: number } | null = null;
+  for (const handle of nearbyHandles) {
+    const node = handle.closest(".react-flow__node");
+    const nodeId = node?.getAttribute("data-id");
+    const handleId = handle.getAttribute("data-handleid");
+    const rect = handle.getBoundingClientRect();
+    if (!nodeId || !handleId || rect.width === 0 || rect.height === 0) continue;
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const distance = Math.hypot(point.x - centerX, point.y - centerY);
+    if (distance > Math.max(rect.width, rect.height) * 1.25) continue;
+    if (!nearest || distance < nearest.distance) nearest = { nodeId, handleId, distance };
+  }
+  if (nearest) return nearest;
+
+  return null;
+}
+
 export function useEdgeConnections({
   createCanvasSnapshotRef,
   getCurrentCanvasSnapshot,
@@ -72,8 +107,18 @@ export function useEdgeConnections({
       const targetNode = before.nodes.find((node) => node.id === targetNodeId);
       if (!sourceNode || !targetNode) return false;
 
-      if (targetNode.data.kind === "agent" && sourceNode.data.kind !== "text" && sourceNode.data.kind !== "agent") {
-        showNotice("Agent 节点输入只能连接文本节点或其他 Agent 节点。");
+      const resolvedTargetHandle = targetHandle ||
+        (targetNode.data.kind === "agent"
+          ? sourceNode.data.kind === "image"
+            ? AGENT_MEDIA_INPUT_ID
+            : AGENT_USER_INPUT_ID
+          : "left");
+      if (targetNode.data.kind === "agent" && !canCreateWorkflowNodeReference(sourceNode, targetNode, resolvedTargetHandle)) {
+        showNotice(
+          resolvedTargetHandle === AGENT_MEDIA_INPUT_ID
+            ? "引用媒体只能连接图片节点。"
+            : "元提示词或用户需求只能连接文本节点或其他 Agent 节点。"
+        );
         return false;
       }
 
@@ -92,7 +137,7 @@ export function useEdgeConnections({
         source: sourceNodeId,
         sourceHandle: "right",
         target: targetNodeId,
-        targetHandle: targetHandle || (targetNode.data.kind === "agent" ? "user-request" : "left"),
+        targetHandle: resolvedTargetHandle,
         type: "workflow",
         animated: false,
       };
@@ -138,11 +183,14 @@ export function useEdgeConnections({
       const point = getClientPoint(event);
       if (!point) return;
 
-      const targetNodeId = connectionState.toNode?.id ?? getNodeIdAtClientPoint(point);
+      const hitHandle = getHandleAtClientPoint(point);
+      const targetNodeId = connectionState.toNode?.id ?? hitHandle?.nodeId ?? getNodeIdAtClientPoint(point);
       if (targetNodeId && targetNodeId !== sourceNodeId) {
         skipNextPaneClickRef.current = true;
         const connectionPair = `${sourceNodeId}->${targetNodeId}`;
-        const targetHandle = connectionState.toHandle?.id;
+        const targetHandle = hitHandle?.nodeId === targetNodeId
+          ? hitHandle.handleId
+          : connectionState.toHandle?.id;
         if (successfulConnectionPairRef.current !== connectionPair && connectExistingNodes(sourceNodeId, targetNodeId, targetHandle)) {
           showNotice("已接入上游引用。");
         }
