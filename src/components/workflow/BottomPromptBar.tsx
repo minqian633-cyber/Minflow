@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { ArrowUp, Camera, ChevronDown, Eye, FileText, ImageIcon, Layers3, LoaderCircle, Maximize2, Plus, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { ArrowUp, Camera, ChevronDown, FileText, ImageIcon, Layers3, LoaderCircle, Maximize2, Plus, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { useApiSettingsModelOptions, type WorkflowApiModelOption } from "./api-settings/use-api-settings-model-options";
 import { DETAIL_PAGE_STITCH_WORKFLOW_ROLE } from "./workflow-detail-page-template";
 import type { WorkflowCanvasNode, WorkflowImageParams, WorkflowNodeParams, WorkflowNodeReference, WorkflowTextParams } from "./workflow-types";
@@ -127,7 +127,7 @@ export default function BottomPromptBar({
   const apiModelOptions = useApiSettingsModelOptions();
   const references = selectedNode.data.references ?? [];
   const isLongImageStitchNode = isImage && selectedNode.data.workflowRole === DETAIL_PAGE_STITCH_WORKFLOW_ROLE;
-  const hasImageReference = references.some((reference) => reference.sourceNodeKind === "image");
+  const isReversePromptTextNode = !isImage && textParams.mode === "reverse-prompt";
   const modelRef = useRef<HTMLDivElement | null>(null);
   const settingsRef = useRef<HTMLDivElement | null>(null);
   const countRef = useRef<HTMLDivElement | null>(null);
@@ -154,7 +154,6 @@ export default function BottomPromptBar({
   const qualityLabel = qualityOptions.find((option) => option.value === imageParams.quality)?.label ?? "高";
   const imageCountLabel = imageCountOptions.find((option) => option.value === imageParams.multiplier)?.label ?? "1张";
   const imagePromptHeight = clampImagePromptHeight(imageParams.promptBoxHeight);
-  const textModeLabel = hasImageReference ? "视觉反推" : "文本输入";
   const closeModelFromPanel = (target: EventTarget | null) => {
     if (!modelOpen || !(target instanceof Node)) return;
     if (modelRef.current?.contains(target)) return;
@@ -347,7 +346,7 @@ export default function BottomPromptBar({
                   ? references.length > 0
                     ? "描述你想要生成的画面内容，按 / 呼出指令，@ 可引用素材"
                   : "描述你想要生成的内容，使用 @ 可快速引用上传的文件，按 / 呼出指令"
-                  : hasImageReference
+                  : isReversePromptTextNode
                     ? "输入你的需求（留空则自动生成提示词），例如：提取图片风格、生成绘画提示词..."
                     : "输入文字内容或提示词..."
               }
@@ -544,12 +543,7 @@ export default function BottomPromptBar({
               ) : null}
             </div>
           </>
-        ) : (
-          <div className="flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-white/8 px-2.5 py-1.5 text-[13px] font-semibold text-zinc-200">
-            {hasImageReference ? <Eye className="h-3.5 w-3.5 text-[#52ffd5]" /> : <FileText className="h-3.5 w-3.5 text-zinc-400" />}
-            {textModeLabel}
-          </div>
-        )}
+        ) : null}
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <button

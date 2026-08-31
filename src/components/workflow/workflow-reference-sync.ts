@@ -164,6 +164,7 @@ export function syncTextModeWithReferences(node: WorkflowCanvasNode, references:
 
   const hasImageReference = references.some((reference) => reference.sourceNodeKind === "image");
   const params = nodeWithSyncedInputs.data.params as WorkflowTextParams;
+  const nextMode = params.mode === "reverse-prompt" && !hasImageReference ? "script" : params.mode;
 
   return {
     ...nodeWithSyncedInputs,
@@ -172,7 +173,7 @@ export function syncTextModeWithReferences(node: WorkflowCanvasNode, references:
       references,
       params: {
         ...params,
-        mode: hasImageReference ? "reverse-prompt" : params.mode === "reverse-prompt" ? "script" : params.mode,
+        mode: nextMode,
       },
     },
   };

@@ -94,7 +94,7 @@ function makeTextNode(id, references = []) {
       params: {
         prompt: "text",
         model: "gpt-5.5",
-        mode: references.length ? "reverse-prompt" : "script",
+        mode: "script",
         textBoxWidth: 620,
         textBoxHeight: 300,
       },
@@ -183,7 +183,7 @@ assert.deepEqual(
   "copying connected selected nodes should rebuild references to the copied source"
 );
 assert.deepEqual(copiedPairTarget.data.inputs[0].sourceNodeIds, ["image-copy"], "copied references should sync input source ids");
-assert.equal(copiedPairTarget.data.params.mode, "reverse-prompt", "copied image references should keep text nodes in reverse-prompt mode");
+assert.equal(copiedPairTarget.data.params.mode, "script", "copying connected image references should not auto-promote text nodes to reverse-prompt mode");
 assert.equal(referenceSync.validateEdgeReferenceConsistency(copiedPair, [copiedEdge]).issueCount, 0, "copied internal references should match copied edges");
 
 const annotationPair = referenceSync.syncNodeReferencesWithEdges(

@@ -1,4 +1,4 @@
-import type { WorkflowCanvasNode, WorkflowValidationIssue } from "../workflow-types";
+import type { WorkflowCanvasNode, WorkflowTextParams, WorkflowValidationIssue } from "../workflow-types";
 
 export type WorkflowCheckRunTarget =
   | { kind: "image-generation"; node: WorkflowCanvasNode }
@@ -14,11 +14,12 @@ export function getWorkflowCheckRunTarget(
   if (selectedNode?.data.kind === "agent") return { kind: "agent-generation", node: selectedNode };
   if (selectedNode?.data.kind === "image") return { kind: "image-generation", node: selectedNode };
 
-  const hasImageReference =
+  const isReversePromptTextNode =
     selectedNode?.data.kind === "text" &&
-    (selectedNode.data.references ?? []).some((reference) => reference.sourceNodeKind === "image");
+    (selectedNode.data.references ?? []).some((reference) => reference.sourceNodeKind === "image") &&
+    (selectedNode.data.params as WorkflowTextParams).mode === "reverse-prompt";
 
-  if (selectedNode && hasImageReference) return { kind: "visual-reverse", node: selectedNode };
+  if (selectedNode && isReversePromptTextNode) return { kind: "visual-reverse", node: selectedNode };
   return { kind: "workflow-check" };
 }
 

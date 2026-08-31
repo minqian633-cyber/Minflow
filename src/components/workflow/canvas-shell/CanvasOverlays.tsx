@@ -137,7 +137,7 @@ function CanvasOverlaysComponent({
     !nodeDragActive &&
     !hasMultipleSelectedNodes &&
     selectedNode &&
-    (selectedNode.data.kind === "text" || selectedNode.data.kind === "image") &&
+    selectedNode.data.kind === "image" &&
     selectedNode.id !== activeRedrawNodeId &&
     selectedNode.id !== activeExpandNodeId &&
     selectedNode.id !== activeCropNodeId &&
