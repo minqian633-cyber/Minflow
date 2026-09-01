@@ -478,7 +478,16 @@ try {
   assert(Array.isArray(result.actionResponse?.patches) && result.actionResponse.patches.length === 8, "Primary Brain execution should compile eight image node patches.");
   assert(result.actionResponse?.run?.turnLifecycle?.phase === "queued", "Canvas execution should return a queued turn lifecycle before frontend execution.");
   assert(Array.isArray(result.actionResponse?.toolCalls) && result.actionResponse.toolCalls.length === 8, "Primary Brain execution should compile eight image tool calls.");
-  assert(result.actionResponse?.patches?.[0]?.node?.prompt === "A cinematic starry night landscape with crisp atmospheric lighting.", "Compiled desktop node should contain the Brain final prompt.");
+  assert(
+    result.actionResponse?.patches?.[0]?.node?.prompt?.startsWith(
+      "A cinematic starry night landscape with crisp atmospheric lighting."
+    ),
+    "Compiled desktop node should preserve the Brain final prompt."
+  );
+  assert(
+    result.actionResponse?.patches?.[0]?.node?.prompt?.includes("Output exactly one standalone image"),
+    "Compiled desktop node should enforce independent image output."
+  );
   assert(result.actionResponse?.patches?.[0]?.node?.imageGenerationSettings?.model === "desktop-configured-image-model", "Desktop settings snapshot should map to the compiled node.");
   assert(result.actionResponse?.patches?.[0]?.node?.imageGenerationSettings?.multiplier === "1x", "Every desktop batch node must request exactly one image.");
   assert(result.actionResponse?.patches?.every((patch) => patch.node?.status === "running"), "All desktop batch nodes should be visible as generating before API execution.");
