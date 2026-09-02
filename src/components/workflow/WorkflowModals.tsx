@@ -20,7 +20,7 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type UIEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type UIEvent, type WheelEvent as ReactWheelEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Asset, AssetCategory, HistoryCounts, HistoryItem, HistoryMediaType } from "./asset-history-types";
 import type { WorkflowAssetCategory } from "./canvas-core/workflow-asset-snapshot";
@@ -111,6 +111,7 @@ const categories: Array<{ key: AssetCategory; label: string }> = [
 ];
 
 const zoomLevels = [75, 100, 125, 150, 175, 200];
+const IMAGE_VIEWER_MAX_ZOOM = 8;
 
 const mediaLabels: Record<HistoryMediaType, string> = {
   image: "图片历史",
@@ -210,6 +211,103 @@ export function WorkflowImageLightbox({
   onClose: () => void;
   children?: ReactNode;
 }) {
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{ pointerId: number; startX: number; startY: number; startOffsetX: number; startOffsetY: number } | null>(null);
+  const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
+  const [view, setView] = useState({ scale: 1, offsetX: 0, offsetY: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+
+  const clampOffset = useCallback((offsetX: number, offsetY: number, scale: number) => {
+    const viewport = viewportRef.current;
+    if (!viewport || !imageSize) return { offsetX, offsetY };
+
+    const maxOffsetX = Math.max(0, (imageSize.width * scale - viewport.clientWidth) / 2);
+    const maxOffsetY = Math.max(0, (imageSize.height * scale - viewport.clientHeight) / 2);
+    return {
+      offsetX: Math.min(maxOffsetX, Math.max(-maxOffsetX, offsetX)),
+      offsetY: Math.min(maxOffsetY, Math.max(-maxOffsetY, offsetY)),
+    };
+  }, [imageSize]);
+
+  const fitImageToViewport = useCallback((size?: { width: number; height: number }) => {
+    const nextSize = size ?? imageSize;
+    const viewport = viewportRef.current;
+    if (!viewport || !nextSize?.width || !nextSize.height) return;
+
+    const scale = Math.min(1, viewport.clientWidth / nextSize.width, viewport.clientHeight / nextSize.height);
+    setView({ scale, offsetX: 0, offsetY: 0 });
+  }, [imageSize]);
+
+  useEffect(() => {
+    if (!imageSize) return;
+
+    const handleResize = () => fitImageToViewport();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(handleResize);
+    if (observer && viewportRef.current) observer.observe(viewportRef.current);
+    return () => observer?.disconnect();
+  }, [fitImageToViewport, imageSize]);
+
+  const handleImageLoad = useCallback((event: React.SyntheticEvent<HTMLImageElement>) => {
+    const image = event.currentTarget;
+    const nextSize = {
+      width: image.naturalWidth || width || 1,
+      height: image.naturalHeight || height || 1,
+    };
+    setImageSize(nextSize);
+    fitImageToViewport(nextSize);
+  }, [fitImageToViewport, height, width]);
+
+  const handleWheel = useCallback((event: ReactWheelEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    if (!imageSize) return;
+
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const rect = viewport.getBoundingClientRect();
+    const cursorX = event.clientX - rect.left - rect.width / 2;
+    const cursorY = event.clientY - rect.top - rect.height / 2;
+    const zoomFactor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+    const fitScale = Math.min(1, viewport.clientWidth / imageSize.width, viewport.clientHeight / imageSize.height);
+
+    setView((current) => {
+      const nextScale = Math.min(IMAGE_VIEWER_MAX_ZOOM, Math.max(fitScale, current.scale * zoomFactor));
+      const ratio = nextScale / current.scale;
+      const nextOffsetX = cursorX - (cursorX - current.offsetX) * ratio;
+      const nextOffsetY = cursorY - (cursorY - current.offsetY) * ratio;
+      const clamped = clampOffset(nextOffsetX, nextOffsetY, nextScale);
+      return { scale: nextScale, ...clamped };
+    });
+  }, [clampOffset, imageSize]);
+
+  const handlePointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !imageSize) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startOffsetX: view.offsetX,
+      startOffsetY: view.offsetY,
+    };
+    setIsDragging(true);
+  }, [imageSize, view.offsetX, view.offsetY]);
+
+  const handlePointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const next = clampOffset(drag.startOffsetX + event.clientX - drag.startX, drag.startOffsetY + event.clientY - drag.startY, view.scale);
+    setView((current) => ({ ...current, ...next }));
+  }, [clampOffset, view.scale]);
+
+  const endPointerDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    dragRef.current = null;
+    setIsDragging(false);
+  }, []);
+
   const lightbox = (
     <div
       data-testid={testId}
@@ -228,12 +326,31 @@ export function WorkflowImageLightbox({
       <div className="inline-flex max-h-full max-w-[92vw] flex-col items-center" onClick={(event) => event.stopPropagation()}>
         <div className="mb-2 self-stretch text-left text-xs font-medium text-zinc-400">{formatDimensions(width, height)}</div>
         {imageUrl ? (
-          <img
-            src={imageUrl}
-            alt={title}
-            decoding="async"
-            className="block max-h-[calc(100dvh-158px)] max-w-[92vw] rounded-sm object-contain shadow-[0_22px_90px_rgba(0,0,0,0.55)]"
-          />
+          <div
+            ref={viewportRef}
+            className={`relative flex h-[min(78dvh,900px)] w-[min(92vw,1400px)] min-h-[240px] min-w-[240px] items-center justify-center overflow-hidden rounded-sm bg-black/12 touch-none ${isDragging ? "cursor-grabbing" : "cursor-grab"}`}
+            title="滚轮缩放，按住鼠标左键拖动查看"
+            onWheel={handleWheel}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={endPointerDrag}
+            onPointerCancel={endPointerDrag}
+          >
+            <img
+              src={imageUrl}
+              alt={title}
+              decoding="async"
+              draggable={false}
+              onLoad={handleImageLoad}
+              className="pointer-events-none block max-w-none rounded-sm object-contain shadow-[0_22px_90px_rgba(0,0,0,0.55)] select-none"
+              style={{
+                width: imageSize ? `${imageSize.width}px` : undefined,
+                height: imageSize ? `${imageSize.height}px` : undefined,
+                transform: `translate3d(${view.offsetX}px, ${view.offsetY}px, 0) scale(${view.scale})`,
+                transformOrigin: "center center",
+              }}
+            />
+          </div>
         ) : (
           <div className="flex h-[52vh] w-[52vw] items-center justify-center rounded-xl bg-white/6 text-sm text-zinc-500">暂无图片</div>
         )}

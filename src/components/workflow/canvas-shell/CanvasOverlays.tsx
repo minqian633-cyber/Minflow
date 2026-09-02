@@ -217,6 +217,7 @@ function CanvasOverlaysComponent({
       ) : null}
       {nodeImagePreview ? (
         <WorkflowImageLightbox
+          key={nodeImagePreview.imageUrl}
           testId="workflow-node-image-preview"
           imageUrl={nodeImagePreview.imageUrl}
           title={nodeImagePreview.title}
