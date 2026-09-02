@@ -106,6 +106,7 @@ import { useCanvasViewPreferences } from "./canvas-shell/use-canvas-view-prefere
 import { useCanvasViewportActions } from "./canvas-shell/use-canvas-viewport-actions";
 import { useCanvasInteractionMode } from "./canvas-shell/use-canvas-interaction-mode";
 import { WorkflowRedrawProvider } from "./redraw/redraw-context";
+import type { RedrawSubmitPayload } from "./redraw/ImageRedrawOverlay";
 import { useWorkflowAgent } from "./agent/use-workflow-agent";
 import { API_SETTINGS_DEFAULT_MODELS, type ApiSettingsTab } from "@/lib/api-settings-defaults";
 import { createCanvasHistoryState } from "./canvas-history";
@@ -120,6 +121,10 @@ import type {
   WorkflowModal,
 } from "./workflow-types";
 import { pushWorkflowRoute, type WorkflowNavigation } from "./workflow-navigation";
+import {
+  NODE_IMAGE_REDRAW_EXIT_EVENT,
+  NODE_IMAGE_REDRAW_SUBMIT_EVENT,
+} from "./canvas-operations/workflow-node-event-contracts";
 
 type WorkflowCanvasProps = {
   projectId?: string;
@@ -1516,6 +1521,39 @@ function WorkflowCanvasInner({
         },
       }
     : null;
+  const redrawWorkspaceNode = activeRedrawNodeId
+    ? nodes.find((node) => node.id === activeRedrawNodeId && node.data.kind === "image") ?? null
+    : null;
+  const redrawWorkspaceProps = redrawWorkspaceNode
+    ? {
+        node: redrawWorkspaceNode,
+        onClose: () => {
+          window.dispatchEvent(new CustomEvent(NODE_IMAGE_REDRAW_EXIT_EVENT, { detail: { nodeId: redrawWorkspaceNode.id } }));
+        },
+        onUpdateParams: updateSelectedNodeParams,
+        onSubmit: (payload: RedrawSubmitPayload) => {
+          const completion = new Promise<void>((resolve, reject) => {
+            window.dispatchEvent(
+              new CustomEvent(NODE_IMAGE_REDRAW_SUBMIT_EVENT, {
+                detail: {
+                  nodeId: redrawWorkspaceNode.id,
+                  ...payload,
+                  onComplete: (result: { ok: boolean; error?: string }) => {
+                    if (result.ok) {
+                      resolve();
+                      return;
+                    }
+                    reject(new Error(result.error || "局部重绘失败"));
+                  },
+                },
+              })
+            );
+          });
+          window.dispatchEvent(new CustomEvent(NODE_IMAGE_REDRAW_EXIT_EVENT, { detail: { nodeId: redrawWorkspaceNode.id } }));
+          return completion;
+        },
+      }
+    : null;
   const canvasInteractionActive = viewportInteractionActive || nodeDragActive || selectionDragActive;
   const canvasInteractionLocked = projectLoadBlocking || projectExportBlocking;
 
@@ -1626,6 +1664,7 @@ function WorkflowCanvasInner({
         activeRedrawNodeId={activeRedrawNodeId}
         activeExpandNodeId={activeExpandNodeId}
         activeCropNodeId={activeCropNodeId}
+        redrawWorkspaceProps={redrawWorkspaceProps}
         multiAngleEditorProps={multiAngleEditorProps}
         promptPanelProps={promptPanelProps}
         notice={notice}

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::future::Future;
+use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -978,18 +979,49 @@ fn build_image_edit_prompt(user_prompt: &str) -> String {
     .join(" ")
 }
 
-fn build_reference_image_edit_prompt(user_prompt: &str) -> String {
+fn build_reference_image_edit_prompt(user_prompt: &str, has_mask_guide: bool) -> String {
     let request = if user_prompt.trim().is_empty() {
         "Naturally repair the area that needs modification based on the surrounding content."
     } else {
         user_prompt.trim()
     };
-    [
+    let mut instructions = vec![
         "Edit the provided reference image according to the user request.",
+        "Return a full-size image on the same canvas.",
         "Preserve the rest of the image, composition, lighting, perspective, style, and text as much as possible.",
-        &format!("User request: {request}"),
-    ]
-    .join(" ")
+    ];
+    if has_mask_guide {
+        instructions.extend([
+            "Two reference images are provided: Image 1 is the original image and Image 2 is a spatial mask guide.",
+            "In the mask guide, the magenta area is the selected editable area and the dark area is protected.",
+            "Apply the user request only inside the selected area, do not treat the mask guide as part of the scene, and keep the protected area unchanged as much as possible.",
+        ]);
+    }
+    let user_request = format!("User request: {request}");
+    instructions.push(&user_request);
+    instructions.join(" ")
+}
+
+fn create_reference_mask_guide_data_url(mask_data_url: &str) -> Result<String, DesktopAiImageResult> {
+    let mask = parse_data_reference_image(mask_data_url)?;
+    let mut guide = image::load_from_memory(&mask.bytes)
+        .map_err(|_| failure("Desktop redraw mask guide could not be decoded."))?
+        .to_rgba8();
+
+    for pixel in guide.pixels_mut() {
+        pixel.0 = if pixel.0[3] <= 8 {
+            [255, 0, 170, 255]
+        } else {
+            [32, 36, 45, 255]
+        };
+    }
+
+    let mut encoded = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(guide)
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .map_err(|_| failure("Desktop redraw mask guide could not be encoded."))?;
+
+    Ok(image_bytes_to_data_url(&encoded.into_inner(), "image/png"))
 }
 
 fn with_manual_redraw_metadata(mut result: DesktopAiImageResult) -> DesktopAiImageResult {
@@ -2210,10 +2242,18 @@ async fn run_image_generation(
             return result;
         }
         let use_native_mask_edit = should_use_native_mask_edit(&config);
+        let reference_mask_guide_data_url = if use_native_mask_edit {
+            None
+        } else {
+            match create_reference_mask_guide_data_url(mask_data_url) {
+                Ok(data_url) => Some(data_url),
+                Err(result) => return result,
+            }
+        };
         let prompt = if use_native_mask_edit {
             build_image_edit_prompt(&input.prompt)
         } else {
-            build_reference_image_edit_prompt(&input.prompt)
+            build_reference_image_edit_prompt(&input.prompt, true)
         };
         let mut provider_input = input.clone();
         provider_input.prompt = prompt.clone();
@@ -2238,11 +2278,18 @@ async fn run_image_generation(
                 )
                 .await
             } else {
+                let mut reference_image_urls = image_urls.clone();
+                reference_image_urls.push(
+                    reference_mask_guide_data_url
+                        .as_deref()
+                        .unwrap_or(mask_data_url)
+                        .to_string(),
+                );
                 generate_with_reference_image_protocol(
                     &provider_input,
                     &config,
                     layout,
-                    &image_urls,
+                    &reference_image_urls,
                     cancellation,
                 )
                 .await
@@ -2272,11 +2319,18 @@ async fn run_image_generation(
             )
             .await
         } else {
+            let mut reference_image_urls = image_urls.clone();
+            reference_image_urls.push(
+                reference_mask_guide_data_url
+                    .as_deref()
+                    .unwrap_or(mask_data_url)
+                    .to_string(),
+            );
             generate_with_reference_image_protocol(
                 &provider_input,
                 &config,
                 layout,
-                &image_urls,
+                &reference_image_urls,
                 cancellation,
             )
             .await
@@ -3301,7 +3355,7 @@ mod tests {
         let mut request_input = input("nano banana pro");
         request_input.prompt = "Replace the bottle cap with a red one".to_string();
         request_input.image_urls = Some(vec!["https://example.test/source.png".to_string()]);
-        request_input.mask_data_url = Some("data:image/png;base64,bWFzaw==".to_string());
+        request_input.mask_data_url = Some(png_data_url(4, 4, |_x, _y| [0, 0, 0, 255]));
         request_input.redraw_process_mode = Some("manual".to_string());
         request_input.lock_unmasked_pixels = Some(false);
 
@@ -3318,7 +3372,9 @@ mod tests {
         assert!(request.contains("POST /v1/chat/completions HTTP/1.1"));
         assert!(request.contains("\"type\":\"image_url\""));
         assert!(!request.contains("name=\"mask\""));
-        assert!(request.contains("Edit the provided reference image"));
+        assert!(request.contains("Two reference images are provided"));
+        assert!(request.contains("magenta area is the selected editable area"));
+        assert_eq!(request.matches("\"type\":\"image_url\"").count(), 2);
         assert!(request.contains("Replace the bottle cap with a red one"));
         assert!(serialized_result.contains("\"redrawProcessMode\":\"manual\""));
         assert!(serialized_result.contains("\"savedImageKind\":\"raw_edit\""));

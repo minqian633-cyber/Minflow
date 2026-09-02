@@ -16,6 +16,8 @@ import {
 import type { ImageContextMenuState } from "../canvas-interactions/use-image-context-menu-actions";
 import type { NodeImagePreviewState } from "../canvas-operations/use-node-image-actions";
 import type { MultiAngleEditorOverlayProps } from "../multi-angle/MultiAngleEditorOverlay";
+import type { ImageRedrawWorkspaceProps } from "../redraw/ImageRedrawWorkspace";
+import { ImageRedrawWorkspace } from "../redraw/ImageRedrawWorkspace";
 import WorkflowModals, { WorkflowImageLightbox } from "../WorkflowModals";
 import type { WorkflowCanvasNode } from "../workflow-types";
 import type { WorkflowNavigation } from "../workflow-navigation";
@@ -73,6 +75,7 @@ type CanvasOverlaysProps = {
   activeRedrawNodeId: string | null;
   activeExpandNodeId: string | null;
   activeCropNodeId: string | null;
+  redrawWorkspaceProps: ImageRedrawWorkspaceProps | null;
   multiAngleEditorProps: MultiAngleEditorOverlayProps | null;
   promptPanelProps: Omit<ComponentProps<typeof PromptPanelAnchor>, "selectedNode">;
   notice: string | null;
@@ -120,6 +123,7 @@ function CanvasOverlaysComponent({
   activeRedrawNodeId,
   activeExpandNodeId,
   activeCropNodeId,
+  redrawWorkspaceProps,
   multiAngleEditorProps,
   promptPanelProps,
   notice,
@@ -205,6 +209,7 @@ function CanvasOverlaysComponent({
           <LazyMultiAngleEditorOverlay {...multiAngleEditorProps} />
         </Suspense>
       ) : null}
+      {redrawWorkspaceProps ? <ImageRedrawWorkspace {...redrawWorkspaceProps} /> : null}
       {notice ? (
         <div className="absolute left-1/2 top-20 z-50 -translate-x-1/2 rounded-full border border-white/10 bg-[#202123]/95 px-5 py-2 text-sm text-zinc-100 shadow-[0_18px_50px_rgba(0,0,0,0.45)] backdrop-blur">
           {notice}
@@ -290,6 +295,7 @@ function areCanvasOverlaysPropsEqual(previous: CanvasOverlaysProps, next: Canvas
     previous.activeRedrawNodeId === next.activeRedrawNodeId &&
     previous.activeExpandNodeId === next.activeExpandNodeId &&
     previous.activeCropNodeId === next.activeCropNodeId &&
+    previous.redrawWorkspaceProps === next.redrawWorkspaceProps &&
     previous.multiAngleEditorProps === next.multiAngleEditorProps &&
     previous.promptPanelProps === next.promptPanelProps &&
     previous.notice === next.notice &&

@@ -46,9 +46,11 @@ function getRatioIconClass(ratio: string) {
 
 function ReferenceChip({
   reference,
+  label,
   onRemove,
 }: {
   reference: WorkflowNodeReference;
+  label: string;
   onRemove?: (sourceNodeId: string) => void;
 }) {
   return (
@@ -64,7 +66,7 @@ function ReferenceChip({
         </div>
       )}
       <div className="min-w-0">
-        <div className="truncate font-medium text-zinc-100">{reference.label}</div>
+        <div className="truncate font-medium text-zinc-100">{label}</div>
         <div className="truncate text-[11px] text-zinc-500">@{reference.title}</div>
       </div>
       {onRemove ? (
@@ -88,6 +90,13 @@ function ReferenceChip({
       ) : null}
     </div>
   );
+}
+
+function getReferenceChipLabel(references: WorkflowNodeReference[], index: number) {
+  const reference = references[index];
+  if (!reference || reference.sourceNodeKind !== "image") return reference?.label ?? "";
+  const imageIndex = references.slice(0, index + 1).filter((candidate) => candidate.sourceNodeKind === "image").length;
+  return `图${imageIndex}`;
 }
 
 function getOptionKey(option: WorkflowApiModelOption) {
@@ -270,8 +279,8 @@ export default function BottomPromptBar({
         <div className="min-h-[88px] px-3 py-3">
           {references.length > 0 ? (
             <div className="mb-2 flex items-center gap-2 overflow-x-auto pr-8">
-              {references.map((reference) => (
-                <ReferenceChip key={reference.id} reference={reference} onRemove={onRemoveReference} />
+              {references.map((reference, index) => (
+                <ReferenceChip key={reference.id} reference={reference} label={getReferenceChipLabel(references, index)} onRemove={onRemoveReference} />
               ))}
             </div>
           ) : null}
@@ -321,8 +330,8 @@ export default function BottomPromptBar({
       <div className="min-h-[88px] px-3 py-3">
         {references.length > 0 ? (
           <div className="mb-2 flex items-center gap-2 overflow-x-auto pr-8">
-            {references.map((reference) => (
-              <ReferenceChip key={reference.id} reference={reference} onRemove={onRemoveReference} />
+            {references.map((reference, index) => (
+              <ReferenceChip key={reference.id} reference={reference} label={getReferenceChipLabel(references, index)} onRemove={onRemoveReference} />
             ))}
           </div>
         ) : null}

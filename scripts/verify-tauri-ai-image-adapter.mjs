@@ -91,6 +91,8 @@ assertIncludes(tauriAiImage, "create_provider_mask_data_url", "Rust AI image cre
 assertIncludes(tauriAiImage, "apply_pixel_locked_redraw_composite", "Rust AI image applies pixel-locked redraw composites");
 assertIncludes(tauriAiImage, "generate_with_reference_image_protocol", "Rust redraw routes non-mask providers through reference-image protocols");
 assertIncludes(tauriAiImage, "build_reference_image_edit_prompt", "Rust redraw uses a clean reference-image edit prompt");
+assertIncludes(tauriAiImage, "create_reference_mask_guide_data_url", "Rust redraw creates a visible mask guide for reference-image protocols");
+assertIncludes(tauriAiImage, "magenta area is the selected editable area", "Rust redraw explains the visible mask guide semantics");
 assertNotIncludes(tauriAiImage, "Desktop redraw currently requires a GPT image edit model.", "Rust redraw should not pre-block non-GPT models");
 assertIncludes(tauriAiImage, "redrawCompositeProfileReason", "Rust AI image records redraw composite profile reason");
 assertIncludes(tauriAiImage, "\"image_url\"", "Rust AI image supports chat image URL payloads");

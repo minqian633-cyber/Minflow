@@ -3,10 +3,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import type { NodeProps } from "@xyflow/react";
 import { Handle, Position, useReactFlow, useViewport } from "@xyflow/react";
-import { Brush, ChevronDown, Crop, Download, Eye, FileText, Grid3X3, ImageIcon, Images, LampDesk, Layers3, LoaderCircle, Maximize2, MessageSquareText, Plus, Scissors, Sparkles } from "lucide-react";
+import { Brush, ChevronDown, Crop, Download, Eye, FileText, ImageIcon, Layers3, LoaderCircle, Maximize2, MessageSquareText, Plus, Sparkles } from "lucide-react";
 import ImageCropOverlay from "./crop/ImageCropOverlay";
 import ImageExpandOverlay from "./expand/ImageExpandOverlay";
-import ImageRedrawOverlay from "./redraw/ImageRedrawOverlay";
 import { useWorkflowRedrawContext } from "./redraw/redraw-context";
 import { DETAIL_PAGE_STITCH_WORKFLOW_ROLE } from "./workflow-detail-page-template";
 import {
@@ -25,8 +24,6 @@ import {
   NODE_IMAGE_EXPAND_EXIT_EVENT,
   NODE_IMAGE_EXPAND_SUBMIT_EVENT,
   NODE_IMAGE_PREVIEW_EVENT,
-  NODE_IMAGE_REDRAW_EXIT_EVENT,
-  NODE_IMAGE_REDRAW_SUBMIT_EVENT,
   NODE_IMAGE_SET_PRIMARY_EVENT,
   NODE_RESIZE_HISTORY_EVENT,
 } from "./canvas-operations/workflow-node-event-contracts";
@@ -57,24 +54,11 @@ const imageToolbarActions: Array<{
   key: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  badge?: string;
-  hasMenu?: boolean;
 }> = [
-  { key: "panorama", label: "全景", icon: Images, badge: "NEW" },
   { key: "multi-angle", label: "多角度", icon: Sparkles },
-  { key: "lighting", label: "打光", icon: LampDesk },
-  { key: "grid", label: "九宫格", icon: Grid3X3, hasMenu: true },
-  { key: "redraw", label: "重绘", icon: Brush, hasMenu: true },
-  { key: "grid-slice", label: "宫格切分", icon: Scissors, hasMenu: true },
-];
-
-const redrawMenuOptions: Array<{
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { label: "重绘", icon: Brush },
-  { label: "扩图", icon: Maximize2 },
-  { label: "裁剪", icon: Crop },
+  { key: "redraw", label: "重绘", icon: Brush },
+  { key: "expand", label: "扩图", icon: Maximize2 },
+  { key: "crop", label: "裁剪", icon: Crop },
 ];
 
 type ImageResizeMode = "corner" | "bottom";
@@ -250,8 +234,6 @@ function ImageToolbar({
 }) {
   const { startRedraw, startExpand, startCrop, startMultiAngle } = useWorkflowRedrawContext();
   const viewport = useViewport();
-  const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
-  const [selectedRedrawOption, setSelectedRedrawOption] = useState(redrawMenuOptions[0].label);
   const toolbarScale = getImageNodeToolbarScale(viewport.zoom);
   const toolActions: Array<{
     label: string;
@@ -273,96 +255,30 @@ function ImageToolbar({
       }}
     >
       {imageToolbarActions.map((action) => {
-        const isRedrawAction = action.key === "redraw";
-        const isMultiAngleAction = action.key === "multi-angle";
-        const selectedRedrawMenuOption = redrawMenuOptions.find((option) => option.label === selectedRedrawOption) ?? redrawMenuOptions[0];
-        const Icon = isRedrawAction ? selectedRedrawMenuOption.icon : action.icon;
-        const label = isRedrawAction ? selectedRedrawMenuOption.label : action.label;
-
         return (
-          <div
+          <button
             key={action.key}
-            className="relative"
-            onMouseEnter={() => {
-              if (isRedrawAction) setOpenMenuKey(action.key);
+            type="button"
+            title={action.label}
+            aria-label={action.label}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (action.key === "multi-angle") {
+                startMultiAngle(nodeId);
+              } else if (action.key === "redraw") {
+                startRedraw(nodeId);
+              } else if (action.key === "expand") {
+                startExpand(nodeId);
+              } else if (action.key === "crop") {
+                startCrop(nodeId);
+              }
             }}
-            onMouseLeave={() => {
-              if (isRedrawAction) setOpenMenuKey((current) => (current === action.key ? null : current));
-            }}
+            className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-zinc-100 transition hover:bg-white/8"
           >
-            <button
-              type="button"
-              onClick={(event) => {
-                if (isMultiAngleAction) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  startMultiAngle(nodeId);
-                  setOpenMenuKey(null);
-                  return;
-                }
-                if (!isRedrawAction) return;
-                event.preventDefault();
-                event.stopPropagation();
-                if (selectedRedrawOption === "重绘") {
-                  startRedraw(nodeId);
-                  setOpenMenuKey(null);
-                  return;
-                }
-                if (selectedRedrawOption === "扩图") {
-                  startExpand(nodeId);
-                  setOpenMenuKey(null);
-                  return;
-                }
-                if (selectedRedrawOption === "裁剪") {
-                  startCrop(nodeId);
-                  setOpenMenuKey(null);
-                  return;
-                }
-                setOpenMenuKey((current) => (current === action.key ? null : action.key));
-              }}
-              className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-zinc-100 transition hover:bg-white/8"
-            >
-              <Icon className="h-4 w-4 text-zinc-300" />
-              <span>{label}</span>
-              {action.badge ? <span className="rounded bg-[#14d8f4] px-1.5 py-0.5 text-[10px] font-black text-zinc-950">{action.badge}</span> : null}
-              {action.hasMenu ? <span className="text-[10px] text-zinc-500">⌄</span> : null}
-            </button>
-            {isRedrawAction && openMenuKey === action.key ? (
-              <div className="absolute left-1/2 top-full z-40 w-28 -translate-x-1/2 pt-2">
-                <div className="overflow-hidden rounded-xl border border-white/10 bg-[#242424]/98 py-1 text-sm font-normal text-zinc-300 shadow-[0_20px_60px_rgba(0,0,0,0.45)] backdrop-blur-xl">
-                  {redrawMenuOptions.map((option) => {
-                    const OptionIcon = option.icon;
-                    const isSelected = selectedRedrawOption === option.label;
-                    return (
-                      <button
-                        key={option.label}
-                        type="button"
-                        onClick={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          setSelectedRedrawOption(option.label);
-                          setOpenMenuKey(null);
-                          if (option.label === "重绘") {
-                            startRedraw(nodeId);
-                          } else if (option.label === "扩图") {
-                            startExpand(nodeId);
-                          } else if (option.label === "裁剪") {
-                            startCrop(nodeId);
-                          }
-                        }}
-                        className={`flex w-full items-center gap-2 px-3 py-2 text-left transition ${
-                          isSelected ? "bg-white/12 text-white" : "hover:bg-white/8 hover:text-white"
-                        }`}
-                      >
-                        <OptionIcon className="h-3.5 w-3.5 text-zinc-400" />
-                        <span>{option.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : null}
-          </div>
+            <action.icon className="h-4 w-4 text-zinc-300" />
+            <span>{action.label}</span>
+          </button>
         );
       })}
       <div className="mx-1 h-7 w-px bg-white/10" />
@@ -1175,28 +1091,6 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
     [id]
   );
 
-  const submitImageRedraw = useCallback(
-    (payload: { prompt: string; maskDataUrl: string; maskWidth: number; maskHeight: number; multiplier?: string; processMode?: string }) =>
-      new Promise<void>((resolve, reject) => {
-        window.dispatchEvent(
-          new CustomEvent(NODE_IMAGE_REDRAW_SUBMIT_EVENT, {
-            detail: {
-              nodeId: id,
-              ...payload,
-              onComplete: (result: { ok: boolean; error?: string }) => {
-                if (result.ok) {
-                  resolve();
-                  return;
-                }
-                reject(new Error(result.error || "局部重绘失败"));
-              },
-            },
-          })
-        );
-      }),
-    [id]
-  );
-
   const submitImageExpand = useCallback(
     (payload: {
       prompt: string;
@@ -1567,18 +1461,6 @@ function WorkflowNode({ id, data, selected }: NodeProps<WorkflowCanvasNode>) {
                 className="rounded-[17px] bg-zinc-950/70"
               />
             )}
-            {isRedrawActive && imageFrameSize && sourceImageWidth && sourceImageHeight && imageParams ? (
-              <ImageRedrawOverlay
-                frameSize={imageFrameSize}
-                naturalSize={{ width: sourceImageWidth, height: sourceImageHeight }}
-                imageParams={imageParams}
-                onExit={() => {
-                  window.dispatchEvent(new CustomEvent(NODE_IMAGE_REDRAW_EXIT_EVENT, { detail: { nodeId: id } }));
-                }}
-                onUpdateParams={updateImageParams}
-                onSubmit={submitImageRedraw}
-              />
-            ) : null}
             {isExpandActive && imageFrameSize && sourceImageWidth && sourceImageHeight && imageParams ? (
               <ImageExpandOverlay
                 frameSize={imageFrameSize}

@@ -19,7 +19,7 @@ import {
   type Size2D,
 } from "./redraw-mask";
 
-type RedrawSubmitPayload = {
+export type RedrawSubmitPayload = {
   prompt: string;
   maskDataUrl: string;
   maskWidth: number;
@@ -29,6 +29,7 @@ type RedrawSubmitPayload = {
 };
 
 type ImageRedrawOverlayProps = {
+  layout?: "node" | "workspace";
   frameSize: Size2D;
   naturalSize: Size2D;
   imageParams: WorkflowImageParams;
@@ -55,19 +56,19 @@ type RedrawMaskSnapshot = {
   color: string;
 };
 
-function getPointerPoint(event: ReactPointerEvent<HTMLCanvasElement>, frameSize: Size2D, naturalSize: Size2D) {
+function getFramePoint(event: ReactPointerEvent<HTMLCanvasElement>, frameSize: Size2D) {
   const rect = event.currentTarget.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
 
-  return mapFramePointToNaturalPoint(
-    {
-      x: ((event.clientX - rect.left) / rect.width) * frameSize.width,
-      y: ((event.clientY - rect.top) / rect.height) * frameSize.height,
-    },
-    frameSize,
-    naturalSize,
-    "cover"
-  );
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * frameSize.width,
+    y: ((event.clientY - rect.top) / rect.height) * frameSize.height,
+  };
+}
+
+function getPointerPoint(event: ReactPointerEvent<HTMLCanvasElement>, frameSize: Size2D, naturalSize: Size2D) {
+  const framePoint = getFramePoint(event, frameSize);
+  return framePoint ? mapFramePointToNaturalPoint(framePoint, frameSize, naturalSize, "cover") : null;
 }
 
 function loadSnapshotIntoCanvas(canvas: HTMLCanvasElement, snapshot: string, afterLoad: () => void) {
@@ -83,6 +84,7 @@ function loadSnapshotIntoCanvas(canvas: HTMLCanvasElement, snapshot: string, aft
 }
 
 export default function ImageRedrawOverlay({
+  layout = "node",
   frameSize,
   naturalSize,
   imageParams,
@@ -97,15 +99,28 @@ export default function ImageRedrawOverlay({
   const [tool, setTool] = useState<RedrawTool>("brush");
   const [brushSize, setBrushSize] = useState(REDRAW_DEFAULT_BRUSH_SIZE);
   const [maskColor, setMaskColor] = useState(REDRAW_DEFAULT_MASK_COLOR);
-  const [processMode, setProcessMode] = useState<RedrawProcessMode>("manual");
+  const [processMode, setProcessMode] = useState<RedrawProcessMode>("auto");
   const [prompt, setPrompt] = useState("");
   const [history, setHistory] = useState<RedrawMaskSnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<RedrawMaskSnapshot[]>([]);
   const [rectPreview, setRectPreview] = useState<{ start: Point2D; current: Point2D } | null>(null);
+  const [cursorPoint, setCursorPoint] = useState<Point2D | null>(null);
   const [renderNonce, setRenderNonce] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const contentRect = useMemo(() => getImageContentRect(frameSize, naturalSize, "cover"), [frameSize, naturalSize]);
+  const isWorkspace = layout === "workspace";
+  const brushCursorDiameter = useMemo(
+    () =>
+      Math.max(
+        6,
+        Math.min(
+          Math.max(frameSize.width, frameSize.height),
+          getNaturalBrushSize(brushSize, frameSize, naturalSize, "cover") * contentRect.scale
+        )
+      ),
+    [brushSize, contentRect.scale, frameSize, naturalSize]
+  );
 
   const schedulePreviewRender = useCallback(() => setRenderNonce((current) => current + 1), []);
 
@@ -347,9 +362,17 @@ export default function ImageRedrawOverlay({
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const framePoint = getFramePoint(event, frameSize);
+    if (framePoint) {
+      setCursorPoint({
+        x: Math.min(Math.max(framePoint.x, 0), frameSize.width),
+        y: Math.min(Math.max(framePoint.y, 0), frameSize.height),
+      });
+    }
+
     const drawState = drawStateRef.current;
     if (!drawState || drawState.pointerId !== event.pointerId) return;
-    const point = getPointerPoint(event, frameSize, naturalSize);
+    const point = framePoint ? mapFramePointToNaturalPoint(framePoint, frameSize, naturalSize, "cover") : null;
     if (!point) return;
 
     event.preventDefault();
@@ -416,6 +439,7 @@ export default function ImageRedrawOverlay({
   return (
     <>
       <ImageRedrawToolbar
+        layout={layout}
         tool={tool}
         brushSize={brushSize}
         maskColor={maskColor}
@@ -433,15 +457,36 @@ export default function ImageRedrawOverlay({
       />
       <canvas
         ref={previewCanvasRef}
-        className="nodrag nopan absolute inset-0 z-30 h-full w-full cursor-crosshair rounded-[17px] touch-none"
+        className={`nodrag nopan absolute inset-0 z-30 h-full w-full touch-none ${
+          tool === "brush" ? "cursor-none" : "cursor-crosshair"
+        } ${isWorkspace ? "rounded-[18px]" : "rounded-[17px]"}`}
         style={{ width: frameSize.width, height: frameSize.height }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={stopPointerAction}
-        onPointerCancel={stopPointerAction}
+        onPointerCancel={(event) => {
+          stopPointerAction(event);
+          setCursorPoint(null);
+        }}
+        onPointerLeave={() => setCursorPoint(null)}
         aria-label="图片局部重绘遮罩"
       />
+      {tool === "brush" && cursorPoint ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute z-[35] rounded-full border border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.55)]"
+          style={{
+            left: cursorPoint.x,
+            top: cursorPoint.y,
+            width: brushCursorDiameter,
+            height: brushCursorDiameter,
+            transform: "translate(-50%, -50%)",
+            borderColor: maskColor.hex,
+          }}
+        />
+      ) : null}
       <ImageRedrawPromptBar
+        layout={layout}
         prompt={prompt}
         error={error}
         imageParams={imageParams}

@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import sharp from "sharp";
 import { NextRequest, NextResponse } from "next/server";
 import {
   generateImage,
@@ -149,13 +150,22 @@ function buildImageEditPrompt(userPrompt: string) {
   ].join(" ");
 }
 
-function buildReferenceImageEditPrompt(userPrompt: string) {
+function buildReferenceImageEditPrompt(userPrompt: string, hasMaskGuide = false) {
   const request = userPrompt.trim() || "根据周围内容自然修复需要修改的区域";
-  return [
+  const instructions = [
     "Edit the provided reference image according to the user request.",
+    "Return a full-size image on the same canvas.",
     "Preserve the rest of the image, composition, lighting, perspective, style, and text as much as possible.",
-    `User request: ${request}`,
-  ].join(" ");
+  ];
+  if (hasMaskGuide) {
+    instructions.push(
+      "Two reference images are provided: Image 1 is the original image and Image 2 is a spatial mask guide.",
+      "In the mask guide, the magenta area is the selected editable area and the dark area is protected.",
+      "Apply the user request only inside the selected area, do not treat the mask guide as part of the scene, and keep the protected area unchanged as much as possible.",
+    );
+  }
+  instructions.push(`User request: ${request}`);
+  return instructions.join(" ");
 }
 
 function normalizePixelLockSourceImageUrl(value: unknown, origin: string | undefined) {
@@ -221,6 +231,35 @@ async function readImageBufferFromUrl(url: string, label: string) {
 
 function imageBufferToDataUrl(buffer: Buffer, mimeType: string) {
   return `data:${mimeType};base64,${buffer.toString("base64")}`;
+}
+
+async function createReferenceMaskGuideDataUrl(maskDataUrl: string) {
+  try {
+    const decoded = await sharp(parseImageDataUrlToBuffer(maskDataUrl, "mask image").buffer, { failOn: "none" })
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const guide = Buffer.alloc(decoded.data.length);
+    for (let index = 0; index < decoded.data.length; index += 4) {
+      const selected = (decoded.data[index + 3] ?? 255) <= 8;
+      guide[index] = selected ? 255 : 32;
+      guide[index + 1] = selected ? 0 : 36;
+      guide[index + 2] = selected ? 170 : 45;
+      guide[index + 3] = 255;
+    }
+    const guidePng = await sharp(guide, {
+      raw: {
+        width: decoded.info.width,
+        height: decoded.info.height,
+        channels: 4,
+      },
+    })
+      .png()
+      .toBuffer();
+    return imageBufferToDataUrl(guidePng, "image/png");
+  } catch {
+    throw new ImageGenerationInputError("局部重绘遮罩处理失败，请重新涂抹后重试。", 400);
+  }
 }
 
 function inferImageExtension(buffer: Buffer) {
@@ -378,6 +417,7 @@ type ImageGenerationRouteInput = {
   modelConfigId?: string;
   runtimeConfig?: ComflyRuntimeConfig;
   maskDataUrl?: string;
+  referenceMaskGuideDataUrl?: string;
   compositeMaskDataUrl?: string;
   lockUnmaskedPixels?: boolean;
   pixelLockSourceImageUrl?: string;
@@ -401,7 +441,11 @@ async function runImageGenerationRequest(input: ImageGenerationRouteInput): Prom
       return generateImageWithEdit(input);
     }
 
-    return generateImageWithChat({ ...input, maskDataUrl: undefined });
+    return generateImageWithChat({
+      ...input,
+      imageUrls: [...input.imageUrls, input.referenceMaskGuideDataUrl || input.maskDataUrl],
+      maskDataUrl: undefined,
+    });
   }
 
   if (input.imageUrls.length > 0 && shouldUseImageEditEndpoint(input.model, input.runtimeConfig)) {
@@ -698,6 +742,9 @@ export async function POST(request: NextRequest) {
     const providerModel = runtimeConfig.modelId;
     const providerRuntimeConfig: ComflyRuntimeConfig = runtimeConfig;
     const providerUsesMaskEdit = Boolean(maskDataUrl) && shouldUseImageEditEndpoint(providerModel, providerRuntimeConfig);
+    const referenceMaskGuideDataUrl = maskDataUrl && !providerUsesMaskEdit
+      ? await createReferenceMaskGuideDataUrl(maskDataUrl)
+      : undefined;
     const providerMaskDataUrl =
       maskDataUrl && lockUnmaskedPixels && providerUsesMaskEdit
         ? await createProviderMaskDataUrl(maskDataUrl, redrawCompositeProfileSelection.profile)
@@ -729,7 +776,7 @@ export async function POST(request: NextRequest) {
       prompt: maskDataUrl
         ? providerUsesMaskEdit
           ? buildImageEditPrompt(prompt)
-          : buildReferenceImageEditPrompt(prompt)
+          : buildReferenceImageEditPrompt(prompt, true)
         : prompt,
       size,
       aspectRatio: ratio,
@@ -741,6 +788,7 @@ export async function POST(request: NextRequest) {
       modelConfigId: providerRuntimeConfig.modelConfigId,
       runtimeConfig: providerRuntimeConfig,
       maskDataUrl: providerMaskDataUrl,
+      referenceMaskGuideDataUrl,
       compositeMaskDataUrl: maskDataUrl,
       lockUnmaskedPixels,
       pixelLockSourceImageUrl,

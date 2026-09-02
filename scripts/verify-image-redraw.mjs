@@ -34,13 +34,25 @@ const redrawOperation = read("src/components/workflow/redraw/redraw-operation.ts
 const imageRoute = read("src/app/api/ai/image/route.ts");
 const comfly = read("src/lib/comfly.ts");
 const overlay = read("src/components/workflow/redraw/ImageRedrawOverlay.tsx");
+const workspace = read("src/components/workflow/redraw/ImageRedrawWorkspace.tsx");
 const promptBar = read("src/components/workflow/redraw/ImageRedrawPromptBar.tsx");
 const mask = read("src/components/workflow/redraw/redraw-mask.ts");
 
 assertIncludes(workflowNode, "startRedraw(nodeId)", "redraw toolbar entry");
-assertIncludes(workflowNode, "ImageRedrawOverlay", "redraw node overlay");
+assertNotIncludes(workflowNode, "ImageRedrawOverlay", "redraw should render in the canvas workspace");
 assertIncludes(workflowNode, "!isRedrawActive", "normal image toolbar hiding");
 assertIncludes(workflowCanvas, "activeRedrawNodeId={activeRedrawNodeId}", "redraw active node wiring");
+assertIncludes(workflowCanvas, "redrawWorkspaceProps={redrawWorkspaceProps}", "redraw workspace wiring");
+const redrawWorkspaceSubmitStart = workflowCanvas.indexOf("onSubmit: (payload: RedrawSubmitPayload) => {");
+const redrawWorkspaceSubmitEnd = workflowCanvas.indexOf("        },\n      }\n    : null;", redrawWorkspaceSubmitStart);
+assert(redrawWorkspaceSubmitStart > 0 && redrawWorkspaceSubmitEnd > redrawWorkspaceSubmitStart, "redraw workspace submit handler should be isolated");
+const redrawWorkspaceSubmitSource = workflowCanvas.slice(redrawWorkspaceSubmitStart, redrawWorkspaceSubmitEnd);
+assert(
+  redrawWorkspaceSubmitSource.indexOf("NODE_IMAGE_REDRAW_SUBMIT_EVENT") < redrawWorkspaceSubmitSource.indexOf("NODE_IMAGE_REDRAW_EXIT_EVENT"),
+  "redraw workspace should close immediately when submit starts"
+);
+assertIncludes(workspace, "ImageRedrawOverlay", "redraw workspace should host the editor overlay");
+assertIncludes(workspace, 'data-testid="image-redraw-workspace"', "redraw workspace test id");
 assertIncludes(workflowCanvas, "useWorkflowNodeEventListeners({", "redraw event listener hook wiring");
 assertIncludes(nodeEventListeners, "NODE_IMAGE_REDRAW_SUBMIT_EVENT", "redraw submit event");
 assertIncludes(nodeEventListeners, "maskDataUrl", "redraw submit payload");
@@ -88,7 +100,7 @@ assertIncludes(mask, "REDRAW_BRUSH_SLIDER_CURVE", "brush slider curve");
 assertIncludes(mask, "REDRAW_MASK_COLORS", "redraw mask color palette");
 assertIncludes(overlay, "maskColor.rgb", "redraw preview color state");
 assertIncludes(overlay, "processMode", "redraw process mode state");
-assertIncludes(overlay, 'useState<RedrawProcessMode>("manual")', "redraw defaults to manual mode");
+assertIncludes(overlay, 'useState<RedrawProcessMode>("auto")', "redraw defaults to pixel-locked mode");
 assertIncludes(overlay, "colorCanvasRef", "persistent per-stroke color preview canvas");
 assertIncludes(overlay, "RedrawMaskSnapshot", "mask undo stores color snapshots");
 assertIncludes(read("src/components/workflow/redraw/ImageRedrawToolbar.tsx"), "PaintBucket", "redraw color selector icon");
@@ -110,7 +122,11 @@ assertIncludes(mask, "mapFramePointToNaturalPoint", "display-to-natural coordina
 assertIncludes(imageRoute, "normalizeMaskDataUrl", "mask route normalization");
 assertIncludes(imageRoute, "buildImageEditPrompt", "clean backend edit prompt");
 assertIncludes(imageRoute, "buildReferenceImageEditPrompt", "reference-image redraw prompt");
-assertIncludes(imageRoute, "generateImageWithChat({ ...input, maskDataUrl: undefined })", "non-GPT redraw uses reference-image protocol");
+assertIncludes(imageRoute, "generateImageWithChat({", "non-GPT redraw uses reference-image protocol");
+assertIncludes(imageRoute, "maskDataUrl: undefined", "non-GPT redraw omits unsupported provider mask field");
+assertIncludes(imageRoute, "imageUrls: [...input.imageUrls, input.referenceMaskGuideDataUrl || input.maskDataUrl]", "non-GPT redraw includes the painted-area mask guide");
+assertIncludes(imageRoute, "magenta area is the selected editable area", "non-GPT redraw explains the mask guide to the provider");
+assertIncludes(imageRoute, "createReferenceMaskGuideDataUrl", "non-GPT redraw creates a visible mask guide");
 assertIncludes(imageRoute, "composeInpaintResult", "pixel-locked composite helper");
 assertIncludes(imageRoute, "applyPixelLockedComposite", "pixel-locked image edit branch");
 assertIncludes(imageRoute, "applyRedrawProcessMetadata", "redraw process mode route metadata");
