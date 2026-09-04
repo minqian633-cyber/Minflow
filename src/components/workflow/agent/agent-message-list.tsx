@@ -1294,7 +1294,9 @@ function AgentMessageList({
   );
   const latestMessage = safeMessages[safeMessages.length - 1] ?? null;
   const activeProcessMessage =
-    latestMessage?.role !== "user" && messageHasActiveProcess(latestMessage) ? latestMessage : null;
+    latestMessage !== null && latestMessage.role !== "user" && messageHasActiveProcess(latestMessage)
+      ? latestMessage
+      : null;
   const shouldTickProcessNow = Boolean(isSending && activeProcessMessage);
   const [processNow, setProcessNow] = useState(() => Date.now());
 

@@ -64,8 +64,8 @@ assertIncludes(
 );
 assertIncludes(
   messageListSource,
-  "latestMessage?.role !== \"user\" && messageHasActiveProcess(latestMessage)",
-  "ambient waiting status never reuses an older process timestamp after a new native user message"
+  "latestMessage !== null && latestMessage.role !== \"user\" && messageHasActiveProcess(latestMessage)",
+  "ambient waiting status requires a non-null current assistant process message"
 );
 assertIncludes(messageListSource, "const showMessageActionNotice =", "message action buttons share a feedback handler");
 assertIncludes(messageListSource, "已本地标记为有帮助", "thumbs-up feedback is clearly local-only");
