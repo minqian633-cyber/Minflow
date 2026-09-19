@@ -1,3 +1,4 @@
+import type { WorkflowAgentReasoningRunner } from "./reasoning-runtime";
 import type { AgentCanvasContext, AgentMessage } from "./agent-types";
 import {
   createAgentBrainTurnFallbackPlan,
@@ -68,6 +69,7 @@ type BrainImageInput = {
 };
 
 export type AgentBrainTurnPlannerInput = {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   userMessage: string;
   conversation?: AgentMessage[];
   canvasContext?: AgentCanvasContext;
@@ -376,6 +378,7 @@ export async function planAgentBrainTurn(input: AgentBrainTurnPlannerInput): Pro
 
   try {
     const result = await runWorkflowAgentReasoning({
+      reasoningRunner: input.reasoningRunner,
       model: input.model?.trim() || undefined,
       messages: [
         { role: "system", content: AGENT_BRAIN_SYSTEM_PROMPT },

@@ -60,6 +60,7 @@ export interface ReasoningInput {
   messages?: ReasoningMessage[];
   model?: string;
   modelConfigId?: string;
+  providerId?: string;
   runtimeConfig?: ApiSettingsRuntimeConfig;
   timeoutMs?: number;
 }
@@ -142,12 +143,14 @@ async function resolveComflyRuntimeConfig(input: {
   capability: ApiSettingsTab;
   model?: string;
   modelConfigId?: string;
+  providerId?: string;
   runtimeConfig?: ApiSettingsRuntimeConfig;
 }) {
   if (input.runtimeConfig) return input.runtimeConfig;
 
   const resolved = await resolveApiSettingsRuntimeConfig({
     capability: input.capability,
+    providerId: input.providerId,
     modelConfigId: input.modelConfigId,
     requestedModelId: input.model,
     allowEnvFallback: true,
@@ -1506,6 +1509,7 @@ export async function runReasoning(input: ReasoningInput) {
     capability: "chat",
     model: input.model,
     modelConfigId: input.modelConfigId,
+    providerId: input.providerId,
     runtimeConfig: input.runtimeConfig,
   });
   const messages =

@@ -1,3 +1,4 @@
+import type { WorkflowAgentReasoningRunner } from "./reasoning-runtime";
 import { runWorkflowAgentReasoning, type ReasoningMessageContent } from "./reasoning-runtime";
 import type { VisualBriefReferenceImage } from "./visual-brief-types";
 import type { VisualTaskContextImage, VisualTaskContextPack } from "./visual-task-context-pack";
@@ -733,6 +734,7 @@ function shouldAttachToPreviousLine(value: string, previousContent: string | und
 }
 
 export async function planImageQuestion(input: {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   userMessage: string;
   visualTaskContextPack?: VisualTaskContextPack;
   referenceImages?: VisualBriefReferenceImage[];
@@ -786,6 +788,7 @@ export async function planImageQuestion(input: {
   let result: Awaited<ReturnType<typeof runWorkflowAgentReasoning>>;
   try {
     result = await runWorkflowAgentReasoning({
+      reasoningRunner: input.reasoningRunner,
       model: input.model || getImageQuestionModel(),
       messages: [
         {

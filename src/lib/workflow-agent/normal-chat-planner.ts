@@ -1,3 +1,4 @@
+import type { WorkflowAgentReasoningRunner } from "./reasoning-runtime";
 import type { AgentCanvasContext, AgentMessage } from "./agent-types";
 import { runWorkflowAgentReasoning } from "./reasoning-runtime";
 
@@ -171,6 +172,7 @@ function shouldAttachToPreviousLine(value: string, previousContent: string | und
 }
 
 export async function planNormalChatAnswer(input: {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   userMessage: string;
   conversation?: AgentMessage[];
   canvasContext?: AgentCanvasContext;
@@ -178,6 +180,7 @@ export async function planNormalChatAnswer(input: {
 }): Promise<NormalChatAnswer> {
   try {
     const result = await runWorkflowAgentReasoning({
+      reasoningRunner: input.reasoningRunner,
       model: getNormalChatModel(input.model),
       messages: [
         {

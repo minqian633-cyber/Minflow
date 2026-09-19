@@ -1,8 +1,10 @@
+import type { WorkflowAgentReasoningRunner } from "./reasoning-runtime";
 import type { AgentCanvasContext, AgentMessage, WorkflowAgentPlannerDraft } from "./agent-types";
 import { parseWorkflowAgentPlannerDraft } from "./agent-schemas";
 import { runWorkflowAgentReasoning } from "./reasoning-runtime";
 
 type PlanWorkflowAgentWithLlmInput = {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   message: string;
   canvasContext: AgentCanvasContext;
   conversation?: AgentMessage[];
@@ -216,6 +218,7 @@ function extractJsonObject(raw: string) {
 export async function planWorkflowAgentWithLlm(input: PlanWorkflowAgentWithLlmInput): Promise<WorkflowAgentPlannerDraft> {
   const plannerContext = buildPlannerContext(input.canvasContext);
   const result = await runWorkflowAgentReasoning({
+    reasoningRunner: input.reasoningRunner,
     model: input.plannerModel?.trim() || undefined,
     messages: [
       {

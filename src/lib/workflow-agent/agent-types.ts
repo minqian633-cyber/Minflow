@@ -744,6 +744,8 @@ export type WorkflowAgentRunRequest = {
   options?: {
     dryRun?: boolean;
     plannerModel?: string;
+    plannerModelConfigId?: string;
+    plannerProviderId?: string;
     visualBriefReferenceImages?: VisualBriefReferenceImage[];
     visualBriefPlannerMessage?: string;
     visualBriefCorrection?: {

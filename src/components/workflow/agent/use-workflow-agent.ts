@@ -221,6 +221,7 @@ export type WorkflowAgentController = {
   canvasAnalysis: WorkflowAgentCanvasAnalysis | null;
   hasCanvasChangedSinceActiveRun: boolean;
   activeSkillSession: AgentSkillSessionView | null;
+  setPlannerModelSelection: (selection: { model?: string; modelConfigId?: string; providerId?: string } | null) => void;
   chooseSkillSessionOption: (value: string) => Promise<void>;
   createChatSession: () => void;
   switchChatSession: (sessionId: string) => void;
@@ -233,6 +234,9 @@ export type WorkflowAgentController = {
       attachments?: AgentMessageAttachment[];
       imageGenerationSettings?: AgentImageGenerationSettings;
       webSearchEnabled?: boolean;
+      plannerModel?: string;
+      plannerModelConfigId?: string;
+      plannerProviderId?: string;
     }
   ) => Promise<void>;
   interrupt: () => Promise<void>;
@@ -2408,6 +2412,14 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
   const activeNativeAgentTurnRef = useRef<ActiveNativeAgentTurn | null>(null);
   const activeNativeImageBatchRef = useRef<ActiveNativeImageBatch | null>(null);
   const agentChatLastSavedSignatureRef = useRef("");
+  const plannerModelSelectionRef = useRef<{ model?: string; modelConfigId?: string; providerId?: string } | null>(null);
+
+  const setPlannerModelSelection = useCallback(
+    (selection: { model?: string; modelConfigId?: string; providerId?: string } | null) => {
+      plannerModelSelectionRef.current = selection;
+    },
+    []
+  );
 
   useEffect(() => {
     if (!projectId) {
@@ -3890,10 +3902,16 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
       attachments?: AgentMessageAttachment[];
       imageGenerationSettings?: AgentImageGenerationSettings;
       webSearchEnabled?: boolean;
+      plannerModel?: string;
+      plannerModelConfigId?: string;
+      plannerProviderId?: string;
     }) => {
       const displayMessage = args.displayMessage.trim();
       const requestMessage = (args.requestMessage ?? args.displayMessage).trim();
       if (!displayMessage || !requestMessage || isSending) return;
+      const plannerModelSelection = args.plannerModel || args.plannerModelConfigId || args.plannerProviderId
+        ? { model: args.plannerModel, modelConfigId: args.plannerModelConfigId, providerId: args.plannerProviderId }
+        : plannerModelSelectionRef.current;
       const activeTurn: ActiveNativeAgentTurn = {
         id: `native_agent_turn_${Date.now()}_${crypto.randomUUID()}`,
         cancelled: false,
@@ -4212,6 +4230,9 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
             : undefined;
         const requestOptions = {
           webSearchEnabled: args.webSearchEnabled === true,
+          ...(plannerModelSelection?.model ? { plannerModel: plannerModelSelection.model } : {}),
+          ...(plannerModelSelection?.modelConfigId ? { plannerModelConfigId: plannerModelSelection.modelConfigId } : {}),
+          ...(plannerModelSelection?.providerId ? { plannerProviderId: plannerModelSelection.providerId } : {}),
           ...(visualBriefInput.referenceImages.length > 0
             ? { visualBriefReferenceImages: visualBriefInput.referenceImages }
             : {}),
@@ -4374,6 +4395,9 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         attachments?: AgentMessageAttachment[];
         imageGenerationSettings?: AgentImageGenerationSettings;
         webSearchEnabled?: boolean;
+        plannerModel?: string;
+        plannerModelConfigId?: string;
+        plannerProviderId?: string;
       }
     ) => {
       await submitAgentMessage({
@@ -4382,6 +4406,9 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
         attachments: options?.attachments,
         imageGenerationSettings: options?.imageGenerationSettings,
         webSearchEnabled: options?.webSearchEnabled,
+        plannerModel: options?.plannerModel,
+        plannerModelConfigId: options?.plannerModelConfigId,
+        plannerProviderId: options?.plannerProviderId,
       });
     },
     [submitAgentMessage]
@@ -4809,6 +4836,7 @@ export function useWorkflowAgent(config: WorkflowAgentConfig): WorkflowAgentCont
     canvasAnalysis,
     hasCanvasChangedSinceActiveRun,
     activeSkillSession,
+    setPlannerModelSelection,
     chooseSkillSessionOption,
     createChatSession,
     switchChatSession,

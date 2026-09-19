@@ -1,3 +1,4 @@
+import type { WorkflowAgentReasoningRunner } from "./reasoning-runtime";
 import type { AgentCanvasContext, AgentImageGenerationSettings, AgentMessage } from "./agent-types";
 import type { VisualTaskContextPack } from "./visual-task-context-pack";
 import { parseVisualAgentTurnPlan, type VisualAgentTurnPlan } from "./visual-agent-turn-schemas";
@@ -123,6 +124,7 @@ function summarizePreviousGeneratedImages(conversation?: AgentMessage[]) {
 }
 
 export async function planVisualAgentTurn(input: {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   userMessage: string;
   conversation?: AgentMessage[];
   canvasContext?: AgentCanvasContext;
@@ -144,6 +146,7 @@ export async function planVisualAgentTurn(input: {
   };
 
   const result = await runWorkflowAgentReasoning({
+    reasoningRunner: input.reasoningRunner,
     model: getVisualAgentTurnPlannerModel(input.model),
     messages: [
       {

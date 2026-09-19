@@ -7,7 +7,6 @@ import {
   summarizeWorkflowAgentSchemaError,
 } from "@/lib/workflow-agent/agent-schemas";
 import { runWorkflowAgentOrchestrator } from "@/lib/workflow-agent/agent-orchestrator";
-import { withWorkflowAgentReasoningRunner } from "@/lib/workflow-agent/reasoning-runtime";
 
 export const runtime = "nodejs";
 const DEV_LOG_ENABLED = process.env.NODE_ENV === "development";
@@ -23,12 +22,17 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const input = parseWorkflowAgentRunRequest(body);
 
-    const response = await withWorkflowAgentReasoningRunner(runReasoning, () =>
-      runWorkflowAgentOrchestrator({
-        ...input,
-        requestOrigin: getRequestOrigin(request),
-      })
-    );
+    const response = await runWorkflowAgentOrchestrator({
+      ...input,
+      requestOrigin: getRequestOrigin(request),
+      reasoningRunner: (reasoningInput) =>
+        runReasoning({
+          ...reasoningInput,
+          model: reasoningInput.model ?? input.options?.plannerModel,
+          modelConfigId: reasoningInput.modelConfigId ?? input.options?.plannerModelConfigId,
+          providerId: reasoningInput.providerId ?? input.options?.plannerProviderId,
+        }),
+    });
     return NextResponse.json(serializeWorkflowAgentRunResponse(response));
   } catch (error) {
     if (DEV_LOG_ENABLED) {

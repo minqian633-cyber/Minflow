@@ -691,6 +691,8 @@ export function parseWorkflowAgentRunRequest(body: unknown): WorkflowAgentRunReq
         .object({
             dryRun: z.boolean().optional(),
             plannerModel: z.string().trim().min(1).max(120).optional(),
+            plannerModelConfigId: z.string().trim().min(1).max(160).optional(),
+            plannerProviderId: z.string().trim().min(1).max(100).optional(),
             visualBriefReferenceImages: z
               .array(visualBriefReferenceImageSchema)
               .max(8)

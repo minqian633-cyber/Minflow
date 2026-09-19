@@ -1,3 +1,4 @@
+import type { WorkflowAgentReasoningRunner } from "./reasoning-runtime";
 import { interpretVisualCorrectionFeedback } from "./visual-correction-interpreter";
 import type { VisualCorrectionIntent } from "./visual-correction-schemas";
 import {
@@ -8,6 +9,7 @@ import {
 import type { VisualBriefReferenceRolePlan, WorkflowVisualBriefMetadata } from "./visual-brief-types";
 
 type BuildVisualBriefCorrectionPromptInput = {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   baseVisualBrief: WorkflowVisualBriefMetadata;
   userFeedback: string;
 };
@@ -137,6 +139,7 @@ export function buildVisualTaskIRFromCorrection(
 
 export async function buildVisualBriefCorrectionPrompt(input: BuildVisualBriefCorrectionPromptInput) {
   const correctionIntent = await interpretVisualCorrectionFeedback({
+    reasoningRunner: input.reasoningRunner,
     baseVisualBrief: input.baseVisualBrief,
     userFeedback: input.userFeedback,
   });

@@ -1,3 +1,4 @@
+import type { WorkflowAgentReasoningRunner } from "./reasoning-runtime";
 import type { AgentImageGenerationSettings } from "./agent-types";
 import { parseTextToImagePlan, type TextToImagePlan } from "./visual-text-to-image-schemas";
 import { runWorkflowAgentReasoning } from "./reasoning-runtime";
@@ -47,11 +48,13 @@ function summarizeImageGenerationSettings(settings?: AgentImageGenerationSetting
 }
 
 export async function planTextToImage(input: {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   userMessage: string;
   imageGenerationSettings?: AgentImageGenerationSettings;
   model?: string;
 }): Promise<TextToImagePlan> {
   const result = await runWorkflowAgentReasoning({
+    reasoningRunner: input.reasoningRunner,
     model: input.model || getTextToImagePlannerModel(),
     messages: [
       {

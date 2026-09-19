@@ -107,6 +107,7 @@ function normalizeVisualIntentDecision(decision: VisualIntentDecision): VisualIn
 
 export async function routeVisualIntent(input: RouteVisualIntentInput): Promise<VisualIntentDecision> {
   const result = await runWorkflowAgentReasoning({
+    reasoningRunner: input.reasoningRunner,
     model: getVisualIntentReasoningModel(),
     messages: [
       {

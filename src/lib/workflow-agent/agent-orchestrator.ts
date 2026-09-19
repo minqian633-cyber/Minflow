@@ -1,3 +1,4 @@
+import type { WorkflowAgentReasoningRunner } from "./reasoning-runtime";
 import { createAgentRunStep, parseWorkflowAgentPlan, summarizeWorkflowAgentSchemaError } from "./agent-schemas";
 import {
   createAgentTurnLifecycleForStatus,
@@ -89,6 +90,7 @@ type RunWorkflowAgentOrchestratorInput = Pick<
   WorkflowAgentRunRequest,
   "message" | "canvasContext" | "conversation" | "options"
 > & {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   requestOrigin?: string;
 };
 
@@ -1999,6 +2001,7 @@ function buildDeterministicCurrentImageDeltaPlan(input: {
 }
 
 async function buildGatedVisualTaskPlannerPlan(input: {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   message: string;
   context: AgentCanvasContext;
   contextPack?: VisualTaskContextPack;
@@ -2009,6 +2012,7 @@ async function buildGatedVisualTaskPlannerPlan(input: {
 }
 
 async function buildGatedVisualTaskPlannerPlanWithDiagnostics(input: {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   message: string;
   context: AgentCanvasContext;
   contextPack?: VisualTaskContextPack;
@@ -2025,7 +2029,7 @@ async function buildGatedVisualTaskPlannerPlanWithDiagnostics(input: {
 
   const plannerContextPack = prioritizeCurrentImageDeltaBaseCandidate(input.contextPack, baseSelection.candidate);
 
-  let plan = await planVisualTaskWithGPT({ contextPack: plannerContextPack });
+  let plan = await planVisualTaskWithGPT({ contextPack: plannerContextPack, reasoningRunner: input.reasoningRunner });
   if (isRecoverableCurrentImageDeltaPlannerFailure(plan)) {
     plan = buildDeterministicCurrentImageDeltaPlan({
       message: input.message,
@@ -2093,6 +2097,7 @@ async function buildGatedVisualTaskPlannerPlanWithDiagnostics(input: {
 }
 
 async function buildVisualIntentRoutedPlan(input: {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   message: string;
   context: AgentCanvasContext;
   conversation?: AgentMessage[];
@@ -2102,6 +2107,7 @@ async function buildVisualIntentRoutedPlan(input: {
   visualTaskContextPack?: VisualTaskContextPack;
 }): Promise<WorkflowAgentPlan | null> {
   const gatedVisualTaskPlan = await buildGatedVisualTaskPlannerPlan({
+    reasoningRunner: input.reasoningRunner,
     message: input.message,
     context: input.context,
     contextPack: input.visualTaskContextPack,
@@ -2140,6 +2146,7 @@ async function buildVisualIntentRoutedPlan(input: {
     imageGenerationSettings: input.imageGenerationSettings,
   });
   const decision = await routeVisualIntent({
+    reasoningRunner: input.reasoningRunner,
     userMessage: input.message,
     referenceImages: routedReferenceImages,
     contextPack,
@@ -2153,6 +2160,7 @@ async function buildVisualIntentRoutedPlan(input: {
   if (decision.executionMode === "ask_clarify") {
     if (!clarificationQuestion && routedReferenceImages.length > 0 && looksLikeVisualModificationRequest(input.message)) {
       const brief = await planVisualBrief({
+        reasoningRunner: input.reasoningRunner,
         userMessage: buildVisualIntentRouterFallbackBriefMessage(input.message),
         referenceImages: routedReferenceImages,
       });
@@ -2202,6 +2210,7 @@ async function buildVisualIntentRoutedPlan(input: {
     decision,
   });
   const brief = await planVisualBrief({
+    reasoningRunner: input.reasoningRunner,
     userMessage: plannerMessage,
     referenceImages: routedReferenceImages,
   });
@@ -3359,6 +3368,7 @@ function canRunGatewayCurrentImageDelta(input: {
 }
 
 async function buildGatewayCurrentImageDeltaPlan(input: {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   message: string;
   context: AgentCanvasContext;
   imageGenerationSettings?: AgentImageGenerationSettings;
@@ -3387,6 +3397,7 @@ async function buildGatewayCurrentImageDeltaPlan(input: {
   let result: GatedVisualTaskPlannerResult;
   try {
     result = await buildGatedVisualTaskPlannerPlanWithDiagnostics({
+      reasoningRunner: input.reasoningRunner,
       message: input.message,
       context: input.context,
       contextPack: input.visualTaskContextPack,
@@ -3483,6 +3494,7 @@ function canRunGatewayReferenceImageGeneration(input: {
 }
 
 async function buildGatewayReferenceImageGenerationPlan(input: {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   message: string;
   context: AgentCanvasContext;
   conversation?: AgentMessage[];
@@ -3516,6 +3528,7 @@ async function buildGatewayReferenceImageGenerationPlan(input: {
       nodeIds: referenceNodeIds,
     });
     const routedPlan = await buildVisualIntentRoutedPlan({
+      reasoningRunner: input.reasoningRunner,
       message: input.message,
       context: input.context,
       conversation: input.conversation,
@@ -3573,6 +3586,7 @@ async function buildGatewayReferenceImageGenerationPlan(input: {
       nodeIds: referenceNodeIds,
     });
     const brief = await planVisualBrief({
+      reasoningRunner: input.reasoningRunner,
       userMessage: buildVisualIntentRouterFallbackBriefMessage(input.message),
       referenceImages: input.referenceImages,
     });
@@ -4053,6 +4067,7 @@ function buildVisualBriefCorrectionSummary(targetNode: AgentCanvasNodeSummary) {
 }
 
 async function buildVisualBriefCorrectionGeneratePlan(input: {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   message: string;
   context: AgentCanvasContext;
   targetNode: AgentCanvasNodeSummary;
@@ -4070,6 +4085,7 @@ async function buildVisualBriefCorrectionGeneratePlan(input: {
   const nodePosition = buildNodePosition(input.context, 420, 40, input.targetNode.id);
   const metadataCreatedAt = nowIso();
   const { strengthenedPrompt, internalExecutionNotes } = await buildVisualBriefCorrectionPrompt({
+    reasoningRunner: input.reasoningRunner,
     baseVisualBrief,
     userFeedback: input.message,
   });
@@ -4793,6 +4809,7 @@ async function buildGatewayNormalChatPlan(
     });
 
     const normalChatAnswer = await planNormalChatAnswer({
+      reasoningRunner: input.reasoningRunner,
       userMessage: input.message,
       conversation: input.conversation,
       canvasContext: input.canvasContext,
@@ -4898,6 +4915,7 @@ async function buildGatewayTextToImageResponse(
       confidence: gatewayDecision.confidence,
     });
     const textToImagePlan = await planTextToImage({
+      reasoningRunner: input.reasoningRunner,
       userMessage: input.message,
       imageGenerationSettings: input.options?.imageGenerationSettings,
     });
@@ -4991,6 +5009,7 @@ async function buildGatewayImageQuestionPlan(
       contextImageCount: Math.max(visualBriefReferenceImages.length, visualTaskContextImageCount),
     });
     const imageQuestionPlan = await planImageQuestion({
+      reasoningRunner: input.reasoningRunner,
       userMessage: input.message,
       visualTaskContextPack,
       referenceImages: visualBriefReferenceImages,
@@ -5174,6 +5193,7 @@ export async function runWorkflowAgentOrchestrator(
   const recentImageQuestionContext = getRecentSuccessfulImageQuestionContext(input.conversation);
   const pendingBrainPlan = resolveLatestAgentBrainPendingPlan(input.conversation);
   const brainTurnResult = await runAgentBrainTurnPrimary({
+    reasoningRunner: input.reasoningRunner,
     userMessage: input.message,
     conversation: input.conversation,
     canvasContext: input.canvasContext,
@@ -5224,6 +5244,7 @@ export async function runWorkflowAgentOrchestrator(
     });
   }
   const semanticTurnResult = await planSemanticTurn({
+    reasoningRunner: input.reasoningRunner,
     userMessage: input.message,
     conversation: input.conversation,
     canvasContext: input.canvasContext,
@@ -5269,6 +5290,7 @@ export async function runWorkflowAgentOrchestrator(
       return buildResponse(
         input.message,
         await buildGatewayCurrentImageDeltaPlan({
+          reasoningRunner: input.reasoningRunner,
           message: input.message,
           context: input.canvasContext,
           imageGenerationSettings: input.options?.imageGenerationSettings,
@@ -5369,6 +5391,7 @@ export async function runWorkflowAgentOrchestrator(
   let turnPlannerFailureReason: string | undefined;
   try {
     turnPlannerPlan = await planVisualAgentTurn({
+      reasoningRunner: input.reasoningRunner,
       userMessage: input.message,
       conversation: input.conversation,
       canvasContext: input.canvasContext,
@@ -5617,6 +5640,7 @@ export async function runWorkflowAgentOrchestrator(
     return buildResponse(
       input.message,
       await buildGatewayReferenceImageGenerationPlan({
+        reasoningRunner: input.reasoningRunner,
         message: continuationPlannerMessage,
         context: input.canvasContext,
         conversation: input.conversation,
@@ -5693,6 +5717,7 @@ export async function runWorkflowAgentOrchestrator(
       }
 
       const correctionPlan = await buildVisualBriefCorrectionGeneratePlan({
+        reasoningRunner: input.reasoningRunner,
         message: visualBriefCorrection.userFeedback || input.message,
         context: input.canvasContext,
         targetNode,
@@ -5789,6 +5814,7 @@ export async function runWorkflowAgentOrchestrator(
     return buildResponse(
       input.message,
       await buildGatewayCurrentImageDeltaPlan({
+        reasoningRunner: input.reasoningRunner,
         message: input.message,
         context: input.canvasContext,
         imageGenerationSettings: input.options?.imageGenerationSettings,
@@ -5809,6 +5835,7 @@ export async function runWorkflowAgentOrchestrator(
     return buildResponse(
       input.message,
       await buildGatewayReferenceImageGenerationPlan({
+        reasoningRunner: input.reasoningRunner,
         message: input.message,
         context: input.canvasContext,
         conversation: input.conversation,
@@ -5822,6 +5849,7 @@ export async function runWorkflowAgentOrchestrator(
   }
 
   const visualIntentPlan = await buildVisualIntentRoutedPlan({
+    reasoningRunner: input.reasoningRunner,
     message: input.message,
     context: input.canvasContext,
     conversation: input.conversation,
@@ -5844,6 +5872,7 @@ export async function runWorkflowAgentOrchestrator(
     if (fallbackReferenceImages.length > 0 && looksLikeVisualModificationRequest(input.message)) {
       try {
         const brief = await planVisualBrief({
+          reasoningRunner: input.reasoningRunner,
           userMessage: buildVisualIntentRouterFallbackBriefMessage(input.message),
           referenceImages: fallbackReferenceImages,
         });
@@ -5899,6 +5928,7 @@ export async function runWorkflowAgentOrchestrator(
     try {
       const plannerMessage = input.options?.visualBriefPlannerMessage ?? input.message;
       const brief = await planVisualBrief({
+        reasoningRunner: input.reasoningRunner,
         userMessage: plannerMessage,
         referenceImages: visualBriefReferenceImages,
       });
@@ -5936,6 +5966,7 @@ export async function runWorkflowAgentOrchestrator(
 
   try {
     const draft = await planWorkflowAgentWithLlm({
+      reasoningRunner: input.reasoningRunner,
       message: input.message,
       canvasContext: input.canvasContext,
       conversation: input.conversation,

@@ -21,6 +21,8 @@ import AgentComposer, { type AgentComposerImageReference } from "./agent/agent-c
 import AgentErrorBoundary from "./agent/agent-error-boundary";
 import { DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS } from "./agent/agent-image-settings-popover";
 import AgentMessageList from "./agent/agent-message-list";
+import AgentChatModelSelector from "./agent/agent-chat-model-selector";
+import { useAgentChatModelOptions, type AgentChatModelOption } from "./agent/use-agent-chat-model-options";
 import type { ResolveAgentImageAttachmentUrl } from "./agent/use-agent-attachment-thumbnail-urls";
 import type { AgentImageGenerationSettings, AgentMessageAttachment } from "./agent/agent-types";
 import {
@@ -1020,6 +1022,7 @@ function AssistantPanel({
   const [composerImageGenerationSettings, setComposerImageGenerationSettings] = useState<AgentImageGenerationSettings>(
     DEFAULT_AGENT_IMAGE_GENERATION_SETTINGS
   );
+  const agentChatModels = useAgentChatModelOptions(open);
   const engineStorageKey = useMemo(() => agentEngineStorageKey(projectId), [projectId]);
   const isCodexEngine = selectedEngineId === "codex";
   const codexAgent = useCodexSidecarAgent({
@@ -1045,6 +1048,22 @@ function AssistantPanel({
     },
     [engineStorageKey]
   );
+
+  const handleAgentChatModelChange = useCallback((option: AgentChatModelOption) => {
+    agentChatModels.select(option);
+  }, [agentChatModels]);
+
+  useEffect(() => {
+    agent.setPlannerModelSelection(
+      agentChatModels.selected
+        ? {
+            model: agentChatModels.selected.model,
+            modelConfigId: agentChatModels.selected.modelConfigId,
+            providerId: agentChatModels.selected.providerId,
+          }
+        : null
+    );
+  }, [agent, agentChatModels.selected]);
 
   useEffect(() => {
     const frameId = window.requestAnimationFrame(() => {
@@ -1215,9 +1234,18 @@ function AssistantPanel({
         await codexAgent.sendMessage(message, preparedOptions);
         return;
       }
-      await agent.sendMessage(message, preparedOptions);
+      await agent.sendMessage(message, {
+        ...preparedOptions,
+        ...(agentChatModels.selected
+          ? {
+              plannerModel: agentChatModels.selected.model,
+              plannerModelConfigId: agentChatModels.selected.modelConfigId,
+              plannerProviderId: agentChatModels.selected.providerId,
+            }
+          : {}),
+      });
     },
-    [agent, codexAgent, isCodexEngine, onCodexSubmitImageReferences, onPrepareImageReferenceAttachments]
+    [agent, agentChatModels.selected, codexAgent, isCodexEngine, onCodexSubmitImageReferences, onPrepareImageReferenceAttachments]
   );
 
   if (!open) {
@@ -1272,6 +1300,15 @@ function AssistantPanel({
             onSaveCodexConnectionSettings={codexAgent.saveConnectionSettings}
             onTestCodexConnection={codexAgent.testIndependentConnection}
           />
+          {!isCodexEngine ? (
+            <AgentChatModelSelector
+              options={agentChatModels.options}
+              selected={agentChatModels.selected}
+              loaded={agentChatModels.loaded}
+              error={agentChatModels.error}
+              onSelect={handleAgentChatModelChange}
+            />
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1.5 text-zinc-500">
           <button

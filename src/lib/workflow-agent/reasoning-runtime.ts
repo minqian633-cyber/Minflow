@@ -25,6 +25,7 @@ export type WorkflowAgentReasoningInput = {
   messages?: WorkflowAgentReasoningMessage[];
   model?: string;
   modelConfigId?: string;
+  providerId?: string;
   imageUrls?: string[];
   timeoutMs?: number;
   runtimeConfig?: ApiSettingsRuntimeConfig;
@@ -40,12 +41,16 @@ export type WorkflowAgentReasoningRunner = (
 
 let activeReasoningRunner: WorkflowAgentReasoningRunner | null = null;
 
-export async function runWorkflowAgentReasoning(input: WorkflowAgentReasoningInput) {
-  if (!activeReasoningRunner) {
+export async function runWorkflowAgentReasoning(
+  input: WorkflowAgentReasoningInput & { reasoningRunner?: WorkflowAgentReasoningRunner }
+) {
+  const { reasoningRunner, ...request } = input;
+  const runner = reasoningRunner ?? activeReasoningRunner;
+  if (!runner) {
     throw new Error("Workflow Agent reasoning runner is not configured.");
   }
 
-  return activeReasoningRunner(input);
+  return runner(request);
 }
 
 export async function withWorkflowAgentReasoningRunner<T>(

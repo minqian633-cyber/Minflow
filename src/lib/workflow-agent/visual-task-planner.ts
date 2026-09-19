@@ -1,3 +1,4 @@
+import type { WorkflowAgentReasoningRunner } from "./reasoning-runtime";
 import { runWorkflowAgentReasoning, type ReasoningMessageContent } from "./reasoning-runtime";
 import type { VisualTaskContextPack, VisualTaskContextImage } from "./visual-task-context-pack";
 import { parseVisualTaskPlan, type VisualTaskPlan } from "./visual-task-plan-schemas";
@@ -86,6 +87,7 @@ function collectImagesForPlanner(contextPack: VisualTaskContextPack) {
 }
 
 export async function planVisualTaskWithGPT(input: {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   contextPack: VisualTaskContextPack;
   model?: string;
 }): Promise<VisualTaskPlan> {
@@ -119,6 +121,7 @@ export async function planVisualTaskWithGPT(input: {
 
   try {
     const result = await runWorkflowAgentReasoning({
+      reasoningRunner: input.reasoningRunner,
       model: input.model || getVisualTaskPlannerModel(),
       messages: [
         {

@@ -30,6 +30,7 @@ const packageJson = JSON.parse(readSource("package.json"));
 const viteTauriConfig = readSource("vite.tauri.config.ts");
 const webRunClient = readSource("src/components/workflow/agent/workflow-agent-run-client.ts");
 const desktopRunClient = readSource("src-tauri-ui/src/workflow-agent-run-client.desktop.ts");
+const webRunRoute = readSource("src/app/api/workflow-agent/run/route.ts");
 const webAssistedChatPlanner = readSource("src/lib/workflow-agent/web-assisted-chat-planner.ts");
 const webSearchRuntime = readSource("src/lib/workflow-agent/web-search-runtime.ts");
 const workflowAgentHook = readSource("src/components/workflow/agent/use-workflow-agent.ts");
@@ -58,7 +59,24 @@ assertIncludes(webRunClient, 'fetch("/api/workflow-agent/run"', "Web run client 
 assertNotIncludes(webRunClient, "runWorkflowAgentOrchestrator", "Web run client must not bundle Agent orchestrator");
 
 assertIncludes(desktopRunClient, "runWorkflowAgentOrchestrator", "Desktop run client uses shared Agent orchestrator");
-assertIncludes(desktopRunClient, "withWorkflowAgentReasoningRunner", "Desktop run client injects reasoning runner");
+for (const [source, label, requestName] of [
+  [desktopRunClient, "Desktop run client", "request"],
+  [webRunRoute, "Web run route", "input"],
+]) {
+  assertIncludes(source, "reasoningRunner: (reasoningInput) =>", `${label} injects a request-scoped reasoning runner`);
+  assertNotIncludes(source, "withWorkflowAgentReasoningRunner", `${label} must not mutate the global reasoning runner`);
+  for (const [reasoningField, optionField] of [
+    ["model", "plannerModel"],
+    ["modelConfigId", "plannerModelConfigId"],
+    ["providerId", "plannerProviderId"],
+  ]) {
+    assertIncludes(
+      source,
+      `${reasoningField}: reasoningInput.${reasoningField} ?? ${requestName}.options?.${optionField}`,
+      `${label} preserves this request's ${reasoningField}`
+    );
+  }
+}
 assertIncludes(desktopRunClient, "withWorkflowAgentWebSearchRunner", "Desktop run client injects web search runner");
 assertIncludes(desktopRunClient, "runAiReasonForWorkflow", "Desktop run client uses Tauri AI reason facade");
 assertIncludes(desktopRunClient, '"run_desktop_web_search"', "Desktop run client uses Tauri web search command");

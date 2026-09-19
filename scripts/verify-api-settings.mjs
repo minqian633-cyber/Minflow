@@ -165,7 +165,8 @@ assertIncludes(resolverSource, "? \"model\" : \"global\"", "runtime resolver mod
 assertIncludes(resolverSource, "source: \"env\"", "runtime resolver env source");
 assertIncludes(resolverSource, "COMFLY_API_BASE_URL", "runtime resolver env base url fallback");
 assertIncludes(resolverSource, "COMFLY_API_KEY", "runtime resolver env api key fallback");
-assertIncludes(resolverSource, "requestedModelId: input.modelConfigId ? undefined", "runtime resolver preserves legacy env model fallback");
+assertIncludes(resolverSource, 'input.capability === "chat" ? modelId : undefined', "explicit Chat selection keeps its model while image retains legacy env fallback");
+await import("./verify-chat-model-runtime-selection.mjs");
 assertIncludes(resolverSource, "Video 模型运行时解析暂未实现", "runtime resolver video unsupported");
 assertIncludes(resolverSource, "toApiSettingsRuntimeDiagnostics", "runtime resolver diagnostics helper");
 assertNotIncludes(resolverSource, "testStates", "runtime resolver must ignore UI test state");

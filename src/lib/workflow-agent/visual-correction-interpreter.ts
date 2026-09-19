@@ -1,3 +1,4 @@
+import type { WorkflowAgentReasoningRunner } from "./reasoning-runtime";
 import {
   createFallbackVisualCorrectionIntent,
   inferVisualCorrectionTextPolicy,
@@ -8,6 +9,7 @@ import type { WorkflowVisualBriefMetadata } from "./visual-brief-types";
 import { runWorkflowAgentReasoning } from "./reasoning-runtime";
 
 type InterpretVisualCorrectionFeedbackInput = {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   userFeedback: string;
   baseVisualBrief: WorkflowVisualBriefMetadata;
 };
@@ -108,6 +110,7 @@ export async function interpretVisualCorrectionFeedback(
 
   try {
     const result = await runWorkflowAgentReasoning({
+      reasoningRunner: input.reasoningRunner,
       model: getVisualCorrectionReasoningModel(),
       messages: [
         {

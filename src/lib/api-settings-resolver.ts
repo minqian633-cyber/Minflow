@@ -308,7 +308,9 @@ export async function resolveApiSettingsRuntimeConfig(
 
   const envFallback = resolveEnvFallback({
     capability: input.capability,
-    requestedModelId: input.modelConfigId ? undefined : normalizeModelId(input.requestedModelId),
+    requestedModelId: input.modelConfigId
+      ? input.capability === "chat" ? modelId : undefined
+      : normalizeModelId(input.requestedModelId),
     allowEnvFallback,
   });
 

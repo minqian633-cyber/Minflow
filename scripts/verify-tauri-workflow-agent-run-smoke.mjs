@@ -11,6 +11,7 @@ const probeRoot = path.join(repoRoot, ".codex-runlogs", "tauri-workflow-agent-ru
 const entryPath = path.join(probeRoot, "workflow-agent-run-entry.ts");
 const htmlPath = path.join(probeRoot, "index.html");
 const mockPath = path.join(probeRoot, "tauri-core-mock.ts");
+const nextServerMockPath = path.join(probeRoot, "next-server-mock.ts");
 
 function assert(condition, message) {
   if (!condition) {
@@ -152,7 +153,34 @@ const primaryBrainConfirmation = {
 const bridgeState = {
   commands: [] as Array<{ command: string; args?: unknown }>,
   reasonInputs: [] as JsonRecord[],
+  webReasonInputs: [] as JsonRecord[],
 };
+
+const primaryCallGates = new Map<string, {
+  entered: Promise<void>;
+  markEntered: () => void;
+  released: Promise<void>;
+  release: () => void;
+}>();
+for (const marker of ["concurrent-model-a", "concurrent-model-b", "web-concurrent-a", "web-concurrent-b"]) {
+  let markEntered!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  primaryCallGates.set(marker, { entered, markEntered, released, release });
+}
+
+export async function waitForPrimaryCall(marker: string) {
+  const gate = primaryCallGates.get(marker);
+  if (!gate) throw new Error("Unknown fixture marker: " + marker);
+  await gate.entered;
+}
+
+export function releasePrimaryCall(marker: string) {
+  const gate = primaryCallGates.get(marker);
+  if (!gate) throw new Error("Unknown fixture marker: " + marker);
+  gate.release();
+}
 
 if (typeof window !== "undefined") {
   (window as typeof window & {
@@ -171,7 +199,23 @@ export async function invoke(command: string, args?: unknown) {
 
   const input = readInput(args);
   bridgeState.reasonInputs.push(clone(input));
+  return respondToReasoning(input);
+}
+
+export async function runReasoning(input: JsonRecord) {
+  bridgeState.webReasonInputs.push(clone(input));
+  return respondToReasoning(input);
+}
+
+async function respondToReasoning(input: JsonRecord) {
   const messagesText = JSON.stringify(input.messages ?? []);
+  const concurrentMarker = [...primaryCallGates.keys()].find((marker) => messagesText.includes(marker));
+  if (concurrentMarker && messagesText.includes("single primary Brain for the Minflow canvas Agent")) {
+    const gate = primaryCallGates.get(concurrentMarker)!;
+    gate.markEntered();
+    await gate.released;
+    return { ok: true, content: "not-json", text: "not-json", source: "mock" };
+  }
   const content = messagesText.includes("single primary Brain for the Minflow canvas Agent")
     ? messagesText.includes("invalid brain output")
       ? "not-json"
@@ -199,6 +243,9 @@ export async function invoke(command: string, args?: unknown) {
 
 const entrySource = `
 import { requestWorkflowAgentRun } from "../../src-tauri-ui/src/workflow-agent-run-client.desktop";
+import { releasePrimaryCall, waitForPrimaryCall } from "./tauri-core-mock";
+import { POST as postWebAgentRun } from "../../src/app/api/workflow-agent/run/route";
+import { NextRequest } from "next/server";
 import {
   createAgentTurnLifecycleForStatus,
   syncAgentTurnLifecycle,
@@ -294,6 +341,8 @@ async function runSmoke() {
     },
     conversation: [],
     options: {
+      plannerModel: "fixture-image-planner",
+      plannerModelConfigId: "fixture-image-planner-config",
       imageGenerationSettings: {
         model: "desktop-configured-image-model",
         aspectRatio: "16:9",
@@ -342,6 +391,58 @@ async function runSmoke() {
     conversation: [proposalResponse.assistantMessage],
     options: {},
   });
+
+  // Both primary calls stay in flight, then A completes its fallback while B is
+  // still pending. A global runner swap would route A's fallback through B.
+  const concurrentA = requestWorkflowAgentRun({
+    message: "concurrent-model-a: discuss a visual idea",
+    canvasContext: canvasWithTerminalStates,
+    conversation: [],
+    options: {
+      plannerModel: "fixture-shared-model-name",
+      plannerModelConfigId: "fixture-config-a",
+    },
+  });
+  await waitForPrimaryCall("concurrent-model-a");
+  const concurrentB = requestWorkflowAgentRun({
+    message: "concurrent-model-b: discuss another visual idea",
+    canvasContext: canvasWithTerminalStates,
+    conversation: [],
+    options: {
+      plannerModel: "fixture-shared-model-name",
+      plannerProviderId: "fixture-provider-b",
+    },
+  });
+  await waitForPrimaryCall("concurrent-model-b");
+  releasePrimaryCall("concurrent-model-a");
+  const concurrentResponseA = await concurrentA;
+  releasePrimaryCall("concurrent-model-b");
+  const concurrentResponseB = await concurrentB;
+
+  async function requestWebAgentRun(message: string, options: Record<string, string>) {
+    const response = await postWebAgentRun(new NextRequest("http://localhost/api/workflow-agent/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, options, canvasContext: canvasWithTerminalStates, conversation: [] }),
+    }));
+    if (!response.ok) throw new Error("Web fixture request failed: " + response.status);
+    return response.json();
+  }
+  const webDefaultResponse = await requestWebAgentRun("hello web agent", {});
+  const webConcurrentA = requestWebAgentRun("web-concurrent-a: discuss a visual idea", {
+    plannerModel: "fixture-shared-model-name",
+    plannerModelConfigId: "fixture-config-a",
+  });
+  await waitForPrimaryCall("web-concurrent-a");
+  const webConcurrentB = requestWebAgentRun("web-concurrent-b: discuss another visual idea", {
+    plannerModel: "fixture-shared-model-name",
+    plannerProviderId: "fixture-provider-b",
+  });
+  await waitForPrimaryCall("web-concurrent-b");
+  releasePrimaryCall("web-concurrent-a");
+  const webConcurrentResponseA = await webConcurrentA;
+  releasePrimaryCall("web-concurrent-b");
+  const webConcurrentResponseB = await webConcurrentB;
   const queuedLifecycle = createAgentTurnLifecycleForStatus("queued", "2026-01-01T00:00:00.000Z");
   const executingLifecycle = syncAgentTurnLifecycle(
     queuedLifecycle,
@@ -383,6 +484,11 @@ async function runSmoke() {
     invalidBrainResponse,
     proposalResponse,
     confirmationResponse,
+    concurrentResponseA,
+    concurrentResponseB,
+    webDefaultResponse,
+    webConcurrentResponseA,
+    webConcurrentResponseB,
     lifecycle: {
       queuedLifecycle,
       executingLifecycle,
@@ -423,6 +529,19 @@ async function prepareProbeFiles() {
   await rm(probeRoot, { recursive: true, force: true });
   await mkdir(probeRoot, { recursive: true });
   await writeFile(mockPath, mockSource, "utf8");
+  await writeFile(nextServerMockPath, `
+export class NextRequest extends Request {
+  get nextUrl() { return new URL(this.url); }
+}
+export const NextResponse = {
+  json(value: unknown, init?: ResponseInit) {
+    return new Response(JSON.stringify(value), {
+      ...init,
+      headers: { "Content-Type": "application/json" },
+    });
+  },
+};
+`, "utf8");
   await writeFile(entryPath, entrySource, "utf8");
   await writeFile(htmlPath, htmlSource, "utf8");
 }
@@ -437,8 +556,10 @@ const server = await createServer({
   plugins: [react()],
   resolve: {
     alias: {
+      "@/lib/comfly": mockPath,
       "@": path.join(repoRoot, "src"),
       "@tauri-apps/api/core": mockPath,
+      "next/server": nextServerMockPath,
     },
   },
   server: {
@@ -512,7 +633,47 @@ try {
   const primaryBrainCallCount = (result.state?.reasonInputs ?? []).filter((input) =>
     JSON.stringify(input.messages ?? []).includes("single primary Brain for the Minflow canvas Agent")
   ).length;
-  assert(primaryBrainCallCount === 5, "Each desktop turn should use one primary Brain call.");
+  assert(primaryBrainCallCount === 7, "Each desktop turn should use one primary Brain call.");
+  const defaultCalls = result.state.reasonInputs.filter((input) =>
+    JSON.stringify(input.messages ?? []).includes("hello desktop agent")
+  );
+  assert(defaultCalls.length === 1, "Default selection should need only the existing primary Brain call.");
+  assert(defaultCalls.every((input) => !input.model && !input.modelConfigId && !input.providerId), "No explicit selection must preserve runtime API defaults.");
+  const imagePlannerCalls = result.state.reasonInputs.filter((input) =>
+    JSON.stringify(input.messages ?? []).includes("generate desktop image")
+  );
+  assert(imagePlannerCalls.length === 1 && imagePlannerCalls[0].model === "fixture-image-planner" && imagePlannerCalls[0].modelConfigId === "fixture-image-planner-config", "Selected Chat model/config must reach the desktop bridge without changing the image model.");
+  for (const [marker, configId, providerId, response] of [
+    ["concurrent-model-a", "fixture-config-a", undefined, result.concurrentResponseA],
+    ["concurrent-model-b", undefined, "fixture-provider-b", result.concurrentResponseB],
+  ]) {
+    const calls = result.state.reasonInputs.filter((input) =>
+      JSON.stringify(input.messages ?? []).includes(marker)
+    );
+    assert(calls.length === 3, `${marker} must exercise primary, semantic fallback, and ordinary-chat reasoning.`);
+    assert(calls.some((input) => JSON.stringify(input.messages ?? []).includes("semantic agent turn brain")), `${marker} must reach the semantic fallback.`);
+    assert(calls.some((input) => JSON.stringify(input.messages ?? []).includes("ordinary chat assistant")), `${marker} must reach the final natural answer.`);
+    assert(calls.every((input) => input.model === "fixture-shared-model-name" && input.modelConfigId === configId && input.providerId === providerId), `${marker} must keep its own model/config/provider across every interleaved reasoning call.`);
+    assert(response?.assistantMessage?.content === "Desktop Agent smoke answer from the Tauri reasoning bridge.", `${marker} fallback must remain usable.`);
+    assert(response?.patches?.length === 0 && response?.toolCalls?.length === 0, `${marker} chat fallback must not create canvas work.`);
+  }
+  const webDefaultCalls = result.state.webReasonInputs.filter((input) =>
+    JSON.stringify(input.messages ?? []).includes("hello web agent")
+  );
+  assert(webDefaultCalls.length === 1 && webDefaultCalls.every((input) => !input.model && !input.modelConfigId && !input.providerId), "Web without an explicit selection must preserve runtime API defaults.");
+  assert(result.webDefaultResponse?.assistantMessage?.content === "Desktop Agent smoke answer from the Tauri reasoning bridge.", "Web default model route must still return the reasoning answer.");
+  for (const [marker, configId, providerId, response] of [
+    ["web-concurrent-a", "fixture-config-a", undefined, result.webConcurrentResponseA],
+    ["web-concurrent-b", undefined, "fixture-provider-b", result.webConcurrentResponseB],
+  ]) {
+    const calls = result.state.webReasonInputs.filter((input) =>
+      JSON.stringify(input.messages ?? []).includes(marker)
+    );
+    assert(calls.length === 3, `${marker} must exercise primary, semantic fallback, and ordinary-chat reasoning.`);
+    assert(calls.every((input) => input.model === "fixture-shared-model-name" && input.modelConfigId === configId && input.providerId === providerId), `${marker} must keep its own model/config/provider across every interleaved Web reasoning call.`);
+    assert(response?.assistantMessage?.content === "Desktop Agent smoke answer from the Tauri reasoning bridge.", `${marker} Web fallback must remain usable.`);
+    assert(response?.patches?.length === 0 && response?.toolCalls?.length === 0, `${marker} Web chat fallback must not create canvas work.`);
+  }
   assert(
     result.state?.commands?.length >= primaryBrainCallCount,
     "Brain degradation may use the existing semantic/normal-chat fallback without leaving the desktop bridge."
@@ -528,6 +689,7 @@ try {
       "Tauri Workflow Agent run smoke passed:",
       `  probe=${pathToFileURL(probeRoot).href}`,
       `  reasoningCalls=${result.state.commands.length}`,
+      `  webReasoningCalls=${result.state.webReasonInputs.length}`,
       `  blockedNextRouteFetches=${result.blockedFetches.length}`,
     ].join("\n")
   );

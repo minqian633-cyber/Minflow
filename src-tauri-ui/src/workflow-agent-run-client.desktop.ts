@@ -42,6 +42,7 @@ async function runDesktopWorkflowAgentReasoning(input: WorkflowAgentReasoningInp
     imageUrls: input.imageUrls,
     model: input.model,
     modelConfigId: input.modelConfigId,
+    providerId: input.providerId,
     agentToolCall: true,
   });
 
@@ -74,12 +75,10 @@ export async function requestWorkflowAgentRun(
       serializeWorkflowAgentRunResponse,
     },
     { runWorkflowAgentOrchestrator },
-    { withWorkflowAgentReasoningRunner },
     { withWorkflowAgentWebSearchRunner },
   ] = await Promise.all([
     import("../../src/lib/workflow-agent/agent-schemas"),
     import("../../src/lib/workflow-agent/agent-orchestrator"),
-    import("../../src/lib/workflow-agent/reasoning-runtime"),
     import("../../src/lib/workflow-agent/web-search-runtime"),
   ]);
 
@@ -92,12 +91,17 @@ export async function requestWorkflowAgentRun(
     throw error;
   }
   const response = await withWorkflowAgentWebSearchRunner(runDesktopWorkflowAgentWebSearch, () =>
-    withWorkflowAgentReasoningRunner(runDesktopWorkflowAgentReasoning, () =>
-      runWorkflowAgentOrchestrator({
-        ...request,
-        requestOrigin: getDesktopRequestOrigin(),
-      })
-    )
+    runWorkflowAgentOrchestrator({
+      ...request,
+      requestOrigin: getDesktopRequestOrigin(),
+      reasoningRunner: (reasoningInput) =>
+        runDesktopWorkflowAgentReasoning({
+          ...reasoningInput,
+          model: reasoningInput.model ?? request.options?.plannerModel,
+          modelConfigId: reasoningInput.modelConfigId ?? request.options?.plannerModelConfigId,
+          providerId: reasoningInput.providerId ?? request.options?.plannerProviderId,
+        }),
+    })
   );
 
   return serializeWorkflowAgentRunResponse(response);

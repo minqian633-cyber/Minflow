@@ -1,3 +1,4 @@
+import type { WorkflowAgentReasoningRunner } from "./reasoning-runtime";
 import type { AgentImageGenerationSettings, VisualBriefTaskRef } from "./agent-types";
 import type { VisualBriefReferenceImage } from "./visual-brief-types";
 
@@ -95,6 +96,7 @@ export type VisualIntentContextPack = {
 };
 
 export type RouteVisualIntentInput = {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   userMessage: string;
   referenceImages: VisualBriefReferenceImage[];
   contextPack: VisualIntentContextPack;

@@ -1,3 +1,4 @@
+import type { WorkflowAgentReasoningRunner } from "./reasoning-runtime";
 import type { AgentCanvasContext, AgentMessage } from "./agent-types";
 import {
   createAgentSemanticTurnFallbackPlan,
@@ -130,6 +131,7 @@ function summarizeConversation(conversation: AgentMessage[] | undefined) {
 }
 
 export async function planSemanticTurn(input: {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   userMessage: string;
   conversation?: AgentMessage[];
   canvasContext?: AgentCanvasContext;
@@ -138,6 +140,7 @@ export async function planSemanticTurn(input: {
 }): Promise<AgentSemanticTurnPlannerResult> {
   try {
     const result = await runWorkflowAgentReasoning({
+      reasoningRunner: input.reasoningRunner,
       model: getSemanticTurnModel(input.model),
       messages: [
         {

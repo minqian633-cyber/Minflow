@@ -81,7 +81,7 @@ function createProviderOptions(
   );
 }
 
-function createOptionsFromSettings(value: unknown) {
+export function createConfiguredApiModelOptions(value: unknown) {
   const source = typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   const providers = normalizeApiSettingsProviders(source.providers);
   const providerCredentials = normalizeApiSettingsProviderCredentials(
@@ -91,6 +91,11 @@ function createOptionsFromSettings(value: unknown) {
   const imageModels = createProviderOptions(providers, "image", providerCredentials);
   const textModels = createProviderOptions(providers, "chat", providerCredentials);
 
+  return { imageModels, textModels };
+}
+
+function createOptionsFromSettings(value: unknown) {
+  const { imageModels, textModels } = createConfiguredApiModelOptions(value);
   return {
     imageModels: imageModels.length ? imageModels : createFallbackOptions("image"),
     textModels: textModels.length ? textModels : createFallbackOptions("chat"),

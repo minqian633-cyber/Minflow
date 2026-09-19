@@ -1,3 +1,4 @@
+import type { WorkflowAgentReasoningRunner } from "./reasoning-runtime";
 import {
   clampVisualBriefPrompt,
   parseVisualBriefPlan,
@@ -11,6 +12,7 @@ import type {
 import { runWorkflowAgentReasoning } from "./reasoning-runtime";
 
 type PlanVisualBriefInput = {
+  reasoningRunner?: WorkflowAgentReasoningRunner;
   userMessage: string;
   referenceImages: VisualBriefReferenceImage[];
 };
@@ -311,6 +313,7 @@ export async function planVisualBrief(input: PlanVisualBriefInput): Promise<Visu
     .map((image) => `- ${image.label || `图${image.order + 1}`}：nodeId=${image.nodeId}，order=${image.order}`)
     .join("\n");
   const result = await runWorkflowAgentReasoning({
+    reasoningRunner: input.reasoningRunner,
     model: getVisionReasoningModel(),
     messages: [
       {
