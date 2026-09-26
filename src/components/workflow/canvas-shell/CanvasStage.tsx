@@ -138,6 +138,8 @@ function CanvasStageComponent({
       className="absolute bottom-0 right-0 top-0 z-0 transition-[left] duration-500"
       style={{ left: "var(--mf-canvas-studio-sidebar-width, 80px)" }}
     >
+      {/* autoPanOnSelection 默认开启：框选时指针进入画布边缘 40px 就会自动平移视口，而选框锚定在内容坐标上，
+          会出现"框看着正常、却把边缘外一大片节点也选中"。关闭它，保证框选范围等于框住的节点。 */}
       <ReactFlow<WorkflowCanvasNode, WorkflowCanvasEdge>
         nodes={nodes}
         edges={edges}
@@ -176,6 +178,7 @@ function CanvasStageComponent({
         selectionKeyCode="Control"
         multiSelectionKeyCode={workflowMultiSelectionKeyCode}
         selectionMode={SelectionMode.Partial}
+        autoPanOnSelection={false}
         proOptions={workflowProOptions}
         className="h-full w-full workflow-canvas"
       >
