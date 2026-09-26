@@ -1559,12 +1559,18 @@ fn grsai_result_path(request_id: &str) -> String {
     format!("/v1/api/result?id={}", encode_query_component(request_id))
 }
 
-fn is_grsai_gpt_image_vip_model(model: &str) -> bool {
-    model.trim().to_lowercase().contains("vip")
+// GrsAI 文档：vip / flare / sunburst 只接受 1-4K 像素值，不接受比例字符串。
+const GRSAI_GPT_IMAGE_PIXEL_SIZE_MODEL_MARKERS: [&str; 3] = ["vip", "flare", "sunburst"];
+
+fn is_grsai_gpt_image_pixel_size_model(model: &str) -> bool {
+    let normalized = model.trim().to_lowercase();
+    GRSAI_GPT_IMAGE_PIXEL_SIZE_MODEL_MARKERS
+        .iter()
+        .any(|marker| normalized.contains(marker))
 }
 
 fn grsai_gpt_image_aspect_ratio(model: &str, layout: &ImageLayout) -> String {
-    if is_grsai_gpt_image_vip_model(model) || layout.resolution == "1K" {
+    if is_grsai_gpt_image_pixel_size_model(model) || layout.resolution == "1K" {
         return layout.size.clone();
     }
 
@@ -2667,6 +2673,54 @@ mod tests {
         ] {
             assert_eq!(size_for(ratio, resolution, ImageSizeTable::GrsaiGptImage), expected_size);
         }
+    }
+
+    #[test]
+    fn grsai_gpt_image_pixel_size_family_sends_pixel_aspect_ratio_for_2k_and_4k() {
+        let config = RuntimeConfig {
+            protocol: "grsai_nano_banana".to_string(),
+            model_id: "gpt-image-2.5-sunburst".to_string(),
+            image_profile_id: None,
+            image_size_overrides: None,
+            base_url: "https://example.test".to_string(),
+            api_key: "secret".to_string(),
+        };
+
+        for (ratio, resolution, expected) in [
+            ("1:1", "1K", "1024x1024"),
+            ("1:1", "2K", "2048x2048"),
+            ("1:1", "4K", "2880x2880"),
+            ("16:9", "4K", "3840x2160"),
+            ("3:4", "2K", "1728x2304"),
+        ] {
+            let mut request_input = input("gpt-image-2.5-sunburst");
+            request_input.ratio = Some(ratio.to_string());
+            request_input.resolution = Some(resolution.to_string());
+            let layout = layout_for(&request_input, &config);
+
+            assert_eq!(
+                grsai_gpt_image_aspect_ratio(&config.model_id, &layout),
+                expected
+            );
+        }
+
+        let mut flare_input = input("gpt-image-2.5-flare");
+        flare_input.ratio = Some("16:9".to_string());
+        flare_input.resolution = Some("4K".to_string());
+        let flare_layout = layout_for(&flare_input, &config);
+        assert_eq!(
+            grsai_gpt_image_aspect_ratio("gpt-image-2.5-flare", &flare_layout),
+            "3840x2160"
+        );
+
+        let mut plain_input = input("gpt-image-2.5");
+        plain_input.ratio = Some("16:9".to_string());
+        plain_input.resolution = Some("4K".to_string());
+        let plain_layout = layout_for(&plain_input, &config);
+        assert_eq!(
+            grsai_gpt_image_aspect_ratio("gpt-image-2.5", &plain_layout),
+            "16:9"
+        );
     }
 
     #[test]

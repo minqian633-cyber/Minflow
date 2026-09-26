@@ -730,8 +730,12 @@ function isGrsaiGptImageModel(model: string | undefined) {
   return model?.trim().toLowerCase().startsWith("gpt-image") ?? false;
 }
 
-function isGrsaiGptImageVipModel(model: string | undefined) {
-  return model?.trim().toLowerCase().includes("vip") ?? false;
+// GrsAI 文档：vip / flare / sunburst 只接受 1-4K 像素值，不接受比例字符串，必须走 imageSizeTable=grsai_gpt_image 的像素值。
+const grsaiGptImagePixelSizeModelMarkers = ["vip", "flare", "sunburst"];
+
+function isGrsaiGptImagePixelSizeModel(model: string | undefined) {
+  const normalized = model?.trim().toLowerCase() ?? "";
+  return grsaiGptImagePixelSizeModelMarkers.some((marker) => normalized.includes(marker));
 }
 
 function isOfficialGoogleGeminiRuntimeConfig(config: Pick<ApiSettingsRuntimeConfig, "baseUrl">) {
@@ -793,7 +797,7 @@ function formatImageLayoutPixelSize(layout: ReturnType<typeof createImageLayout>
 
 function getGrsaiGptImageAspectRatio(model: string, layout: ReturnType<typeof createImageLayout>) {
   const pixelSize = formatImageLayoutPixelSize(layout);
-  if (isGrsaiGptImageVipModel(model) && pixelSize) return pixelSize;
+  if (isGrsaiGptImagePixelSizeModel(model) && pixelSize) return pixelSize;
   if (layout.imageSize === "1K" && pixelSize) return pixelSize;
   return layout.aspectRatio;
 }

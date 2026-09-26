@@ -101,6 +101,8 @@ assertIncludes(comfly, "function applyImageQualityPayloadField", "Comfly image h
 assertIncludes(comfly, "createGrsaiImageGenerateBody", "Comfly GrsAI image generate payload builder");
 assertIncludes(comfly, "isGrsaiGptImageModel", "Comfly GrsAI GPT image model detector");
 assertIncludes(comfly, "getGrsaiGptImageAspectRatio", "Comfly GrsAI GPT image aspect ratio mapper");
+assertIncludes(comfly, "isGrsaiGptImagePixelSizeModel", "Comfly treats GrsAI pixel-size GPT image models separately");
+assertIncludes(comfly, '"vip", "flare", "sunburst"', "Comfly GrsAI pixel-size family covers vip/flare/sunburst");
 assertIncludes(comfly, "generateGrsaiNanoBananaImage", "Comfly GrsAI native branch");
 assertIncludes(comfly, "\"/v1/api/generate\"", "Comfly GrsAI native generate endpoint");
 assertIncludes(comfly, "/v1/api/result?id=${encodeURIComponent", "Comfly GrsAI native result polling endpoint");

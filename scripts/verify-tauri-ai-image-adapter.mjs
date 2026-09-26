@@ -105,6 +105,7 @@ assertIncludes(tauriAiImage, "grsai_nano_banana", "Rust AI image recognizes GrsA
 assertIncludes(tauriAiImage, "ImageSizeTable::GrsaiGptImage", "Rust AI image has GrsAI GPT image size table");
 assertIncludes(tauriAiImage, "grsai_image_generate_body", "Rust AI image builds GrsAI payloads by model");
 assertIncludes(tauriAiImage, "grsai_gpt_image_aspect_ratio", "Rust AI image maps GrsAI GPT image aspectRatio to pixel sizes");
+assertIncludes(tauriAiImage, "is_grsai_gpt_image_pixel_size_model", "Rust AI image treats GrsAI pixel-size GPT image models separately");
 assertIncludes(tauriAiImage, "generate_with_grsai_nano_banana_endpoint", "Rust AI image uses GrsAI native endpoint");
 assertIncludes(tauriAiImage, "\"/v1/api/generate\"", "Rust AI image calls GrsAI generate endpoint");
 assertIncludes(tauriAiImage, "grsai_result_path", "Rust AI image polls GrsAI result endpoint");
