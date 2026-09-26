@@ -67,6 +67,7 @@ function AgentNode({ id, data, selected, width, height }: NodeProps<WorkflowCanv
   const inputHeadingRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [inputHandleTops, setInputHandleTops] = useState<Record<string, number>>({});
   const resizeStartRef = useRef<{ width: number; height: number } | null>(null);
+  const outputResizeRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null);
   const nodeWidth = clamp(width ?? params.width ?? 760, AGENT_WIDTH_MIN, AGENT_WIDTH_MAX);
   const nodeHeight = clamp(height ?? params.height ?? 720, AGENT_HEIGHT_MIN, AGENT_HEIGHT_MAX);
 
@@ -131,8 +132,10 @@ function AgentNode({ id, data, selected, width, height }: NodeProps<WorkflowCanv
     if (!observed.length) return;
     const observer = new ResizeObserver((resizeEntries) => resizeEntries.forEach((resizeEntry) => {
       const entry = observed.find((candidate) => candidate.element === resizeEntry.target);
-      if (!entry) return;
-      const nextHeight = clamp(resizeEntry.contentRect.height, entry.min, entry.max);
+      if (!entry || !(resizeEntry.target instanceof HTMLElement)) return;
+      // contentRect 是 content-box，比 inline height（border-box）少了 border 与 padding，
+      // 用它回写会让高度每次收缩一截直到最小值；这里改用 border-box 高度。
+      const nextHeight = clamp(resizeEntry.target.offsetHeight, entry.min, entry.max);
       if (Math.abs((params[entry.key] ?? nextHeight) - nextHeight) >= 2) updateParams({ [entry.key]: nextHeight });
     }));
     observed.forEach((entry) => observer.observe(entry.element));
@@ -153,6 +156,29 @@ function AgentNode({ id, data, selected, width, height }: NodeProps<WorkflowCanv
     updateParams({ width: clamp(size.width, AGENT_WIDTH_MIN, AGENT_WIDTH_MAX), height: clamp(size.height, AGENT_HEIGHT_MIN, AGENT_HEIGHT_MAX) });
     if (before) window.dispatchEvent(new CustomEvent(NODE_RESIZE_HISTORY_EVENT, { detail: { nodeId: id, beforeParams: before, beforeNodeDimensions: before, label: "调整 Agent 节点大小" } }));
   }, [id, updateParams]);
+  const startOutputResize = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
+    if (isRunning) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    outputResizeRef.current = { pointerId: event.pointerId, startY: event.clientY, startHeight: clamp(params.outputHeight ?? 180, AGENT_OUTPUT_HEIGHT_MIN, AGENT_OUTPUT_HEIGHT_MAX) };
+  }, [isRunning, params.outputHeight]);
+  const moveOutputResize = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
+    const state = outputResizeRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const zoom = reactFlow.getZoom() || 1;
+    updateParams({ outputHeight: clamp(state.startHeight + (event.clientY - state.startY) / zoom, AGENT_OUTPUT_HEIGHT_MIN, AGENT_OUTPUT_HEIGHT_MAX) });
+  }, [reactFlow, updateParams]);
+  const stopOutputResize = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
+    const state = outputResizeRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    outputResizeRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }, []);
 
   return <div className="group relative min-w-0 select-none" style={{ width: nodeWidth, height: isCollapsed ? 116 : nodeHeight }}>
     {selected && !isCollapsed && !isRunning ? <>
@@ -194,7 +220,7 @@ function AgentNode({ id, data, selected, width, height }: NodeProps<WorkflowCanv
          <div ref={(section) => { inputSectionRefs.current[AGENT_SYSTEM_INPUT_ID] = section; }} className="relative shrink-0 border-b border-[var(--mf-agent-divider)] p-4"><div ref={(heading) => { inputHeadingRefs.current[AGENT_SYSTEM_INPUT_ID] = heading; }}><InputHeading label="元提示词" connected={systemConnections.length > 0} count={`已连接${systemConnections.length}个节点，按顺序拼接`} /></div><textarea ref={systemPromptRef} aria-label="元提示词" value={params.systemPrompt} readOnly={isRunning} onChange={(event) => updateParams({ systemPrompt: event.target.value })} placeholder="输入元提示词（生成时会自动合并上游文字节点内容）..." className="nodrag nopan block min-h-[72px] max-h-[520px] w-full resize-y rounded-xl border border-[var(--mf-agent-control-border)] bg-[var(--mf-agent-input-bg)] px-3 py-2 text-[13px] leading-5 text-[var(--mf-agent-text)] outline-none placeholder:text-[var(--mf-agent-placeholder)] focus:border-[var(--mf-accent)]/70" style={{ height: params.systemPromptHeight ?? 112 }} onPointerDown={stopCanvasEvent} /></div>
          <div ref={(section) => { inputSectionRefs.current[AGENT_MEDIA_INPUT_ID] = section; }} className="relative shrink-0 border-b border-[var(--mf-agent-divider)] p-4"><div ref={(heading) => { inputHeadingRefs.current[AGENT_MEDIA_INPUT_ID] = heading; }}><InputHeading label="引用媒体" connected={mediaConnections.length > 0} count={`已连接${mediaConnections.length}张图片，按顺序传入`} /></div><div className="flex min-h-[64px] items-center gap-2 overflow-x-auto rounded-xl border border-[var(--mf-agent-control-border)] bg-[var(--mf-agent-input-bg)] p-2">{mediaReferences.length > 0 ? mediaReferences.map((reference, index) => { const preview = getReferencePreview(reference, sourceNodes.find((node) => node.id === reference.sourceNodeId)); return <div key={reference.id} className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-[var(--mf-agent-control-border)] bg-[var(--mf-agent-thumb-bg)]" title={preview.label}>{preview.imageUrl ? <img src={preview.imageUrl} alt={preview.label} className="h-full w-full object-cover" /> : <ImageIcon className="m-3 h-5 w-5 text-[var(--mf-agent-muted)]" />}<span className="absolute left-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-br bg-[var(--mf-agent-badge-bg)] px-1 text-[10px] text-[var(--mf-agent-badge-text)]">{index + 1}</span></div>; }) : <span className="px-1 text-[12px] text-[var(--mf-agent-placeholder)]">连接图片节点后在这里显示参考图</span>}</div></div>
          <div ref={(section) => { inputSectionRefs.current[AGENT_USER_INPUT_ID] = section; }} className="relative shrink-0 border-b border-[var(--mf-agent-divider)] p-4"><div ref={(heading) => { inputHeadingRefs.current[AGENT_USER_INPUT_ID] = heading; }}><InputHeading label="用户需求" connected={userConnections.length > 0} count={`已连接${userConnections.length}个节点，按顺序拼接`} /></div><textarea ref={userRequestRef} aria-label="用户需求" value={params.userRequest} readOnly={isRunning} onChange={(event) => updateParams({ userRequest: event.target.value })} placeholder="输入用户需求或连接文字 / Agent 节点（可连多个，按连接顺序拼接）..." className="nodrag nopan block min-h-[72px] max-h-[520px] w-full resize-y rounded-xl border border-[var(--mf-agent-control-border)] bg-[var(--mf-agent-input-bg)] px-3 py-2 text-[13px] leading-5 text-[var(--mf-agent-text)] outline-none placeholder:text-[var(--mf-agent-placeholder)] focus:border-[var(--mf-accent)]/70" style={{ height: params.userRequestHeight ?? 112 }} onPointerDown={stopCanvasEvent} /></div>
-       <div className="relative shrink-0 p-4"><div className="mb-2 flex items-center justify-between text-[12px] font-semibold text-[var(--mf-agent-label)]"><span>输出内容</span><span className="text-[11px] font-normal text-[var(--mf-agent-muted)]">{params.outputText.trim() ? "已生成" : "等待运行"}</span></div><div ref={outputRef} className="nowheel min-h-[100px] max-h-[900px] resize-y overflow-auto whitespace-pre-wrap rounded-xl border border-[var(--mf-agent-control-border)] bg-[var(--mf-agent-output-bg)] px-3 py-3 text-[13px] leading-5 text-[var(--mf-agent-text)]" style={{ height: params.outputHeight ?? 180 }}>{params.outputText.trim() ? params.outputText : <span className="text-[var(--mf-agent-placeholder)]">输出文本内容...</span>}</div></div>
+       <div className="relative shrink-0 p-4"><div className="mb-2 flex items-center justify-between text-[12px] font-semibold text-[var(--mf-agent-label)]"><span>输出内容</span><span className="text-[11px] font-normal text-[var(--mf-agent-muted)]">{params.outputText.trim() ? "已生成" : "等待运行"}</span></div><div className="relative"><div ref={outputRef} className="nowheel nodrag nopan min-h-[100px] max-h-[900px] resize-none overflow-auto whitespace-pre-wrap rounded-xl border border-[var(--mf-agent-control-border)] bg-[var(--mf-agent-output-bg)] px-3 py-3 text-[13px] leading-5 text-[var(--mf-agent-text)]" style={{ height: params.outputHeight ?? 180 }}>{params.outputText.trim() ? params.outputText : <span className="text-[var(--mf-agent-placeholder)]">输出文本内容...</span>}</div>{!isRunning ? <button type="button" aria-label="上下拉伸输出内容" title="上下拉伸输出内容" onPointerDown={startOutputResize} onPointerMove={moveOutputResize} onPointerUp={stopOutputResize} onPointerCancel={stopOutputResize} className="nodrag nopan absolute bottom-0 right-0 z-10 flex h-8 w-8 cursor-ns-resize items-end justify-end text-[var(--mf-agent-muted)] transition hover:text-[var(--mf-accent)]"><svg viewBox="0 0 16 16" className="h-[22px] w-[22px]" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true"><path d="M4 14 L14 4" /><path d="M10 14 L14 10" /></svg></button> : null}</div></div>
       </div>}
       <Handle type="source" position={Position.Right} id={AGENT_OUTPUT_HANDLE_ID} className={`!right-[-29px] !top-1/2 !-translate-y-1/2 ${agentHandleClassName}`}><Plus className="pointer-events-none h-3.5 w-3.5" /></Handle>
       {!isCollapsed ? <>
