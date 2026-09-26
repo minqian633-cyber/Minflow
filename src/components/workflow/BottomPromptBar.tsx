@@ -12,6 +12,7 @@ type BottomPromptBarProps = {
   onRunCheck: () => void;
   onPickImage?: () => void;
   onRemoveReference?: (sourceNodeId: string) => void;
+  onReorderReferences?: (fromIndex: number, toIndex: number) => void;
   onUpdatePromptHeight?: (height: number) => void;
   resizeScale?: number;
 };
@@ -48,13 +49,27 @@ function ReferenceChip({
   reference,
   label,
   onRemove,
+  dragIndex,
+  isDragging,
+  isDropTarget,
 }: {
   reference: WorkflowNodeReference;
   label: string;
   onRemove?: (sourceNodeId: string) => void;
+  dragIndex?: number;
+  isDragging?: boolean;
+  isDropTarget?: boolean;
 }) {
   return (
-    <div className="group/reference relative flex h-12 min-w-[54px] max-w-[180px] items-center gap-2 rounded-lg border border-white/10 bg-white/[0.06] px-2 text-xs text-zinc-300">
+    <div
+      data-reference-chip={dragIndex}
+      className={[
+        "group/reference relative flex h-12 min-w-[54px] max-w-[180px] items-center gap-2 rounded-lg border border-white/10 bg-white/[0.06] px-2 text-xs text-zinc-300",
+        dragIndex === undefined ? "" : "cursor-grab active:cursor-grabbing",
+        isDragging ? "opacity-50" : "",
+        isDropTarget ? "border-[#52ffd5]/70 ring-1 ring-[#52ffd5]/50" : "",
+      ].join(" ")}
+    >
       {reference.imageUrl ? (
         <div
           className="h-9 w-9 shrink-0 rounded-md bg-zinc-950 bg-cover bg-center"
@@ -72,6 +87,7 @@ function ReferenceChip({
       {onRemove ? (
         <button
           type="button"
+          data-reference-remove
           aria-label="移除上游节点"
           title="移除上游节点"
           onPointerDown={(event) => {
@@ -127,6 +143,7 @@ export default function BottomPromptBar({
   onRunCheck,
   onPickImage,
   onRemoveReference,
+  onReorderReferences,
   onUpdatePromptHeight,
   resizeScale = 1,
 }: BottomPromptBarProps) {
@@ -141,10 +158,16 @@ export default function BottomPromptBar({
   const settingsRef = useRef<HTMLDivElement | null>(null);
   const countRef = useRef<HTMLDivElement | null>(null);
   const imagePromptResizeRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null);
+  const referenceListRef = useRef<HTMLDivElement | null>(null);
+  const referenceDragRef = useRef<{ pointerId: number; fromIndex: number; overIndex: number } | null>(null);
+  const [referenceDrag, setReferenceDrag] = useState<{ fromIndex: number; overIndex: number } | null>(null);
   const [modelOpen, setModelOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
   const isRunning = selectedNode.data.status === "running";
+  // 只有普通图片节点支持拖动调整参考图顺序（长图拼接节点按画布位置排序，不依赖引用顺序）。
+  const canReorderReferences =
+    isImage && !isLongImageStitchNode && references.length > 1 && !isRunning && Boolean(onReorderReferences);
   const selectedProviderId = isImage ? imageParams.providerId : textParams.providerId;
   const selectedRawModel = (isImage ? imageParams.model : textParams.model) || (isImage ? "gpt-image-2" : "全能语言模型G3");
   const modelOptions = useMemo(() => {
@@ -232,6 +255,60 @@ export default function BottomPromptBar({
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     onUpdatePromptHeight?.(nextHeight);
+  };
+
+  const handleReferencePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (target.closest("[data-reference-remove]")) return;
+    const chip = target.closest<HTMLElement>("[data-reference-chip]");
+    if (!chip) return;
+    const index = Number(chip.dataset.referenceChip);
+    if (!Number.isInteger(index)) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    referenceDragRef.current = { pointerId: event.pointerId, fromIndex: index, overIndex: index };
+    setReferenceDrag({ fromIndex: index, overIndex: index });
+  };
+  const handleReferencePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = referenceDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    const container = referenceListRef.current;
+    if (!container) return;
+    const chips = Array.from(container.querySelectorAll<HTMLElement>("[data-reference-chip]"));
+    if (!chips.length) return;
+
+    let overIndex = chips.length - 1;
+    for (let index = 0; index < chips.length; index += 1) {
+      const rect = chips[index].getBoundingClientRect();
+      if (event.clientX < rect.left + rect.width / 2) {
+        overIndex = index;
+        break;
+      }
+    }
+    if (drag.overIndex === overIndex) return;
+
+    referenceDragRef.current = { ...drag, overIndex };
+    setReferenceDrag({ fromIndex: drag.fromIndex, overIndex });
+  };
+  const handleReferencePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = referenceDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    referenceDragRef.current = null;
+    setReferenceDrag(null);
+    if (drag.fromIndex !== drag.overIndex) onReorderReferences?.(drag.fromIndex, drag.overIndex);
   };
 
   useEffect(() => {
@@ -329,9 +406,24 @@ export default function BottomPromptBar({
     >
       <div className="min-h-[88px] px-3 py-3">
         {references.length > 0 ? (
-          <div className="mb-2 flex items-center gap-2 overflow-x-auto pr-8">
+          <div
+            ref={referenceListRef}
+            className="mb-2 flex select-none items-center gap-2 overflow-x-auto pr-8"
+            onPointerDown={canReorderReferences ? handleReferencePointerDown : undefined}
+            onPointerMove={canReorderReferences ? handleReferencePointerMove : undefined}
+            onPointerUp={canReorderReferences ? handleReferencePointerUp : undefined}
+            onPointerCancel={canReorderReferences ? handleReferencePointerUp : undefined}
+          >
             {references.map((reference, index) => (
-              <ReferenceChip key={reference.id} reference={reference} label={getReferenceChipLabel(references, index)} onRemove={onRemoveReference} />
+              <ReferenceChip
+                key={reference.id}
+                reference={reference}
+                label={getReferenceChipLabel(references, index)}
+                onRemove={onRemoveReference}
+                dragIndex={canReorderReferences ? index : undefined}
+                isDragging={referenceDrag?.fromIndex === index}
+                isDropTarget={Boolean(referenceDrag && referenceDrag.overIndex === index && referenceDrag.fromIndex !== index)}
+              />
             ))}
           </div>
         ) : null}

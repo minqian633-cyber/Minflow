@@ -1,7 +1,7 @@
 import { useCallback, type Dispatch, type MouseEvent as ReactMouseEvent, type MutableRefObject, type SetStateAction } from "react";
 import { applyEdgeChanges, type EdgeChange } from "@xyflow/react";
 import type { CanvasSelectionSnapshot, CanvasSnapshot } from "../canvas-history";
-import { removeReferenceForEdge, syncTextModeWithReferences } from "../workflow-reference-sync";
+import { removeReferenceForEdge, reorderWorkflowNodeReferences, syncTextModeWithReferences } from "../workflow-reference-sync";
 import type {
   WorkflowCanvasAssetRef,
   WorkflowCanvasEdge,
@@ -132,6 +132,35 @@ export function useEdgeMutations({
     [applyCanvasStateChange, createCanvasSnapshotRef, getCurrentCanvasSnapshot, selectedNodeId, showNotice]
   );
 
+  const reorderSelectedNodeReferences = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      if (!selectedNodeId) return;
+
+      const before = getCurrentCanvasSnapshot();
+      const targetNode = before.nodes.find((node) => node.id === selectedNodeId);
+      if (!targetNode || targetNode.data.kind !== "image") return;
+
+      const references = targetNode.data.references ?? [];
+      const nextReferences = reorderWorkflowNodeReferences(references, fromIndex, toIndex);
+      if (nextReferences === references) return;
+
+      const nextNodes = before.nodes.map((node) =>
+        node.id === targetNode.id ? syncTextModeWithReferences(node, nextReferences) : node
+      );
+
+      applyCanvasStateChange(
+        "调整参考图顺序",
+        createCanvasSnapshotRef.current(nextNodes, before.edges, {
+          selectedNodeId: before.selection.selectedNodeId,
+          selectedNodeIds: before.selection.selectedNodeIds,
+          selectedEdgeIds: before.selection.selectedEdgeIds,
+        }),
+        before
+      );
+    },
+    [applyCanvasStateChange, createCanvasSnapshotRef, getCurrentCanvasSnapshot, selectedNodeId]
+  );
+
   const onEdgeDoubleClick = useCallback(
     (event: ReactMouseEvent, edge: WorkflowCanvasEdge) => {
       event.preventDefault();
@@ -146,5 +175,6 @@ export function useEdgeMutations({
     onEdgesChange,
     onEdgeDoubleClick,
     removeSelectedNodeReference,
+    reorderSelectedNodeReferences,
   };
 }

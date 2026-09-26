@@ -818,7 +818,7 @@ function WorkflowCanvasInner({
     setSelectedGroupId,
   });
 
-  const { onEdgesChange, onEdgeDoubleClick, removeSelectedNodeReference } = useEdgeMutations({
+  const { onEdgesChange, onEdgeDoubleClick, removeSelectedNodeReference, reorderSelectedNodeReferences } = useEdgeMutations({
     selectedNodeId,
     edgesRef,
     createCanvasSnapshotRef,
@@ -1319,11 +1319,13 @@ function WorkflowCanvasInner({
       onRunCheck: runWorkflowCheck,
       onPickImage: openSelectedImagePicker,
       onRemoveReference: removeSelectedNodeReference,
+      onReorderReferences: reorderSelectedNodeReferences,
       onUpdatePromptHeight: updateSelectedImagePromptBoxHeight,
     }),
     [
       openSelectedImagePicker,
       removeSelectedNodeReference,
+      reorderSelectedNodeReferences,
       runWorkflowCheck,
       updateSelectedImagePromptBoxHeight,
       updateSelectedNodeParams,

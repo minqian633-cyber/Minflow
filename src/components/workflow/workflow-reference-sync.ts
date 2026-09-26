@@ -206,6 +206,27 @@ export function upsertWorkflowNodeReference(
   return syncTextModeWithReferences(node, nextReferences);
 }
 
+export function reorderWorkflowNodeReferences(
+  references: WorkflowNodeReference[],
+  fromIndex: number,
+  toIndex: number
+): WorkflowNodeReference[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= references.length ||
+    toIndex >= references.length
+  ) {
+    return references;
+  }
+
+  const nextReferences = [...references];
+  const [movedReference] = nextReferences.splice(fromIndex, 1);
+  nextReferences.splice(toIndex, 0, movedReference);
+  return nextReferences;
+}
+
 export function ensureReferenceForEdge(
   nodes: WorkflowCanvasNode[],
   edge: Pick<WorkflowCanvasEdge, "source" | "target" | "targetHandle">

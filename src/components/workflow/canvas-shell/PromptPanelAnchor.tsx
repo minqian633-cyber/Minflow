@@ -11,6 +11,7 @@ type PromptPanelAnchorProps = {
   onRunCheck: () => void;
   onPickImage: () => void;
   onRemoveReference: (sourceNodeId: string) => void;
+  onReorderReferences: (fromIndex: number, toIndex: number) => void;
   onUpdatePromptHeight: (height: number) => void;
 };
 
@@ -64,6 +65,7 @@ export function PromptPanelAnchor({
   onRunCheck,
   onPickImage,
   onRemoveReference,
+  onReorderReferences,
   onUpdatePromptHeight,
 }: PromptPanelAnchorProps) {
   const viewport = useViewport();
@@ -145,6 +147,7 @@ export function PromptPanelAnchor({
         onRunCheck={onRunCheck}
         onPickImage={onPickImage}
         onRemoveReference={onRemoveReference}
+        onReorderReferences={onReorderReferences}
         onUpdatePromptHeight={onUpdatePromptHeight}
         resizeScale={1}
       />
