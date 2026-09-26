@@ -160,6 +160,16 @@ assert.match(globalsSource, /\.mf-canvas-group-label/, "group label theme rules 
 assert.match(globalsSource, /\.mf-canvas-group-frame-hidden/, "hidden group frame theme rules should exist");
 assert.match(workflowCanvasSource, /getBlankCanvasGroupIdAtClientPoint/, "group blank area should be detected from canvas pointer events");
 assert.match(selectionDragSource, /\.react-flow__node/, "group blank dragging should not intercept node hits");
+assert.match(
+  selectionDragSource,
+  /readCanvasViewportSnapshot/,
+  "selection drag should re-read the viewport transform so stale screen rects cannot decide the result"
+);
+assert.match(
+  selectionDragSource,
+  /selectionDrag\.nodeScreenRects = undefined/,
+  "selection drag should drop cached node screen rects when the viewport moves"
+);
 assert.match(canvasGroupDraggingSource, /skipNextPaneClickRef\.current = true/, "group clicks should not be cleared by pane click");
 assert.match(canvasToolbarComponentsSource, /size="large"/, "selected group toolbar should use the larger toolbar size");
 assert.match(canvasToolbarComponentsSource, /CANVAS_FLOATING_TOOLBAR_MIN_VISUAL_ZOOM/, "floating canvas toolbars should keep a readable minimum screen size");

@@ -20,11 +20,27 @@ type SelectionNodeScreenRect = {
   rect: SelectionScreenRect;
 };
 
+type SelectionDragAnchor = {
+  x: number;
+  y: number;
+};
+
+type CanvasViewportSnapshot = {
+  paneLeft: number;
+  paneTop: number;
+  translateX: number;
+  translateY: number;
+  zoom: number;
+  key: string;
+};
+
 type SelectionDragContext = {
   pointerId: number;
   start: { x: number; y: number };
   current: { x: number; y: number };
   active: boolean;
+  anchor: SelectionDragAnchor | null;
+  viewportKey: string;
   nodeScreenRects?: SelectionNodeScreenRect[];
   lastNodeIds?: string[];
   lastEdgeIds?: string[];
@@ -56,10 +72,61 @@ type UseSelectionDragOptions = {
   setSelectedGroupId: (groupId: string | null) => void;
 };
 
-function getSelectionDragRect(selectionDrag: SelectionDragContext | null): SelectionScreenRect | null {
+// 框选期间视口可能被平移或缩放（fitView、拖拽 minimap 等），所以每次取值都重新读一次变换，
+// 否则会用过期坐标判定选中节点，出现"框住 2 个却选中一大片"。
+function parseViewportTransform(value: string | null | undefined) {
+  const match = value?.match(/matrix\(([^)]+)\)/);
+  if (!match) return null;
+
+  const parts = match[1].split(",").map((part) => Number.parseFloat(part));
+  if (parts.length !== 6 || parts.some((part) => !Number.isFinite(part))) return null;
+
+  const [scaleX, , , scaleY, translateX, translateY] = parts;
+  if (scaleX <= 0 || Math.abs(scaleX - scaleY) > 0.0001) return null;
+
+  return { zoom: scaleX, translateX, translateY };
+}
+
+function readCanvasViewportSnapshot(): CanvasViewportSnapshot | null {
+  const pane = document.querySelector<HTMLElement>(".react-flow__pane");
+  const viewport = document.querySelector<HTMLElement>(".react-flow__viewport");
+  if (!pane || !viewport) return null;
+
+  const transform = parseViewportTransform(window.getComputedStyle(viewport).transform);
+  if (!transform) return null;
+
+  const paneRect = pane.getBoundingClientRect();
+  return {
+    paneLeft: paneRect.left,
+    paneTop: paneRect.top,
+    ...transform,
+    key: `${transform.translateX}|${transform.translateY}|${transform.zoom}`,
+  };
+}
+
+function toSelectionDragAnchor(point: { x: number; y: number }, viewport: CanvasViewportSnapshot): SelectionDragAnchor {
+  return {
+    x: (point.x - viewport.paneLeft - viewport.translateX) / viewport.zoom,
+    y: (point.y - viewport.paneTop - viewport.translateY) / viewport.zoom,
+  };
+}
+
+function getSelectionDragRect(
+  selectionDrag: SelectionDragContext | null,
+  viewport: CanvasViewportSnapshot | null
+): SelectionScreenRect | null {
   if (!selectionDrag?.active) return null;
 
-  const { start, current } = selectionDrag;
+  const { current } = selectionDrag;
+  // 起点锚定在内容坐标上：视口移动时起点跟着内容走，和 React Flow 自己画的选框保持一致。
+  const start =
+    selectionDrag.anchor && viewport
+      ? {
+          x: viewport.paneLeft + selectionDrag.anchor.x * viewport.zoom + viewport.translateX,
+          y: viewport.paneTop + selectionDrag.anchor.y * viewport.zoom + viewport.translateY,
+        }
+      : selectionDrag.start;
+
   return {
     left: Math.min(start.x, current.x),
     top: Math.min(start.y, current.y),
@@ -216,7 +283,15 @@ export function useSelectionDrag({
     const selectionDrag = selectionDragRef.current;
     if (!selectionDrag) return null;
 
-    const selectionRect = getSelectionDragRect(selectionDrag);
+    const viewport = readCanvasViewportSnapshot();
+    const viewportKey = viewport?.key ?? "";
+    if (viewportKey !== selectionDrag.viewportKey) {
+      // 视口变了，缓存的节点屏幕矩形不再对应当前画面，必须重新测量。
+      selectionDrag.nodeScreenRects = undefined;
+      selectionDrag.viewportKey = viewportKey;
+    }
+
+    const selectionRect = getSelectionDragRect(selectionDrag, viewport);
     if (!selectionRect) return null;
 
     const nodeScreenRects = selectionDrag.nodeScreenRects ?? getNodeScreenRects(nodesRef.current);
@@ -263,11 +338,14 @@ export function useSelectionDrag({
       if (event.target instanceof Element && event.target.closest(".nokey")) return;
 
       const point = { x: event.clientX, y: event.clientY };
+      const viewport = readCanvasViewportSnapshot();
       selectionDragRef.current = {
         pointerId: event.pointerId,
         start: point,
         current: point,
         active: false,
+        anchor: viewport ? toSelectionDragAnchor(point, viewport) : null,
+        viewportKey: viewport?.key ?? "",
       };
     },
     [getBlankCanvasGroupIdAtClientPoint, startCanvasGroupDrag]

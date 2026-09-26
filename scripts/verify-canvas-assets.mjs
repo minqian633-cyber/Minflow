@@ -7,6 +7,13 @@ import ts from "typescript";
 const repoRoot = process.cwd();
 const outputDir = path.join(repoRoot, ".codex-runlogs", "canvas-assets");
 
+// 转译产物按 ESM 直接 import，任何没带扩展名的相对导入都会在运行期抛 ERR_MODULE_NOT_FOUND。
+// 这里提前拦住，并指明该补哪个模块，避免以后源码新增依赖时只看到一句莫名其妙的模块找不到。
+function findExtensionlessRelativeImport(code) {
+  const specifiers = Array.from(code.matchAll(/\bfrom\s*["'](\.[^"']+)["']|\bimport\s*["'](\.[^"']+)["']/g));
+  return specifiers.map((match) => match[1] ?? match[2]).find((specifier) => !/\.[a-z0-9]+$/i.test(specifier));
+}
+
 async function transpileModule(sourceRelativePath, outputName, replacements = []) {
   const sourcePath = path.join(repoRoot, sourceRelativePath);
   const outputPath = path.join(outputDir, outputName);
@@ -22,6 +29,16 @@ async function transpileModule(sourceRelativePath, outputName, replacements = []
   for (const [from, to] of replacements) {
     code = code.replaceAll(from, to);
   }
+
+  const unresolved = findExtensionlessRelativeImport(code);
+  if (unresolved) {
+    throw new Error(
+      `${sourceRelativePath} 的转译产物里还有未处理的相对导入 "${unresolved}"：` +
+        `请在 scripts/verify-canvas-assets.mjs 里把这个模块加入转译列表，并在 replacements 中补上 .mjs 后缀。`
+    );
+  }
+
+  await mkdir(path.dirname(outputPath), { recursive: true });
   await writeFile(outputPath, code, "utf8");
   return outputPath;
 }
@@ -29,9 +46,14 @@ async function transpileModule(sourceRelativePath, outputName, replacements = []
 await mkdir(outputDir, { recursive: true });
 await transpileModule("src/components/workflow/canvas-groups.ts", "canvas-groups.mjs");
 await transpileModule("src/components/workflow/canvas-assets.ts", "canvas-assets.mjs");
+await transpileModule(
+  "src/components/workflow/control-map/control-map-contract.ts",
+  "control-map/control-map-contract.mjs"
+);
 await transpileModule("src/components/workflow/workflow-data.ts", "workflow-data.mjs", [
   ['from "./canvas-assets"', 'from "./canvas-assets.mjs"'],
   ['from "./canvas-groups"', 'from "./canvas-groups.mjs"'],
+  ['from "./control-map/control-map-contract"', 'from "./control-map/control-map-contract.mjs"'],
 ]);
 await transpileModule("src/components/workflow/canvas-history.ts", "canvas-history.mjs");
 
