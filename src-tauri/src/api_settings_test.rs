@@ -407,9 +407,39 @@ mod tests {
         let address = listener.local_addr().expect("local test server address");
         let handle = thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept test request");
+            let mut request_bytes = Vec::new();
             let mut buffer = [0; 8192];
-            let size = stream.read(&mut buffer).expect("read test request");
-            let request = String::from_utf8_lossy(&buffer[..size]).to_string();
+            loop {
+                let size = stream.read(&mut buffer).expect("read test request");
+                if size == 0 {
+                    break;
+                }
+                request_bytes.extend_from_slice(&buffer[..size]);
+
+                let request_text = String::from_utf8_lossy(&request_bytes);
+                let Some((headers, body)) = request_text.split_once("\r\n\r\n") else {
+                    continue;
+                };
+                let content_length = headers.lines().find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                });
+                let has_chunked_body = headers.lines().any(|line| {
+                    line.split_once(':')
+                        .is_some_and(|(name, value)| {
+                            name.eq_ignore_ascii_case("transfer-encoding")
+                                && value.to_lowercase().contains("chunked")
+                        })
+                });
+                if content_length.is_some_and(|length| body.len() >= length)
+                    || (content_length.is_none() && !has_chunked_body)
+                {
+                    break;
+                }
+            }
+            let request = String::from_utf8_lossy(&request_bytes).to_string();
             let response = format!(
                 "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(),

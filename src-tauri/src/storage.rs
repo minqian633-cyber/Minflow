@@ -56,6 +56,65 @@ pub fn child_dir(name: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+fn native_settings_file_path() -> Result<PathBuf, String> {
+    let dir = child_dir(SETTINGS_DIR_NAME)?;
+    safe_file_path(&dir, "api-settings.json")
+}
+
+#[cfg(not(test))]
+fn shared_web_settings_file_path() -> Option<PathBuf> {
+    let mut roots = Vec::new();
+
+    if let Some(data_root) = std::env::var_os("MINFLOW_DATA_ROOT") {
+        let data_root = PathBuf::from(data_root);
+        if data_root
+            .file_name()
+            .is_some_and(|name| name == ".minflow-data")
+        {
+            roots.push(data_root);
+        } else {
+            roots.push(data_root.join(".minflow-data"));
+        }
+    }
+
+    if let Ok(current_dir) = std::env::current_dir() {
+        roots.extend(current_dir.ancestors().map(Path::to_path_buf));
+    }
+
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(parent) = executable.parent() {
+            roots.extend(parent.ancestors().map(Path::to_path_buf));
+        }
+    }
+
+    roots
+        .into_iter()
+        .map(|root| {
+            if root.file_name().is_some_and(|name| name == ".minflow-data") {
+                root.join(SETTINGS_DIR_NAME).join("api-settings.json")
+            } else {
+                root.join(".minflow-data")
+                    .join(SETTINGS_DIR_NAME)
+                    .join("api-settings.json")
+            }
+        })
+        .find(|path| path.is_file())
+}
+
+/// Prefer the Web project's settings when the desktop app is running beside
+/// the same checkout. This keeps the desktop Agent on the same configured
+/// model/provider without changing the Web runtime or exposing credentials.
+/// In a packaged install with no checkout available, fall back to the native
+/// Tauri settings file.
+pub fn preferred_settings_file_path() -> Result<PathBuf, String> {
+    #[cfg(not(test))]
+    if let Some(path) = shared_web_settings_file_path() {
+        return Ok(path);
+    }
+
+    native_settings_file_path()
+}
+
 pub fn safe_file_path(dir: &Path, file_name: &str) -> Result<PathBuf, String> {
     if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
         return Err("Invalid data file name.".to_string());

@@ -70,8 +70,7 @@ pub struct DesktopApiSettingsDiagnostic {
 }
 
 fn settings_file_path() -> Result<PathBuf, String> {
-    let dir = storage::child_dir(storage::SETTINGS_DIR_NAME)?;
-    storage::safe_file_path(&dir, "api-settings.json")
+    storage::preferred_settings_file_path()
 }
 
 fn text_field(value: Option<&Value>) -> String {
